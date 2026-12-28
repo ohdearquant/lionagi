@@ -17,31 +17,34 @@ from lionagi.plugins.manifest import (
 )
 
 VALID_MANIFEST = """\
-name: web-research
-version: "0.3.0"
-description: Web research toolkit
-lionagi: ">=0.20,<1.0"
+name = "web-research"
+version = "0.3.0"
+description = "Web research toolkit"
+lionagi = ">=0.20,<1.0"
 
-capabilities:
-  tools:
-    - name: web_search
-      target: tools/search.py:web_search
-  hooks_external:
-    PreToolUse:
-      - matcher: "web_search"
-        hooks:
-          - type: command
-            command: ["hooks/rate_guard"]
-  agents: [agents/researcher.md]
-  playbooks: [playbooks/deep-research.playbook.yaml]
-  providers:
-    - module: providers/searchapi.py
-  packs: [packs/research.yaml]
+[capabilities]
+agents = ["agents/researcher.md"]
+playbooks = ["playbooks/deep-research.playbook.yaml"]
+packs = ["packs/research.yaml"]
+
+[[capabilities.tools]]
+name = "web_search"
+target = "tools/search.py:web_search"
+
+[[capabilities.hooks_external.PreToolUse]]
+matcher = "web_search"
+
+[[capabilities.hooks_external.PreToolUse.hooks]]
+type = "command"
+command = ["hooks/rate_guard"]
+
+[[capabilities.providers]]
+module = "providers/searchapi.py"
 """
 
 
 def test_valid_manifest_parses(tmp_path: Path):
-    path = tmp_path / "plugin.yaml"
+    path = tmp_path / "plugin.toml"
     path.write_text(VALID_MANIFEST)
 
     manifest = parse_manifest(path)
@@ -62,7 +65,7 @@ def test_valid_manifest_parses(tmp_path: Path):
 
 def test_manifest_parsing_imports_nothing(tmp_path: Path):
     """Parsing must never import the target/module strings it declares."""
-    path = tmp_path / "plugin.yaml"
+    path = tmp_path / "plugin.toml"
     path.write_text(VALID_MANIFEST)
 
     # The declared target/module files don't even exist on disk; if parsing
@@ -72,8 +75,10 @@ def test_manifest_parsing_imports_nothing(tmp_path: Path):
 
 
 def test_unknown_top_level_key_is_load_time_error(tmp_path: Path):
-    path = tmp_path / "plugin.yaml"
-    path.write_text("name: x\nversion: '1.0'\nlionagi: '>=0.0'\nplaybook: playbooks/oops.yaml\n")
+    path = tmp_path / "plugin.toml"
+    path.write_text(
+        "name = 'x'\nversion = '1.0'\nlionagi = '>=0.0'\nplaybook = 'playbooks/oops.yaml'\n"
+    )
 
     with pytest.raises(ManifestError) as excinfo:
         parse_manifest(path)
@@ -81,16 +86,18 @@ def test_unknown_top_level_key_is_load_time_error(tmp_path: Path):
 
 
 def test_unknown_capability_key_is_load_time_error(tmp_path: Path):
-    path = tmp_path / "plugin.yaml"
-    path.write_text("name: x\nversion: '1.0'\nlionagi: '>=0.0'\ncapabilities:\n  tols: []\n")
+    path = tmp_path / "plugin.toml"
+    path.write_text("name = 'x'\nversion = '1.0'\nlionagi = '>=0.0'\ncapabilities.tols = []\n")
 
     with pytest.raises(ManifestError):
         parse_manifest(path)
 
 
 def test_vendor_prefixed_keys_are_ignored(tmp_path: Path):
-    path = tmp_path / "plugin.yaml"
-    path.write_text("name: x\nversion: '1.0'\nlionagi: '>=0.0'\nx-provenance: some vendor note\n")
+    path = tmp_path / "plugin.toml"
+    path.write_text(
+        "name = 'x'\nversion = '1.0'\nlionagi = '>=0.0'\nx-provenance = 'some vendor note'\n"
+    )
 
     manifest = parse_manifest(path)
     assert manifest.name == "x"
@@ -101,16 +108,16 @@ def test_vendor_prefixed_keys_are_ignored(tmp_path: Path):
     ["Web-Research", "web_research", "-web", "a" * 33, "", "web research"],
 )
 def test_invalid_plugin_name_rejected(tmp_path: Path, bad_name: str):
-    path = tmp_path / "plugin.yaml"
-    path.write_text(f"name: {bad_name!r}\nversion: '1.0'\nlionagi: '>=0.0'\n")
+    path = tmp_path / "plugin.toml"
+    path.write_text(f"name = {bad_name!r}\nversion = '1.0'\nlionagi = '>=0.0'\n")
 
     with pytest.raises(ManifestError):
         parse_manifest(path)
 
 
 def test_malformed_version_specifier_rejected(tmp_path: Path):
-    path = tmp_path / "plugin.yaml"
-    path.write_text("name: x\nversion: '1.0'\nlionagi: 'not a specifier!!'\n")
+    path = tmp_path / "plugin.toml"
+    path.write_text("name = 'x'\nversion = '1.0'\nlionagi = 'not a specifier!!'\n")
 
     with pytest.raises(ManifestError):
         parse_manifest(path)
@@ -128,20 +135,20 @@ def test_is_compatible_false_outside_range():
 
 def test_missing_manifest_file_raises_manifest_error(tmp_path: Path):
     with pytest.raises(ManifestError):
-        parse_manifest(tmp_path / "does-not-exist.yaml")
+        parse_manifest(tmp_path / "does-not-exist.toml")
 
 
-def test_non_mapping_manifest_raises(tmp_path: Path):
-    path = tmp_path / "plugin.yaml"
-    path.write_text("- just\n- a\n- list\n")
+def test_manifest_that_is_not_utf8_raises(tmp_path: Path):
+    path = tmp_path / "plugin.toml"
+    path.write_bytes(b"name = '\xff'\n")
 
     with pytest.raises(ManifestError):
         parse_manifest(path)
 
 
-def test_invalid_yaml_raises_manifest_error(tmp_path: Path):
-    path = tmp_path / "plugin.yaml"
-    path.write_text("name: [unterminated\n")
+def test_invalid_toml_raises_manifest_error(tmp_path: Path):
+    path = tmp_path / "plugin.toml"
+    path.write_text("name = [unterminated\n")
 
     with pytest.raises(ManifestError):
         parse_manifest(path)
@@ -200,10 +207,10 @@ def test_tool_target_with_two_separators_is_rejected_at_manifest_parse_time(tmp_
     'tools/t.py:safe' + callable 'run' (last-colon-wins) or file 'tools/t.py' + callable
     'safe:run' (first-colon-wins) — two different files. The manifest schema refuses this
     target shape outright at parse time, before any file is declared, hashed, or trusted."""
-    path = tmp_path / "plugin.yaml"
+    path = tmp_path / "plugin.toml"
     path.write_text(
-        "name: x\nversion: '1.0'\nlionagi: '>=0.0'\n"
-        "capabilities:\n  tools:\n    - name: t\n      target: tools/t.py:safe:run\n"
+        "name = 'x'\nversion = '1.0'\nlionagi = '>=0.0'\n"
+        "[[capabilities.tools]]\nname = 't'\ntarget = 'tools/t.py:safe:run'\n"
     )
 
     with pytest.raises(ManifestError, match="exactly one"):

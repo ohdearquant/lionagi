@@ -11,10 +11,10 @@ the two-stage discovery/activation split.
 from __future__ import annotations
 
 import re
+import tomllib
 from pathlib import Path
 from typing import Any
 
-import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 __all__ = (
@@ -135,7 +135,7 @@ def parse_tool_target(target: str, *, label: str = "tool target") -> tuple[str, 
 
 
 class ManifestError(ValueError):
-    """A ``plugin.yaml`` failed schema validation.
+    """A ``plugin.toml`` failed schema validation.
 
     Carries the manifest path so callers can produce a diagnostic naming the
     file (and, where known, the offending field) rather than a bare pydantic
@@ -222,7 +222,7 @@ class Capabilities(BaseModel):
 
 
 class PluginManifest(BaseModel):
-    """``plugin.yaml`` — the declarative capability manifest for a plugin bundle."""
+    """``plugin.toml`` — the declarative capability manifest for a plugin bundle."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -260,21 +260,18 @@ class PluginManifest(BaseModel):
 
 
 def parse_manifest(path: Path) -> PluginManifest:
-    """Parse and validate a ``plugin.yaml`` file at *path*.
+    """Parse and validate a ``plugin.toml`` file at *path*.
 
     Raises ``ManifestError`` (naming the file and, where pydantic can localize
     it, the offending field) on any schema violation. Never imports or
     executes anything the manifest references.
     """
     try:
-        raw = yaml.safe_load(path.read_text())
-    except yaml.YAMLError as exc:
-        raise ManifestError(path, f"invalid YAML: {exc}") from exc
+        raw = tomllib.loads(path.read_bytes().decode())
+    except ValueError as exc:  # not UTF-8, or not TOML
+        raise ManifestError(path, f"invalid TOML: {exc}") from exc
     except OSError as exc:
         raise ManifestError(path, f"could not read manifest: {exc}") from exc
-
-    if not isinstance(raw, dict):
-        raise ManifestError(path, f"manifest must be a YAML mapping, got {type(raw).__name__}")
 
     try:
         return PluginManifest.model_validate(raw)

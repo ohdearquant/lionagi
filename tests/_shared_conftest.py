@@ -143,16 +143,16 @@ def plugin_home(monkeypatch, tmp_path):
 
 @pytest.fixture
 def write_plugin(plugin_home):
-    """Factory: write_plugin(dir_name, manifest_yaml, files={"rel/path": "content"}) -> bundle dir.
+    """Factory: write_plugin(dir_name, manifest_toml, files={"rel/path": "content"}) -> bundle dir.
 
     Writes under the global ``~/.lionagi/plugins/<dir_name>/`` (== ``plugin_home``
     since HOME and cwd are the same scratch dir here).
     """
 
-    def _write(dir_name, manifest_yaml, files=None):
+    def _write(dir_name, manifest_toml, files=None):
         bundle = plugin_home / ".lionagi" / "plugins" / dir_name
         bundle.mkdir(parents=True, exist_ok=True)
-        (bundle / "plugin.yaml").write_text(manifest_yaml)
+        (bundle / "plugin.toml").write_text(manifest_toml)
         for rel, content in (files or {}).items():
             p = bundle / rel
             p.parent.mkdir(parents=True, exist_ok=True)

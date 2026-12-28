@@ -136,7 +136,6 @@ _NAMED_SURFACES: tuple[tuple[str, Any], ...] = (("tools", _tool_names),)
 
 def _build_snapshot() -> list[PluginRecord]:
     discovered = discover_plugins()
-    settings = read_user_settings()
     records: list[PluginRecord] = []
 
     valid: list[DiscoveredPlugin] = []
@@ -157,6 +156,9 @@ def _build_snapshot() -> list[PluginRecord]:
             )
         else:
             valid.append(d)
+    if not valid:
+        return records  # and the settings file is not read: it says nothing about these
+    settings = read_user_settings()
 
     # Two plugins declaring the same `name:` field is a namespace collision —
     # nothing else about them is well-defined until resolved.
@@ -323,7 +325,7 @@ def _build_snapshot() -> list[PluginRecord]:
 
 def _rescan(record: PluginRecord) -> DiscoveredPlugin | None:
     """Re-scan *record*'s bundle directory fresh, re-reading and re-parsing
-    ``plugin.yaml`` itself rather than the cached ``record.manifest``.
+    ``plugin.toml`` itself rather than the cached ``record.manifest``.
     Returns ``None`` if the manifest no longer parses. See docs/internals/runtime.md.
     """
     fresh = _scan_one(record.bundle_dir)

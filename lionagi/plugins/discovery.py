@@ -1,6 +1,6 @@
 # Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
-"""Plugin discovery (stage 1 of the two-stage load): scan ``<dir>/plugins/*/plugin.yaml``.
+"""Plugin discovery (stage 1 of the two-stage load): scan ``<dir>/plugins/*/plugin.toml``.
 
 Discovery is data-only — it parses and validates manifests, it never imports
 bundle code. Scanning happens the first time any consumer asks the registry
@@ -10,11 +10,14 @@ this module.
 
 from __future__ import annotations
 
+import logging
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from lionagi._paths import find_lionagi_dirs
+from lionagi._paths import find_lionagi_dirs, is_user_lionagi_dir
 from lionagi.libs.path_safety import has_traversal, validate_bare_name
+from lionagi.settings import convert_command, user_settings_path
 
 from .manifest import ManifestError, PluginManifest, parse_manifest, parse_tool_target
 
@@ -22,6 +25,10 @@ __all__ = (
     "DiscoveredPlugin",
     "discover_plugins",
 )
+
+logger = logging.getLogger(__name__)
+
+_named: set[Path] = set()  # files that are not read and that a warning has named
 
 
 @dataclass
@@ -101,9 +108,20 @@ def _validate_agent_profile_names(manifest: PluginManifest) -> None:
 
 
 def _scan_one(bundle_dir: Path) -> DiscoveredPlugin:
-    manifest_path = bundle_dir / "plugin.yaml"
+    manifest_path = bundle_dir / "plugin.toml"
     dir_name = bundle_dir.name
+    old = manifest_path.with_suffix(".yaml")
     try:
+        if old.is_file() and not manifest_path.is_file():
+            unread = ManifestError(
+                old,
+                "a plugin manifest of lionagi 1.x. lionagi 2 reads plugin.toml; write it with: "
+                f"{convert_command(old)}",
+            )
+            if old not in _named:
+                _named.add(old)
+                logger.warning("%s", unread)
+            raise unread
         manifest = parse_manifest(manifest_path)
     except ManifestError as exc:
         return DiscoveredPlugin(
@@ -137,24 +155,44 @@ def _scan_one(bundle_dir: Path) -> DiscoveredPlugin:
     )
 
 
-def discover_plugins() -> list[DiscoveredPlugin]:
-    """Scan every ``.lionagi/plugins/*/plugin.yaml`` bundle, project dirs first then global.
+def _name_unread_settings(lionagi_dir: Path) -> None:
+    """Say, once for each file, that a project's settings are not read. lionagi 1.x read them."""
+    user_file = user_settings_path(check=False)
+    if is_user_lionagi_dir(lionagi_dir) or lionagi_dir.resolve() == user_file.parent.resolve():
+        return
+    for name in ("settings.yaml", "settings.toml"):
+        file = lionagi_dir / name
+        if os.path.lexists(file) and file not in _named:
+            _named.add(file)
+            logger.warning(
+                "%s is not read: lionagi 2 takes its settings from %s alone. A plugin is turned off "
+                "there, with 'enabled = false' under [plugins.<name>].",
+                file,
+                user_file,
+            )
 
-    A bundle directory without a ``plugin.yaml`` is silently ignored (it may be a
-    work in progress). A ``plugin.yaml`` that fails schema
+
+def discover_plugins() -> list[DiscoveredPlugin]:
+    """Scan every ``.lionagi/plugins/*/plugin.toml`` bundle, project dirs first then global.
+
+    A bundle directory without a manifest is silently ignored (it may be a
+    work in progress). One with only the ``plugin.yaml`` of lionagi 1.x is returned with an
+    ``error`` that names the command to convert it, which a warning also says once. A
+    ``plugin.toml`` that fails schema
     validation, or declares a path that escapes its own bundle, is returned
     with ``error`` set and ``manifest`` left ``None`` — never partially
     loaded, and never aborts the rest of the scan.
     """
     discovered: list[DiscoveredPlugin] = []
     for lionagi_dir in find_lionagi_dirs():
+        _name_unread_settings(lionagi_dir)
         plugins_root = lionagi_dir / "plugins"
         if not plugins_root.is_dir():
             continue
         for child in sorted(plugins_root.iterdir()):
             if not child.is_dir():
                 continue
-            if not (child / "plugin.yaml").is_file():
+            if not any((child / name).is_file() for name in ("plugin.toml", "plugin.yaml")):
                 continue
             discovered.append(_scan_one(child))
     return discovered

@@ -123,7 +123,6 @@ def test_account_directories_are_recognised_by_case_variant(layout):
     if home_variant == layout.acct or not home_variant.is_dir():
         pytest.skip("filesystem does not resolve case variants to the same directory")
 
-    assert _paths.is_account_home(home_variant)
     assert _paths.is_account_lionagi_dir(home_variant / ".LIONAGI")
 
 

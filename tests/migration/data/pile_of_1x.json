@@ -1,0 +1,44 @@
+{
+  "id": "85ddbf0a-afcf-4e88-8d32-91c0537a5446",
+  "created_at": 1798420947.613125,
+  "metadata": {
+    "lion_class": "lionagi.protocols.generic.pile.Pile"
+  },
+  "collections": [
+    {
+      "id": "082d7f64-fdf8-4feb-90b5-727cabbcaa56",
+      "created_at": 1798420947.611414,
+      "metadata": {
+        "lion_class": "lionhub.orchestration.work.form.WorkForm"
+      },
+      "title": "names lionagi.work.form.WorkForm in text",
+      "fields": {
+        "a": {
+          "id": "98d02ad7-0ce2-4bf1-a0ab-89a965ed3847",
+          "created_at": 1798420947.611183,
+          "metadata": {},
+          "name": "a",
+          "type": "str",
+          "required": true,
+          "default": null,
+          "description": ""
+        }
+      },
+      "values": {},
+      "status": "draft",
+      "validation_errors": []
+    }
+  ],
+  "progression": {
+    "id": "72156186-e67e-42fd-8ab2-e6ab0b33cd4c",
+    "created_at": 1798420947.611453,
+    "metadata": {
+      "lion_class": "lionagi.protocols.generic.progression.Progression"
+    },
+    "order": [
+      "082d7f64-fdf8-4feb-90b5-727cabbcaa56"
+    ],
+    "name": null
+  },
+  "strict_type": false
+}

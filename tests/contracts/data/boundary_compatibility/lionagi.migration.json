@@ -5,7 +5,7 @@
       "__all__ = (\n    \"CONVERTER_VERSION\",\n    \"FORMATS\",\n    \"MAPPING_SHA256\",\n    \"FileReport\",\n    \"Mapping\",\n    \"MappingError\",\n    \"Rewrite\",\n    \"convert_document\",\n    \"convert_file\",\n    \"convert_files\",\n    \"convert_settings_text\",\n)"
     ],
     "lionagi/migration/convert.py": [
-      "__all__ = (\n    \"CONVERTER_VERSION\",\n    \"FORMATS\",\n    \"MAPPING_SHA256\",\n    \"RECORD_SUFFIX\",\n    \"FileReport\",\n    \"Mapping\",\n    \"MappingError\",\n    \"Rewrite\",\n    \"convert_document\",\n    \"convert_file\",\n    \"convert_files\",\n    \"convert_settings_text\",\n    \"main\",\n)"
+      "__all__ = (\n    \"CONVERTER_VERSION\",\n    \"FORMATS\",\n    \"MAPPING_SHA256\",\n    \"RECORD_SUFFIX\",\n    \"FileReport\",\n    \"Mapping\",\n    \"MappingError\",\n    \"Rewrite\",\n    \"convert_document\",\n    \"convert_file\",\n    \"convert_files\",\n    \"convert_settings_text\",\n    \"main\",\n    \"toml_text\",\n)"
     ]
   },
   "public_definitions": {
@@ -18,7 +18,8 @@
       "convert_file",
       "convert_files",
       "convert_settings_text",
-      "main"
+      "main",
+      "toml_text"
     ]
   }
 }

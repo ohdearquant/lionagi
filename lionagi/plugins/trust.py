@@ -4,7 +4,7 @@
 
 Content-pinned: any change to the manifest or a declared file reverts the
 plugin to ``changed`` and it stops loading until re-approved. Trust is
-recorded user-level (``settings.yaml`` in ``LIONAGI_HOME``), never project-level.
+recorded user-level (``settings.toml`` in ``LIONAGI_HOME``), never project-level.
 See docs/internals/plugin-runtime.md#trust-model for the full contract.
 """
 
@@ -56,7 +56,7 @@ def _sha256_file(path: Path) -> str | None:
 
 
 def compute_manifest_hash(discovered: DiscoveredPlugin) -> str:
-    """sha256 of the canonical-JSON manifest (stable across YAML formatting/comment changes)."""
+    """sha256 of the canonical-JSON manifest (the same for the TOML and the YAML file of one manifest)."""
     assert discovered.manifest is not None
     canonical = json.dumps(
         discovered.manifest.model_dump(mode="json"),
@@ -129,7 +129,7 @@ def trust_state(discovered: DiscoveredPlugin) -> TrustState:
     if record is None:
         return TrustState.UNTRUSTED
     if not isinstance(record, dict):
-        # A hand-edited settings.yaml can put anything under a plugin's key;
+        # A hand-edited settings.toml can put anything under a plugin's key;
         # treat a non-dict the same as "hashes don't match" rather than
         # raising and taking down every caller.
         return TrustState.CHANGED

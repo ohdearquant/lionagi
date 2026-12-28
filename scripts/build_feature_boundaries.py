@@ -44,7 +44,6 @@ ROOT_MODULES = {
     "lionagi._class_registry": ("foundation", "class_registry"),
     "lionagi._deprecation": ("foundation", "compatibility"),
     "lionagi._errors": ("contracts", "errors"),
-    "lionagi._lionagi_dir_trust": ("sdk", "configuration"),
     "lionagi._paths": ("foundation", "path_configuration"),
     "lionagi.config": ("sdk", "configuration"),
     "lionagi.settings": ("sdk", "configuration"),
@@ -52,7 +51,6 @@ ROOT_MODULES = {
 }
 
 REQUIREMENT_GROUPS = {
-    ("foundation", "serialization"): "pyyaml",
     ("foundation", "models"): "pydantic typing-extensions",
     ("foundation", "collections"): "pandas",
     ("foundation", "primitives"): "xmltodict",
@@ -63,7 +61,7 @@ REQUIREMENT_GROUPS = {
     (
         "root",
         "testing",
-    ): "pytest pytest-asyncio pytest-cov pytest-xdist pytest-timeout hypothesis pyarrow msgspec jsonschema cryptography packaging",
+    ): "pytest pytest-asyncio pytest-cov pytest-xdist pytest-timeout hypothesis pyarrow msgspec jsonschema cryptography packaging pyyaml",
     ("root", "development"): "ipython ruff",
     (
         "root",

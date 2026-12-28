@@ -7,8 +7,7 @@
       "os.environ.get:name"
     ],
     "lionagi/settings.py": [
-      "os.environ.get:\"LIONAGI_HOME\"",
-      "os.environ.get:\"LIONAGI_PROJECT_SEARCH_ROOT\""
+      "os.environ.get:\"LIONAGI_HOME\""
     ]
   },
   "package_exports": {
@@ -33,14 +32,11 @@
     "lionagi/_errors.py": [
       "__all__ = (\n    \"LionError\",\n    \"ValidationError\",\n    \"NotFoundError\",\n    \"ExistsError\",\n    \"ObservationError\",\n    \"ResourceError\",\n    \"RateLimitError\",\n    \"RelationError\",\n    \"OperationError\",\n    \"ExecutionError\",\n    \"ProviderStreamError\",\n    \"RequestRefusedError\",\n    \"ConfigurationError\",\n    \"CredentialMissingError\",\n    \"TimeoutError\",\n    \"EmptyOutgoingContentError\",\n    \"InputTokenCapError\",\n    \"ItemNotFoundError\",\n    \"ItemExistsError\",\n)"
     ],
-    "lionagi/_lionagi_dir_trust.py": [
-      "__all__ = (\n    \"GATE_ENV_VAR\",\n    \"RECORD_KEY\",\n    \"UntrustedLionagiDirError\",\n    \"check_lionagi_dir\",\n    \"gate_active\",\n    \"is_trusted\",\n    \"trusted_lionagi_dirs\",\n)"
-    ],
     "lionagi/_paths.py": [
-      "__all__ = (\n    \"LIONAGI_HOME\",\n    \"LionagiHomeRelativeError\",\n    \"RUNS_ROOT\",\n    \"ensure_lionagi_dir\",\n    \"find_lionagi_dirs\",\n    \"is_account_home\",\n    \"is_account_lionagi_dir\",\n    \"is_user_lionagi_dir\",\n)"
+      "__all__ = (\n    \"LIONAGI_HOME\",\n    \"LionagiHomeRelativeError\",\n    \"RUNS_ROOT\",\n    \"ensure_lionagi_dir\",\n    \"find_lionagi_dirs\",\n    \"is_account_lionagi_dir\",\n    \"is_user_lionagi_dir\",\n)"
     ],
     "lionagi/settings.py": [
-      "__all__ = (\n    \"LionagiHomeNotAbsoluteError\",\n    \"SettingsLocationError\",\n    \"check_project_settings_file\",\n    \"find_project_settings_file\",\n    \"load_global_settings_layer\",\n    \"load_project_settings_layer\",\n    \"load_settings\",\n    \"merge_settings_layers\",\n    \"project_search_dirs\",\n    \"project_search_root\",\n    \"settings_layers\",\n    \"user_settings_path\",\n)"
+      "__all__ = (\n    \"LionagiHomeNotAbsoluteError\",\n    \"SettingsError\",\n    \"SettingsLocationError\",\n    \"SettingsNotConvertedError\",\n    \"user_settings_path\",\n)"
     ]
   },
   "public_definitions": {
@@ -66,18 +62,10 @@
       "TimeoutError",
       "ValidationError"
     ],
-    "lionagi/_lionagi_dir_trust.py": [
-      "UntrustedLionagiDirError",
-      "check_lionagi_dir",
-      "gate_active",
-      "is_trusted",
-      "trusted_lionagi_dirs"
-    ],
     "lionagi/_paths.py": [
       "LionagiHomeRelativeError",
       "ensure_lionagi_dir",
       "find_lionagi_dirs",
-      "is_account_home",
       "is_account_lionagi_dir",
       "is_user_lionagi_dir"
     ],
@@ -86,16 +74,10 @@
     ],
     "lionagi/settings.py": [
       "LionagiHomeNotAbsoluteError",
+      "SettingsError",
       "SettingsLocationError",
-      "check_project_settings_file",
-      "find_project_settings_file",
-      "load_global_settings_layer",
-      "load_project_settings_layer",
-      "load_settings",
-      "merge_settings_layers",
-      "project_search_dirs",
-      "project_search_root",
-      "settings_layers",
+      "SettingsNotConvertedError",
+      "convert_command",
       "user_settings_path"
     ]
   }

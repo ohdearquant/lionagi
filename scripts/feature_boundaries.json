@@ -17,10 +17,6 @@
       "layer": "contracts",
       "owner": "errors"
     },
-    "lionagi._lionagi_dir_trust": {
-      "layer": "sdk",
-      "owner": "configuration"
-    },
     "lionagi._paths": {
       "layer": "foundation",
       "owner": "path_configuration"
@@ -892,8 +888,8 @@
       "owner": "testing"
     },
     "pyyaml": {
-      "layer": "foundation",
-      "owner": "serialization"
+      "layer": "root",
+      "owner": "testing"
     },
     "requests": {
       "layer": "root",
