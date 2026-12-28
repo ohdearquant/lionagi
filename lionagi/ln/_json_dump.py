@@ -613,6 +613,9 @@ def json_dumpb(
 ) -> bytes:
     """Serialize to UTF-8 bytes; safe_fallback=True for logging only.
 
+    A dict key whose type is not exactly `str`, a member of a `StrEnum` included, raises TypeError
+    unless allow_non_str_keys=True.
+
     Pass check_non_finite=True to raise ValueError instead of silently
     writing inf/-inf/nan as `null` — prefer it wherever the result is
     persisted or handed to another system. See

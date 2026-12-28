@@ -27,6 +27,10 @@ class Level(enum.IntEnum):
     HIGH = 7
 
 
+class Size(enum.StrEnum):
+    BIG = "big"
+
+
 class Word(str):
     def __str__(self):
         return "another"
@@ -149,6 +153,7 @@ RECORDED = [
         '{"true":1,"false":2,"2024-03-09":3,"04:05:00":4}',
     ),
     ({10: 1, 9: 2, "a": 3}, ("allow_non_str_keys", "sort_keys"), '{"10":1,"9":2,"a":3}'),
+    ({Word("k"): 1, Size.BIG: 2}, ("allow_non_str_keys",), '{"k":1,"big":2}'),
 ]
 
 
@@ -166,6 +171,8 @@ def test_the_text_is_what_orjson_wrote(value, options, text):
         (2**64, "Integer exceeds 64-bit range"),
         (-(2**63) - 1, "Integer exceeds 64-bit range"),
         ({1: 2}, "Dict key must be str"),
+        ({Word("k"): 1}, "Dict key must be str"),
+        ({Size.BIG: 1}, "Dict key must be str"),
         (chr(0xD800), "str is not valid UTF-8: surrogates not allowed"),
         (dt.time(1, tzinfo=dt.UTC), "datetime.time must not have tzinfo set"),
     ],
