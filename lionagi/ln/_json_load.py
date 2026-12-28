@@ -2,14 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """Strict JSON decoding for text this process did not write.
 
-``json_loads`` parses with the standard library's ``json`` module, not orjson,
-whose ``loads`` carries advisories with no fixed release. It keeps the contract callers had while it was orjson's: one UTF-8 JSON document;
-``NaN``, ``Infinity`` and a number that overflows a double are refused; an
-integer outside the signed and unsigned 64-bit range reads as a float; an
-unpaired surrogate is refused; and every refusal is a ``JSONDecodeError``, the
-same orjson class as before, which subclasses the standard one. The messages
-differ from orjson's. A document nested deeper than ``_MAX_DEPTH`` arrays and
-objects is refused on every interpreter, where orjson refused past 1024.
+``json_loads`` parses with the standard library's ``json`` and is stricter: it takes one
+UTF-8 JSON document; ``NaN``, ``Infinity`` and a number that overflows a double are
+refused; an integer outside the signed and unsigned 64-bit range reads as a float; an
+unpaired surrogate is refused; and so is a document nested deeper than ``_MAX_DEPTH``
+arrays and objects. Every refusal is a ``JSONDecodeError``, the standard library's class.
 """
 
 from __future__ import annotations
@@ -17,16 +14,13 @@ from __future__ import annotations
 import json
 import math
 import re
+from json import JSONDecodeError
 from typing import Any, NoReturn
-
-import orjson
 
 __all__ = ("JSONDecodeError", "json_loads")
 
-JSONDecodeError = orjson.JSONDecodeError
-
-# orjson reads an integer outside these bounds as a float, where the standard
-# parser returns an int of any size.
+# An integer outside these bounds reads as a float, where the standard parser
+# returns an int of any size.
 _INT_MIN = -(2**63)
 _UINT_MAX = 2**64 - 1
 # The most digits an integer inside those bounds can have. A longer one is read
@@ -45,8 +39,7 @@ _LONE_SURROGATE_ESCAPE = re.compile(
     r"\\u[dD][89abAB][0-9a-fA-F]{2}(?!\\u[dD][c-fC-F][0-9a-fA-F]{2})"
     r"|(?<!\\u[dD][89abAB][0-9a-fA-F]{2})\\u[dD][c-fC-F][0-9a-fA-F]{2}"
 )
-# The deepest nesting of arrays and objects a document may have. orjson 3.11.8 loads 1024
-# levels and refuses 1025. The standard parser on Python 3.11 stops near 1000 levels, the
+# The deepest nesting of arrays and objects a document may have. The standard parser on Python 3.11 stops near 1000 levels, the
 # interpreter's recursion limit less the caller's own frames, and on 3.14 it has no fixed stop,
 # so the bound is the loader's own and sits well below every interpreter's.
 _MAX_DEPTH = 512
@@ -210,8 +203,6 @@ def json_loads(data: str | bytes | bytearray, /) -> Any:
         result = decoder.decode(text)
     except _RefusedTokenError as exc:
         raise JSONDecodeError(exc.msg, text, _token_position(text, exc.token)) from None
-    except json.JSONDecodeError as exc:
-        raise JSONDecodeError(exc.msg, exc.doc, exc.pos) from None
     except RecursionError:
         # Below the bound only when the caller's own stack is already deep.
         raise JSONDecodeError("array and object recursion depth exceeded", text, 0) from None

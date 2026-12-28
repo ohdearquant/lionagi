@@ -1,8 +1,8 @@
 """Coverage boost tests for Node: embedding validation, serialization, adaptation, and registration."""
 
+import json
 from unittest.mock import patch
 
-import orjson
 import pytest
 from pydantic import BaseModel
 
@@ -79,7 +79,7 @@ class TestNodeEmbeddingValidation:
     def test_embedding_valid_json_string(self):
         """Embedding with valid JSON string."""
         embedding_list = [1.5, 2.5, 3.5]
-        embedding_json = orjson.dumps(embedding_list).decode()
+        embedding_json = json.dumps(embedding_list)
         node = Node(embedding=embedding_json)
 
         assert node.embedding == embedding_list
@@ -91,7 +91,7 @@ class TestNodeEmbeddingValidation:
 
     def test_embedding_json_non_list(self):
         """Embedding with JSON string that's not a list."""
-        json_dict = orjson.dumps({"not": "a list"}).decode()
+        json_dict = json.dumps({"not": "a list"})
 
         with pytest.raises(ValueError, match="Invalid embedding string"):
             Node(embedding=json_dict)
