@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from lionagi.plugins._user_settings import read_user_settings, write_user_settings
+from lionagi.plugins._user_settings import locked_user_settings
 from lionagi.plugins.discovery import discover_plugins
 from lionagi.plugins.trust import (
     TrustState,
@@ -21,15 +21,16 @@ from lionagi.plugins.trust import (
 )
 
 MANIFEST = """\
-name: web-research
-version: "0.1.0"
-lionagi: ">=0.0,<100.0"
+name = "web-research"
+version = "0.1.0"
+lionagi = ">=0.0,<100.0"
 
-capabilities:
-  tools:
-    - name: t1
-      target: tools/t.py:t
-  agents: [agents/a.md]
+[capabilities]
+agents = ["agents/a.md"]
+
+[[capabilities.tools]]
+name = "t1"
+target = "tools/t.py:t"
 """
 
 
@@ -57,7 +58,7 @@ def test_trust_writes_user_level_settings_only(write_plugin, plugin_home: Path):
     d = _discover_one(write_plugin)
     trust_plugin(d)
 
-    user_settings = plugin_home / ".lionagi" / "settings.yaml"
+    user_settings = plugin_home / ".lionagi" / "settings.toml"
     assert user_settings.is_file()
     trusted = read_trusted_plugins()
     assert "web-research" in trusted
@@ -91,7 +92,7 @@ def test_editing_manifest_reverts_to_changed(write_plugin):
     d = _discover_one(write_plugin)
     trust_plugin(d)
 
-    (d.manifest_path).write_text(MANIFEST + "description: added later\n")
+    (d.manifest_path).write_text('description = "added later"\n' + MANIFEST)
     d2 = discover_plugins()[0]
     assert trust_state(d2) is TrustState.CHANGED
 
@@ -100,17 +101,16 @@ def test_disclosure_shows_full_argv_and_targets(write_plugin):
     write_plugin(
         "hooked",
         """\
-name: hooked
-version: "0.1.0"
-lionagi: ">=0.0,<100.0"
+name = "hooked"
+version = "0.1.0"
+lionagi = ">=0.0,<100.0"
 
-capabilities:
-  hooks_external:
-    PreToolUse:
-      - matcher: "web_search"
-        hooks:
-          - type: command
-            command: ["hooks/rate_guard", "--strict", "--limit=5"]
+[[capabilities.hooks_external.PreToolUse]]
+matcher = "web_search"
+
+[[capabilities.hooks_external.PreToolUse.hooks]]
+type = "command"
+command = ["hooks/rate_guard", "--strict", "--limit=5"]
 """,
         files={"hooks/rate_guard": "#!/bin/sh\necho ok\n"},
     )
@@ -147,7 +147,7 @@ def test_trusting_a_bundle_with_a_missing_declared_file_is_rejected(write_plugin
 
 
 def test_malformed_trust_record_degrades_to_changed_not_crash(write_plugin):
-    """A hand-edited settings.yaml can put a bare scalar under a plugin's
+    """A hand-edited settings.toml can put a bare scalar under a plugin's
     ``trusted_plugins`` key (e.g. ``trusted_plugins: {web-research: true}``)
     instead of the dict record ``trust_plugin()`` writes. ``trust_state()``
     must not crash with an AttributeError from calling ``.get()`` on a
@@ -155,14 +155,13 @@ def test_malformed_trust_record_degrades_to_changed_not_crash(write_plugin):
     record that doesn't match what's on disk."""
     d = _discover_one(write_plugin)
 
-    settings = read_user_settings()
-    settings["trusted_plugins"] = {"web-research": True}
-    write_user_settings(settings)
+    with locked_user_settings() as settings:
+        settings["trusted_plugins"] = {"web-research": True}
 
     assert trust_state(d) is TrustState.CHANGED
 
 
-def test_hash_is_stable_across_yaml_formatting_changes(write_plugin):
+def test_hash_is_stable_across_formatting_changes(write_plugin):
     """The canonical-JSON manifest hash should be stable to whitespace/comment-only edits."""
     d = _discover_one(write_plugin)
     trust_plugin(d)
@@ -261,19 +260,18 @@ def test_gc_no_op_when_nothing_is_trusted(plugin_home: Path):
 
 
 def test_gc_ignores_malformed_trusted_plugins_block(write_plugin):
-    """A hand-edited settings.yaml with a non-dict `trusted_plugins` value must not
+    """A hand-edited settings.toml with a non-dict `trusted_plugins` value must not
     crash GC -- degrade to "nothing to prune", matching trust_state()'s handling of
     the same malformed shape."""
     _discover_one(write_plugin)
-    settings = read_user_settings()
-    settings["trusted_plugins"] = "not-a-dict"
-    write_user_settings(settings)
+    with locked_user_settings() as settings:
+        settings["trusted_plugins"] = "not-a-dict"
 
     assert gc_trust_records(discover_plugins()) == []
 
 
 def test_gc_keeps_trust_for_present_bundle_with_unparsable_manifest(write_plugin):
-    """A bundle that still exists on disk but whose plugin.yaml currently fails to
+    """A bundle that still exists on disk but whose plugin.toml currently fails to
     parse (mid-edit, transient corruption) must NOT be treated as uninstalled --
     only a directory that is actually gone (D7's `rm -r`) is grounds for pruning.
     Regression for a false-eviction bug where GC keyed liveness off "did this
@@ -285,7 +283,7 @@ def test_gc_keeps_trust_for_present_bundle_with_unparsable_manifest(write_plugin
     assert trusted["web-research"]["bundle_path"] == str(d.bundle_dir.resolve())
 
     # Corrupt the manifest in place -- bundle directory itself is untouched.
-    d.manifest_path.write_text("not: [valid, yaml, manifest")
+    d.manifest_path.write_text("not = [valid, toml, manifest")
     rescanned = discover_plugins()
     assert rescanned[0].manifest is None
     assert rescanned[0].bundle_dir == d.bundle_dir
@@ -323,9 +321,8 @@ def test_gc_legacy_record_without_bundle_path_falls_back_to_name_check(write_plu
     trust_plugin(d)
 
     # Simulate a legacy (pre-fix) trust record shape: strip bundle_path.
-    settings = read_user_settings()
-    del settings["trusted_plugins"]["web-research"]["bundle_path"]
-    write_user_settings(settings)
+    with locked_user_settings() as settings:
+        del settings["trusted_plugins"]["web-research"]["bundle_path"]
 
     shutil.rmtree(d.bundle_dir)
     pruned = gc_trust_records(discover_plugins())
@@ -340,9 +337,8 @@ def test_gc_legacy_record_without_bundle_path_kept_when_still_discoverable(write
     d = _discover_one(write_plugin)
     trust_plugin(d)
 
-    settings = read_user_settings()
-    del settings["trusted_plugins"]["web-research"]["bundle_path"]
-    write_user_settings(settings)
+    with locked_user_settings() as settings:
+        del settings["trusted_plugins"]["web-research"]["bundle_path"]
 
     pruned = gc_trust_records(discover_plugins())
 

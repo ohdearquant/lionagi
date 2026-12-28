@@ -1,7 +1,9 @@
 """What `pyproject.toml` asks for is what the package and its tests import."""
 
 import ast
+import os
 import re
+import subprocess
 import sys
 import tomllib
 from pathlib import Path
@@ -20,6 +22,7 @@ BROUGHT_BY_THE_USER = {
     "msgspec",
     "numpy",
     "pytest",
+    "pyyaml",
     "rapidfuzz",
 }
 
@@ -87,3 +90,62 @@ def test_what_the_tests_and_scripts_import_is_declared(folder):
     declared = REQUIRED.union(*EXTRAS.values(), _names(PYPROJECT["dependency-groups"]["dev"]))
     needed = {name for name, always in _imported(folder, own).items() if always}
     assert not needed - declared
+
+
+# what 1.x installed and 2.0 does not, by the name it is imported by
+LEFT = "anyio dotenv httpx orjson packaging pydantic_settings sniffio yaml".split()
+PROGRAM = """
+import asyncio, sys
+
+LEFT = set(sys.argv[1:])
+
+class Absent:
+    def find_spec(self, name, path=None, target=None):
+        if name.split(".")[0] in LEFT:
+            raise ModuleNotFoundError(name, name=name)
+
+sys.meta_path.insert(0, Absent())
+from lionagi import Builder, Session
+from lionagi.testing import TestBranch
+
+asked = []
+
+def add(a: int, b: int) -> int:
+    'Adds two numbers.'
+    asked.append((a, b))
+    return a + b
+
+def text(content):
+    return {"type": "text", "content": content}
+
+async def main():
+    assert await TestBranch.from_responses([text("hello")]).chat("hi") == "hello"
+    call = {"type": "tool_call", "name": "add", "arguments": {"a": 2, "b": 3}}
+    branch = TestBranch.from_responses([call, text("5")])
+    branch.register_tools(add)
+    said = [message async for message in branch.run("2 + 3?", tools=True)]
+    assert said[-1].response == "5" and asked == [(2, 3)]
+    branch = TestBranch.from_responses([text("one"), text("two")])
+    session, graph = Session(), Builder("g")
+    session.include_branches(branch)
+    first = graph.add_operation("communicate", instruction="a", branch=branch)
+    graph.add_operation("communicate", instruction="b", depends_on=[first], branch=branch)
+    done = await session.flow(graph.get_graph())
+    assert list(done["operation_results"].values()) == ["one", "two"]
+
+asyncio.run(main())
+print("ran without", *sorted(LEFT))
+"""
+
+
+def test_a_chat_a_tool_call_and_a_flow_need_no_package_that_left():
+    done = subprocess.run(
+        [sys.executable, "-c", PROGRAM, *LEFT],
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=ROOT,
+        env=dict(os.environ),
+        timeout=60,
+    )
+    assert done.stdout.split() == ["ran", "without", *LEFT], done.stderr

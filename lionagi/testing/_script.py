@@ -98,8 +98,13 @@ class ScriptModel(BaseModel):
 
     @classmethod
     def from_yaml(cls, path: str | Path) -> ScriptModel:
-        """Load a YAML script."""
-        import yaml
+        """Load a YAML script. It needs PyYAML, which lionagi does not install."""
+        try:
+            import yaml
+        except ModuleNotFoundError as exc:
+            raise ImportError(
+                "a YAML script needs PyYAML: 'pip install pyyaml', or write the script as JSON"
+            ) from exc
 
         with open(path, encoding="utf-8") as f:
             data = yaml.safe_load(f)

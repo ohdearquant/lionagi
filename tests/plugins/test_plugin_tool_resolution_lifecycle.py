@@ -18,21 +18,20 @@ import sys
 
 import pytest
 
-from lionagi.plugins._user_settings import read_user_settings, write_user_settings
+from lionagi.plugins._user_settings import locked_user_settings
 from lionagi.plugins.discovery import discover_plugins
 from lionagi.plugins.registry import PluginActivationError, PluginRegistry
 from lionagi.plugins.trust import trust_plugin
 from lionagi.protocols.action.manager import ActionManager
 
 MANIFEST = """\
-name: {name}
-version: "0.1.0"
-lionagi: ">=0.0,<100.0"
+name = "{name}"
+version = "0.1.0"
+lionagi = ">=0.0,<100.0"
 
-capabilities:
-  tools:
-    - name: {tool_name}
-      target: tools/impl.py:{func_name}
+[[capabilities.tools]]
+name = "{tool_name}"
+target = "tools/impl.py:{func_name}"
 """
 
 
@@ -150,9 +149,9 @@ class TestPluginActivationRevalidatesEachCall:
             manager.match_tool({"function": "greet", "arguments": {}}).func_tool.function == "greet"
         )
 
-        (bundle / "plugin.yaml").write_text(
-            MANIFEST.format(name="greeter", tool_name="greet", func_name="do_greet")
-            + "description: changed after trust\n"
+        (bundle / "plugin.toml").write_text(
+            'description = "changed after trust"\n'
+            + MANIFEST.format(name="greeter", tool_name="greet", func_name="do_greet")
         )
 
         with pytest.raises(ValueError, match="Function greet is not registered"):
@@ -168,9 +167,8 @@ class TestPluginActivationRevalidatesEachCall:
             manager.match_tool({"function": "greet", "arguments": {}}).func_tool.function == "greet"
         )
 
-        settings = read_user_settings()
-        settings["trusted_plugins"].pop("greeter")
-        write_user_settings(settings)
+        with locked_user_settings() as settings:
+            settings["trusted_plugins"].pop("greeter")
 
         with pytest.raises(ValueError, match="Function greet is not registered"):
             manager.match_tool({"function": "greet", "arguments": {}})
@@ -200,9 +198,8 @@ class TestPluginActivationRevalidatesEachCall:
         assert target is not None
         PluginRegistry.activate_target(target.plugin_name, target.target)
 
-        settings = read_user_settings()
-        settings["trusted_plugins"].pop("greeter")
-        write_user_settings(settings)
+        with locked_user_settings() as settings:
+            settings["trusted_plugins"].pop("greeter")
 
         with pytest.raises(PluginActivationError, match="no longer trusted"):
             PluginRegistry.activate_target(target.plugin_name, target.target)

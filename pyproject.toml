@@ -10,7 +10,6 @@ requires-python = ">=3.11"
 dependencies = [
     "pydantic>=2.11",
     "tiktoken>=0.10.0",
-    "pyyaml>=6.0",
     "typing-extensions>=4.14.1",
 ]
 license = {file = "LICENSE"}
@@ -60,6 +59,8 @@ dev = [
     "cryptography>=50.0.0",
     # Tests of the check that reads a pull request's dependency changes.
     "packaging>=21.0",
+    # Tests that read the workflows, convert a 1.x settings file, or compare the YAML a model reads.
+    "pyyaml>=6.0",
 ]
 
 [project.optional-dependencies]

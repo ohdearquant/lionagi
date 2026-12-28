@@ -118,6 +118,20 @@ moved-module finder, the old-name rewrite of `lion_class` and every old prefix o
 allow-list are removed, and requires the unconverted original to fail to load in the same
 process. The 2.0 candidate repeats the load on the published fixtures (D6 step 3).
 
+## Amendment 5 (2026-12-27): a settings file is converted to TOML
+
+This changes Amendment 4, by which a settings file was rewritten as text with its comments and layout. The converter that ships with
+2.0.0 writes `settings.yaml` as `settings.toml`, which is what 2.0.0 reads
+([ADR-0162](ADR-0162-the-data-classes-and-what-leaves-with-the-old-machinery.md) D7), and a plugin's `plugin.yaml` as `plugin.toml`.
+The references of a settings file are changed as before. Those of a manifest are not: it names files of its own folder, and the trust
+in a plugin is a hash of its manifest's values. The comments are not carried over, and a key without a value is left out and named in
+the record and the report, since TOML has no null. The `enabled` of a plugin is the exception. 1.x reads it without a value as off, and
+leaving it out would turn the plugin on, so it is written as `false`. A file whose values do not read back equal is refused. It needs PyYAML to read the
+old file, imported when the first YAML file is given and nowhere else, so the converter still runs as its one file without it for the
+other formats. The record names converter version 3.
+
+The converter of 1.5.0 and 1.6.0 goes on writing YAML, which is what 1.x reads.
+
 ## Context
 
 Source locations refer to [the examined tree](https://github.com/ohdearquant/lionagi/tree/a11bb2b264ec547d097e014cdd9271a74dcbbd5e).

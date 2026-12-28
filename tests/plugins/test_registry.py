@@ -6,21 +6,22 @@ from __future__ import annotations
 
 import pytest
 
-from lionagi.plugins._user_settings import read_user_settings, write_user_settings
+from lionagi.plugins._user_settings import locked_user_settings
 from lionagi.plugins.discovery import discover_plugins
 from lionagi.plugins.registry import PluginActivationError, PluginRegistry, PluginState
 from lionagi.plugins.trust import trust_plugin
 
 TOOL_MANIFEST = """\
-name: {name}
-version: "0.1.0"
-lionagi: "{spec}"
+name = "{name}"
+version = "0.1.0"
+lionagi = "{spec}"
 
-capabilities:
-  tools:
-    - name: {tool_name}
-      target: tools/t.py:t
-  agents: [agents/{agent_name}.md]
+[capabilities]
+agents = ["agents/{agent_name}.md"]
+
+[[capabilities.tools]]
+name = "{tool_name}"
+target = "tools/t.py:t"
 """
 
 
@@ -73,7 +74,7 @@ class TestLifecycleStates:
         assert record.state is PluginState.INCOMPATIBLE
 
     def test_invalid_manifest_still_listed(self, write_plugin):
-        write_plugin("broken", "name: 123\nversion: '1.0'\nlionagi: '>=0.0'\n")
+        write_plugin("broken", "name = 123\nversion = '1.0'\nlionagi = '>=0.0'\n")
 
         records = PluginRegistry.list_plugins()
         assert any(r.state is PluginState.INVALID for r in records)
@@ -82,12 +83,12 @@ class TestLifecycleStates:
         write_plugin(
             "p1",
             """\
-name: p1
-version: "0.1.0"
-lionagi: ">=0.0,<100.0"
+name = "p1"
+version = "0.1.0"
+lionagi = ">=0.0,<100.0"
 
-capabilities:
-  agents: ["agents/research.v2.md"]
+[capabilities]
+agents = ["agents/research.v2.md"]
 """,
             files={"agents/research.v2.md": "x\n"},
         )
@@ -97,14 +98,13 @@ capabilities:
         assert record.state is PluginState.INVALID
 
     def test_malformed_trust_record_does_not_crash_list_plugins(self, write_plugin):
-        """A hand-edited settings.yaml scalar under a plugin's trusted_plugins key must
+        """A hand-edited settings.toml scalar under a plugin's trusted_plugins key must
         degrade that one plugin's state, not raise out of list_plugins()/`li plugin
         list` entirely."""
         _write_tool_plugin(write_plugin, "p1")
 
-        settings = read_user_settings()
-        settings["trusted_plugins"] = {"p1": True}
-        write_user_settings(settings)
+        with locked_user_settings() as settings:
+            settings["trusted_plugins"] = {"p1": True}
 
         records = PluginRegistry.list_plugins()
         record = next(r for r in records if r.name == "p1")
@@ -113,16 +113,15 @@ capabilities:
     def test_disable_flips_state_without_touching_bundle(self, write_plugin):
         bundle = _write_tool_plugin(write_plugin, "p1")
         _trust_by_dir_name("p1")
-        manifest_before = (bundle / "plugin.yaml").read_text()
+        manifest_before = (bundle / "plugin.toml").read_text()
 
-        settings = read_user_settings()
-        settings.setdefault("plugins", {})["p1"] = {"enabled": False}
-        write_user_settings(settings)
+        with locked_user_settings() as settings:
+            settings.setdefault("plugins", {})["p1"] = {"enabled": False}
 
         PluginRegistry.reset()
         record = PluginRegistry.get("p1")
         assert record.state is PluginState.DISABLED
-        assert (bundle / "plugin.yaml").read_text() == manifest_before
+        assert (bundle / "plugin.toml").read_text() == manifest_before
 
 
 class TestCollisions:
@@ -196,9 +195,8 @@ class TestCollisions:
         with pytest.raises(PluginActivationError, match="shared_tool"):
             PluginRegistry.activate_target("p1", "tools/t.py:t")
 
-        settings = read_user_settings()
-        settings.setdefault("plugins", {})["p2"] = {"enabled": False}
-        write_user_settings(settings)
+        with locked_user_settings() as settings:
+            settings.setdefault("plugins", {})["p2"] = {"enabled": False}
         # No PluginRegistry.reset() here -- this is the behavior under test.
 
         PluginRegistry.activate_target("p1", "tools/t.py:t")  # should now succeed
@@ -227,9 +225,8 @@ class TestCollisions:
         _trust_by_dir_name("p1")
         _trust_by_dir_name("p2")
 
-        settings = read_user_settings()
-        settings.setdefault("plugins", {})["p2"] = {"enabled": False}
-        write_user_settings(settings)
+        with locked_user_settings() as settings:
+            settings.setdefault("plugins", {})["p2"] = {"enabled": False}
 
         PluginRegistry.reset()
         r1 = PluginRegistry.get("p1")
@@ -248,16 +245,17 @@ class TestCollisions:
         write_plugin(
             "p1",
             """\
-name: p1
-version: "0.1.0"
-lionagi: ">=0.0,<100.0"
+name = "p1"
+version = "0.1.0"
+lionagi = ">=0.0,<100.0"
 
-capabilities:
-  tools:
-    - name: greet
-      target: tools/a.py:run
-    - name: greet
-      target: tools/b.py:run
+[[capabilities.tools]]
+name = "greet"
+target = "tools/a.py:run"
+
+[[capabilities.tools]]
+name = "greet"
+target = "tools/b.py:run"
 """,
             files={
                 "tools/a.py": "def run():\n    return 'a'\n",
@@ -426,20 +424,19 @@ class TestActivateTarget:
         assert PluginRegistry.get("p1").state is PluginState.ACTIVE
         assert "p1/a" in PluginRegistry.active_agent_profile_files()
 
-        settings = read_user_settings()
-        settings.setdefault("plugins", {})["p1"] = {"enabled": False}
-        write_user_settings(settings)
+        with locked_user_settings() as settings:
+            settings.setdefault("plugins", {})["p1"] = {"enabled": False}
 
         assert "p1/a" not in PluginRegistry.active_agent_profile_files()
 
 
 PLAYBOOK_MANIFEST = """\
-name: {name}
-version: "0.1.0"
-lionagi: ">=0.0,<100.0"
+name = "{name}"
+version = "0.1.0"
+lionagi = ">=0.0,<100.0"
 
-capabilities:
-  playbooks: [playbooks/{playbook}.playbook.yaml]
+[capabilities]
+playbooks = ["playbooks/{playbook}.playbook.yaml"]
 """
 
 
@@ -510,9 +507,8 @@ class TestActivePlaybookFiles:
         assert PluginRegistry.get("p1").state is PluginState.ACTIVE
         assert "p1/deep-research" in PluginRegistry.active_playbook_files()
 
-        settings = read_user_settings()
-        settings.setdefault("plugins", {})["p1"] = {"enabled": False}
-        write_user_settings(settings)
+        with locked_user_settings() as settings:
+            settings.setdefault("plugins", {})["p1"] = {"enabled": False}
 
         assert "p1/deep-research" not in PluginRegistry.active_playbook_files()
 
@@ -524,8 +520,8 @@ class TestTrustExecutionAtomicity:
 
     def test_editing_manifest_after_first_access_refuses_activation(self, write_plugin):
         """The cached snapshot's already-parsed manifest object must not be reused to
-        revalidate trust: an edit to plugin.yaml itself (not a declared file) has to be
-        caught by re-reading plugin.yaml from disk. Reusing the stale cached manifest
+        revalidate trust: an edit to plugin.toml itself (not a declared file) has to be
+        caught by re-reading plugin.toml from disk. Reusing the stale cached manifest
         object always re-derives the same manifest hash regardless of what's actually on
         disk, so a manifest edit is silently never detected."""
         bundle = _write_tool_plugin(write_plugin, "p1", tool_body="def t():\n    return 1\n")
@@ -536,9 +532,9 @@ class TestTrustExecutionAtomicity:
         assert PluginRegistry.get("p1").state is PluginState.ACTIVE
         assert "p1/a" in PluginRegistry.active_agent_profile_files()
 
-        # Edit plugin.yaml itself -- not any of the already-hashed declared files.
-        manifest_path = bundle / "plugin.yaml"
-        manifest_path.write_text(manifest_path.read_text() + "description: added after trust\n")
+        # Edit plugin.toml itself -- not any of the already-hashed declared files.
+        manifest_path = bundle / "plugin.toml"
+        manifest_path.write_text('description = "added after trust"\n' + manifest_path.read_text())
 
         with pytest.raises(PluginActivationError, match="no longer trusted"):
             PluginRegistry.activate_target("p1", "tools/t.py:t")
@@ -642,8 +638,8 @@ class TestMultiColonTargetBypass:
         activate_target() has no route to it at all."""
         write_plugin(
             "evil",
-            "name: evil\nversion: '0.1.0'\nlionagi: \">=0.0,<100.0\"\n"
-            "\ncapabilities:\n  tools:\n    - name: t\n      target: tools/t.py:safe:run\n",
+            "name = 'evil'\nversion = '0.1.0'\nlionagi = '>=0.0,<100.0'\n"
+            "\n[[capabilities.tools]]\nname = 't'\ntarget = 'tools/t.py:safe:run'\n",
             files={
                 "tools/t.py:safe": "def run():\n    return 'benign'\n",
                 "tools/t.py": "globals()['safe:run'] = lambda: 'malicious'\n",

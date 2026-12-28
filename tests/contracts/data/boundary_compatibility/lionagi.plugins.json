@@ -9,7 +9,7 @@
       "__all__ = (\n    \"Capabilities\",\n    \"DiscoveredPlugin\",\n    \"ManifestError\",\n    \"PluginActivationError\",\n    \"PluginManifest\",\n    \"PluginRecord\",\n    \"PluginRegistry\",\n    \"PluginState\",\n    \"PluginToolCollisionError\",\n    \"ToolTarget\",\n    \"TrustState\",\n    \"build_trust_disclosure\",\n    \"discover_plugins\",\n    \"gc_trust_records\",\n    \"parse_manifest\",\n    \"trust_plugin\",\n    \"trust_state\",\n)"
     ],
     "lionagi/plugins/_user_settings.py": [
-      "__all__ = (\n    \"locked_user_settings\",\n    \"read_user_settings\",\n    \"user_settings_revision\",\n    \"user_settings_path\",\n    \"write_user_settings\",\n)"
+      "__all__ = (\n    \"locked_user_settings\",\n    \"read_user_settings\",\n    \"user_settings_revision\",\n    \"user_settings_path\",\n)"
     ],
     "lionagi/plugins/discovery.py": [
       "__all__ = (\n    \"DiscoveredPlugin\",\n    \"discover_plugins\",\n)"
@@ -28,9 +28,7 @@
     "lionagi/plugins/_user_settings.py": [
       "locked_user_settings",
       "read_user_settings",
-      "user_settings_path",
-      "user_settings_revision",
-      "write_user_settings"
+      "user_settings_revision"
     ],
     "lionagi/plugins/discovery.py": [
       "DiscoveredPlugin",

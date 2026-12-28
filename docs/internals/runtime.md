@@ -12,7 +12,7 @@ scanned/parsed the first time any consumer asks, cached for the process.
 Stage 2 (`activate_target`): a declared target/module is imported only when
 that capability is actually invoked, never as a side effect of discovery or
 an unrelated capability firing. Eligibility (compatible + enabled) and trust
-are revalidated fresh on *every* call, re-reading `plugin.yaml`, settings,
+are revalidated fresh on *every* call, re-reading `plugin.toml`, settings,
 and every declared file from disk — an already-activated target stops being
 handed out the moment the plugin is disabled or a declared file/manifest
 changes, not just refusing brand-new activations. The specific target file
@@ -29,7 +29,7 @@ a re-import right after a re-trusted edit could silently execute stale
 bytecode. Import results (success or failure) are cached per `(plugin,
 target, content hash)`, so re-trusting changed content is a guaranteed cache
 miss rather than depending on an earlier call having evicted the old entry.
-`_rescan()` re-reads and re-parses `plugin.yaml` itself rather than reusing
+`_rescan()` re-reads and re-parses `plugin.toml` itself rather than reusing
 the cached `record.manifest` — a stale cached manifest object always
 re-derives the same "trusted" hash regardless of what's actually on disk,
 since the manifest hash is computed by re-serializing the parsed object, not

@@ -13,13 +13,13 @@ from __future__ import annotations
 import contextlib
 import os
 import sys
+import tomllib
 from pathlib import Path
 from typing import Any
 
-import yaml
-
 from lionagi import ln
 from lionagi._paths import ensure_lionagi_dir
+from lionagi.settings import SettingsError, user_settings_path
 
 if sys.platform == "win32":
     _fcntl = None
@@ -37,7 +37,6 @@ __all__ = (
     "read_user_settings",
     "user_settings_revision",
     "user_settings_path",
-    "write_user_settings",
 )
 
 _USER_SETTINGS_WRITE_GENERATION = 0
@@ -46,13 +45,6 @@ _USER_SETTINGS_WRITE_GENERATION = 0
 def _note_user_settings_write() -> None:
     global _USER_SETTINGS_WRITE_GENERATION
     _USER_SETTINGS_WRITE_GENERATION += 1
-
-
-def user_settings_path() -> Path:
-    """The user settings file, ``settings.yaml`` in ``LIONAGI_HOME``; see ``lionagi.settings``."""
-    from lionagi.settings import user_settings_path as _user_settings_path
-
-    return _user_settings_path()
 
 
 def user_settings_revision() -> tuple[Any, ...] | None:
@@ -79,9 +71,11 @@ def user_settings_revision() -> tuple[Any, ...] | None:
     )
 
 
-def _load_yaml_dict(raw: str) -> dict[str, Any]:
-    data = yaml.safe_load(raw) if raw.strip() else {}
-    return data if isinstance(data, dict) else {}
+def _load(path: Path, raw: bytes) -> dict[str, Any]:
+    try:
+        return tomllib.loads(raw.decode())
+    except ValueError as exc:  # not UTF-8, or not TOML
+        raise SettingsError(f"cannot read the settings file {path}: {exc}") from exc
 
 
 def _lock_file(fp, *, exclusive: bool) -> None:
@@ -110,42 +104,22 @@ def _unlock_file(fp) -> None:
 
 def read_user_settings() -> dict[str, Any]:
     """Snapshot read under a shared lock — safe against a concurrent writer's
-    truncate-then-rewrite (see ``locked_user_settings``)."""
+    truncate-then-rewrite (see ``locked_user_settings``). No file is no settings; an entry that
+    is there and cannot be read, such as a link to nothing or a directory, raises
+    ``SettingsError``."""
     path = user_settings_path()
-    if not path.is_file():
+    if not os.path.lexists(path):
         return {}
-    with open(path) as f:
-        _lock_file(f, exclusive=False)
-        try:
-            raw = f.read()
-        finally:
-            _unlock_file(f)
-    return _load_yaml_dict(raw)
-
-
-def write_user_settings(data: dict[str, Any]) -> None:
-    """Unconditional whole-file rewrite under an exclusive lock.
-
-    Safe as a standalone call (never tears a concurrent read), but callers
-    that need to read-modify-write — GC, trust, enable/disable — must use
-    ``locked_user_settings()`` instead: this function's lock only spans the
-    write, not the read that preceded it, so two independent read/write
-    pairs can still race each other.
-    """
-    path = user_settings_path()
-    ensure_lionagi_dir(path.parent)
-    mode = "r+" if path.is_file() else "w+"
-    with open(path, mode) as fp:
-        _lock_file(fp, exclusive=True)
-        try:
-            fp.seek(0)
-            fp.truncate()
-            yaml.safe_dump(data, fp, sort_keys=False, allow_unicode=True)
-            fp.flush()
-            os.fsync(fp.fileno())
-            _note_user_settings_write()
-        finally:
-            _unlock_file(fp)
+    try:
+        with open(path, "rb") as f:
+            _lock_file(f, exclusive=False)
+            try:
+                raw = f.read()
+            finally:
+                _unlock_file(f)
+    except OSError as exc:
+        raise SettingsError(f"cannot read the settings file {path}: {exc}") from exc
+    return _load(path, raw)
 
 
 @contextlib.contextmanager
@@ -161,21 +135,25 @@ def locked_user_settings():
     docs/internals/plugin-runtime.md#settings-lock for why truncating before
     the lock is held is unsafe.
     """
+    from lionagi.migration.convert import toml_text
+
     path = user_settings_path()
     ensure_lionagi_dir(path.parent)
     fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
-    with os.fdopen(fd, "r+") as fp:
+    with os.fdopen(fd, "r+b") as fp:
         _lock_file(fp, exclusive=True)
         try:
             fp.seek(0)
-            data = _load_yaml_dict(fp.read())
+            data = _load(path, fp.read())
             before = ln.copy(data)
             yield data
             if data == before:
                 return
+            # Written out before the file is emptied: a value may have no TOML form.
+            text = toml_text(data).encode()
             fp.seek(0)
             fp.truncate()
-            yaml.safe_dump(data, fp, sort_keys=False, allow_unicode=True)
+            fp.write(text)
             fp.flush()
             os.fsync(fp.fileno())
             _note_user_settings_write()

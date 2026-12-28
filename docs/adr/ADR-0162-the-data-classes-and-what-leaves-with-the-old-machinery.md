@@ -9,6 +9,33 @@
   [ADR-0158](ADR-0158-branch-and-session-over-the-runtime.md) D3 and D8; extends
   [ADR-0161](ADR-0161-hooks-and-events-of-a-session.md)
 
+## Amendment 1 (2026-12-27): the settings of a project directory are not read
+
+This changes D7 as signed: the settings layer of a project directory is removed and not converted, because nothing in 2.0 calls it.
+Its readers are the hooks, the notification commands and the child processes of 1.x, and they stay on 1.x.
+
+- 2.0 reads one settings file, the user's `settings.toml`. Only `lionagi.plugins` reads it, for which plugins are off and which are
+  trusted. 1.x took neither from a project's file.
+- A project's `.lionagi/settings.yaml` or `.lionagi/settings.toml` is never passed over in silence. When plugins are looked up, a
+  warning names the file, once in a process, and says where a plugin is turned off now.
+- The project directories a user trusted in 1.x stay recorded. The converter carries the records over, and nothing deletes them.
+- `load_settings`, `settings_layers`, `load_project_settings_layer` and `find_project_settings_file` leave with the layer, and with
+  them the other names of `lionagi.settings` that served it. Each has a row in the guide, and 1.x warns of it before the final 2.0.0.
+
+It also says when the second row of D7's table applies. 2.0 stops at a `settings.yaml` that is alone when it needs the file, which is
+when a plugin is installed. A program without one uses nothing in it, and would otherwise fail at its first tool call on every
+machine that has the file. Where 2.0 stops, the error ends the operation whose tool call asked, and is not given to the model as
+the answer of a tool.
+
+PyYAML reads the old file, and 2.0 does not install it. The converter says so when it is missing.
+
+Required checks, besides D7's:
+
+- A project's settings file that turns a plugin off: the warning names it, and the plugin is on.
+- A 1.x settings file alone, without a plugin: a tool call works. With one: `act`, `operate` and `run` end with the error, and no
+  message holds it.
+- A plugin trusted by 1.x, with the hashes 1.x recorded, is trusted once both files are converted.
+
 ## Context
 
 The runtime of lionagi 2 (`lionagi/runtime`) imports nothing of the older packages. `Branch`, `Session`, the operations and

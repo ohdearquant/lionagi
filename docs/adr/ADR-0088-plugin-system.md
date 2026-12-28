@@ -162,6 +162,18 @@ Gate on:
 - `li lionagi-dir trust`, `li hooks trust` and `li plugin trust`, each with `--yes`, refuse when `LIONAGI_DIR_TRUST_GATE` is set and write nothing; without the variable, `li lionagi-dir trust --yes` writes the record and the prompt path asks;
 - no module under `lionhub/serve/mcp` writes `trusted_lionagi_dirs`. This is a test that greps the source, and it checks a known writer in the same run.
 
+## Amendment 3 (2026-12-27): the manifest and the settings are TOML in 2.0
+
+In 2.0 a plugin's manifest is `plugin.toml` and the user's settings file is `settings.toml`, with the keys D2, D5 and D7 give them
+([ADR-0162](ADR-0162-the-data-classes-and-what-leaves-with-the-old-machinery.md) D7). Where this record writes `plugin.yaml` or
+`settings.yaml`, it describes 1.x.
+
+A bundle that has only a `plugin.yaml` is listed as invalid with the command that converts it, and a warning gives the command once in a process. It is not ignored, since D1 ignores
+only a directory without a manifest. D5 pins the parsed values of a manifest, so a conversion does not end the trust in a plugin.
+
+The settings lookup of a project directory in Amendment 1, with `is_account_home`, and the gate of Amendment 2 are in 1.x only. In 2.0
+a project directory supplies plugins, which D5 fences, and nothing else.
+
 ## Context
 
 LionAGI already has six independent extension seams, each with a different shape,

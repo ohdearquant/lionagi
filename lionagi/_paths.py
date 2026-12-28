@@ -16,7 +16,6 @@ __all__ = (
     "RUNS_ROOT",
     "ensure_lionagi_dir",
     "find_lionagi_dirs",
-    "is_account_home",
     "is_account_lionagi_dir",
     "is_user_lionagi_dir",
 )
@@ -75,12 +74,6 @@ def _same_directory(path: Path, other: Path) -> bool:
         return os.path.samefile(path, other)
     except OSError:
         return False
-
-
-def is_account_home(directory: Path) -> bool:
-    """Whether *directory* is the account's own home directory, by any spelling."""
-    home = _account_home()
-    return home is not None and _same_directory(directory, home)
 
 
 def is_account_lionagi_dir(directory: Path) -> bool:

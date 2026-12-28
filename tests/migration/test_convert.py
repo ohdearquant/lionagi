@@ -14,6 +14,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -56,13 +57,14 @@ def _sha256(path: Path) -> str:
 # The package itself
 
 
-def test_package_imports_only_the_standard_library():
+def test_package_imports_only_the_standard_library_and_pyyaml_when_it_reads_yaml():
     allowed = set(sys.stdlib_module_names) | {"__future__"}
     sources = sorted(PACKAGE.glob("*.py"))
     assert {p.name for p in sources} >= {"__init__.py", "__main__.py", "convert.py"}
     seen = 0
     for source in sources:
-        for node in ast.walk(ast.parse(source.read_text(encoding="utf-8"))):
+        tree = ast.parse(source.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 names = [alias.name for alias in node.names]
             elif isinstance(node, ast.ImportFrom):
@@ -76,6 +78,8 @@ def test_package_imports_only_the_standard_library():
                 continue
             for name in names:
                 seen += 1
+                if name == "yaml" and source.name == "convert.py" and node not in tree.body:
+                    continue
                 assert name.split(".")[0] in allowed, (source.name, name)
     # The walk saw the imports it checks.
     assert seen > 10
@@ -166,20 +170,8 @@ def test_names_outside_the_mapping_are_left_alone(mapping, name):
 
 
 def _form_pile_json() -> str:
-    """A real serialized Pile of a WorkForm, as lionagi 1.x writes it today.
-
-    WorkForm lives in lionhub, so a test that needs this data is skipped where lionhub cannot
-    be imported; the converter itself imports only the standard library.
-    """
-    from lionagi.protocols.generic.pile import Pile
-
-    form_module = pytest.importorskip("lionhub.orchestration.work.form")
-    FieldSpec, WorkForm = form_module.FieldSpec, form_module.WorkForm
-
-    form = WorkForm(
-        title="names lionagi.work.form.WorkForm in text", fields={"a": FieldSpec(name="a")}
-    )
-    data = json.loads(Pile(collections=[form], item_type={WorkForm}).to_json())
+    """A Pile of a WorkForm, a class that is not in 2.0, as the last 1.x writes it."""
+    data = json.loads((Path(__file__).parent / "data" / "pile_of_1x.json").read_text("utf-8"))
     # Pile leaves item_type out by default; a writer that keeps it writes this list.
     assert "item_type" not in data
     data["item_type"] = [NEW_FORM]
@@ -404,6 +396,104 @@ def test_settings_references_are_rewritten_as_text(tmp_path, mapping):
     assert old_parsed.keys() == parsed.keys()
 
 
+@pytest.mark.parametrize("stem", ["settings", "plugin"])
+def test_a_yaml_file_is_written_as_toml_with_the_same_values(tmp_path, mapping, stem):
+    source = tmp_path / f"{stem}.yaml"
+    source.write_text(SETTINGS, encoding="utf-8")
+    report = conv.convert_file(source, tmp_path, mapping)
+    assert (report.status, report.output) == ("converted", os.fspath(tmp_path / f"{stem}.toml"))
+    renamed, rewrites = conv.convert_settings_text(SETTINGS, mapping)
+    assert rewrites
+    if stem == "plugin":  # its values are what a plugin is trusted by
+        renamed, rewrites = SETTINGS, []
+    written = tomllib.loads((tmp_path / f"{stem}.toml").read_text(encoding="utf-8"))
+    assert written == yaml.safe_load(renamed)
+    assert report.rewrites == rewrites
+    assert source.read_text(encoding="utf-8") == SETTINGS
+
+
+def test_a_key_without_a_value_is_left_out_and_named(tmp_path, mapping):
+    source = tmp_path / "settings.yaml"
+    source.write_text(
+        "empty:\nplugins:\n  a: {enabled: false}\n  b.c:\nrows: [{x: 1, y: ~}]\n", encoding="utf-8"
+    )
+    report = conv.convert_file(source, tmp_path / "out", mapping)
+    assert report.left_out == ["empty", 'plugins."b.c"', "rows.y"]
+    written = tomllib.loads((tmp_path / "out" / "settings.toml").read_text(encoding="utf-8"))
+    assert written == {"plugins": {"a": {"enabled": False}}, "rows": [{"x": 1}]}
+    record = json.loads(Path(report.record).read_text(encoding="utf-8"))
+    assert record["left_out"] == report.left_out
+
+
+def test_a_plugin_whose_enabled_has_no_value_stays_off(tmp_path, mapping):
+    source = tmp_path / "settings.yaml"
+    source.write_text(
+        "plugins:\n  a: {enabled: , note: }\n  b: {x: {enabled: }}\nother: {a: {enabled: }}\n"
+        "enabled:\n",
+        encoding="utf-8",
+    )
+    report = conv.convert_file(source, tmp_path / "out", mapping)
+    assert report.left_out == [
+        "plugins.a.note",
+        "plugins.b.x.enabled",
+        "other.a.enabled",
+        "enabled",
+    ]
+    written = tomllib.loads((tmp_path / "out" / "settings.toml").read_text(encoding="utf-8"))
+    assert written == {"plugins": {"a": {"enabled": False}, "b": {"x": {}}}, "other": {"a": {}}}
+
+
+@pytest.mark.parametrize("text", ["", "# only a comment\n", "---\n"])
+def test_a_settings_file_that_says_nothing_becomes_an_empty_one(tmp_path, mapping, text):
+    source = tmp_path / "settings.yaml"
+    source.write_text(text, encoding="utf-8")
+    report = conv.convert_file(source, tmp_path / "out", mapping)
+    assert report.status == "converted", report.problems
+    assert (tmp_path / "out" / "settings.toml").read_text(encoding="utf-8") == ""
+
+
+@pytest.mark.parametrize(
+    ("text", "problem"),
+    [
+        ("a: [1, ~]", "a: TOML has no form for NoneType"),
+        ("a: {1: x}", "a: the key 1 is not text"),
+        ("1: x", "the file: the key 1 is not text"),
+        ("a: !!binary aGk=", "a: TOML has no form for bytes"),
+        ("a: {b: !!set {x}}", "a.b: TOML has no form for set"),
+        ("a: .nan", "does not read back as the same values"),
+        ("a: &x [*x]", "nested too deeply to read"),
+        ('a: "\\ud800"', "surrogates not allowed"),
+        ("- 1", "the file holds a list, not a mapping"),
+        ("a: [", "while parsing"),
+        ("a: !!python/name:os.system", "could not determine a constructor"),
+        ("a: !!bool maybe", "PyYAML cannot read it: KeyError: 'maybe'"),
+        ("a: !!timestamp foo", "PyYAML cannot read it: AttributeError"),
+        ("a: 2026-13-45", "PyYAML cannot read it: ValueError"),
+    ],
+)
+def test_a_yaml_file_toml_cannot_say_is_refused(tmp_path, mapping, text, problem):
+    source = tmp_path / "settings.yaml"
+    source.write_text(text, encoding="utf-8")
+    report = conv.convert_file(source, tmp_path / "out", mapping)
+    assert report.status == "refused"
+    assert len(report.problems) == 1 and problem in report.problems[0], report.problems
+    assert not (tmp_path / "out").exists()
+
+
+def test_without_pyyaml_a_yaml_file_is_refused_and_the_others_convert(
+    tmp_path, mapping, monkeypatch
+):
+    monkeypatch.setitem(sys.modules, "yaml", None)
+    settings, pile = tmp_path / "settings.yaml", tmp_path / "pile.json"
+    settings.write_text(SETTINGS, encoding="utf-8")
+    pile.write_text(_aged(_form_pile_json()), encoding="utf-8")
+    refused = conv.convert_file(settings, tmp_path / "out", mapping)
+    assert refused.status == "refused"
+    assert "pip install pyyaml" in refused.problems[0]
+    assert conv.convert_file(pile, tmp_path / "out", mapping).status == "converted"
+    assert not (tmp_path / "out" / "settings.toml").exists()
+
+
 # Files, records and idempotence
 
 
@@ -412,7 +502,6 @@ def test_settings_references_are_rewritten_as_text(tmp_path, mapping):
     [
         ("pile.json", None),
         ("rows.jsonl", json.dumps({"metadata": {"lion_class": OLD_FORM}}) + "\n\n"),
-        ("settings.yaml", SETTINGS),
     ],
 )
 def test_each_format_converts_once_then_to_itself(tmp_path, mapping, name, text):
@@ -430,7 +519,7 @@ def test_each_copy_carries_its_record(tmp_path, mapping):
     source = tmp_path / "settings.yaml"
     source.write_text(SETTINGS, encoding="utf-8")
     report = conv.convert_file(source, tmp_path / "out", mapping)
-    copy = tmp_path / "out" / "settings.yaml"
+    copy = tmp_path / "out" / "settings.toml"
     record_path = tmp_path / "out" / ("settings.yaml" + conv.RECORD_SUFFIX)
     assert report.record == os.fspath(record_path)
     record = json.loads(record_path.read_text(encoding="utf-8"))
@@ -448,22 +537,28 @@ def test_an_existing_copy_or_record_is_never_replaced(tmp_path, mapping):
     source.write_text(SETTINGS, encoding="utf-8")
     out = tmp_path / "out"
     out.mkdir()
-    for existing in ("settings.yaml", "settings.yaml" + conv.RECORD_SUFFIX):
+    record = "settings.yaml" + conv.RECORD_SUFFIX
+    stopped = (
+        " without settings.toml, as a conversion that was stopped leaves it: "
+        "delete it and convert again"
+    )
+    for existing, why in (("settings.toml", ""), (record, stopped)):
         (out / existing).write_text("kept", encoding="utf-8")
         report = conv.convert_file(source, out, mapping)
         assert report.status == "refused"
-        assert report.problems == [f"{os.fspath(out / existing)} already exists"]
+        assert report.problems == [f"{os.fspath(out / existing)} already exists{why}"]
         assert (out / existing).read_text(encoding="utf-8") == "kept"
         (out / existing).unlink()
     assert sorted(os.listdir(out)) == []
 
 
 def test_the_original_is_never_the_output(tmp_path, mapping):
-    source = tmp_path / "settings.yaml"
-    source.write_text(SETTINGS, encoding="utf-8")
+    source = tmp_path / "pile.json"
+    text = _aged(_form_pile_json())
+    source.write_text(text, encoding="utf-8")
     report = conv.convert_file(source, tmp_path, mapping)
     assert report.problems == ["the output would replace the original"]
-    assert source.read_text(encoding="utf-8") == SETTINGS
+    assert source.read_text(encoding="utf-8") == text
 
 
 def test_an_interrupted_write_leaves_neither_copy_nor_record(tmp_path, mapping, monkeypatch):
@@ -473,7 +568,7 @@ def test_an_interrupted_write_leaves_neither_copy_nor_record(tmp_path, mapping, 
     real_link = os.link
 
     def link(src, dst):
-        if Path(dst).name == "settings.yaml":
+        if Path(dst).name == "settings.toml":
             raise OSError(errno.ENOSPC, "disk full")
         real_link(src, dst)
 
@@ -516,7 +611,7 @@ def hard_links(request, monkeypatch) -> bool:
     return request.param
 
 
-@pytest.mark.parametrize("name", ["settings.yaml", "settings.yaml" + conv.RECORD_SUFFIX])
+@pytest.mark.parametrize("name", ["settings.toml", "settings.yaml" + conv.RECORD_SUFFIX])
 def test_a_file_created_after_the_check_is_never_replaced(
     tmp_path, mapping, monkeypatch, name, hard_links
 ):
@@ -671,8 +766,8 @@ def test_a_file_system_without_hard_links_still_gets_the_copy_and_record(
     report = conv.convert_file(source, tmp_path / "out", mapping)
     assert report.status == linked.status == "converted"
     assert sorted(os.listdir(tmp_path / "out")) == sorted(os.listdir(tmp_path / "linked"))
-    assert (tmp_path / "out" / "settings.yaml").read_bytes() == (
-        tmp_path / "linked" / "settings.yaml"
+    assert (tmp_path / "out" / "settings.toml").read_bytes() == (
+        tmp_path / "linked" / "settings.toml"
     ).read_bytes()
 
 
@@ -698,25 +793,15 @@ def test_unsupported_formats_and_empty_selections(tmp_path, mapping, capsys):
     assert conv.main(["convert", "--output-dir", str(tmp_path / "out"), str(source)]) == 1
 
 
-# Loading converted data with no old-name resolver
+# Loading converted data
 
-# lionagi 2.0.0 drops the moved-module finder and the lion_class rewrite that read old names
-# today. This process takes both away, and any old prefix from the class allow-list, before it
-# loads a file.
+# A process of its own, in a folder with a stand-in for the package that has the class now.
 _FRESH_LOAD = r"""
 import json, sys
-from lionagi import _moved
-from lionagi.ln import _utils
-import lionagi.protocols.generic.element as element
-
-sys.meta_path[:] = [f for f in sys.meta_path if not getattr(f, "lionagi_moved", False)]
-element._resolve_moved = lambda name: None
-_moved.resolve = lambda name: None
-_utils._ALLOWED_MODULE_PREFIXES.difference_update({row.old + "." for row in _moved.MOVED})
-assert not any(getattr(f, "lionagi_moved", False) for f in sys.meta_path)
-
+from lionagi.ln._utils import register_type_prefix
 from lionagi.protocols.generic.element import Element
 
+register_type_prefix("lionhub.")
 with open(sys.argv[1], encoding="utf-8") as handle:
     data = json.load(handle)
 try:
@@ -725,17 +810,33 @@ except Exception as exc:
     print(json.dumps({"loaded": False, "error": str(exc)[:300]}))
 else:
     again = json.loads(loaded.to_json())
-    items = list(loaded.collections.values()) if hasattr(loaded, "collections") else []
+    items = list(loaded.collections.values())
     print(json.dumps({
         "loaded": True,
         "lion_class": again["metadata"]["lion_class"],
         "item_type": sorted(t.__module__ + "." + t.__qualname__ for t in loaded.item_type or ()),
-        "items": [type(i).__module__ + "." + type(i).__qualname__ for i in items],
+        "items": [[type(i).__module__ + "." + type(i).__qualname__, i.title] for i in items],
     }))
+"""
+_STAND_IN = """
+from lionagi.protocols.generic.element import Element
+
+
+class WorkForm(Element):
+    title: str
+    fields: dict
+    values: dict
+    status: str
+    validation_errors: list
 """
 
 
 def _load_fresh(path: Path, cwd: Path) -> dict:
+    package = cwd / "lionhub" / "orchestration" / "work"
+    package.mkdir(parents=True, exist_ok=True)
+    (package / "form.py").write_text(_STAND_IN, encoding="utf-8")
+    for folder in (package, package.parent, package.parent.parent):
+        (folder / "__init__.py").touch()
     result = subprocess.run(
         [sys.executable, "-c", _FRESH_LOAD, os.fspath(path)],
         cwd=cwd,
@@ -747,13 +848,12 @@ def _load_fresh(path: Path, cwd: Path) -> dict:
     return json.loads(result.stdout.strip().splitlines()[-1])
 
 
-def test_converted_data_loads_without_the_old_name_resolver(tmp_path, mapping):
+def test_converted_data_loads_and_the_original_does_not(tmp_path, mapping):
     source = tmp_path / "pile.json"
     source.write_text(_aged(_form_pile_json()), encoding="utf-8")
     report = conv.convert_file(source, tmp_path / "out", mapping)
     assert report.status == "converted", report.problems
 
-    # Control: the unconverted original does not load once old names stop resolving.
     original = _load_fresh(source, tmp_path)
     assert original["loaded"] is False, original
     assert OLD_FORM in original["error"]
@@ -763,5 +863,5 @@ def test_converted_data_loads_without_the_old_name_resolver(tmp_path, mapping):
         "loaded": True,
         "lion_class": PILE,
         "item_type": [NEW_FORM],
-        "items": [NEW_FORM],
+        "items": [[NEW_FORM, "names lionagi.work.form.WorkForm in text"]],
     }

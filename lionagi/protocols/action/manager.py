@@ -155,8 +155,8 @@ class ActionManager(Manager):
         from lionagi.plugins._user_settings import user_settings_revision
         from lionagi.plugins.registry import PluginRegistry, PluginToolCollisionError
 
-        if not PluginRegistry.list_plugins():
-            return
+        if all(record.manifest is None for record in PluginRegistry.list_plugins()):
+            return  # nothing declares a tool, so the settings are not asked
         cache_key = (PluginRegistry.snapshot_generation(), name)
         settings_revision = user_settings_revision()
         now = _plugin_shadow_cache_now()
