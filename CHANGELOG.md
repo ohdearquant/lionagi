@@ -53,8 +53,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   do, and 1.6.1 signs in without it. The sign-in error names those versions and says that
   `agy --version` names the one installed.
 
-- An Antigravity CLI that lionagi starts runs with `AGY_CLI_DISABLE_AUTO_UPDATE=true`, so a run no
-  longer replaces the installed CLI with a newer one. A `child_env` entry cannot turn it back on.
+- On macOS and Linux an Antigravity CLI that lionagi starts runs with
+  `AGY_CLI_DISABLE_AUTO_UPDATE=true`, so a run no longer replaces the installed CLI with a newer one,
+  and a `child_env` entry cannot turn it back on. On Windows the variable is not set.
 
 - `PydanticSpecAdapter` builds fields and models without importing `lionagi.models`. A `Spec` with
   more than 10 metadata entries no longer warns there that a `FieldModel` has too many.

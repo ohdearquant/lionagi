@@ -98,7 +98,7 @@ _KEYCHAIN_AGY = "1.5.19, 1.5.20 and 1.6.4"
 #: help them.
 _AGY_SIGN_IN_FAILED = re.compile(r"authentication\s+failed\s+or\s+timed\s+out", re.IGNORECASE)
 
-#: Set for every agy child. agy updates itself in the background (its troubleshooting page names
+#: Set for every agy child on macOS and Linux (Windows has no env(1) to set it through). agy updates itself in the background (its troubleshooting page names
 #: this variable), and an update replaces the installed CLI, so one run would change which
 #: version, and which way of signing in, the next run starts with.
 _AGY_CHILD_ENV: tuple[str, ...] = ("AGY_CLI_DISABLE_AUTO_UPDATE=true",)
@@ -220,6 +220,8 @@ def _confined_agy_argv(
                 f"{user_settings_path(check=False)}."
             )
         if os.name == "nt":
+            # Windows has no env(1) to set `_AGY_CHILD_ENV` through, so there the self-updater
+            # stays as agy itself sets it.
             return [binary, *argv(True)]
         return ["/usr/bin/env", *_AGY_CHILD_ENV, binary, *argv(True)]
     roots = (
