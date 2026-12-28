@@ -56,8 +56,21 @@ class Session(Node, Relational):
     _memory: MemoryStore | None = PrivateAttr(default=None)
     _exchange: Exchange = PrivateAttr(default_factory=Exchange)
 
-    def __init__(self, *, memory: MemoryStore | None = None, **kwargs: Any):
+    def __init__(
+        self,
+        *,
+        memory: MemoryStore | None = None,
+        exchange: Exchange | None = None,
+        **kwargs: Any,
+    ):
         super().__init__(**kwargs)
+        if exchange is not None:
+            # A program that hands a Session its own Exchange keeps it, with the branches registered on it.
+            warn_removed("exchange", name="Session.exchange")
+            self._exchange = exchange
+            for branch in self.branches:
+                if not exchange.has(branch.id):
+                    exchange.register(branch.id)
         # `_initialize_branches` may have lazily created + wired a store already;
         # an explicit store here overrides it and rewires branches holding the temp one.
         temp = self._memory
@@ -311,6 +324,11 @@ class Session(Node, Relational):
     def exchange(self) -> Exchange:
         warn_removed("exchange", name="Session.exchange")
         return self._exchange
+
+    @exchange.setter
+    def exchange(self, value: Exchange) -> None:
+        warn_removed("exchange", name="Session.exchange")
+        self._exchange = value
 
     def register_participant(self, entity_id: UUID) -> Flow[Message, Progression]:
         warn_removed("exchange", name="Session.register_participant")

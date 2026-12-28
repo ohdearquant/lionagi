@@ -1090,6 +1090,46 @@ def the_mail_of_a_session():
     Session().exchange  # noqa: B018 # said
 
 
+def a_mailbox():
+    with unwarned():
+        from lionagi.session.exchange import Exchange
+
+        return Exchange()
+
+
+@use("exchange", name="Session.exchange")
+def a_session_given_its_mail():
+    mail = a_mailbox()
+    Session(exchange=mail)  # said
+
+
+@use("exchange", name="Session.exchange")
+def giving_a_session_its_mail():
+    session, mail = Session(), a_mailbox()
+    session.exchange = mail  # said
+
+
+@pytest.mark.parametrize("given", ["made with it", "assigned it"])
+def test_a_session_sends_and_receives_through_the_mail_it_is_given(given):
+    mail = a_mailbox()
+    with unwarned():
+        if given == "made with it":
+            session = Session(exchange=mail)
+            branch = session.default_branch.id
+            assert mail.has(branch)
+        else:
+            session = Session()
+            session.exchange = mail
+            branch = session.default_branch.id
+            session.register_participant(branch)
+        assert session.exchange is mail
+        session.register_participant(session.id)
+        session.send(session.id, branch, "hi")
+        assert mail.collect_all_sync() == 1
+        assert [message.content for message in session.receive(branch)] == ["hi"]
+        assert [message.content for message in mail.receive(branch)] == ["hi"]
+
+
 @use("exchange", name="Session.send")
 def sending_through_a_session():
     session = a_mailed_session()
