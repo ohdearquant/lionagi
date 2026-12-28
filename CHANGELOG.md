@@ -48,10 +48,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 - The macOS sandbox a gemini-cli child runs in never opens the keychain service or
   `~/Library/Keychains`. `child_sandbox.agy_keychain` in `~/.lionagi/settings.yaml` is still accepted
-  and does nothing: with it on, a launch runs confined and logs one warning. An Antigravity CLI that
-  keeps its sign-in in the login keychain cannot sign in under the sandbox: 1.5.19, 1.5.20 and 1.6.4
-  do, and 1.6.1 signs in without it. The sign-in error names those versions and says that
-  `agy --version` names the one installed.
+  and does nothing: with it on, a launch runs confined and logs one warning. The Antigravity
+  CLI keeps its sign-in in the login keychain when that is unlocked, and a sign-in kept there cannot
+  be read under the sandbox. The sign-in error says so.
 
 - On macOS and Linux an Antigravity CLI that lionagi starts runs with
   `AGY_CLI_DISABLE_AUTO_UPDATE=true`, so a run no longer replaces the installed CLI with a newer one,
@@ -114,8 +113,6 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 - The pytest fixtures `mock_factory`, `mocked_branch`, `make_mocked_branch` and `mocked_error_branch`, and
   `IModelKwargCaptor` and `MockClaudeCode` imported from `lionagi.testing.helpers`.
-
-- `SessionObserver.persist_refusal`. `SessionObserver.persist_dropped` stays.
 
 - `lionagi.models` and its names, such as `FieldModel`, `OperableModel` and `Note`. Declare a field with
   `Spec`, and a form with a pydantic model or `Operable`.

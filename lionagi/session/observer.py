@@ -14,7 +14,6 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from lionagi._deprecation import REMOVAL_RELEASE
-from lionagi._removed import check_observed, warn_removed
 from lionagi.ln.concurrency import Lock, maybe_await
 from lionagi.ln.types import Filter, RoleFilter, TypeFilter, all_of
 from lionagi.protocols._concepts import Observer
@@ -301,7 +300,6 @@ class SessionObserver(Observer):
         A refusal means the signal was not persisted and will not be retried, so a run's teardown
         fails with it instead of reading back a status it could not write (ADR-0128 D6).
         """
-        warn_removed("persist-refusal")
         return self._persist.refusal if self._persist is not None else None
 
     @property
@@ -321,7 +319,6 @@ class SessionObserver(Observer):
         role: str | None = None,
     ) -> Any:
         """Subscribe a handler to AND-composed conditions. Usable as a decorator."""
-        check_observed(keys)
         keys_list = list(keys)
         if handler is None and len(keys_list) >= 2 and _looks_like_handler(keys_list[-1]):
             handler = keys_list.pop()  # type: ignore

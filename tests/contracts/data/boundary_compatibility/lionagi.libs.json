@@ -2,7 +2,8 @@
   "package_exports": {
     "lionagi/libs/__init__.py": [
       "from .nested import (\n    deep_merge,\n    deep_update,\n    flatten,\n    get_target_container,\n    nget,\n    npop,\n    nset,\n    unflatten,\n)",
-      "__all__ = [\n    \"get_target_container\",\n    \"nget\",\n    \"nset\",\n    \"npop\",\n    \"flatten\",\n    \"unflatten\",\n    \"deep_update\",\n    \"deep_merge\",\n]"
+      "__all__ = [\n    \"get_target_container\",\n    \"nget\",\n    \"nset\",\n    \"npop\",\n    \"flatten\",\n    \"unflatten\",\n    \"deep_update\",\n    \"deep_merge\",\n]",
+      "from lionagi._removed import module_leaves"
     ],
     "lionagi/libs/credential_fields.py": [
       "__all__ = (\n    \"EXACT_SECRET_FIELD_NAMES\",\n    \"SECRET_KEY_MARKERS\",\n    \"fold_field_name\",\n    \"is_secret_field_name\",\n)"

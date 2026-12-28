@@ -159,6 +159,7 @@
       "listening",
       "module_leaves",
       "unwarned",
+      "warn_method",
       "warn_removed",
       "warn_removed_name"
     ],

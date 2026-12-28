@@ -89,13 +89,9 @@ _AGY_STATE_DIRS: tuple[str, ...] = ("~/.gemini/antigravity-cli",)
 #: Every other entry stays unreadable to it.
 _AGY_SIGN_IN_READS: frozenset[str] = frozenset()
 
-#: The agy versions that keep their sign-in in the macOS login keychain, as the messages name them.
-_KEYCHAIN_AGY = "1.5.19, 1.5.20 and 1.6.4"
-
-#: What agy reports when it cannot sign in. agy 1.5.19, 1.5.20 and 1.6.4 keep their sign-in in the
-#: macOS login keychain and read it through ``/usr/bin/security``; 1.6.1 does not. The sandbox never
-#: gives agy the keychain service (ADR-0041 Amendment 19), so signing in again or retrying does not
-#: help them.
+#: What agy reports when it cannot sign in. agy keeps its sign-in in the macOS login keychain when
+#: that is unlocked. The sandbox never gives agy the keychain service (ADR-0041 Amendment 19), so a
+#: sign-in kept there cannot be read, and neither a retry nor the same sign-in again helps.
 _AGY_SIGN_IN_FAILED = re.compile(r"authentication\s+failed\s+or\s+timed\s+out", re.IGNORECASE)
 
 #: Set for every agy child on macOS and Linux (Windows has no env(1) to set it through). agy updates itself in the background (its troubleshooting page names
@@ -116,10 +112,9 @@ def _agy_sign_in_hint() -> str | None:
     if not seatbelt_available():
         return None
     return (
-        "An agy that keeps its sign-in in the macOS login keychain cannot read it in the sandbox "
-        f"lionagi runs it in, and signing in again does not change that. agy {_KEYCHAIN_AGY} keep "
-        "it there and 1.6.1 does not, so a newer agy is not always one that signs in; "
-        "`agy --version` names the one installed"
+        "agy keeps its sign-in in the macOS login keychain when that is unlocked, and the sandbox "
+        "lionagi runs agy in never opens the keychain, so a sign-in kept there cannot be read and "
+        "signing in again the same way does not change that"
     )
 
 
@@ -239,10 +234,9 @@ def _confined_agy_argv(
     if _agy_keychain_set():
         log.warning(
             "child_sandbox.agy_keychain is on in %s and does nothing: the sandbox never gives "
-            "gemini-cli the keychain, and the setting can be removed. agy 1.6.1 signs in without "
-            "it; %s do not.",
+            "gemini-cli the keychain, so a sign-in agy keeps there cannot be read. The setting can "
+            "be removed.",
             user_settings_path(check=False),
-            _KEYCHAIN_AGY,
         )
     deny_read = [p for p in configured_deny_read() if p not in _AGY_SIGN_IN_READS]
     deny_read += [p for p in profile_reads if p not in deny_read]

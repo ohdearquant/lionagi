@@ -110,7 +110,7 @@ def test_a_launch_with_agy_keychain_on_says_it_does_nothing(monkeypatch, tmp_pat
     assert len(said) == on
     for text in said:
         assert f"is on in {user_settings_path(check=False)} and does nothing" in text
-        assert "agy 1.6.1 signs in without it; 1.5.19, 1.5.20 and 1.6.4 do not" in text
+        assert "a sign-in agy keeps there cannot be read" in text
 
 
 def test_agy_keychain_allowed_is_deprecated_and_false(monkeypatch):
@@ -236,11 +236,11 @@ def test_a_configured_child_environment_cannot_turn_the_self_updater_back_on(
     assert set_there == ["AGY_CLI_DISABLE_AUTO_UPDATE=true"]
 
 
-def test_the_sign_in_hint_names_the_versions_and_how_to_see_the_one_installed(monkeypatch):
+def test_the_sign_in_hint_says_the_sandbox_never_opens_the_keychain(monkeypatch):
     monkeypatch.setattr(seatbelt, "seatbelt_available", lambda: True)
     hint = gemini_code._agy_sign_in_hint()
-    assert "1.5.19, 1.5.20 and 1.6.4 keep it there and 1.6.1 does not" in hint
-    assert hint.endswith("`agy --version` names the one installed")
+    assert "never opens the keychain, so a sign-in kept there cannot be read" in hint
+    assert hint.endswith("signing in again the same way does not change that")
 
 
 def test_yolo_without_the_sandbox_is_refused_with_the_child_sandbox_off(monkeypatch, tmp_path):

@@ -169,7 +169,7 @@ _KEYCHAIN_SETTINGS = pytest.mark.parametrize(
 
 @pytest.mark.asyncio
 @_KEYCHAIN_SETTINGS
-async def test_a_failed_sign_in_under_the_sandbox_names_the_versions_that_use_the_keychain(
+async def test_a_failed_sign_in_under_the_sandbox_says_the_keychain_stays_closed(
     monkeypatch, settings
 ):
     """An agy that keeps its sign-in in the macOS keychain cannot read it under the sandbox, whatever
@@ -182,8 +182,8 @@ async def test_a_failed_sign_in_under_the_sandbox_names_the_versions_that_use_th
     content = errors[0].content
     assert content.startswith(f"agy returned status=ERROR: {_SIGN_IN_FAILED}. ")
     assert "\n" not in content
-    assert "1.5.19, 1.5.20 and 1.6.4 keep it there and 1.6.1 does not" in content
-    assert content.endswith("`agy --version` names the one installed")
+    assert "never opens the keychain, so a sign-in kept there cannot be read" in content
+    assert content.endswith("signing in again the same way does not change that")
     assert "child_sandbox" not in content
     cause = classify_provider_error(content)
     assert type(cause) is ProviderAuthError
@@ -223,7 +223,7 @@ async def test_the_raised_sign_in_failure_carries_the_same_hint(monkeypatch, set
     assert info.value.retryable is False
     text = str(info.value)
     assert text.startswith(_SIGN_IN_FAILED)
-    assert "a newer agy is not always one that signs in" in text
+    assert "signing in again the same way does not change that" in text
     assert "child_sandbox" not in text
     assert "\n" not in text
 

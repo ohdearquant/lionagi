@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any, Literal, overload
 from pydantic import BaseModel, JsonValue, PrivateAttr, field_serializer
 
 from lionagi._deprecation import KEPT_USE_REMOVAL_RELEASE
-from lionagi._removed import check_call, check_logs, check_tool, unwarned, warn_removed
+from lionagi._removed import check_call, check_logs, check_tool, unwarned, warn_method, warn_removed
 from lionagi.config import settings
 from lionagi.ln import AlcallParams
 from lionagi.ln._utils import quick_factory
@@ -240,6 +240,7 @@ class Branch(Element, Relational):
 
     @property
     def on_message_added(self) -> list:
+        warn_method("Branch.on_message_added")
         return self._message_manager._on_message_added
 
     @property
@@ -341,6 +342,7 @@ class Branch(Element, Relational):
 
     async def emit(self, event: Any) -> list[Any]:
         """Emit an event to the session observer. No-op when standalone."""
+        warn_method("Branch.emit")
         if self._observer is None:
             return []
         return await self._observer.emit(event)
@@ -360,6 +362,7 @@ class Branch(Element, Relational):
 
     async def authorize(self, action: Any) -> bool:
         """Pre-invoke governance gate. Standalone branches always allow."""
+        warn_method("Branch.authorize")
         if self._observer is None:
             return True
         return await self._observer.authorize(action)
@@ -394,6 +397,7 @@ class Branch(Element, Relational):
         that gives this branch a bus must route through this method. See
         docs/internals/agent-runtime.md#hook-bus-reattachment.
         """
+        warn_method("Branch.attach_hook_bus")
         old_bus = self._hook_bus_synced_to
         if old_bus is not None and old_bus is not bus:
             for point, wrapped in self._hook_bus_registered:
@@ -470,6 +474,7 @@ class Branch(Element, Relational):
 
     async def drain_signals(self) -> None:
         """Await pending background emissions. Called at operation boundaries."""
+        warn_method("Branch.drain_signals")
         if not self._signal_tasks:
             return
         from lionagi.ln.concurrency import gather as _gather
@@ -532,6 +537,7 @@ class Branch(Element, Relational):
 
     async def emit_and_log(self, event: Any) -> list[Any]:
         """Log an event durably AND emit it onto the reactive bus."""
+        warn_method("Branch.emit_and_log")
         self._log_manager.log(event)
         return await self.emit(event)
 
