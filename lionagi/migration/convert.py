@@ -35,8 +35,8 @@ What is rewritten, per format:
     an ``enabled`` of a plugin without a value is written as ``false``, which is how lionagi 1.x
     reads it, and named under ``changed``; a record of a trusted plugin that holds a key without a
     value is left out whole, so lionagi 2 asks to trust that plugin again. A key given twice in one
-    mapping, aliases that stand for more values than the file has characters, and a whole number
-    beyond 64 bits are refused. Reading YAML needs PyYAML, which lionagi 1.x installs.
+    mapping, merged mappings included, aliases and merges that stand for more values than the file
+    has characters, and a whole number beyond 64 bits are refused. Reading YAML needs PyYAML, which lionagi 1.x installs.
 
 A name is rewritten by an exact symbol row first, then by the longest module row that ends at
 the name or at a dot, keeping the rest of the name. Originals are never changed: each file is
@@ -500,19 +500,20 @@ def _toml_of_yaml(text: str, left_out: list[str], changed: list[str]) -> str:
         PyYAML keeps the last of two equal keys, and it copies the entries of a merged mapping
         (``<<``) into the mapping that merges it while it reads. It calls ``flatten_mapping`` for
         every mapping it builds and for every mapping merged into one, so both checks run there: a
-        mapping's own keys are checked once, before any merge is copied into it, and the entries
-        each call leaves count against one budget of ``limit``, which stops the copying before it
-        does more work than that.
+        mapping's own keys are checked once, before any merge is copied into it. Each value the
+        file will hold counts once against one budget of ``limit``: a mapping's own entries when
+        it is built, and a merged mapping's entries in the call that comes just before they are
+        copied, so the copying stops before it does more work than that.
         """
 
         def __init__(self, stream):
             super().__init__(stream)
-            self.checked: set[int] = set()
+            self.own: dict[int, int] = {}
+            self.merging = 0
             self.entries = 0
 
         def flatten_mapping(self, node):
-            if id(node) not in self.checked:
-                self.checked.add(id(node))
+            if id(node) not in self.own:
                 seen = set()
                 for key_node, _ in node.value:
                     if key_node.tag == "tag:yaml.org,2002:merge":
@@ -526,8 +527,16 @@ def _toml_of_yaml(text: str, left_out: list[str], changed: list[str]) -> str:
                         line = key_node.start_mark.line + 1
                         raise _RepeatedKeyError(f"line {line}: the key {key!r} is given twice")
                     seen.add(key)
-            super().flatten_mapping(node)
-            self.entries += len(node.value)
+                self.own[id(node)] = sum(
+                    key_node.tag != "tag:yaml.org,2002:merge" for key_node, _ in node.value
+                )
+            self.merging += 1
+            try:
+                super().flatten_mapping(node)
+            finally:
+                self.merging -= 1
+            # Inside another call this mapping is merged, and its entries are copied next.
+            self.entries += len(node.value) if self.merging else self.own[id(node)]
             if self.entries > limit:
                 raise _TooManyValuesError
 

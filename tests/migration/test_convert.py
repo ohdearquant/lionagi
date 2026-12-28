@@ -517,6 +517,19 @@ def test_merge_keys_small_aliases_and_64_bit_numbers_convert(tmp_path, mapping, 
     assert written["child"] == value
 
 
+def test_a_mapping_merged_into_many_counts_each_value_once(tmp_path, mapping):
+    base = ", ".join(f"k{i}: {i}" for i in range(20))
+    text = f"base: &b {{{base}}}\n" + "".join(f"c{i}:\n  <<: *b\n  own: {i}\n" for i in range(50))
+    source = tmp_path / "settings.yaml"
+    source.write_text(text, encoding="utf-8")
+    # 1,122 values in fewer characters than that, if no merged entry is counted twice
+    assert 1122 < len(text) < 2 * 1122
+    report = conv.convert_file(source, tmp_path / "out", mapping)
+    assert report.status == "converted", report.problems
+    written = tomllib.loads((tmp_path / "out" / "settings.toml").read_text(encoding="utf-8"))
+    assert written["c49"] == {**{f"k{i}": i for i in range(20)}, "own": 49}
+
+
 @pytest.mark.parametrize("text", ["", "# only a comment\n", "---\n"])
 def test_a_settings_file_that_says_nothing_becomes_an_empty_one(tmp_path, mapping, text):
     source = tmp_path / "settings.yaml"
