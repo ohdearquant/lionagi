@@ -42,6 +42,12 @@ def _build_node_edge_meta(graph: Any) -> dict[str, dict]:
     return meta
 
 
+async def _emit(session: Any, sig: Any) -> None:
+    """Emit ``sig``, as a task of its own. ``Session.emit`` warns the program that calls it, and tells
+    whose call this is by the frame above it, so the task has to run a function of the hub."""
+    await session.emit(sig)
+
+
 @contextlib.asynccontextmanager
 async def flow_progress_signals(
     session: Any, graph: Any, *, skip_ops: set[Any] | None = None
@@ -130,7 +136,7 @@ async def flow_progress_signals(
         # on_progress is sync; fan the signal onto the async bus, collected so the
         # caller can await observers before reading what they wrote.
         with contextlib.suppress(RuntimeError):
-            emits.append(asyncio.ensure_future(session.emit(sig)))
+            emits.append(asyncio.ensure_future(_emit(session, sig)))
 
     # Keep node_edge_meta current as reactive spawns add nodes after start.
     # Updates the entry in place rather than replacing it -- op_id was already

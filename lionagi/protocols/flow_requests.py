@@ -86,3 +86,9 @@ class SpawnRequest(_EmissionModel):
         default=None,
         description="Why this work is needed now and why it fell outside the original plan.",
     )
+
+
+from lionagi._removed import module_leaves  # noqa: E402
+
+module_leaves(__name__)
+del module_leaves

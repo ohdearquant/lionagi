@@ -353,10 +353,11 @@ def still_on_disk(fullname: str) -> bool:
 # ``__getattr__`` and the lazy-import helper, so both stand between the caller and this loader.
 # A former persistence handler read from ``lionagi.hooks.builtins``, and a provider table read
 # from ``lionagi.service.providers``, reach their moved module through that module's
-# ``__getattr__``.
+# ``__getattr__``, which the ``__getattribute__`` of a module that leaves calls.
 _LAZY_EXPORT_FRAMES = frozenset(
     {
         (os.path.join(os.path.dirname(__file__), "__init__.py"), "__getattr__"),
+        (os.path.join(os.path.dirname(__file__), "_removed.py"), "__getattribute__"),
         (os.path.join(os.path.dirname(__file__), "ln", "_lazy_init.py"), "lazy_import"),
         (os.path.join(os.path.dirname(__file__), "hooks", "builtins.py"), "__getattr__"),
         (os.path.join(os.path.dirname(__file__), "service", "providers.py"), "__getattr__"),

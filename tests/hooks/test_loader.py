@@ -229,7 +229,7 @@ def test_log_tool_use_emits_deprecation_warning():
 
     dep_warnings = [w for w in caught if issubclass(w.category, DeprecationWarning)]
     assert len(dep_warnings) == 1
-    assert "log_tool_call" in str(dep_warnings[0].message)
+    assert "session.before" in str(dep_warnings[0].message)
 
 
 def test_agent_log_tool_use_emits_deprecation_warning():

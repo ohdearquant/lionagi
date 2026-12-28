@@ -177,7 +177,7 @@ completed outcome.
 | `persist_message` | name-addressable; routed explicitly by `hooks/persist.py`, not in `DEFAULT_HOOKS` |
 | `log_api_metrics` | (name-addressable; not in DEFAULT_HOOKS) |
 | `log_tool_call` | (name-addressable; not in DEFAULT_HOOKS) |
-| `log_tool_use` | (name-addressable; not in DEFAULT_HOOKS; deprecated — use `log_tool_call`) |
+| `log_tool_use` | (name-addressable; not in DEFAULT_HOOKS; deprecated; 2.0.0 has neither it nor `log_tool_call`) |
 
 All handlers are name-addressable via the loader registry and can be referenced
 as strings in the explicit `agent_hooks` mapping passed to `build_session_bus`.

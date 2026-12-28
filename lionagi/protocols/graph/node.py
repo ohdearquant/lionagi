@@ -8,7 +8,7 @@ from typing import Any, ClassVar
 from pydantic import BaseModel, field_serializer, field_validator
 
 from lionagi._class_registry import LION_CLASS_REGISTRY
-from lionagi._removed import warn_removed
+from lionagi._removed import warn_method, warn_removed
 from lionagi.adapters._base import Adaptable, AdapterNotFoundError, AsyncAdaptable
 from lionagi.ln import json_loads, now_utc
 from lionagi.ln.types import DataClass
@@ -123,6 +123,7 @@ class Node(Element, Relational, AsyncAdaptable, Adaptable):
 
     def touch(self, by: str | None = None) -> None:
         """Update timestamps, version, and content hash per config; no-op if node_config is None."""
+        warn_method("Node.touch")
         config = self.node_config
         if config is None:
             return
@@ -154,6 +155,7 @@ class Node(Element, Relational, AsyncAdaptable, Adaptable):
 
     def soft_delete(self, by: str | None = None) -> None:
         """Mark as deleted (reversible); raises RuntimeError if soft_delete not enabled in config."""
+        warn_method("Node.soft_delete")
         config = self.node_config
         if config is None or not config.soft_delete:
             raise RuntimeError(
@@ -180,6 +182,7 @@ class Node(Element, Relational, AsyncAdaptable, Adaptable):
 
     def restore(self, by: str | None = None) -> None:
         """Undelete a soft-deleted node; raises RuntimeError if soft_delete not enabled in config."""
+        warn_method("Node.restore")
         config = self.node_config
         if config is None or not config.soft_delete:
             raise RuntimeError(
@@ -202,6 +205,7 @@ class Node(Element, Relational, AsyncAdaptable, Adaptable):
 
     def rehash(self) -> str | None:
         """Recompute and store SHA-256 content hash; returns hash string or None if disabled."""
+        warn_method("Node.rehash")
         config = self.node_config
         if config is None or not config.content_hashing:
             return None

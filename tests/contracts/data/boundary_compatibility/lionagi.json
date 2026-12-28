@@ -36,7 +36,7 @@
     ],
     "lionagi/_moved.py": [
       "__all__ = (\n    \"ATTRIBUTE_FORWARDING_ROWS\",\n    \"HUB_STAYS\",\n    \"MOVED\",\n    \"Moved\",\n    \"install\",\n    \"resolve\",\n    \"resolve_legacy\",\n    \"still_on_disk\",\n)",
-      "_LAZY_EXPORT_FRAMES = frozenset(\n    {\n        (os.path.join(os.path.dirname(__file__), \"__init__.py\"), \"__getattr__\"),\n        (os.path.join(os.path.dirname(__file__), \"ln\", \"_lazy_init.py\"), \"lazy_import\"),\n        (os.path.join(os.path.dirname(__file__), \"hooks\", \"builtins.py\"), \"__getattr__\"),\n        (os.path.join(os.path.dirname(__file__), \"service\", \"providers.py\"), \"__getattr__\"),\n    }\n)"
+      "_LAZY_EXPORT_FRAMES = frozenset(\n    {\n        (os.path.join(os.path.dirname(__file__), \"__init__.py\"), \"__getattr__\"),\n        (os.path.join(os.path.dirname(__file__), \"_removed.py\"), \"__getattribute__\"),\n        (os.path.join(os.path.dirname(__file__), \"ln\", \"_lazy_init.py\"), \"lazy_import\"),\n        (os.path.join(os.path.dirname(__file__), \"hooks\", \"builtins.py\"), \"__getattr__\"),\n        (os.path.join(os.path.dirname(__file__), \"service\", \"providers.py\"), \"__getattr__\"),\n    }\n)"
     ],
     "lionagi/_paths.py": [
       "__all__ = (\n    \"AmbiguousProfileNameError\",\n    \"LIONAGI_HOME\",\n    \"LionagiHomeRelativeError\",\n    \"RUNS_ROOT\",\n    \"checked_lionagi_home\",\n    \"ensure_lionagi_dir\",\n    \"find_lionagi_dirs\",\n    \"is_account_home\",\n    \"is_account_lionagi_dir\",\n    \"is_user_lionagi_dir\",\n)"
@@ -159,6 +159,7 @@
       "listening",
       "module_leaves",
       "unwarned",
+      "warn_method",
       "warn_removed",
       "warn_removed_name"
     ],

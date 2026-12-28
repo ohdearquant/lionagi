@@ -11,7 +11,10 @@ from typing_extensions import Self
 
 from lionagi.protocols.generic.element import Element
 
+from .tool_hooks import ActionGovernanceDeniedError
+
 __all__ = (
+    "ActionGovernanceDeniedError",
     "Tool",
     "FuncTool",
     "FuncToolRef",

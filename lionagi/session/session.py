@@ -25,7 +25,7 @@ from pydantic import (
 from typing_extensions import Self
 
 from lionagi._deprecation import REMOVAL_RELEASE
-from lionagi._removed import check_call, check_observed, warn_removed
+from lionagi._removed import check_call, check_observed, warn_method, warn_removed
 from lionagi.protocols.memory import InMemoryStore, MemoryStore
 from lionagi.protocols.types import (
     ID,
@@ -182,6 +182,7 @@ class Session(Node, Relational):
     @property
     def hooks(self) -> "HookBus":
         """Lazily-created per-session hook bus."""
+        warn_method("Session.hooks")
         if self._hooks is None:
             from lionagi.hooks import build_session_bus
 
@@ -193,6 +194,7 @@ class Session(Node, Relational):
     @property
     def observer(self) -> "SessionObserver":
         """Lazily-created reactive event dispatcher."""
+        warn_method("Session.observer")
         if self._observer is None:
             from .observer import SessionObserver
 
@@ -217,6 +219,7 @@ class Session(Node, Relational):
         return self.observer.observe(*keys, handler=handler, role=role)
 
     def route(self, condition: Callable, *, into: str) -> "SessionObserver":
+        warn_method("Session.route")
         return self.observer.route(condition, into=into)
 
     def gate(self, check: Callable) -> "SessionObserver":
@@ -224,17 +227,21 @@ class Session(Node, Relational):
 
         Filter observations with route predicates or subscribers instead.
         """
+        warn_method("Session.gate")
         return self.observer.gate(check)
 
     def clear_gate(self) -> "SessionObserver":
         """Remove the governance gate; dispatch and authorize() allow everything again."""
+        warn_method("Session.clear_gate")
         return self.observer.clear_gate()
 
     async def emit(self, event: Any) -> list[Any]:
+        warn_method("Session.emit")
         return await self.observer.emit(event)
 
     async def authorize(self, action: Any) -> bool:
         """Pre-invoke governance gate. Allows when no gate is set."""
+        warn_method("Session.authorize")
         return await self.observer.authorize(action)
 
     @model_validator(mode="after")

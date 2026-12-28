@@ -458,10 +458,15 @@ This amendment replaces the exception Amendment 4 makes in its "No keychain serv
 sentences of Amendment 9 that describe the same setting. The rest of both amendments stands.
 
 The exception let one confined process reach `com.apple.SecurityServer`, and with it any keychain
-item whose access list admits `/usr/bin/security`. It existed because Antigravity CLI 1.5.19 and
-1.5.20 read their sign-in from the login keychain. Antigravity CLI 1.6.1 does not need it: with the
-setting off, it completed a one-turn probe and a 24-minute review run, both under this policy. 1.6.1
-is the version measured, not a known minimum.
+item whose access list admits `/usr/bin/security`. It existed because the Antigravity CLI reads its
+sign-in from the login keychain. That gain does not justify opening every such item to the commands
+an agent runs, so the exception goes even where the CLI then cannot sign in.
+
+Corrected 2026-12-28: this amendment first said that Antigravity CLI 1.6.1 signs in without the
+keychain. It does not. Its release notes say that it uses the login keychain when that is unlocked and
+a file otherwise, and a confined run after a new sign-in in the keychain failed to sign in. Two
+confined runs did complete with the setting off; which version they ran, and where they read their
+sign-in, was not recorded.
 
 Decision:
 
@@ -470,16 +475,16 @@ Decision:
   that folder holds for this policy as it does for every other.
 - **The setting is accepted and does nothing.** `child_sandbox.agy_keychain` must still be true or
   false, and is still refused in an `extends` file or a `profiles` entry. When it is true, the launch
-  goes ahead under the same policy and logs one warning, which names the settings file read, says the
-  setting does nothing, and says to install Antigravity CLI 1.6.1 or newer.
+  goes ahead under the same policy and logs one warning, which names the settings file read, and says
+  that the setting does nothing and that a sign-in kept in the keychain cannot be read.
 - **`agy_keychain_allowed` is deprecated.** It returns False and emits a `DeprecationWarning`. It and
   the setting are removed together, no sooner than the first minor release after the one that ships
   the warning.
-- **A failed sign-in offers no switch.** Under the sandbox the error says that an Antigravity CLI
-  that keeps its sign-in in the login keychain cannot read it there, and to install a newer one.
+- **A failed sign-in offers no switch.** Under the sandbox the error says that a sign-in kept
+  in the login keychain cannot be read there, and that the same sign-in again does not change that.
 
-A person whose Antigravity CLI reads its sign-in from the login keychain upgrades it, or runs it
-themselves outside lionagi, where this policy does not apply.
+A person whose Antigravity CLI keeps its sign-in in the login keychain runs it themselves outside
+lionagi, where this policy does not apply.
 
 Required checks:
 
@@ -1893,8 +1898,7 @@ Decision:
   `/usr/bin/security` reads the folder's metadata before it asks the service, so with the folder
   denied the lookup alone does not sign the CLI in (measured with Antigravity CLI 1.5.20). An agent
   profile's `deny_read` entry for the folder still holds. No other policy takes either.
-  Antigravity CLI 1.6.1 completes a turn with the setting off. Amendment 19 replaces this
-  exception: the setting does nothing, and no policy opens the service.
+  Amendment 19 replaces this exception: the setting does nothing, and no policy opens the service.
 - **The gemini-cli policy.** On a host with the sandbox, lionagi runs the whole CLI process under
   a policy built by `SeatbeltPolicy.for_workspace`, and leaves the CLI's own `--sandbox` flag out,
   since macOS refuses a second sandbox inside the first. Writes go under the working directory,

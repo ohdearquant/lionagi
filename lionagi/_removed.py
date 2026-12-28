@@ -51,7 +51,10 @@ __all__ = (
 
 _FUNCTION = "in 2.0.0 a chat_model may be a function from messages to a reply"
 _STAYS = "lionagi 1.x keeps it"
-_BUS = "attach a HookBus to the Branch with attach_hook_bus"
+_MODEL_HOOKS = (
+    "register the function with session.before_model, or hear model.answered with session.on, "
+    "which 2.0.0 has"
+)
 _COLLECTION = "keep the items in a dict by id, or in a list or a tuple"
 _IDS = "keep the ids in a list"
 _EXCHANGE = (
@@ -65,7 +68,7 @@ REMOVED: dict[str, tuple[str, str]] = {
         "{names} of iModel",
         "bound the calls with concurrency_limit; 2.0.0 also waits as a provider's limits ask",
     ),
-    "imodel-hooks": ("{names} of iModel", _BUS),
+    "imodel-hooks": ("{names} of iModel", _MODEL_HOOKS),
     "imodel-chunks": ("{names} of iModel", "read the messages Branch.run yields"),
     "imodel-endpoint": (
         "{name}",
@@ -181,13 +184,13 @@ REMOVED: dict[str, tuple[str, str]] = {
         "name it in tools=, or leave tools= out to offer all the Branch has",
     ),
     "tool-processors": ("{names} of Tool", "do it in the function"),
-    "root-name": ("lionagi.{name}", f"{_BUS}, and hear a Session's events with Session.observe"),
+    "root-name": ("lionagi.{name}", _MODEL_HOOKS),
     "testing-name": ("lionagi.testing.{name}", "use TestBranch, ScriptModel or scripted_env"),
     "operation-module": ("{name} of lionagi.operations", "call Branch.{method}"),
     # ADR-0159 Amendment 1
     "observe-call": (
         "observing APICalling",
-        "give Session.hooks a handler for HookPoint.API_POST_CALL, or read Branch.logs",
+        "subscribe to model.asked or model.answered with session.on, which 2.0.0 has",
     ),
     "operate-operative": (
         "{names} of Branch.{operation}",
@@ -216,10 +219,6 @@ REMOVED: dict[str, tuple[str, str]] = {
     "flow-loop": ("a flow under {library}", "run it under asyncio, which runs all of 2.0.0"),
     # ADR-0159 Amendment 5
     "service-name": ("lionagi.{name}", f"lionagi.iModel stays; {_FUNCTION}"),
-    "persist-refusal": (
-        "SessionObserver.persist_refusal",
-        "read persist_dropped, which counts the signals that were not written",
-    ),
     # ADR-0159 Amendment 8
     "process-group": (
         "lionagi.ln.{name}",
@@ -231,12 +230,16 @@ REMOVED: dict[str, tuple[str, str]] = {
     ),
     # ADR-0159 Amendments 10 to 12, with `instead` from `LEFT`
     "name": ("{name} from {module}", "{instead}"),
+    # with `instead` from `METHODS`
+    "method": ("{name}", "{instead}"),
     "adapt": (
         "{name}, with every adapter",
         "write each item with to_dict and read it back with from_dict, and keep a collection as a list of those dicts",
     ),
     "spec-adapter": ("adapter= of {name}", "leave it out; the model is a pydantic model"),
     "capabilities": ("Branch.{name}", "give the Branch a tool that takes the same fields"),
+    # ADR-0162 Amendment 3
+    "spec-q": ("Spec.q", "write a function that takes the value and returns True or False"),
     # ADR-0162 D8
     "pile": ("Pile", _COLLECTION),
     "progression": ("{name}", _IDS),
@@ -297,6 +300,7 @@ _ADAPTER = REMOVED["adapt"][1]
 _GRANT = REMOVED["capabilities"][1]
 _EVENT = "an operation of a flow is an Operation, with the same execution, status and invoke"
 _EXECUTOR = "use asyncio.TaskGroup with an asyncio.Semaphore"
+_UNION = "use get_origin and get_args of typing"
 _QUEUE = "pass the items between two tasks with an asyncio.Queue, or give one Branch's answer to the next as the context of its call"
 _MESSAGES = (
     "read and change the messages of a Branch through branch.msgs, which has get, add, remove, set_system and "
@@ -430,15 +434,12 @@ LEFT: dict[str, dict[str, str]] = {
             "lionagi.ln",
             "copy",
             "create_path",
-            "get_bins",
             "import_module",
             "is_coro_func",
             "is_import_installed",
             "is_same_dtype",
-            "is_union_type",
             "to_dict",
             "to_list",
-            "union_members",
         ),
         **_from(
             "lionagi.ln.types",
@@ -456,10 +457,294 @@ LEFT: dict[str, dict[str, str]] = {
         ),
         "LIONAGI_HOME": "read the environment variable LIONAGI_HOME, or take ~/.lionagi when it is not set",
         "UNDEFINED": "use Undefined of lionagi.ln.types",
+        "get_bins": _STAYS,
+        **dict.fromkeys(("is_union_type", "union_members"), _UNION),
         "hash_dict": "use hash_obj of lionagi.ln",
         "logger": "use logging.getLogger with a name of your own",
     },
 }
+
+
+# ------ what else 2.0.0 does not have: the hook bus, the signals and the observer (ADR-0161 D5), the helpers of
+# lionagi.ln and lionagi.libs that nothing in 2.0.0 calls (ADR-0162 D6), and the settings of a project directory
+# (ADR-0162 Amendment 1)
+
+_HOOKS = "register the function with session.before, session.after or session.on, which 2.0.0 has"
+_SIGNALS = "subscribe to the kind of event with session.on, which 2.0.0 has"
+_OBSERVER = "subscribe with session.on, and read what each run did from the store of the Session, which 2.0.0 has"
+_GATE = "check a tool call before it runs with session.before, which 2.0.0 has"
+_COMPILED = (
+    "a Branch puts its messages together for each call in 2.0.0, and no function of its own does it"
+)
+_PROJECT = "2.0.0 reads the user's settings.toml, and no settings file of a project directory"
+_SIGNAL_HANDLERS = "use loop.add_signal_handler of asyncio"
+_CHECK = "write a function that takes the value and returns True or False"
+
+_NODE = "declare a subclass of Node with the fields you want, and set them"
+
+# What to use instead of each method and property that leaves a class which stays (ADR-0161, ADR-0162).
+METHODS: dict[str, str] = {
+    "Session.hooks": _HOOKS,
+    "Session.observer": _OBSERVER,
+    "Session.observe": _SIGNALS,
+    "Session.route": _SIGNALS,
+    "Session.gate": _GATE,
+    "Session.clear_gate": "take the function out of session.befores, which 2.0.0 has",
+    "Session.authorize": _GATE,
+    "Session.emit": "tell an event of your own with session.bus.emit, which 2.0.0 has",
+    "Branch.attach_hook_bus": _HOOKS,
+    "Branch.authorize": _GATE,
+    "Branch.emit": "tell an event of your own with branch.actor.bus.emit, which 2.0.0 has",
+    "Branch.emit_and_log": "tell an event of your own with branch.actor.bus.emit, which 2.0.0 has",
+    "Branch.drain_signals": "wait for the events with branch.actor.bus.drain, which 2.0.0 has",
+    "Branch.on_message_added": "give the Branch a function with on_turn=, which 2.0.0 has",
+    "Node.touch": _NODE,
+    "Node.soft_delete": _NODE,
+    "Node.restore": _NODE,
+    "Node.rehash": _NODE,
+    "Event.assert_completed": "compare its status with EventStatus.COMPLETED",
+    "Event.as_fresh_event": _STAYS,
+}
+
+# Its other five names moved to lionhub, and are said as moved.
+LEFT["lionagi.hooks.builtins"] = dict.fromkeys(
+    ("log_api_metrics", "log_tool_call", "log_tool_use"), _HOOKS
+)
+LEFT["lionagi.hooks"] = dict.fromkeys(
+    (
+        "DEFAULT_HOOKS",
+        "DORMANT_POINTS",
+        "HookBus",
+        "HookHandler",
+        "HookPoint",
+        "HookSignal",
+        "StopHook",
+        "build_session_bus",
+        "hook",
+        "load_hooks_for_agent",
+        "register_handler",
+        "resolve_handler",
+        "route_message_persistence",
+        "unroute_message_persistence",
+    ),
+    _HOOKS,
+)
+LEFT["lionagi.session.signal"] = {"*": _SIGNALS}
+LEFT["lionagi.session.observer"] = {"*": _OBSERVER}
+LEFT["lionagi.session"].update(
+    {
+        **dict.fromkeys(
+            (
+                "NodeAwaitingApproval",
+                "NodeCancelled",
+                "NodeEscalated",
+                "NodeLifecycleState",
+                "NodePaused",
+                "NodeQueued",
+                "NodeSpawned",
+                "RunEnd",
+                "RunFailed",
+                "RunStart",
+                "Signal",
+                "StructuredOutput",
+                "lane_for",
+            ),
+            _SIGNALS,
+        ),
+        "SessionObserver": _OBSERVER,
+        "ToolInvocation": _GATE,
+        "OUTBOX": _EXCHANGE,
+    }
+)
+LEFT["lionagi.protocols.action.manager"] = {
+    "ActionManager": "register tools with branch.register_tools and read them from branch.tools, which 2.0.0 has",
+    **_from("lionagi", "load_mcp_tools"),
+    "qualified_mcp_name": _STAYS,
+}
+LEFT["lionagi.protocols.action.gate"] = {"*": _GATE}
+LEFT["lionagi.protocols.action.tool_hooks"] = {
+    "*": _GATE,
+    **_from("lionagi.protocols.action.tool", "ActionGovernanceDeniedError"),
+}
+LEFT["lionagi.protocols.flow_requests"] = {"SPAWN_ALLOWED_OPERATIONS": _STAYS}
+LEFT["lionagi.protocols.generic"].update(
+    {
+        "LogManager": "use DataLogger, of which it is another name",
+        "LogManagerConfig": "use DataLoggerConfig, of which it is another name",
+    }
+)
+LEFT["lionagi.protocols.graph"] = dict.fromkeys(("NodeConfig", "create_node"), _STAYS)
+LEFT["lionagi.protocols.messages"].update(
+    {
+        **dict.fromkeys(("CustomParser", "CustomRenderer", "StructureFormat"), _STAYS),
+        "create_message": _MAKE,
+        "prepare_messages_for_chat": _COMPILED,
+    }
+)
+LEFT["lionagi.ln"].update(
+    {
+        **dict.fromkeys(
+            (
+                "BcallParams",
+                "DuplicateRegistryKeyError",
+                "DuplicateRegistryOwnerError",
+                "GENESIS_HASH",
+                "LeakInfo",
+                "LeakTracker",
+                "Registry",
+                "RegistryCompositionError",
+                "RegistryEntry",
+                "RegistryFragment",
+                "RegistryOverride",
+                "RegistryOverrideRule",
+                "RegistryRecord",
+                "RegistrySource",
+                "RegistryValueError",
+                "bcall",
+                "compute_chain_hash",
+                "effective_deadline",
+                "get_bins",
+                "json_lines_iter",
+                "make_options",
+                "parse_duration",
+                "raise_if_non_finite",
+                "short_id",
+                "track_resource",
+                "untrack_resource",
+            ),
+            _STAYS,
+        ),
+        "ToListParams": "call to_list of lionagi.ln with the same arguments",
+        **dict.fromkeys(
+            (
+                "cache_cancelled_exc_class",
+                "cancelled_exc_classes",
+                "get_cancelled_exc_class",
+            ),
+            "catch asyncio.CancelledError",
+        ),
+        "is_cancelled": "use isinstance with asyncio.CancelledError",
+        **dict.fromkeys(
+            (
+                "non_cancel_subgroup",
+                "split_cancellation",
+            ),
+            "use the split method of the group with asyncio.CancelledError",
+        ),
+        **dict.fromkeys(
+            (
+                "BaseExceptionGroup",
+                "ExceptionGroup",
+            ),
+            "Python has it without an import",
+        ),
+        "Condition": "use asyncio.Condition",
+        **dict.fromkeys(
+            (
+                "ConcurrencyEvent",
+                "Event",
+            ),
+            "use asyncio.Event",
+        ),
+        "Queue": "use asyncio.Queue",
+        "CompletionStream": "use asyncio.as_completed",
+        "run_async": "use asyncio.run",
+        **dict.fromkeys(
+            (
+                "shield",
+                "shield_quietly",
+            ),
+            "use asyncio.shield",
+        ),
+        "fail_after": "use asyncio.timeout",
+        "fail_at": "use asyncio.timeout_at",
+        "gather": "use asyncio.gather, or asyncio.TaskGroup, which stops the others on an error",
+        "sleep": "use asyncio.sleep",
+        "current_time": "use the time method of asyncio.get_running_loop()",
+        "maybe_await": "await the value when inspect.isawaitable says it can be",
+        "move_on_at": "use asyncio.timeout_at, and catch the TimeoutError it raises",
+        "race": "use asyncio.wait with return_when=asyncio.FIRST_COMPLETED",
+        "acreate_path": "use create_path of lionagi.ln",
+        "fuzzy_validate_pydantic": "use fuzzy_validate_mapping of lionagi.ln, then model_validate of the model",
+        "get_orjson_default": "use get_json_default of lionagi.ln, which 2.0.0 has",
+        "retry": "write the loop, and catch what you retry on",
+        "bounded_map": _EXECUTOR,
+        "async_synchronized": "take the lock with async with, in the method",
+        **dict.fromkeys(
+            (
+                "extract_types",
+                "is_union_type",
+                "union_members",
+                "unwrap_optional",
+            ),
+            _UNION,
+        ),
+        "compute_hash": "use hashlib, over what json_dumpb writes for a value that is not text or bytes",
+        **dict.fromkeys(
+            (
+                "hash_fd",
+                "hash_file",
+            ),
+            "use hashlib.file_digest",
+        ),
+        "HashAlgorithm": "give hashlib the name of the algorithm",
+        "MAX_HASH_INPUT_BYTES": "compare the length with a limit of your own",
+        **dict.fromkeys(
+            (
+                "FieldRef",
+                "Filter",
+                "RoleFilter",
+                "SpecFilter",
+                "TypeFilter",
+                "all_of",
+                "as_filter",
+                "resolve_path",
+            ),
+            _CHECK,
+        ),
+        **dict.fromkeys(
+            (
+                "SigtermInterrupt",
+                "sigterm_received",
+                "temporary_signal_handlers",
+            ),
+            _SIGNAL_HANDLERS,
+        ),
+    }
+)
+LEFT["lionagi.libs"] = {
+    **dict.fromkeys(
+        (
+            "EXACT_SECRET_FIELD_NAMES",
+            "SCHEMA_MODEL_MODULE",
+            "SECRET_KEY_MARKERS",
+            "deep_merge",
+            "deep_update",
+            "extract_code_block",
+            "flatten",
+            "fold_field_name",
+            "get_target_container",
+            "is_secret_field_name",
+            "load_pydantic_model_from_schema",
+            "unflatten",
+        ),
+        _STAYS,
+    ),
+}
+LEFT["lionagi.settings"] = dict.fromkeys(
+    (
+        "check_project_settings_file",
+        "find_project_settings_file",
+        "load_global_settings_layer",
+        "load_project_settings_layer",
+        "load_settings",
+        "merge_settings_layers",
+        "project_search_dirs",
+        "project_search_root",
+        "settings_layers",
+    ),
+    _PROJECT,
+)
 
 # ------ whose line it is
 
@@ -484,7 +769,14 @@ _quiet: ContextVar[bool] = ContextVar("lionagi_removed_quiet", default=False)
 
 
 def _package(frame: FrameType) -> str:
-    return str(frame.f_globals.get("__name__")).partition(".")[0]
+    package = str(frame.f_globals.get("__name__")).partition(".")[0]
+    if (
+        package == "__main__"
+    ):  # a module of lionagi or the hub that `python -m` runs is still theirs
+        run = str(getattr(frame.f_globals.get("__spec__"), "name", None)).partition(".")[0]
+        if run == "lionagi" or run in _HUB:
+            return run
+    return package
 
 
 def _program(skip: int, passed_on: bool) -> FrameType | None:
@@ -543,8 +835,16 @@ def warn_removed_name(key: str, /, **names: Any) -> None:
     """`warn_removed` for a module's `__getattr__`. `from package import name` asks for the name twice, and the
     first time it is the import system that asks whether there is one. `inspect` reads a class by the path of its
     module when it is asked about a method, which is no use of the path."""
-    if _package(sys._getframe(2)) not in ("_frozen_importlib", "importlib", "inspect"):
-        warn_removed(key, skip=2, **names)
+    frame, skip = sys._getframe(2), 2
+    if frame.f_code is _Leaving.__getattribute__.__code__:  # the module is one whose names are said
+        frame, skip = frame.f_back, 3
+    if _package(frame) not in ("_frozen_importlib", "importlib", "inspect"):
+        warn_removed(key, skip=skip, **names)
+
+
+def warn_method(name: str) -> None:
+    """Say `METHODS[name]` at the line of the program that calls or reads the method this is called from."""
+    warn_removed("method", skip=2, name=name, instead=METHODS[name])
 
 
 @contextmanager
@@ -1005,7 +1305,7 @@ def check_logs(logs: Iterable[Any]) -> None:
 
 
 def check_observed(keys: Iterable[Any]) -> None:
-    """Says it when a program asks to hear of the class of a model call."""
+    """Says Session.observe, and what to hear in place of the class of a model call."""
     if any(
         isinstance(key, type)
         and key.__name__ == "APICalling"
@@ -1013,6 +1313,8 @@ def check_observed(keys: Iterable[Any]) -> None:
         for key in keys
     ):
         warn_removed("observe-call", skip=2)
+    else:
+        warn_removed("method", skip=2, name="Session.observe", instead=METHODS["Session.observe"])
 
 
 # ------ a tool
