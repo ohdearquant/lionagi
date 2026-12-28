@@ -3,13 +3,13 @@
 
 """Coverage tests for lionagi.ln._utils."""
 
+import asyncio
 import threading
 import warnings
 from datetime import UTC, datetime
 from typing import Union
 from uuid import UUID, uuid4
 
-import anyio
 import pytest
 
 from lionagi.ln import _utils as lu
@@ -195,7 +195,7 @@ class TestAsyncSynchronizedDecorator:
     def test_async_decorator_uses_lock(self):
         class AsyncCounter:
             def __init__(self):
-                self._async_lock = anyio.Lock()
+                self._async_lock = asyncio.Lock()
                 self.value = 0
 
             @async_synchronized
@@ -208,4 +208,4 @@ class TestAsyncSynchronizedDecorator:
             assert await c.inc(3) == 3
             assert await c.inc(4) == 7
 
-        anyio.run(main)
+        asyncio.run(main())

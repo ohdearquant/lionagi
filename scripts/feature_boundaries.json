@@ -795,10 +795,6 @@
     }
   },
   "requirements": {
-    "anyio": {
-      "layer": "foundation",
-      "owner": "concurrency"
-    },
     "cryptography": {
       "layer": "root",
       "owner": "testing"
@@ -911,17 +907,9 @@
       "layer": "root",
       "owner": "development"
     },
-    "sniffio": {
-      "layer": "foundation",
-      "owner": "concurrency"
-    },
     "tiktoken": {
       "layer": "sdk",
       "owner": "model_invocation"
-    },
-    "trio": {
-      "layer": "root",
-      "owner": "testing"
     },
     "typing-extensions": {
       "layer": "foundation",

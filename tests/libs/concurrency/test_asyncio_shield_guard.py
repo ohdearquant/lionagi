@@ -95,7 +95,7 @@ def test_detector_reports_every_spelling_of_asyncio_shield():
 def test_detector_ignores_shields_that_are_not_asyncios():
     sources = [
         "from elsewhere import shield\nshield(work)\n",
-        "import anyio\nwith anyio.CancelScope(shield=True):\n    pass\n",
+        "import elsewhere\nwith elsewhere.CancelScope(shield=True):\n    pass\n",
         "import asyncio\nasyncio.wait_for(work(), 1)\n",
         "class Wrapper:\n    def shield(self):\n        pass\n\n\nWrapper().shield()\n",
     ]

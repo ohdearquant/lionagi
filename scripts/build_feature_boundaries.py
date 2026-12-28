@@ -52,7 +52,6 @@ ROOT_MODULES = {
 }
 
 REQUIREMENT_GROUPS = {
-    ("foundation", "concurrency"): "anyio sniffio",
     ("foundation", "serialization"): "pyyaml",
     ("foundation", "models"): "pydantic typing-extensions",
     ("foundation", "collections"): "pandas",
@@ -64,7 +63,7 @@ REQUIREMENT_GROUPS = {
     (
         "root",
         "testing",
-    ): "pytest pytest-asyncio pytest-cov pytest-xdist pytest-timeout trio hypothesis pyarrow msgspec jsonschema cryptography packaging",
+    ): "pytest pytest-asyncio pytest-cov pytest-xdist pytest-timeout hypothesis pyarrow msgspec jsonschema cryptography packaging",
     ("root", "development"): "ipython ruff",
     (
         "root",

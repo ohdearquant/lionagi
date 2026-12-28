@@ -3,7 +3,6 @@ import unittest
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
-import anyio
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
@@ -46,7 +45,7 @@ class TestLCallFunction(unittest.IsolatedAsyncioTestCase):
 
     async def test_lcall_with_timeout(self):
         async def blocked(x: int) -> int:
-            await anyio.sleep_forever()
+            await asyncio.Event().wait()
             return x
 
         inputs = [1, 2, 3]
@@ -81,7 +80,7 @@ class TestLCallFunction(unittest.IsolatedAsyncioTestCase):
 
     async def test_lcall_with_backoff_factor(self):
         inputs = [1, 2, 3]
-        with patch("anyio.sleep", new_callable=AsyncMock) as mock_sleep:
+        with patch("lionagi.ln._async_call.sleep", new_callable=AsyncMock) as mock_sleep:
             await alcall(
                 inputs,
                 mock_func_with_error,

@@ -8,11 +8,6 @@ authors = [
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-    "anyio>=4.14.2",
-    # Imported directly to detect the running async backend.
-    # anyio dropped sniffio from its own dependencies in 4.10, so it is no
-    # longer supplied transitively and must be declared here.
-    "sniffio>=1.3.0",
     "pydantic>=2.11",
     "tiktoken>=0.10.0",
     "pyyaml>=6.0",
@@ -52,7 +47,6 @@ dev = [
     "mkdocs-minify-plugin>=0.8.0",
     "mkdocstrings>=0.30.0",
     "mkdocstrings-python>=1.17.0",
-    "trio>=0.30.0",
     "hypothesis>=6.152.2",
     "pyarrow>=21.0.0",
     "pytest-xdist>=3.8.0",
@@ -151,8 +145,7 @@ extend-immutable-calls = ["pydantic.Field"]
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 "importlib.import_module" = {msg = "Use lionagi.ln.import_module in this migrated module."}
 "asyncio.sleep" = {msg = "Use lionagi.ln.concurrency.sleep in this migrated module."}
-"anyio.sleep" = {msg = "Use lionagi.ln.concurrency.sleep in this migrated module."}
-"anyio.to_thread.run_sync" = {msg = "Use lionagi.ln.concurrency.run_sync in this migrated module."}
+"asyncio.to_thread" = {msg = "Use lionagi.ln.concurrency.run_sync in this migrated module."}
 
 [tool.pytest.ini_options]
 # --max-worker-restart belongs here rather than only in scripts/ci.sh, so that it
@@ -171,13 +164,7 @@ extend-immutable-calls = ["pydantic.Field"]
 # passes --max-worker-restart=0. scripts/ci.sh checks distinct collected and
 # reported test IDs; a caller who runs pytest directly gets no such check.
 addopts = "-q -ra --strict-config --strict-markers --tb=short --maxfail=5 -n auto --dist loadfile --max-worker-restart=4"
-# Strict, so that a test written for anyio (marked `anyio`, or taking the
-# `anyio_backend` fixture) runs on the backend it is parametrized with. Auto
-# mode hands every coroutine test to pytest-asyncio, which ran each [trio] case
-# on asyncio. Coroutine tests that carry neither mark are handed to
-# pytest-asyncio by tests/conftest.py, and async fixtures are declared with
-# pytest_asyncio.fixture.
-asyncio_mode = "strict"
+asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "session"
 testpaths = ["tests"]
 python_files = ["test_*.py"]

@@ -1,19 +1,19 @@
 """Tests for alcall and bcall functions."""
 
+import asyncio
+import time
 from typing import Any
 from unittest.mock import AsyncMock, call, patch
 
-import anyio
 import pytest
-from anyio.lowlevel import checkpoint
 from pydantic import BaseModel
 
 from lionagi.ln import AlcallParams, alcall
-from lionagi.ln.concurrency import BaseExceptionGroup
+from lionagi.ln.concurrency import BaseExceptionGroup, create_task_group
 
 
 async def async_func(x: int, add: int = 0) -> int:
-    await checkpoint()
+    await asyncio.sleep(0)
     return x + add
 
 
@@ -22,7 +22,7 @@ def sync_func(x: int, add: int = 0) -> int:
 
 
 async def async_func_with_error(x: int) -> int:
-    await checkpoint()
+    await asyncio.sleep(0)
     if x == 3:
         raise ValueError("mock error")
     return x
@@ -43,24 +43,20 @@ class PydanticTestModel(BaseModel):
 
 
 class TestAlcallBasic:
-    @pytest.mark.anyio
     async def test_alcall_basic_async_function(self):
         inputs = [1, 2, 3]
         results = await alcall(inputs, async_func, add=1)
         assert results == [2, 3, 4]
 
-    @pytest.mark.anyio
     async def test_alcall_basic_sync_function(self):
         inputs = [1, 2, 3]
         results = await alcall(inputs, sync_func)
         assert results == [1, 2, 3]
 
-    @pytest.mark.anyio
     async def test_alcall_empty_input(self):
         results = await alcall([], async_func)
         assert results == []
 
-    @pytest.mark.anyio
     @pytest.mark.parametrize("is_coro", [True, False])
     async def test_alcall_passes_a_keyword_named_index_to_func(self, is_coro):
         async def add_index_async(value: int, *, index: int) -> int:
@@ -72,7 +68,6 @@ class TestAlcallBasic:
         func = add_index_async if is_coro else add_index_sync
         assert await alcall([1, 2], func, index=40) == [41, 42]
 
-    @pytest.mark.anyio
     @pytest.mark.parametrize("is_coro", [True, False])
     @pytest.mark.parametrize("keyword", ["limiter", "abandon_on_cancel", "cancellable"])
     async def test_alcall_preserves_offload_named_callable_keywords(self, is_coro, keyword):
@@ -89,7 +84,6 @@ class TestAlcallBasic:
         results = await alcall([1, 2], target, ordinary=ordinary_value, **{keyword: business_value})
         assert results == [(1, ordinary_value, business_value), (2, ordinary_value, business_value)]
 
-    @pytest.mark.anyio
     @pytest.mark.parametrize("is_coro", [True, False])
     async def test_alcall_preserves_target_error_with_offload_named_keywords(self, is_coro):
         error = ValueError("target failed")
@@ -114,84 +108,70 @@ class TestAlcallBasic:
 
 
 class TestAlcallFuncValidation:
-    @pytest.mark.anyio
     async def test_alcall_func_as_list_with_one_callable(self):
         inputs = [1, 2, 3]
         results = await alcall(inputs, [async_func])
         assert results == [1, 2, 3]
 
-    @pytest.mark.anyio
     async def test_alcall_func_as_tuple_with_one_callable(self):
         inputs = [1, 2, 3]
         results = await alcall(inputs, (sync_func,))
         assert results == [1, 2, 3]
 
-    @pytest.mark.anyio
     async def test_alcall_func_not_callable_not_iterable_raises(self):
         with pytest.raises(ValueError, match="func must be callable"):
             await alcall([1, 2, 3], 123)
 
-    @pytest.mark.anyio
     async def test_alcall_func_iterable_with_multiple_callables_raises(self):
         with pytest.raises(ValueError, match="Only one callable"):
             await alcall([1, 2, 3], [async_func, sync_func])
 
-    @pytest.mark.anyio
     async def test_alcall_func_iterable_with_non_callable_raises(self):
         with pytest.raises(ValueError, match="Only one callable"):
             await alcall([1, 2, 3], ["not_callable"])
 
-    @pytest.mark.anyio
     async def test_alcall_func_empty_iterable_raises(self):
         with pytest.raises(ValueError, match="Only one callable"):
             await alcall([1, 2, 3], [])
 
 
 class TestAlcallInputProcessing:
-    @pytest.mark.anyio
     async def test_alcall_input_flatten(self):
         inputs = [[1, 2], [3, 4]]
         results = await alcall(inputs, async_func, input_flatten=True)
         assert results == [1, 2, 3, 4]
 
-    @pytest.mark.anyio
     async def test_alcall_input_dropna(self):
         inputs = [1, None, 2, None, 3]
         results = await alcall(inputs, async_func, input_dropna=True)
         assert results == [1, 2, 3]
 
-    @pytest.mark.anyio
     async def test_alcall_input_pydantic_model(self):
         model = PydanticTestModel(value=5)
         results = await alcall(model, lambda x: x.value * 2)
         assert results == [10]
 
-    @pytest.mark.anyio
     async def test_alcall_input_tuple(self):
         inputs = (1, 2, 3)
         results = await alcall(inputs, async_func)
         assert results == [1, 2, 3]
 
-    @pytest.mark.anyio
     async def test_alcall_input_generator(self):
         inputs = (x for x in [1, 2, 3])
         results = await alcall(inputs, async_func)
         assert results == [1, 2, 3]
 
-    @pytest.mark.anyio
     async def test_alcall_input_range(self):
         inputs = range(3)
         results = await alcall(inputs, async_func)
         assert results == [0, 1, 2]
 
-    @pytest.mark.anyio
     async def test_alcall_input_non_iterable(self):
         result = await alcall(5, async_func)
         assert result == [5]
 
 
 class TestAlcallRetryTimeout:
-    @pytest.mark.anyio
     async def test_alcall_with_retries_async_func(self):
         inputs = [1, 2, 3]
         results = await alcall(
@@ -203,7 +183,6 @@ class TestAlcallRetryTimeout:
         )
         assert results == [1, 2, 0]
 
-    @pytest.mark.anyio
     async def test_alcall_with_retries_sync_func(self):
         inputs = [1, 2, 3]
         results = await alcall(
@@ -215,11 +194,10 @@ class TestAlcallRetryTimeout:
         )
         assert results == [1, 2, 0]
 
-    @pytest.mark.anyio
     async def test_alcall_timeout_async_function(self):
 
         async def slow_async_func(x: int) -> int:
-            await anyio.sleep_forever()
+            await asyncio.Event().wait()
             return x
 
         inputs = [1, 2, 3]
@@ -232,14 +210,13 @@ class TestAlcallRetryTimeout:
         )
         assert results == ["timeout", "timeout", "timeout"]
 
-    @pytest.mark.anyio
     async def test_alcall_timeout_sync_function(self, monkeypatch):
 
         def slow_sync_func(x: int) -> int:  # pragma: no cover - replaced at thread seam
             return x
 
         async def blocked_run_sync(*args, **kwargs):
-            await anyio.sleep_forever()
+            await asyncio.Event().wait()
 
         monkeypatch.setattr("lionagi.ln._async_call.run_sync", blocked_run_sync)
 
@@ -253,7 +230,6 @@ class TestAlcallRetryTimeout:
         )
         assert results == ["timeout"]
 
-    @pytest.mark.anyio
     async def test_alcall_timeout_does_not_interrupt_a_running_sync_worker(self):
         import threading
         import time
@@ -278,14 +254,13 @@ class TestAlcallRetryTimeout:
         assert finished == [7]
         assert results == [7]
 
-    @pytest.mark.anyio
     @pytest.mark.parametrize("is_coro", [True, False])
     async def test_alcall_timeout_without_a_default_raises_timeout_error(
         self, monkeypatch, is_coro
     ):
 
         async def slow_async_func(x: int) -> int:
-            await anyio.sleep_forever()
+            await asyncio.Event().wait()
             return x
 
         def slow_sync_func(x: int) -> int:  # pragma: no cover - replaced at thread seam
@@ -295,7 +270,7 @@ class TestAlcallRetryTimeout:
         # finishes late still returns its result. This stand-in for the thread call can
         # be cancelled, which reaches the timeout branch the sync path shares.
         async def blocked_run_sync(*args, **kwargs):
-            await anyio.sleep_forever()
+            await asyncio.Event().wait()
 
         monkeypatch.setattr("lionagi.ln._async_call.run_sync", blocked_run_sync)
 
@@ -307,9 +282,8 @@ class TestAlcallRetryTimeout:
                 retry_attempts=0,
             )
 
-    @pytest.mark.anyio
     async def test_alcall_retry_backoff(self):
-        with patch("anyio.sleep", new_callable=AsyncMock) as mock_sleep:
+        with patch("lionagi.ln._async_call.sleep", new_callable=AsyncMock) as mock_sleep:
             inputs = [3]  # Only one item that triggers error
             await alcall(
                 inputs,
@@ -323,7 +297,6 @@ class TestAlcallRetryTimeout:
 
 
 class TestAlcallExceptionHandling:
-    @pytest.mark.anyio
     async def test_alcall_exception_reraises_after_retry_exhaustion(self):
         attempts = []
 
@@ -341,7 +314,6 @@ class TestAlcallExceptionHandling:
 
         assert attempts == [1, 1, 1]
 
-    @pytest.mark.anyio
     async def test_alcall_concurrent_failures_only_propagate_worker_errors(self):
         with pytest.raises(BaseException) as exc_info:
             await alcall(
@@ -365,7 +337,6 @@ class TestAlcallExceptionHandling:
             "Error for 3",
         }
 
-    @pytest.mark.anyio
     async def test_alcall_exception_with_retry_default_no_reraise(self):
         inputs = [1, 2, 3]
         results = await alcall(
@@ -379,28 +350,24 @@ class TestAlcallExceptionHandling:
 
 
 class TestAlcallConcurrency:
-    @pytest.mark.anyio
     async def test_alcall_max_concurrent(self):
         inputs = [1, 2, 3, 4, 5]
         results = await alcall(inputs, async_func, max_concurrent=2)
         assert results == [1, 2, 3, 4, 5]
 
-    @pytest.mark.anyio
     async def test_alcall_throttle_period(self):
         inputs = [1, 2, 3]
         results = await alcall(inputs, async_func, throttle_period=0.01)
         assert results == [1, 2, 3]
 
-    @pytest.mark.anyio
     async def test_alcall_delay_before_start(self):
-        with patch("anyio.sleep", new_callable=AsyncMock) as mock_sleep:
+        with patch("lionagi.ln._async_call.sleep", new_callable=AsyncMock) as mock_sleep:
             inputs = [1, 2, 3]
             await alcall(inputs, async_func, delay_before_start=0.5)
             mock_sleep.assert_any_call(0.5)
 
 
 class TestAlcallOutputProcessing:
-    @pytest.mark.anyio
     async def test_alcall_output_flatten(self):
 
         async def func_returning_list(x: int) -> list:
@@ -410,7 +377,6 @@ class TestAlcallOutputProcessing:
         results = await alcall(inputs, func_returning_list, output_flatten=True)
         assert results == [1, 2, 2, 4, 3, 6]
 
-    @pytest.mark.anyio
     async def test_alcall_output_dropna(self):
 
         async def func_with_none(x: int) -> Any:
@@ -420,7 +386,6 @@ class TestAlcallOutputProcessing:
         results = await alcall(inputs, func_with_none, output_dropna=True)
         assert results == [1, 3]
 
-    @pytest.mark.anyio
     async def test_alcall_output_unique(self):
 
         async def func_with_duplicates(x: int) -> list:
@@ -440,7 +405,6 @@ class TestParams:
     # AlcallParams/BcallParams.__call__ are thin alcall/bcall wrappers; dataclass inheritance
     # makes them hard to unit-test directly — coverage comes from the alcall tests above.
 
-    @pytest.mark.anyio
     async def test_alcall_params_concept(self):
         # Verify the class exists and has correct structure
         assert hasattr(AlcallParams, "__call__")
@@ -451,7 +415,6 @@ class TestParams:
 
 
 class TestEdgeCases:
-    @pytest.mark.anyio
     async def test_alcall_combined_input_output_processing(self):
 
         async def func_returning_list(x: int) -> list:
@@ -466,7 +429,6 @@ class TestEdgeCases:
         )
         assert results == [1, 2, 2, 4, 3, 6, 4, 8]
 
-    @pytest.mark.anyio
     async def test_alcall_with_both_flatten_and_unique(self):
 
         async def func_with_duplicates(x: int) -> list:
@@ -481,7 +443,6 @@ class TestEdgeCases:
         )
         assert sorted(results) == [1, 2, 3, 4]
 
-    @pytest.mark.anyio
     async def test_alcall_max_concurrent_with_throttle(self):
         inputs = [1, 2, 3, 4, 5]
         results = await alcall(
@@ -494,7 +455,6 @@ class TestEdgeCases:
 
 
 class TestReturnExceptions:
-    @pytest.mark.anyio
     async def test_return_exceptions_collects_errors(self):
 
         async def maybe_fail(x: int) -> int:
@@ -507,7 +467,6 @@ class TestReturnExceptions:
         assert isinstance(results[1], ValueError)
         assert results[2] == 30
 
-    @pytest.mark.anyio
     async def test_return_exceptions_preserves_order(self):
 
         async def flaky(x: int) -> int:
@@ -522,7 +481,6 @@ class TestReturnExceptions:
         assert isinstance(results[3], RuntimeError)
         assert results[4] == 5
 
-    @pytest.mark.anyio
     async def test_return_exceptions_false_raises(self):
 
         async def fail(x: int) -> int:
@@ -531,12 +489,10 @@ class TestReturnExceptions:
         with pytest.raises(ValueError, match="boom"):
             await alcall([1], fail, return_exceptions=False)
 
-    @pytest.mark.anyio
     async def test_return_exceptions_all_succeed(self):
         results = await alcall([1, 2, 3], async_func, return_exceptions=True)
         assert results == [1, 2, 3]
 
-    @pytest.mark.anyio
     async def test_return_exceptions_preserves_child_cancel_payload(self):
         import asyncio
 
@@ -635,4 +591,35 @@ def test_alcall_input_unique_without_flatten_raises():
         return await alcall([1, 1], lambda x: x, input_unique=True)
 
     with pytest.raises(ValueError, match="unique=True requires flatten=True"):
-        anyio.run(_run)
+        asyncio.run(_run())
+
+
+async def test_a_sync_function_that_fails_after_the_timeout_raises_its_error():
+    def slow(x):
+        time.sleep(0.1)
+        raise ValueError("late")
+
+    with pytest.raises(ValueError, match="late"):
+        await alcall([1], slow, retry_timeout=0.01)
+
+
+async def test_alcall_gives_its_default_when_the_cleanup_of_a_timed_out_call_fails():
+    async def fails_when_cancelled():
+        try:
+            await asyncio.sleep(10)
+        except asyncio.CancelledError:
+            raise OSError("the cleanup failed") from None
+
+    async def call_with_a_group(_):
+        async with create_task_group() as group:
+            group.start_soon(fails_when_cancelled)
+
+    results = await alcall(
+        [0],
+        call_with_a_group,
+        retry_timeout=0.02,
+        retry_attempts=1,
+        retry_initial_delay=0.01,
+        retry_default="default",
+    )
+    assert results == ["default"]

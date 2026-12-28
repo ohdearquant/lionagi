@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).parents[2] / "benchmarks"))
 
 from ci_check_provenance import PYTHON_IDENTITY_META_KEYS, check  # noqa: E402
 
-SUITE = "concurrency-asyncio"
+SUITE = "concurrency"
 PYTHON_IDENTITY = {
     "python_full_version": "3.12.1 (stable)",
     "python_build": "main build",
@@ -28,7 +28,7 @@ def _write_result(
     directory.mkdir()
     meta = {
         "lionagi_file": lionagi_file,
-        "anyio": "4.9.0",
+        "pydantic": "2.11.0",
         **PYTHON_IDENTITY,
         **(meta_overrides or {}),
     }
@@ -88,8 +88,8 @@ def test_check_rejects_invalid_scenario_coverage(
 
 
 def test_check_rejects_dependency_version_mismatch(tmp_path, capsys):
-    assert not _check_pair(tmp_path, current_meta={"anyio": "4.10.0"})
-    assert "anyio version differs" in capsys.readouterr().err
+    assert not _check_pair(tmp_path, current_meta={"pydantic": "2.12.0"})
+    assert "pydantic version differs" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("identity_key", PYTHON_IDENTITY_META_KEYS)

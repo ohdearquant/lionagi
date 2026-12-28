@@ -216,7 +216,6 @@ class Event(Element):
     q: ClassVar[_EventQuery] = _EventQuery()
 
     # Lazily-created asyncio.Event signalled on terminal status transitions.
-    # TODO: migrate to anyio.Event (needs .clear() audit first).
     _completion_event: asyncio.Event | None = PrivateAttr(default=None)
 
     # Terminal statuses that signal completion.

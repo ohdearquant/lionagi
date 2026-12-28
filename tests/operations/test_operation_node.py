@@ -8,10 +8,10 @@ from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID
 
 import pytest
-from anyio import get_cancelled_exc_class
 from pydantic import BaseModel
 
 from lionagi import Branch
+from lionagi.ln.concurrency import get_cancelled_exc_class
 from lionagi.operations.node import BranchOperations, Operation
 from lionagi.protocols.generic.event import EventStatus
 

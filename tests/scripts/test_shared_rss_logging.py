@@ -30,7 +30,7 @@ import pytest
 def test_shared_hook_probe(request, pytestconfig):
     with pytest.raises(pytest.FixtureLookupError):
         request.getfixturevalue("plugin_home")
-    for name in ("pytest_addoption", "pytest_collection_modifyitems", "pytest_pycollect_makeitem",
+    for name in ("pytest_addoption", "pytest_collection_modifyitems",
                  "pytest_runtest_makereport", "pytest_runtest_protocol"):
         hooks = getattr(pytestconfig.hook, name).get_hookimpls()
         shared = [h for h in hooks if h.function.__module__.startswith("tests._shared")]

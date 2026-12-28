@@ -51,9 +51,9 @@ from .types import (
     resolve_path,
 )
 
-# Deferred off the cold `import lionagi` path: `.concurrency` (and `_utils`,
-# which import anyio at module scope) and `_async_call`/`_to_list` (measured as the
-# two most expensive submodules at import time). Resolved lazily via __getattr__,
+# Deferred off the cold `import lionagi` path: `.concurrency` (which imports asyncio),
+# `_utils`, and `_async_call`/`_to_list` (measured as the two most expensive
+# submodules at import time). Resolved lazily via __getattr__,
 # same registry-based convention as lazy_import() uses elsewhere in the package.
 _LAZY_MAP: dict[str, tuple[str, str | None]] = {
     # ._async_call
@@ -61,7 +61,7 @@ _LAZY_MAP: dict[str, tuple[str, str | None]] = {
     "alcall": ("_async_call", "alcall"),
     # ._to_list
     "to_list": ("_to_list", "to_list"),
-    # ._utils (imports anyio.Path at module scope)
+    # ._utils
     "async_synchronized": ("_utils", "async_synchronized"),
     "coerce_created_at": ("_utils", "coerce_created_at"),
     "copy": ("_utils", "copy"),
@@ -77,7 +77,7 @@ _LAZY_MAP: dict[str, tuple[str, str | None]] = {
     "synchronized": ("_utils", "synchronized"),
     "to_uuid": ("_utils", "to_uuid"),
     "union_members": ("_utils", "union_members"),
-    # .concurrency (imports anyio)
+    # .concurrency
     "create_task_group": ("concurrency", "create_task_group"),
     "fail_after": ("concurrency", "fail_after"),
     "gather": ("concurrency", "gather"),

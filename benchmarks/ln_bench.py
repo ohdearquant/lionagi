@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import platform
 import statistics
@@ -11,8 +12,6 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-
-import anyio
 
 from benchmarks._compat import cpu_probe, dep_version, lionagi_provenance, soft_import
 
@@ -65,7 +64,7 @@ async def _bench_repeat(name: str, repeat: int, fn: Callable[[], Coroutine[Any, 
 def scenario_alcall_async_noop_1000_conc_100() -> Callable[[], Coroutine[Any, Any, Any]]:
     async def _run():
         async def noop(x):
-            await anyio.sleep(0)
+            await asyncio.sleep(0)
             return x
 
         input_ = list(range(1000))
@@ -183,7 +182,7 @@ def system_info() -> dict[str, Any]:
     return {
         "python": sys.version.split()[0],
         "platform": platform.platform(),
-        "anyio": dep_version("anyio"),
+        "pydantic": dep_version("pydantic"),
         "timestamp": datetime.now(UTC).isoformat(),
         "cpu_probe_seconds": cpu_probe(),
         **lionagi_provenance(),
@@ -215,7 +214,6 @@ def compare_results(current: dict[str, Any], baseline: dict[str, Any]) -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="LN function micro-benchmarks")
-    parser.add_argument("--backend", choices=["asyncio", "trio"], default="asyncio")
     parser.add_argument("--repeat", type=int, default=3)
     parser.add_argument("--json", action="store_true", help="Print JSON to stdout")
     parser.add_argument("--output", type=str, default="")
@@ -227,12 +225,10 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    # Run under selected backend to ensure alcall operates deterministically
-    results = anyio.run(run_benchmarks_async, args.repeat, backend=args.backend)
+    results = asyncio.run(run_benchmarks_async(args.repeat))
 
     payload: dict[str, Any] = {
         "meta": {
-            "backend": args.backend,
             **system_info(),
         },
         "results": results,
@@ -244,7 +240,7 @@ def main() -> None:
     else:
         ts = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
         out_dir = Path(__file__).parent / "results"
-        out_path = out_dir / f"ln-{ts}-{args.backend}.json"
+        out_path = out_dir / f"ln-{ts}.json"
     save_results(payload, out_path)
 
     print(f"Saved results -> {out_path}")

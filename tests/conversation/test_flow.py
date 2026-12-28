@@ -6,10 +6,10 @@ import sqlite3
 import time
 from contextlib import aclosing, nullcontext
 
-import anyio
 import pytest
 
 from lionagi.conversation import Branch, Session
+from lionagi.ln.concurrency import CancelScope
 from lionagi.operations.node import create_operation
 from lionagi.protocols.flow_requests import SpawnRequest
 from lionagi.protocols.graph.edge import Edge
@@ -414,7 +414,7 @@ async def by_a_scope(flow, gate):
         await until_asked(gate)
         scope.cancel()
 
-    with anyio.CancelScope() as scope:
+    with CancelScope() as scope:
         ending = asyncio.create_task(end())
         await flow
     assert scope.cancelled_caught and ending.done()

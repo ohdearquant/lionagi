@@ -1,10 +1,10 @@
 # Running synchronous callables in worker threads
 
-`lionagi.ln.concurrency.run_sync` runs a callable in an AnyIO worker thread and
-returns its result. Positional arguments and ordinary keyword arguments are
-passed to the callable. Exceptions propagate to the waiting caller. Context
-variables are copied into the worker; changes to those variables in the worker
-do not update the caller's context. Argument objects are not deep-copied.
+`lionagi.ln.concurrency.run_sync` runs a callable in a thread of the event loop's
+default executor and returns its result. Positional arguments and ordinary keyword
+arguments are passed to the callable. Exceptions propagate to the waiting caller.
+Context variables are copied into the worker; changes to those variables in the
+worker do not update the caller's context. Argument objects are not deep-copied.
 
 ```python
 from pathlib import Path
@@ -16,26 +16,29 @@ limiter = CapacityLimiter(4)
 result = await run_sync(blocking_function, "input", limiter=limiter)
 ```
 
+The default executor has `min(32, os.cpu_count() + 4)` threads, and a call beyond
+that waits for one. `loop.set_default_executor` gives the loop another executor.
+
 The keyword-only controls belong to the offload:
+
+- `abandon_on_cancel=False` makes a cancelled caller wait for a callable that has
+  started. Then the caller is cancelled, and what the callable returned or raised is
+  dropped. A caller cancelled before the callable starts leaves at once, and the
+  callable never runs.
+- `abandon_on_cancel=True` lets a cancelled caller stop waiting. The callable has a
+  thread of its own, which runs on, and its later result or exception is ignored.
+  This option does not stop the function or undo its effects. `asyncio.run` returns
+  without the thread, and Python waits for it before the program ends.
+- `limiter` is a `lionagi.ln.concurrency.CapacityLimiter`, and the call holds one of
+  its tokens while the caller waits. It is not a hard bound on the threads that run:
+  an abandoned call gives its token back while its thread goes on.
 
 `abandon_on_cancel` accepts only `bool` values. Other values raise `TypeError`
 before a worker starts; they are not coerced through their truth value.
 
-- `abandon_on_cancel=False` keeps AnyIO's default shielding of the active worker
-  wait from cancellation by an enclosing AnyIO cancel scope. Waiting for a
-  capacity token can still be cancelled before the callable starts.
-- `abandon_on_cancel=True` lets a cancelled caller stop waiting. The worker
-  thread continues, and its later result or exception is ignored by that
-  caller. This option does not stop the function or undo its effects.
-- `limiter=None` uses AnyIO's default thread limiter. Supplying an
-  `lionagi.ln.concurrency.CapacityLimiter` uses its underlying limiter instead of the default.
-  Native AnyIO limiter objects are not part of this wrapper's public contract.
-
-These cancellation rules are AnyIO cancel-scope behavior; they do not promise
-the same shielding for arbitrary direct `asyncio.Task.cancel()` calls. A
-limiter is also not a hard bound on every still-running abandoned worker on
-asyncio: abandoning a wait releases its token while that worker may still run.
-On Trio, the token stays borrowed until the worker finishes.
+It makes no difference what cancels the caller: `Task.cancel()`, a `CancelScope` or
+`asyncio.timeout`. A cancel scope of AnyIO repeats its cancellation until the caller
+has left, so the event loop is busy with that until the callable ends.
 
 ## Callable keyword names
 
@@ -53,8 +56,7 @@ bound = partial(
 result = await run_sync(bound, "input")
 ```
 
-Other keywords, including `cancellable`, remain callable arguments.
-`run_sync` does not expose AnyIO's deprecated `cancellable` control alias.
+Every other keyword is an argument of the callable.
 
 Batch processing through `alcall` prebinds its target arguments before offloading. Their
 callable keyword arguments therefore keep their existing meaning, including

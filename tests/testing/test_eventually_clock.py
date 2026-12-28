@@ -4,9 +4,9 @@
 
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
 
-import anyio
 import pytest
 
 
@@ -14,7 +14,7 @@ import pytest
 async def test_eventually_succeeds_despite_forward_wall_clock_jump(monkeypatch):
     from lionagi.testing import helpers
 
-    origin = anyio.current_time()
+    origin = asyncio.get_running_loop().time()
     wall_reads = 0
 
     def wall_time():
@@ -32,7 +32,7 @@ async def test_eventually_succeeds_despite_forward_wall_clock_jump(monkeypatch):
         checks += 1
         return checks == 2
 
-    with anyio.fail_after(2):
+    async with asyncio.timeout(2):
         await helpers.AsyncTestHelpers.assert_eventually(eventually_true, timeout=1, interval=0)
     assert checks == 2
 
@@ -41,7 +41,7 @@ async def test_eventually_succeeds_despite_forward_wall_clock_jump(monkeypatch):
 async def test_eventually_times_out_despite_backward_wall_clock_jump(monkeypatch):
     from lionagi.testing import helpers
 
-    origin = anyio.current_time()
+    origin = asyncio.get_running_loop().time()
     wall_reads = 0
 
     def wall_time():
@@ -57,11 +57,11 @@ async def test_eventually_times_out_despite_backward_wall_clock_jump(monkeypatch
         checks += 1
         return False
 
-    started = anyio.current_time()
-    with anyio.fail_after(2):
+    started = asyncio.get_running_loop().time()
+    async with asyncio.timeout(2):
         with pytest.raises(AssertionError, match="condition stayed false"):
             await helpers.AsyncTestHelpers.assert_eventually(
                 never_true, timeout=0.02, interval=0.001, error_message="condition stayed false"
             )
     assert checks > 0
-    assert anyio.current_time() - started >= 0.02
+    assert asyncio.get_running_loop().time() - started >= 0.02

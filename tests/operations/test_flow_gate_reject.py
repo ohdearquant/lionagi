@@ -7,6 +7,8 @@ touching independent siblings or non-gate flows."""
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
 from lionagi import Session
@@ -442,15 +444,13 @@ async def test_reject_vetoes_diamond_when_valid_path_is_listed_first():
 async def test_reject_is_recorded_before_dependents_can_pass_the_barrier():
     """A dependent must not be able to enter its body while the gate whose
     verdict it depends on is still running."""
-    import anyio
-
-    gate_started = anyio.Event()
-    gate_finished = anyio.Event()
+    gate_started = asyncio.Event()
+    gate_finished = asyncio.Event()
     executed: list[str] = []
 
     async def gate(**_kw):
         gate_started.set()
-        await anyio.sleep(0.02)
+        await asyncio.sleep(0.02)
         executed.append("gate")
         gate_finished.set()
         return {"gate_verdict": "reject"}

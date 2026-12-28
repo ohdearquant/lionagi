@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import platform
 import statistics
@@ -11,8 +12,6 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-
-import anyio
 
 from benchmarks._compat import cpu_probe, dep_version, lionagi_provenance, soft_import
 
@@ -60,7 +59,7 @@ def scenario_gather_100_yield() -> Callable[[], Coroutine[Any, Any, Any]]:
     async def _run():
         async def work(i: int):
             # Yield once to exercise scheduling without adding long sleeps
-            await anyio.sleep(0)
+            await asyncio.sleep(0)
             return i
 
         await gather(*(work(i) for i in range(100)))
@@ -71,12 +70,12 @@ def scenario_gather_100_yield() -> Callable[[], Coroutine[Any, Any, Any]]:
 def scenario_cancel_propagation_500() -> Callable[[], Coroutine[Any, Any, Any]]:
     async def _run():
         async def bad():
-            await anyio.sleep(0.01)
+            await asyncio.sleep(0.01)
             raise RuntimeError("boom")
 
         async def sleeper():
             try:
-                await anyio.sleep(0.5)
+                await asyncio.sleep(0.5)
             except BaseException:  # noqa: S110 -- expected cancellation, not logged (would skew the timed hot path)
                 pass
 
@@ -94,7 +93,7 @@ def scenario_cancel_propagation_500() -> Callable[[], Coroutine[Any, Any, Any]]:
 def scenario_taskgroup_start_1000_noop() -> Callable[[], Coroutine[Any, Any, Any]]:
     async def _run():
         async def noop():
-            await anyio.sleep(0)
+            await asyncio.sleep(0)
 
         async with create_task_group() as tg:
             for _ in range(1000):
@@ -130,7 +129,7 @@ def system_info() -> dict[str, Any]:
     return {
         "python": sys.version.split()[0],
         "platform": platform.platform(),
-        "anyio": dep_version("anyio"),
+        "pydantic": dep_version("pydantic"),
         "timestamp": datetime.now(UTC).isoformat(),
         "cpu_probe_seconds": cpu_probe(),
         **lionagi_provenance(),
@@ -162,7 +161,6 @@ def compare_results(current: dict[str, Any], baseline: dict[str, Any]) -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Concurrency micro-benchmarks")
-    parser.add_argument("--backend", choices=["asyncio", "trio"], default="asyncio")
     parser.add_argument("--repeat", type=int, default=3)
     parser.add_argument("--json", action="store_true", help="Print JSON to stdout")
     parser.add_argument("--output", type=str, default="")
@@ -174,12 +172,10 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    # Run benchmarks under selected backend
-    results = anyio.run(run_benchmarks_async, args.repeat, backend=args.backend)
+    results = asyncio.run(run_benchmarks_async(args.repeat))
 
     payload: dict[str, Any] = {
         "meta": {
-            "backend": args.backend,
             **system_info(),
         },
         "results": results,
@@ -191,7 +187,7 @@ def main() -> None:
     else:
         ts = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
         out_dir = Path(__file__).parent / "results"
-        out_path = out_dir / f"{ts}-{args.backend}.json"
+        out_path = out_dir / f"{ts}.json"
     save_results(payload, out_path)
 
     print(f"Saved results -> {out_path}")

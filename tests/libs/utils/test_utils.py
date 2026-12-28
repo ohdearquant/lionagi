@@ -67,7 +67,7 @@ class TestIsImportInstalled:
     @pytest.mark.unit
     def test_is_import_installed_true_for_installed_packages(self):
         assert is_import_installed("pytest") is True
-        assert is_import_installed("anyio") is True
+        assert is_import_installed("pydantic") is True
 
     @pytest.mark.unit
     def test_is_import_installed_false_for_nonexistent(self):
