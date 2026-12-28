@@ -20,61 +20,11 @@ import pytest
 
 _TESTS_DIR = Path(__file__).parent
 _REPO_ROOT = _TESTS_DIR.parent
+_PROBES = _TESTS_DIR / ".run_isolation_probe"
 
-# Reports the constants as lionagi bound them, from inside a suite that loaded
-# the real tests/conftest.py. Writes rather than prints so the answer survives
-# pytest's output capture.
-_PROBE_TEST = """
-import json
-import os
-import subprocess
-import sys
-from pathlib import Path
-
-from lionagi import _paths
-
-
-def test_report_bound_paths():
-    child_home = subprocess.run(
-        [sys.executable, "-c", "from pathlib import Path; print(Path.home())"],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
-    Path(os.environ["PROBE_RESULT"]).write_text(
-        json.dumps(
-            {
-                "lionagi_home": str(_paths.LIONAGI_HOME),
-                "runs_root": str(_paths.RUNS_ROOT),
-                "env_lionagi_home": os.environ["LIONAGI_HOME"],
-                "home": str(Path.home()),
-                "child_home": child_home,
-            }
-        )
-    )
-"""
-
-
-# Makes the suite's own root impossible to delete via chmod(0o500) on a
-# subdirectory, so rmtree walks in and stops. Paths are written down BEFORE
-# the lock goes on, so a caller can find and clear the root even if this
-# process hangs or is killed before reporting anything else.
-_UNREMOVABLE_PROBE_TEST = """
-import json
-import os
-from pathlib import Path
-
-
-def test_leave_the_run_directory_unremovable():
-    home = Path(os.environ["LIONAGI_HOME"])
-    locked = home / "locked"
-    locked.mkdir(parents=True, exist_ok=True)
-    (locked / "kept").write_text("x")
-    Path(os.environ["PROBE_RESULT"]).write_text(
-        json.dumps({"lionagi_home": str(home), "locked": str(locked)})
-    )
-    locked.chmod(0o500)
-"""
+# Each is a file pytest runs in a process of its own, inside a suite that loaded the real tests/conftest.py.
+_REPORT = "test_report.py"
+_UNREMOVABLE = "test_unremovable.py"
 
 
 def _undo_lock_and_remove(reported: dict) -> None:
@@ -143,10 +93,12 @@ def _recover_reported_roots(result_paths) -> None:
 def probe(tmp_path):
     """Run one probe pytest and hand back what it reported from inside.
 
-    The probe file lives in a dot-directory under tests/ so real conftest
-    discovery applies to it (a file under /tmp would collect nothing) while
+    The probe files live in a dot-directory under tests/ so real conftest
+    discovery applies to them (a file under /tmp would collect nothing) while
     pytest's default norecursedirs keeps an ordinary suite run from picking
-    it up -- passing the file path explicitly collects it anyway. Recorded
+    them up -- passing the file path explicitly collects it anyway. They are
+    files of the repository, not written here: another worker may be walking
+    tests/, and a directory that goes away under it fails its test. Recorded
     paths are read back at teardown to clean up after a call that never
     returned (timeout, unparseable result), and are also hung off the
     returned callable so a test can drive the same recovery and read what it
@@ -156,42 +108,37 @@ def probe(tmp_path):
     reported_paths: list[Path] = []
 
     def _run(
-        env_overrides: dict[str, str], source: str = _PROBE_TEST, cwd: Path = _REPO_ROOT
+        env_overrides: dict[str, str], source: str = _REPORT, cwd: Path = _REPO_ROOT
     ) -> tuple[subprocess.CompletedProcess, dict]:
-        probe_dir = Path(tempfile.mkdtemp(prefix=".run-isolation-probe-", dir=_TESTS_DIR))
         result_path = tmp_path / f"bound-{len(reported_paths)}.json"
         reported_paths.append(result_path)
-        try:
-            (probe_dir / "test_probe.py").write_text(source)
 
-            env = dict(os.environ)
-            env.pop("LIONAGI_TEST_HOME", None)
-            env["PROBE_RESULT"] = str(result_path)
-            env.update(env_overrides)
+        env = dict(os.environ)
+        env.pop("LIONAGI_TEST_HOME", None)
+        env["PROBE_RESULT"] = str(result_path)
+        env.update(env_overrides)
 
-            completed = subprocess.run(
-                [
-                    sys.executable,
-                    "-m",
-                    "pytest",
-                    str(probe_dir / "test_probe.py"),
-                    # -n0 beats the -n auto in addopts: the probe is one test and
-                    # xdist workers would only add startup cost.
-                    "-n0",
-                    "-q",
-                    "-p",
-                    "no:cacheprovider",
-                ],
-                cwd=cwd,
-                capture_output=True,
-                text=True,
-                env=env,
-                timeout=300,
-            )
-            bound = json.loads(result_path.read_text()) if result_path.exists() else {}
-            return completed, bound
-        finally:
-            shutil.rmtree(probe_dir, ignore_errors=True)
+        completed = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "pytest",
+                str(_PROBES / source),
+                # -n0 beats the -n auto in addopts: the probe is one test and
+                # xdist workers would only add startup cost.
+                "-n0",
+                "-q",
+                "-p",
+                "no:cacheprovider",
+            ],
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=300,
+        )
+        bound = json.loads(result_path.read_text()) if result_path.exists() else {}
+        return completed, bound
 
     _run.reported_paths = reported_paths
 
@@ -285,7 +232,7 @@ def test_a_root_that_cannot_be_removed_is_reported(probe, tmp_path):
     caller_home = tmp_path / "caller-store"
     caller_home.mkdir()
 
-    completed, bound = probe({"LIONAGI_HOME": str(caller_home)}, source=_UNREMOVABLE_PROBE_TEST)
+    completed, bound = probe({"LIONAGI_HOME": str(caller_home)}, source=_UNREMOVABLE)
 
     try:
         assert completed.returncode == 0, (
@@ -337,8 +284,8 @@ def test_one_failed_recovery_neither_hides_itself_nor_strands_the_next_root(
     caller_home = tmp_path / "caller-store"
     caller_home.mkdir()
 
-    _, first = probe({"LIONAGI_HOME": str(caller_home)}, source=_UNREMOVABLE_PROBE_TEST)
-    _, second = probe({"LIONAGI_HOME": str(caller_home)}, source=_UNREMOVABLE_PROBE_TEST)
+    _, first = probe({"LIONAGI_HOME": str(caller_home)}, source=_UNREMOVABLE)
+    _, second = probe({"LIONAGI_HOME": str(caller_home)}, source=_UNREMOVABLE)
 
     assert first and second, "a probe produced no result file"
     first_home = Path(first["lionagi_home"])
