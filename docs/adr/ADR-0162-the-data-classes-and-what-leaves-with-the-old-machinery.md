@@ -36,6 +36,24 @@ Required checks, besides D7's:
   message holds it.
 - A plugin trusted by 1.x, with the hashes 1.x recorded, is trusted once both files are converted.
 
+## Amendment 2 (2026-12-28): the collections are Python's own types
+
+D2's open rows are answered with form A. `Pile` and `Progression` leave lionagi 2.0 and stay in 1.x. The 2.0.0b1 of
+January 1 still contains both; they leave in a later beta, before the final 2.0.0.
+
+- `branch.messages`, `branch.logs` and `session.branches` are tuples, `branch.progression` is a tuple of ids, and a graph keeps
+  its nodes and edges in dictionaries by id, as form A says. Adding and removing go through `branch.msgs`, and a Branch of a
+  Session is found with `session.get_branch`.
+- What 1.x saved still loads: the saved form of a `Pile` is read by a function, without the class.
+- D3's `Messages` has form A's types, and D8's steps 2 and 3 may start.
+- The two rows in bold in D2's table each get a row in the guide and a warning in 1.x before the final 2.0.0, as D2 says.
+
+Required checks, besides D2's:
+
+- No module of lionagi 2.0 imports `Pile` or `Progression`, and importing either from `lionagi` or `lionagi.protocols.generic`
+  raises `ImportError`.
+- A Branch, a Session and a graph saved with 1.x load, and their messages, Branches, nodes and edges keep their order.
+
 ## Context
 
 The runtime of lionagi 2 (`lionagi/runtime`) imports nothing of the older packages. `Branch`, `Session`, the operations and
@@ -94,7 +112,7 @@ A helper stays when lionagi calls it. Everything else leaves.
 
 ### D2: the classes that stay, and the collections
 
-**Open: the rows on collections wait for the maintainer's answer.** The rest of D2 does not.
+**Answered: form A, by Amendment 2.**
 
 These stay at the path the migration guide gives. A second move would cost each program another edit and give it nothing.
 
@@ -143,7 +161,7 @@ program that used a `Pile` for data of its own.
 
 ### D3: a Branch's messages and tools
 
-**`Messages` waits for the answer to D2, for its types. That the two managers leave does not depend on it.**
+**`Messages` has the types of form A (Amendment 2).**
 
 `MessageManager` and `ActionManager` are replaced by one class each, which is what `branch.msgs` and the tools of a Branch are:
 
@@ -257,7 +275,7 @@ the function that records a trusted plugin gets a small writer for the shapes th
 3. D5, and the collections as D2 is answered.
 4. D6 over asyncio, and D7.
 
-Steps 2 and 3 do not start before D2 is answered. Steps 1 and 4 do not depend on it, and step 4 may come before them.
+D2 is answered (Amendment 2), so steps 2 and 3 may start. Step 4 may come before them.
 
 Each step is in a beta before the final 2.0.0. A release of 1.x warns of the names first, as ADR-0145 D3 asks; until it is out,
 the final 2.0.0 waits.
