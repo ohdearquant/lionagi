@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from lionagi import __version__
 from lionagi.plugins.manifest import (
     ManifestError,
     PluginManifest,
@@ -234,7 +235,53 @@ def test_a_range_admits_what_pip_admits(bound, admitted):
     assert " ".join(v for v in versions if manifest.is_compatible(v)) == admitted
 
 
-@pytest.mark.parametrize("bound", ["2.0", "=2", ">=2.x", "~=2", ">=2.*", "==2.0b1.*", ">=2 <3"])
+def test_the_version_of_this_lionagi_can_be_compared():
+    """A release whose version the bounds cannot read would fail each plugin that names a range."""
+    assert PluginManifest(name="x", version="1.0", lionagi=">=1.0").is_compatible(__version__)
+
+
+def test_every_kind_of_version_is_ordered_as_pip_orders_it():
+    """Each operator over each pair of versions, against the library pip uses."""
+    from packaging.specifiers import InvalidSpecifier, SpecifierSet
+
+    ends = ["", "a1", "b1", "b2", "rc1", ".post1", ".dev0", ".dev1", "b1.dev1", "b1.post1"]
+    ends += [".post2", ".post1.dev0", ".post1.dev1", "rc1.post1.dev1"]
+    versions = [number + end for number in ("1.9", "2", "2.0.0", "2.0.1", "2.1") for end in ends]
+    bounds = [op + v for op in ("~=", "==", "!=", "<=", ">=", "<", ">") for v in versions]
+    bounds += [f"{op}{v}.*" for op in ("==", "!=") for v in versions]
+    read = 0
+    for bound in bounds:
+        try:
+            pip = SpecifierSet(bound)
+        except InvalidSpecifier:
+            with pytest.raises(ValueError, match="invalid lionagi version specifier"):
+                PluginManifest(name="x", version="1.0", lionagi=bound)
+            continue
+        manifest = PluginManifest(name="x", version="1.0", lionagi=bound)
+        for version in versions:
+            read += 1
+            wanted = pip.contains(version, prereleases=True)
+            assert manifest.is_compatible(version) is wanted, (version, bound)
+    assert read > 30_000
+
+
+@pytest.mark.parametrize(
+    "bound",
+    [
+        "2.0",
+        "=2",
+        ">=2.x",
+        "~=2",
+        ">=2.*",
+        "==2.0b1.*",
+        ">=2 <3",
+        "===2.0",
+        ">=1!2.0",
+        "==2.0+here",
+        ">=v2.0",
+        ">=2.0-beta1",
+    ],
+)
 def test_a_range_that_cannot_be_read_is_refused(bound):
     with pytest.raises(ValueError, match="invalid lionagi version specifier"):
         PluginManifest(name="x", version="1.0", lionagi=bound)

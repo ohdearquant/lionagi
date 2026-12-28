@@ -31,22 +31,32 @@ __all__ = (
 
 _NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 _CALLABLE_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-_VERSION_RE = re.compile(r"(\d+(?:\.\d+)*)(?:(a|b|rc)(\d+))?")
+_VERSION_RE = re.compile(r"(\d+(?:\.\d+)*)(?:(a|b|rc)(\d+))?(?:\.post(\d+))?(?:\.dev(\d+))?")
 _BOUND_RE = re.compile(r"\s*(~=|==|!=|<=|>=|<|>)\s*(\S+?)(\.\*)?\s*")
-_FINAL = ("z", 0)  # after every a, b and rc
-
-_Version = tuple[tuple[int, ...], tuple[str, int]]
+_Suffix = tuple[tuple[str, int], int, tuple[int, int]]
+_Version = tuple[tuple[int, ...], _Suffix]
+# What stands for no a, b or rc: after each of them, or before each of them in a version that is only a `dev`.
+_FINAL, _ONLY_DEV = ("z", 0), ("", 0)
 
 
 def _parts(version: str) -> _Version:
-    """The numbers of a version lionagi can have, without zeros at the end, and its `a`, `b` or `rc`."""
+    """A version in the order of its releases: its numbers without zeros at the end, then what follows them.
+
+    2.0.dev1 is before 2.0a1.dev1, that before 2.0a1, that before 2.0, and that before 2.0.post1. An epoch
+    (`1!2.0`), a local part (`2.0+here`) and other spellings (`v2.0`, `2.0-beta1`) are refused.
+    """
     match = _VERSION_RE.fullmatch(version)
     if match is None:
         raise ValueError(f"{version!r} is not a version like 2.0.0 or 2.0.0b1")
     numbers = [int(n) for n in match[1].split(".")]
     while len(numbers) > 1 and not numbers[-1]:
         numbers.pop()
-    return tuple(numbers), (match[2], int(match[3])) if match[2] else _FINAL
+    _, letter, count, post, dev = match.groups()
+    if letter:
+        before = (letter, int(count))
+    else:
+        before = _ONLY_DEV if dev and not post else _FINAL
+    return tuple(numbers), (before, int(post) if post else -1, (0, int(dev)) if dev else (1, 0))
 
 
 def _bounds(text: str) -> list[tuple[str, _Version, tuple[int, ...]]]:
@@ -61,7 +71,7 @@ def _bounds(text: str) -> list[tuple[str, _Version, tuple[int, ...]]]:
             raise ValueError(f"invalid lionagi version specifier {text!r}: {part.strip()!r}")
         operator, begins = match[1], [int(n) for n in written[1].split(".")]
         if match[3]:
-            if operator not in ("==", "!=") or written[2]:
+            if operator not in ("==", "!=") or written[0] != written[1]:
                 raise ValueError(f"invalid lionagi version specifier {text!r}: {part.strip()!r}")
             operator += "*"
         elif operator == "~=":
@@ -76,6 +86,7 @@ def _admits(version: _Version, operator: str, bound: _Version, begins: tuple[int
     """Whether `version` is within one bound, as pip reads it: 2.0.0b1 is before 2.0.0 and is not within `<2`."""
     numbers = version[0] + (0,) * (len(begins) - len(version[0]))
     alike = numbers[: len(begins)] == begins
+    before, post, (no_dev, _) = bound[1]
     match operator:
         case "==*":
             return alike
@@ -91,10 +102,13 @@ def _admits(version: _Version, operator: str, bound: _Version, begins: tuple[int
             return version <= bound
         case ">=":
             return version >= bound
-        case "<":
-            return version < bound and (version[0] != bound[0] or bound[1] != _FINAL)
-        case _:
-            return version > bound
+        case "<":  # none of the early versions of a version that is not early itself
+            if before == _FINAL and no_dev:
+                bound = (bound[0], (_ONLY_DEV if post < 0 else _FINAL, post, (0, 0)))
+            return version < bound
+        case _:  # 2.0.post1 is not within `>2.0`, and is within `>2.0b1`
+            of_bound = version[0] == bound[0] and version[1][0] == before
+            return version > bound and (post >= 0 or not no_dev or not of_bound)
 
 
 def parse_tool_target(target: str, *, label: str = "tool target") -> tuple[str, str]:
