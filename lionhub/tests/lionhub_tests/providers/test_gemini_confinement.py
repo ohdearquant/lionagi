@@ -12,6 +12,7 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -240,7 +241,16 @@ def test_the_sign_in_hint_says_the_sandbox_never_opens_the_keychain(monkeypatch)
     monkeypatch.setattr(seatbelt, "seatbelt_available", lambda: True)
     hint = gemini_code._agy_sign_in_hint()
     assert "never opens the keychain, so a sign-in kept there cannot be read" in hint
-    assert hint.endswith("signing in again the same way does not change that")
+    assert "signing in again the same way does not change that" in hint
+
+
+def test_the_sign_in_hint_names_a_section_the_cli_reference_has(monkeypatch):
+    monkeypatch.setattr(seatbelt, "seatbelt_available", lambda: True)
+    page, anchor = gemini_code._agy_sign_in_hint().rsplit(" ", 1)[1].split("#")
+    assert page.endswith("/cli-reference/")
+    reference = Path(__file__).resolve().parents[4] / "docs" / "cli-reference.md"
+    headings = re.findall(r"^#+ (.+)$", reference.read_text(encoding="utf-8"), re.MULTILINE)
+    assert anchor in {re.sub(r"[^a-z0-9]+", "-", h.lower()).strip("-") for h in headings}
 
 
 def test_yolo_without_the_sandbox_is_refused_with_the_child_sandbox_off(monkeypatch, tmp_path):

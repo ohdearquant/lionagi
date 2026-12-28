@@ -456,6 +456,40 @@ would no longer be handed with the reason, and what would stop it. `PROVIDER` is
 starts no agent and prints no value. While the mode is `inherit`, the first agent launch the list would
 change logs one line that names this command.
 
+### Signing in to the Antigravity CLI on macOS
+
+On macOS a `gemini-cli` agent runs in a sandbox that never opens the login keychain. The Antigravity CLI
+(`agy`) keeps its sign-in in the keychain when it can reach it, and an agent cannot read it there. Sign in
+once with the keychain out of reach, and `agy` keeps the sign-in in a file the agent can read.
+
+Save this as `agy-nokeychain.sb`:
+
+```
+(version 1)
+(allow default)
+(deny mach-lookup
+  (global-name "com.apple.SecurityServer")
+  (global-name-prefix "com.apple.securityd")
+  (global-name "com.apple.secd"))
+```
+
+Then sign in under it. The command prints an address; open it, sign in, and paste the code back:
+
+```bash
+AGY_CLI_DISABLE_AUTO_UPDATE=true /usr/bin/sandbox-exec -f agy-nokeychain.sb agy login --no-browser
+```
+
+- **The agent can read the sign-in, and so can the commands it runs.** That is the price of keeping it in a
+  file. The sandbox does not limit where an agent with network access can send it.
+- **Run `agy` yourself under the same profile.** Started without it, `agy` can move the sign-in back to the
+  keychain, and agents fail to sign in again.
+- **Sign in with the `agy` that lionagi starts.** That is the first one on the `PATH` of the process that
+  starts the agent, then `~/.local/bin`, `/usr/local/bin` and `/opt/homebrew/bin`. A daemon or an MCP server
+  can have a shorter `PATH` than your terminal.
+
+This was checked with `agy` 1.6.1, through the refresh of the sign-in an hour later. Another version may
+keep its sign-in elsewhere.
+
 ## `li team`
 
 Persistent inbox messaging. Teams are stored at `~/.lionagi/teams/{team_id}.json` under `fcntl.flock`.

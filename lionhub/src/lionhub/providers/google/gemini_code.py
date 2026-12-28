@@ -91,8 +91,15 @@ _AGY_SIGN_IN_READS: frozenset[str] = frozenset()
 
 #: What agy reports when it cannot sign in. agy keeps its sign-in in the macOS login keychain when
 #: that is unlocked. The sandbox never gives agy the keychain service (ADR-0041 Amendment 19), so a
-#: sign-in kept there cannot be read, and neither a retry nor the same sign-in again helps.
+#: sign-in kept there cannot be read, and neither a retry nor the same sign-in again helps. A sign-in
+#: made with the keychain out of reach is kept in a file, which the child can read.
 _AGY_SIGN_IN_FAILED = re.compile(r"authentication\s+failed\s+or\s+timed\s+out", re.IGNORECASE)
+
+#: Where the docs show a sign-in the sandboxed child can use.
+_AGY_SIGN_IN_DOCS = (
+    "https://ohdearquant.github.io/lionagi/cli-reference/"
+    "#signing-in-to-the-antigravity-cli-on-macos"
+)
 
 #: Set for every agy child on macOS and Linux (Windows has no env(1) to set it through). agy updates itself in the background (its troubleshooting page names
 #: this variable), and an update replaces the installed CLI, so one run would change which
@@ -114,7 +121,8 @@ def _agy_sign_in_hint() -> str | None:
     return (
         "agy keeps its sign-in in the macOS login keychain when that is unlocked, and the sandbox "
         "lionagi runs agy in never opens the keychain, so a sign-in kept there cannot be read and "
-        "signing in again the same way does not change that"
+        "signing in again the same way does not change that; for a sign-in the sandbox can read, "
+        f"see {_AGY_SIGN_IN_DOCS}"
     )
 
 
@@ -813,7 +821,8 @@ async def _ndjson_from_cli(request: GeminiCodeRequest):
     if AGY_CLI is None:
         raise RuntimeError(
             "Antigravity CLI 'agy' not found. Install it and sign in "
-            "(it installs to ~/.local/bin/agy); run `agy` once to authenticate."
+            "(it installs to ~/.local/bin/agy). On macOS, sign in as shown at "
+            f"{_AGY_SIGN_IN_DOCS}"
         )
     workspace = request.cwd()
     cmd = _confined_agy_command(AGY_CLI, request)

@@ -468,6 +468,10 @@ a file otherwise, and a confined run after a new sign-in in the keychain failed 
 confined runs did complete with the setting off; which version they ran, and where they read their
 sign-in, was not recorded.
 
+Measured later that day with 1.6.1 on macOS: signed in where the keychain service was denied, the CLI kept
+its sign-in in a file, and two confined runs completed with the setting off. The second started after
+the first sign-in had expired, so the refresh works under this policy too.
+
 Decision:
 
 - **No policy opens the keychain.** `SeatbeltPolicy` has no switch for the keychain service, and the
@@ -481,10 +485,13 @@ Decision:
   the setting are removed together, no sooner than the first minor release after the one that ships
   the warning.
 - **A failed sign-in offers no switch.** Under the sandbox the error says that a sign-in kept
-  in the login keychain cannot be read there, and that the same sign-in again does not change that.
+  in the login keychain cannot be read there, and that the same sign-in again does not change that. It
+  gives the address of the section of the CLI reference that shows the sign-in below.
 
-A person whose Antigravity CLI keeps its sign-in in the login keychain runs it themselves outside
-lionagi, where this policy does not apply.
+A person whose Antigravity CLI keeps its sign-in in the login keychain signs in once with the keychain
+service denied, or runs the CLI themselves outside lionagi, where this policy does not apply. A sign-in
+kept in a file is readable to the child and to the commands it runs. That exposes one login. The setting
+exposed every keychain item `/usr/bin/security` may read.
 
 Required checks:
 
