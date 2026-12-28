@@ -588,7 +588,11 @@ def test_perplexity_builds_its_request_and_parses_its_hits(wire):
     (req,) = wire.requests
     assert req.get_method() == "POST"
     assert req.full_url == "https://api.perplexity.ai/search"
-    assert headers(req) == {"content-type": "application/json", "authorization": "Bearer <key>"}
+    assert headers(req) == {
+        "content-type": "application/json",
+        "authorization": "Bearer <key>",
+        "x-pplx-integration": "lionagi",
+    }
     assert json.loads(req.data) == {
         "query": "asyncio taskgroup",
         "max_results": 2,
