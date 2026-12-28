@@ -69,6 +69,10 @@ def _spawn_call_for(mock_exec, executable: str):
         args = [str(arg) for arg in call.args]
         if len(args) > 3 and args[1:3] == ["-I", _GROUP_LAUNCHER] and "--" in args:
             args = args[args.index("--") + 1 :]
+        if args and args[0].rsplit("/", 1)[-1] == "env":
+            args = args[1:]
+            while args and "=" in args[0]:
+                args = args[1:]
         return [arg.rsplit("/", 1)[-1] for arg in args]
 
     matches = [
