@@ -233,7 +233,7 @@ REMOVED: dict[str, tuple[str, str]] = {
     "name": ("{name} from {module}", "{instead}"),
     "adapt": (
         "{name}, with every adapter",
-        "read and write it with from_dict and to_dict",
+        "write each item with to_dict and read it back with from_dict, and keep a collection as a list of those dicts",
     ),
     "spec-adapter": ("adapter= of {name}", "leave it out; the model is a pydantic model"),
     "capabilities": ("Branch.{name}", "give the Branch a tool that takes the same fields"),
@@ -266,9 +266,15 @@ MANAGER_METHODS: dict[str, str] = {
         ),
         _MAKE,
     ),
-    **dict.fromkeys(("a_add_message", "add_message"), "add the message with branch.msgs.add"),
-    **dict.fromkeys(("aclear_messages", "clear_messages"), "empty them with branch.msgs.clear"),
-    "remove_messages": "remove each one with branch.msgs.remove",
+    **dict.fromkeys(
+        ("a_add_message", "add_message"),
+        "add the message with branch.msgs.add, which 2.0.0 has in its place",
+    ),
+    **dict.fromkeys(
+        ("aclear_messages", "clear_messages"),
+        "empty them with branch.msgs.clear, which 2.0.0 has in its place",
+    ),
+    "remove_messages": "remove each one with branch.msgs.remove, which 2.0.0 has in its place",
     "actions": "read action_requests and action_responses",
     **dict.fromkeys(
         (
@@ -291,6 +297,7 @@ _ADAPTER = REMOVED["adapt"][1]
 _GRANT = REMOVED["capabilities"][1]
 _EVENT = "an operation of a flow is an Operation, with the same execution, status and invoke"
 _EXECUTOR = "use asyncio.TaskGroup with an asyncio.Semaphore"
+_QUEUE = "pass the items between two tasks with an asyncio.Queue, or give one Branch's answer to the next as the context of its call"
 _MESSAGES = (
     "read and change the messages of a Branch through branch.msgs, which has get, add, remove, set_system and "
     "clear in 2.0.0"
@@ -337,7 +344,7 @@ LEFT: dict[str, dict[str, str]] = {
     "lionagi.protocols.generic": {
         "Event": _EVENT,
         "Executor": _EXECUTOR,
-        "Flow": "nothing in 2.0.0 uses it",
+        "Flow": _QUEUE,
         "Pile": _COLLECTION,
         "Processor": _EXECUTOR,
         "Progression": _IDS,
@@ -661,9 +668,12 @@ def module_leaves(name: str) -> None:
 _HELD_BY_ID = {
     "Branch.messages": (
         "a tuple of the messages",
-        "ask for the id in branch.msgs, or for the message itself",
+        "ask for the message itself, or look the id up with branch.msgs.get(id), which 2.0.0 has",
     ),
-    "Session.branches": ("a tuple of the Branches", "ask for the Branch itself"),
+    "Session.branches": (
+        "a tuple of the Branches",
+        "ask for the Branch itself, or look the id up with session.get_branch(id)",
+    ),
 }
 _KEYED = {"Graph.internal_nodes": "a node", "Graph.internal_edges": "an edge"}
 

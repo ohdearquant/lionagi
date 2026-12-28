@@ -184,6 +184,10 @@ def _validate_collections(value: Any, item_type: set | None, strict_type: bool, 
     return result
 
 
+# The key of a pickled pile that keeps what a program reads it as.
+_SAID_AS = "__said_as__"
+
+
 class Pile(Element, Collective[T], Generic[T], Adaptable, AsyncAdaptable):
     """Ordered collection of Observable elements with a two-lock concurrency
     contract (sync under ``_lock``, async under both locks). See
@@ -528,17 +532,26 @@ class Pile(Element, Collective[T], Generic[T], Adaptable, AsyncAdaptable):
         state = self.__dict__.copy()
         state.pop("_lock", None)
         state.pop("_async_lock", None)
+        # What a program reads the pile as goes with it, so a loaded pile warns as it did.
+        said_as = (self.__pydantic_private__ or {}).get("_said_as")
+        if said_as is not None:
+            state[_SAID_AS] = said_as
         return state
 
     def __setstate__(self, state):
+        state = dict(state)
+        said_as = state.pop(_SAID_AS, None)
         self.__dict__.update(state)
         try:
             priv = object.__getattribute__(self, "__pydantic_private__")
         except AttributeError:
+            priv = None
+        if priv is None:
             priv = {}
             object.__setattr__(self, "__pydantic_private__", priv)
         priv["_lock"] = threading.RLock()
         priv["_async_lock"] = ConcurrencyLock()
+        priv["_said_as"] = said_as
 
     def __deepcopy__(self, memo):
         import copy

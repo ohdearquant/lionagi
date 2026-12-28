@@ -15,6 +15,7 @@ import inspect
 import json
 import linecache
 import os
+import pickle
 import pkgutil
 import subprocess
 import sys
@@ -1007,6 +1008,55 @@ def emptying_the_manager():
     a_branch().msgs.clear_messages()  # said
 
 
+@manager("aclear_messages")
+async def emptying_the_manager_in_a_coroutine():
+    await a_branch().msgs.aclear_messages()  # said
+
+
+@manager("create_assistant_response")
+def making_an_answer_through_the_manager():
+    a_branch().msgs.create_assistant_response(assistant_response="hi")  # said
+
+
+@manager("create_action_request")
+def making_a_request_through_the_manager():
+    a_branch().msgs.create_action_request(function="add", arguments={})  # said
+
+
+@manager("create_action_response")
+def making_a_response_through_the_manager():
+    branch = a_branch()
+    with unwarned():
+        request = branch.msgs.create_action_request(function="add", arguments={})
+    branch.msgs.create_action_response(action_request=request, action_output=1)  # said
+
+
+@manager("create_system")
+def making_a_system_message_through_the_manager():
+    a_branch().msgs.create_system(system="Be short.")  # said
+
+
+@manager("remove_messages")
+def removing_a_message_through_the_manager():
+    branch = a_branch()
+    with unwarned():
+        message = branch.msgs.add_message(instruction="hi")
+    branch.msgs.remove_messages(message)  # said
+
+
+@manager("remove_last_instruction_tool_schemas")
+def taking_the_tools_off_the_last_instruction():
+    a_branch().msgs.remove_last_instruction_tool_schemas()  # said
+
+
+@manager("concat_recent_action_responses_to_instruction")
+def putting_the_answers_of_tools_into_an_instruction():
+    branch = a_branch()
+    with unwarned():
+        instruction = branch.msgs.create_instruction(instruction="hi")
+    branch.msgs.concat_recent_action_responses_to_instruction(instruction)  # said
+
+
 @manager("actions")
 def the_actions_of_the_manager():
     a_branch().msgs.actions  # noqa: B018 # said
@@ -1028,23 +1078,70 @@ async def routing_the_mail_of_a_session():
     await Session().sync()  # said
 
 
+def a_mailed_session():
+    session = Session()
+    with unwarned():
+        session.register_participant(session.id)
+    return session
+
+
+@use("exchange", name="Session.exchange")
+def the_mail_of_a_session():
+    Session().exchange  # noqa: B018 # said
+
+
+@use("exchange", name="Session.send")
+def sending_through_a_session():
+    session = a_mailed_session()
+    session.send(session.id, None, "hi")  # said
+
+
+@use("exchange", name="Session.receive")
+def receiving_through_a_session():
+    session = a_mailed_session()
+    session.receive(session.id)  # said
+
+
+@use("exchange", name="Session.pop_message")
+def popping_a_message_of_a_session():
+    session = a_mailed_session()
+    session.pop_message(session.id, session.id)  # said
+
+
+@use("exchange", name="Session.collect")
+async def collecting_the_mail_of_a_session():
+    session = a_mailed_session()
+    await session.collect(session.id)  # said
+
+
+THE_MESSAGES = (
+    "a tuple of the messages",
+    "ask for the message itself, or look the id up with branch.msgs.get(id), which 2.0.0 has",
+)
+
+
 def asked_in(name, what, kind, instead):
     return use("asked-in", name=name, what=what, kind=kind, instead=instead)
 
 
-@asked_in("Branch.messages", "an id", *_removed._HELD_BY_ID["Branch.messages"])
+@asked_in("Branch.messages", "an id", *THE_MESSAGES)
 def an_id_asked_of_the_messages():
     branch = a_branch(system="Be short.")
     assert branch.messages[0].id in branch.messages  # said
 
 
-@asked_in("Branch.messages", "an id", *_removed._HELD_BY_ID["Branch.messages"])
+@asked_in("Branch.messages", "an id", *THE_MESSAGES)
 def an_id_as_text_asked_of_the_messages():
     branch = a_branch(system="Be short.")
     assert str(branch.messages[0].id) in branch.msgs.messages  # said
 
 
-@asked_in("Session.branches", "an id", *_removed._HELD_BY_ID["Session.branches"])
+@asked_in(
+    "Session.branches",
+    "an id",
+    "a tuple of the Branches",
+    "ask for the Branch itself, or look the id up with session.get_branch(id)",
+)
 def an_id_asked_of_the_branches():
     session = Session()
     assert session.default_branch.id in session.branches  # said
@@ -1087,6 +1184,72 @@ def looping_over_the_edges_of_a_graph():
 )
 def an_event_from_the_module_it_is_in():
     from lionagi.protocols.generic.event import Event  # noqa: F401 # said
+
+
+def a_flow_from_where_it_was():
+    from lionagi.protocols.generic import Flow  # noqa: F401
+
+
+# One use of each key of ADR-0162 D8, with the words a program reads written out, so a wrong text fails.
+SAID = [
+    (making_a_pile, "Pile: keep the items in a dict by id, or in a list or a tuple"),
+    (making_a_progression, "Progression: keep the ids in a list"),
+    (
+        adding_a_message_through_the_manager,
+        "MessageManager.add_message: add the message with branch.msgs.add, which 2.0.0 has in its place",
+    ),
+    (
+        the_mail_of_a_session,
+        "Session.exchange: give one Branch's answer to another as the context of its next call, "
+        "or as an edge of a flow",
+    ),
+    (
+        an_id_asked_of_the_messages,
+        "asking `in` of Branch.messages with an id: in 2.0.0 the answer is False, with no error, "
+        "because Branch.messages is a tuple of the messages; ask for the message itself, or look the "
+        "id up with branch.msgs.get(id), which 2.0.0 has",
+    ),
+    (
+        a_node_asked_of_a_graph,
+        "asking `in` of Graph.internal_nodes with a node: in 2.0.0 the answer is False, with no "
+        "error, because Graph.internal_nodes is a dict by id; ask for its id",
+    ),
+    (
+        looping_over_the_nodes_of_a_graph,
+        "looping over Graph.internal_nodes: loop over Graph.internal_nodes.values(), since in 2.0.0 "
+        "it is a dict by id and looping over it gives the ids",
+    ),
+    (
+        a_flow_from_where_it_was,
+        "Flow from lionagi.protocols.generic: pass the items between two tasks with an asyncio.Queue, "
+        "or give one Branch's answer to the next as the context of its call",
+    ),
+]
+
+
+@pytest.mark.parametrize(("program", "words"), SAID, ids=[p.__name__ for p, _ in SAID])
+def test_what_a_program_reads_of_a_data_class(program, words):
+    assert [str(w.message) for w in heard(program)] == [f"lionagi 2.0.0 removes {words}."]
+
+
+def test_a_pickled_pile_still_answers_in_and_loops():
+    # A Graph, a Branch and a Session do not pickle in 1.x; a Pile does, the nodes of a graph included.
+    graph, node = a_graph()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        pile, nodes = pickle.loads(pickle.dumps((PILE, graph.internal_nodes)))  # noqa: S301
+    [element] = list(pile)
+    assert element in pile
+    assert node.id in nodes
+    assert len(list(nodes.values())) == 2
+    [said] = heard(lambda: list(nodes))
+    assert "looping over Graph.internal_nodes" in str(said.message)
+
+
+def test_a_pile_saved_by_1_x_still_loads():
+    with unwarned():
+        saved = Pile([Node(content=1)]).to_dict()
+        assert [node.content for node in Pile.from_dict(saved)] == [1]
 
 
 @use("capabilities", name="grant_capabilities")

@@ -47,7 +47,6 @@ class Session(Node, Relational):
     branches: Pile[Branch] = Field(
         default_factory=lambda: Pile(item_type={Branch}, strict_type=False)
     )
-    exchange: Exchange = Field(default_factory=Exchange, exclude=True)
     default_branch: Any = Field(default=None, exclude=True)
     name: str = Field(default="Session")
     user: SenderRecipient | None = None
@@ -55,6 +54,7 @@ class Session(Node, Relational):
     _observer: Any = PrivateAttr(default=None)
     _hooks: Any = PrivateAttr(default=None)
     _memory: MemoryStore | None = PrivateAttr(default=None)
+    _exchange: Exchange = PrivateAttr(default_factory=Exchange)
 
     def __init__(self, *, memory: MemoryStore | None = None, **kwargs: Any):
         super().__init__(**kwargs)
@@ -104,8 +104,8 @@ class Session(Node, Relational):
                 # First claim wins; reading self.memory lazily creates and
                 # shares one store instance across every branch taken in.
                 branch._memory = self.memory
-            if not self.exchange.has(branch.id):
-                self.exchange.register(branch.id)
+            if not self._exchange.has(branch.id):
+                self._exchange.register(branch.id)
             if self.default_branch is None:
                 self.default_branch = branch
 
@@ -266,7 +266,7 @@ class Session(Node, Relational):
         resolved_branch: Branch = self.branches[branch]
 
         self.branches.exclude(resolved_branch)
-        self.exchange.unregister(resolved_branch.id)
+        self._exchange.unregister(resolved_branch.id)
 
         # Routing infra is session-owned: torn down so branch reverts to clean,
         # reparentable state. Branch data (messages/memory/logs) stays with it.
@@ -307,9 +307,14 @@ class Session(Node, Relational):
             raise ValueError("Input value for branch is not a valid branch.")
         self.default_branch = branch
 
+    @property
+    def exchange(self) -> Exchange:
+        warn_removed("exchange", name="Session.exchange")
+        return self._exchange
+
     def register_participant(self, entity_id: UUID) -> Flow[Message, Progression]:
         warn_removed("exchange", name="Session.register_participant")
-        return self.exchange.register(entity_id)
+        return self._exchange.register(entity_id)
 
     def send(
         self,
@@ -319,23 +324,23 @@ class Session(Node, Relational):
         channel: str | None = None,
     ) -> Message:
         warn_removed("exchange", name="Session.send")
-        return self.exchange.send(sender, recipient, content, channel)
+        return self._exchange.send(sender, recipient, content, channel)
 
     def receive(self, owner_id: UUID, sender: UUID | None = None) -> list[Message]:
         warn_removed("exchange", name="Session.receive")
-        return self.exchange.receive(owner_id, sender)
+        return self._exchange.receive(owner_id, sender)
 
     def pop_message(self, owner_id: UUID, sender: UUID) -> Message | None:
         warn_removed("exchange", name="Session.pop_message")
-        return self.exchange.pop_message(owner_id, sender)
+        return self._exchange.pop_message(owner_id, sender)
 
     async def collect(self, owner_id: UUID) -> int:
         warn_removed("exchange", name="Session.collect")
-        return await self.exchange.collect(owner_id)
+        return await self._exchange.collect(owner_id)
 
     async def sync(self) -> int:
         warn_removed("exchange", name="Session.sync")
-        return await self.exchange.sync()
+        return await self._exchange.sync()
 
     def to_df(
         self,
