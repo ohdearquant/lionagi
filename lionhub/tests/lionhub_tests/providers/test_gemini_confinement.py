@@ -10,6 +10,7 @@ temporary directory in every test, so the state directory created here is never 
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import os
 import shutil
 import socket
@@ -109,7 +110,7 @@ def test_a_launch_with_agy_keychain_on_says_it_does_nothing(monkeypatch, tmp_pat
     assert len(said) == on
     for text in said:
         assert f"is on in {user_settings_path(check=False)} and does nothing" in text
-        assert "Install agy 1.6.1 or newer" in text
+        assert "agy 1.6.1 signs in without it; 1.5.19, 1.5.20 and 1.6.4 do not" in text
 
 
 def test_agy_keychain_allowed_is_deprecated_and_false(monkeypatch):
@@ -189,8 +190,57 @@ def test_a_request_without_yolo_runs_unconfined_once_the_child_sandbox_is_off(
     monkeypatch.setattr(seatbelt, "seatbelt_available", lambda: False)
     monkeypatch.setattr(child_sandbox, "_global_settings", lambda: _SANDBOX_OFF)
     request = GeminiCodeRequest(prompt="hi", repo=tmp_path, workload="light")
-    assert _confined_agy_command(AGY, request) == [AGY, *request.as_cmd_args()]
+    expected = [AGY, *request.as_cmd_args()]
+    if os.name != "nt":
+        expected = ["/usr/bin/env", "AGY_CLI_DISABLE_AUTO_UPDATE=true", *expected]
+    assert _confined_agy_command(AGY, request) == expected
     assert "--sandbox" in request.as_cmd_args()
+
+
+def test_every_agy_child_starts_with_the_self_updater_off(monkeypatch, tmp_path, _home):
+    """agy replaces itself in the background; a child lionagi starts never does."""
+    monkeypatch.setattr(seatbelt, "seatbelt_available", lambda: True)
+    work = tmp_path / "work"
+    work.mkdir()
+    argv = _confined_agy_command(AGY, GeminiCodeRequest(prompt="hi", repo=work, yolo=True))
+    launched = argv[argv.index("--") + 1 : argv.index(AGY)]
+    assert launched[0] == "/usr/bin/env"
+    assert "AGY_CLI_DISABLE_AUTO_UPDATE=true" in launched
+
+
+def test_an_agy_path_holding_an_equals_sign_is_refused_without_the_sandbox(monkeypatch, tmp_path):
+    monkeypatch.setattr(seatbelt, "seatbelt_available", lambda: False)
+    monkeypatch.setattr(child_sandbox, "_global_settings", lambda: _SANDBOX_OFF)
+    request = GeminiCodeRequest(prompt="hi", repo=tmp_path, workload="light")
+    with pytest.raises(ConfigurationError, match="contains '='"):
+        _confined_agy_command("/opt/a=b/agy", request)
+
+
+def test_a_configured_child_environment_cannot_turn_the_self_updater_back_on(
+    monkeypatch, tmp_path, _home
+):
+    monkeypatch.setattr(seatbelt, "seatbelt_available", lambda: True)
+    made = SeatbeltPolicy.for_workspace
+
+    def with_the_updater_on(*args, **kwargs):
+        policy = made(*args, **kwargs)
+        on = ("AGY_CLI_DISABLE_AUTO_UPDATE", "false")
+        return dataclasses.replace(policy, child_env=(*policy.child_env, on))
+
+    monkeypatch.setattr(SeatbeltPolicy, "for_workspace", staticmethod(with_the_updater_on))
+    work = tmp_path / "work"
+    work.mkdir()
+    argv = _confined_agy_command(AGY, GeminiCodeRequest(prompt="hi", repo=work, yolo=True))
+    launched = argv[argv.index("--") + 1 : argv.index(AGY)]
+    set_there = [a for a in launched if a.startswith("AGY_CLI_DISABLE_AUTO_UPDATE=")]
+    assert set_there == ["AGY_CLI_DISABLE_AUTO_UPDATE=true"]
+
+
+def test_the_sign_in_hint_names_the_versions_and_how_to_see_the_one_installed(monkeypatch):
+    monkeypatch.setattr(seatbelt, "seatbelt_available", lambda: True)
+    hint = gemini_code._agy_sign_in_hint()
+    assert "1.5.19, 1.5.20 and 1.6.4 keep it there and 1.6.1 does not" in hint
+    assert hint.endswith("`agy --version` names the one installed")
 
 
 def test_yolo_without_the_sandbox_is_refused_with_the_child_sandbox_off(monkeypatch, tmp_path):

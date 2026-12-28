@@ -89,22 +89,37 @@ _AGY_STATE_DIRS: tuple[str, ...] = ("~/.gemini/antigravity-cli",)
 #: Every other entry stays unreadable to it.
 _AGY_SIGN_IN_READS: frozenset[str] = frozenset()
 
-#: What agy reports when it cannot sign in. agy 1.5.19 and 1.5.20 keep their sign-in in the macOS
-#: login keychain and read it through ``/usr/bin/security``. The sandbox never gives agy the
-#: keychain service (ADR-0041 Amendment 19), so signing in again or retrying does not help them.
+#: The agy versions that keep their sign-in in the macOS login keychain, as the messages name them.
+_KEYCHAIN_AGY = "1.5.19, 1.5.20 and 1.6.4"
+
+#: What agy reports when it cannot sign in. agy 1.5.19, 1.5.20 and 1.6.4 keep their sign-in in the
+#: macOS login keychain and read it through ``/usr/bin/security``; 1.6.1 does not. The sandbox never
+#: gives agy the keychain service (ADR-0041 Amendment 19), so signing in again or retrying does not
+#: help them.
 _AGY_SIGN_IN_FAILED = re.compile(r"authentication\s+failed\s+or\s+timed\s+out", re.IGNORECASE)
+
+#: Set for every agy child. agy updates itself in the background (its troubleshooting page names
+#: this variable), and an update replaces the installed CLI, so one run would change which
+#: version, and which way of signing in, the next run starts with.
+_AGY_CHILD_ENV: tuple[str, ...] = ("AGY_CLI_DISABLE_AUTO_UPDATE=true",)
+
+#: The names `_AGY_CHILD_ENV` sets. The sandbox's own child environment never sets one of them
+#: again, so a configured value cannot turn the self-updater back on.
+_AGY_FORCED: frozenset[str] = frozenset(item.split("=", 1)[0] for item in _AGY_CHILD_ENV)
 
 
 def _agy_sign_in_hint() -> str | None:
-    """Why a failed agy sign-in may not pass on a retry, where the sandbox can be the cause."""
+    """Why a failed agy sign-in may not pass on a retry, where the sandbox can be the cause. agy is
+    not run to read its version: that run would be outside the sandbox."""
     from lionhub.tools._seatbelt import seatbelt_available
 
     if not seatbelt_available():
         return None
     return (
-        "An agy that keeps its sign-in in the macOS login keychain, as 1.5.19 and 1.5.20 do, cannot "
-        "read it in the sandbox lionagi runs it in, and signing in again does not change that; "
-        "install a newer agy (1.6.1 signs in without the keychain)"
+        "An agy that keeps its sign-in in the macOS login keychain cannot read it in the sandbox "
+        f"lionagi runs it in, and signing in again does not change that. agy {_KEYCHAIN_AGY} keep "
+        "it there and 1.6.1 does not, so a newer agy is not always one that signs in; "
+        "`agy --version` names the one installed"
     )
 
 
@@ -172,6 +187,9 @@ def _confined_agy_argv(
     from lionhub.tools._seatbelt import SeatbeltPolicy, seatbelt_available
 
     profile_reads = _path_list("profile deny_read", list(profile_deny_read))
+    if "=" in binary:
+        # /usr/bin/env would read the path as one more variable to set.
+        raise ConfigurationError(f"the agy path {binary!r} contains '='; install it elsewhere")
     if not seatbelt_available():
         if read_only:
             raise ConfigurationError(
@@ -201,7 +219,9 @@ def _confined_agy_argv(
                 "without the sandbox, set `child_sandbox: {enabled: false}` in "
                 f"{user_settings_path(check=False)}."
             )
-        return [binary, *argv(True)]
+        if os.name == "nt":
+            return [binary, *argv(True)]
+        return ["/usr/bin/env", *_AGY_CHILD_ENV, binary, *argv(True)]
     roots = (
         _agy_read_only_roots(workspace, include_directories, repo or workspace)
         if read_only
@@ -217,15 +237,13 @@ def _confined_agy_argv(
     if _agy_keychain_set():
         log.warning(
             "child_sandbox.agy_keychain is on in %s and does nothing: the sandbox never gives "
-            "gemini-cli the keychain. Install agy 1.6.1 or newer, which signs in without it, and "
-            "remove the setting.",
+            "gemini-cli the keychain, and the setting can be removed. agy 1.6.1 signs in without "
+            "it; %s do not.",
             user_settings_path(check=False),
+            _KEYCHAIN_AGY,
         )
     deny_read = [p for p in configured_deny_read() if p not in _AGY_SIGN_IN_READS]
     deny_read += [p for p in profile_reads if p not in deny_read]
-    if "=" in binary:
-        # /usr/bin/env would read the path as one more variable to set.
-        raise ConfigurationError(f"the agy path {binary!r} contains '='; install it elsewhere")
     policy = SeatbeltPolicy.for_workspace(
         workspace,
         network=True,
@@ -245,8 +263,8 @@ def _confined_agy_argv(
                 f"{list(policy.writable_roots)}, not only under {roots['writable']}, the roots a "
                 "read_only run records; the run is not started"
             )
-    env = [f"{name}={value}" for name, value in policy.child_env]
-    return policy.wrap(["/usr/bin/env", *env, binary, *argv(False)])
+    env = [f"{name}={value}" for name, value in policy.child_env if name not in _AGY_FORCED]
+    return policy.wrap(["/usr/bin/env", *_AGY_CHILD_ENV, *env, binary, *argv(False)])
 
 
 def _agy_read_only_roots(
