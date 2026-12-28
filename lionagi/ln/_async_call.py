@@ -8,7 +8,6 @@ from __future__ import annotations
 from collections.abc import Callable
 from contextlib import nullcontext
 from dataclasses import dataclass
-from functools import partial
 from typing import Any, ClassVar
 
 from ._lazy_init import LazyInit
@@ -106,14 +105,25 @@ async def _call_with_timeout(
     **kwargs,
 ) -> Any:
     """Invoke function with optional timeout, handling both sync and async."""
-    scope = move_on_after(timeout) if timeout is not None else nullcontext()
-    with scope as cancel_scope:
+    # What the thread did, also after the timeout.
+    ended: list[tuple[Any, BaseException | None]] = []
+
+    def call() -> None:
+        try:
+            ended.append((func(item, **kwargs), None))
+        except BaseException as exc:  # noqa: BLE001 - raised below
+            ended.append((None, exc))
+
+    with move_on_after(timeout):
         if is_coro:
-            result = await func(item, **kwargs)
-        else:
-            result = await run_sync(partial(func, item, **kwargs))
-    if cancel_scope is not None and cancel_scope.cancelled_caught:
+            return await func(item, **kwargs)
+        await run_sync(call)
+    # The timeout cannot interrupt a thread. What it returned or raised late still counts, as alcall says.
+    if not ended:
         raise TimeoutError(f"Function call timed out after {timeout}s")
+    result, error = ended.pop()
+    if error is not None:
+        raise error
     return result
 
 

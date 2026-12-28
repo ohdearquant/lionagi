@@ -3,8 +3,8 @@
 
 """Tests for lionagi.ln's lazy __getattr__/__dir__ import surface.
 
-Covers targets 5+7 of the import-time optimization: `.concurrency` (anyio),
-`._utils` (anyio), and `._async_call`/`._to_list` are deferred off the
+Covers targets 5+7 of the import-time optimization: `.concurrency`,
+`._utils`, and `._async_call`/`._to_list` are deferred off the
 cold `import lionagi` path but every public symbol must still resolve.
 """
 
@@ -91,42 +91,42 @@ def _run_and_report(code: str) -> str:
     return result.stdout.strip()
 
 
-def test_bare_import_defers_anyio_and_heavy_ln_submodules():
+def test_bare_import_defers_heavy_ln_submodules():
     code = (
         "import sys, lionagi\n"
-        "names = ['anyio', 'lionagi.ln.concurrency', 'lionagi.ln._async_call', "
+        "names = ['lionagi.ln.concurrency', 'lionagi.ln._async_call', "
         "'lionagi.ln._to_list', 'lionagi.ln._utils']\n"
         "print(','.join(str(n in sys.modules) for n in names))\n"
     )
     out = _run_and_report(code)
-    assert out == "False,False,False,False,False"
+    assert out == "False,False,False,False"
 
 
-def test_accessing_alcall_loads_concurrency_and_anyio():
+def test_accessing_alcall_loads_concurrency():
     code = (
         "import sys, lionagi.ln as ln\n"
         "_ = ln.alcall\n"
-        "print('anyio' in sys.modules, 'lionagi.ln.concurrency' in sys.modules)\n"
+        "print('lionagi.ln.concurrency' in sys.modules)\n"
     )
     out = _run_and_report(code)
-    assert out == "True True"
+    assert out == "True"
 
 
 def test_accessing_to_list_loads_to_list_module_only():
     code = (
         "import sys, lionagi.ln as ln\n"
         "_ = ln.to_list\n"
-        "print('lionagi.ln._to_list' in sys.modules, 'anyio' in sys.modules)\n"
+        "print('lionagi.ln._to_list' in sys.modules, 'lionagi.ln.concurrency' in sys.modules)\n"
     )
     out = _run_and_report(code)
     assert out == "True False"
 
 
-def test_accessing_now_utc_loads_utils_and_no_anyio():
+def test_accessing_now_utc_loads_utils_and_no_concurrency():
     code = (
         "import sys, lionagi.ln as ln\n"
         "_ = ln.now_utc()\n"
-        "print('lionagi.ln._utils' in sys.modules, 'anyio' in sys.modules)\n"
+        "print('lionagi.ln._utils' in sys.modules, 'lionagi.ln.concurrency' in sys.modules)\n"
     )
     out = _run_and_report(code)
     assert out == "True False"
@@ -144,14 +144,12 @@ def test_lcall_does_not_eagerly_load_to_list_module():
 
 
 def test_spec_module_does_not_eagerly_load_concurrency():
-    """lionagi.ln.types.spec must not pull in .concurrency (anyio) at import time."""
+    """lionagi.ln.types.spec must not pull in .concurrency at import time."""
     code = (
-        "import sys\n"
-        "import lionagi.ln.types.spec\n"
-        "print('lionagi.ln.concurrency' in sys.modules, 'anyio' in sys.modules)\n"
+        "import sys\nimport lionagi.ln.types.spec\nprint('lionagi.ln.concurrency' in sys.modules)\n"
     )
     out = _run_and_report(code)
-    assert out == "False False"
+    assert out == "False"
 
 
 def test_lightweight_types_do_not_pull_in_target_or_composition_layers():

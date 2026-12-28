@@ -7,8 +7,8 @@ import asyncio
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from anyio import get_cancelled_exc_class
 
+from lionagi.ln.concurrency import get_cancelled_exc_class
 from lionagi.operations.node import Operation
 from lionagi.protocols.generic.event import EventStatus
 

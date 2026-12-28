@@ -145,7 +145,6 @@ def test_a_prebuilt_log_is_redacted_too(tmp_path):
     assert data["id"] == str(log.id)
 
 
-@pytest.mark.anyio
 async def test_async_dump_redacts(tmp_path):
     logger = DataLogger(persist_dir=str(tmp_path), auto_save_on_exit=False, capacity=None)
     await logger.alog({"payload": _vision_payload()})

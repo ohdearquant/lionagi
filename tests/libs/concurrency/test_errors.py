@@ -2,26 +2,24 @@ import asyncio
 import contextlib
 import gc
 
-import anyio
 import pytest
 
-from lionagi.ln.concurrency import fail_after, is_cancelled
+from lionagi.ln.concurrency import create_task_group, fail_after, is_cancelled
 
 
-@pytest.mark.anyio
-async def test_is_cancelled_true_for_backend_exception(anyio_backend):
+async def test_is_cancelled_true_for_backend_exception():
     caught = {}
-    victim_started = anyio.Event()
+    victim_started = asyncio.Event()
 
     async def victim():
         try:
             victim_started.set()
-            await anyio.sleep(0.1)
+            await asyncio.sleep(0.1)
         except BaseException as e:
             caught["e"] = e
             raise
 
-    async with anyio.create_task_group() as tg:
+    async with create_task_group() as tg:
         tg.start_soon(victim)
         await victim_started.wait()  # deterministic: victim is sleeping
         tg.cancel_scope.cancel()

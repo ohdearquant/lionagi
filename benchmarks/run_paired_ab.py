@@ -131,7 +131,7 @@ def main() -> int:
     ap.add_argument("--total-repeat", type=int, required=True)
     ap.add_argument("--chunks", type=int, default=5)
     ap.add_argument(
-        "--extra-args", default="", help="Extra args forwarded to the module, e.g. '--backend trio'"
+        "--extra-args", default="", help="Extra args forwarded to the module, e.g. '--json'"
     )
     ap.add_argument("--baseline-output", required=True, type=Path)
     ap.add_argument("--current-output", required=True, type=Path)

@@ -5,15 +5,13 @@ import json
 import sys
 from pathlib import Path
 
-SUITES = ["concurrency-asyncio", "concurrency-trio", "ln-asyncio", "ln-trio", "fuzzy"]
+SUITES = ["concurrency", "ln", "fuzzy"]
 
 # Suite -> required shared (non-lionagi) dependency keys; missing on either arm is a hard failure, not a skip.
 REQUIRED_DEP_META_KEYS: dict[str, list[str]] = {
-    "concurrency-asyncio": ["anyio"],
-    "concurrency-trio": ["anyio"],
-    "ln-asyncio": ["anyio"],
-    "ln-trio": ["anyio"],
-    "fuzzy": ["anyio"],
+    "concurrency": ["pydantic"],
+    "ln": ["pydantic"],
+    "fuzzy": ["pydantic"],
 }
 
 # Interpreter identity (benchmarks/_compat.py:lionagi_provenance); must be identical across arms, always required.
@@ -101,7 +99,7 @@ def check(baseline_dir: Path, current_dir: Path, suites: list[str]) -> bool:
 
         b_meta = baseline.get("meta", {})
         c_meta = current.get("meta", {})
-        for dep in REQUIRED_DEP_META_KEYS.get(suite, ["anyio"]):
+        for dep in REQUIRED_DEP_META_KEYS.get(suite, ["pydantic"]):
             b_version = b_meta.get(dep)
             c_version = c_meta.get(dep)
             if not _is_valid_provenance_str(b_version) or not _is_valid_provenance_str(c_version):

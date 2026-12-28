@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import json as std_json
 import platform
@@ -12,8 +13,6 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-
-import anyio
 
 from benchmarks._compat import cpu_probe, dep_version, lionagi_provenance, soft_import
 
@@ -216,7 +215,7 @@ def system_info() -> dict[str, Any]:
     return {
         "python": sys.version.split()[0],
         "platform": platform.platform(),
-        "anyio": dep_version("anyio"),
+        "pydantic": dep_version("pydantic"),
         "timestamp": datetime.now(UTC).isoformat(),
         "cpu_probe_seconds": cpu_probe(),
         **lionagi_provenance(),
@@ -259,7 +258,7 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    results = anyio.run(run_benchmarks_async, args.repeat)
+    results = asyncio.run(run_benchmarks_async(args.repeat))
 
     payload: dict[str, Any] = {
         "meta": {**system_info()},

@@ -4,14 +4,13 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import contextvars
 import inspect
+import threading
 from collections.abc import Callable
 from functools import partial
-from typing import Any, TypeVar, cast
-
-import anyio
-import anyio.to_thread
-from sniffio import current_async_library
+from typing import Any, TypeVar
 
 from .primitives import CapacityLimiter
 
@@ -37,73 +36,56 @@ def is_coro_func(func: Callable[..., Any]) -> bool:
     )
 
 
-class _WorkerAdmission:
-    """Shield the caller's scope after the worker has borrowed a real token.
+async def _in_thread(call: Callable[[], R], abandon_on_cancel: bool) -> R:
+    # A scope that is over already cancels at the first wait, and that comes before the callable starts.
+    await asyncio.sleep(0)
+    loop = asyncio.get_running_loop()
+    context = contextvars.copy_context()
+    # Taken once: by the worker when it starts, or by a cancelled caller, and then it never does.
+    start = threading.Lock()
+    outcomes: list[tuple[Any, BaseException | None]] = []
+    waiter: asyncio.Future[None] | None = None
 
-    This works because AnyIO's to_thread.run_sync uses its limiter only as an
-    async context manager, a contract guarded by the native-cancellation test.
-    """
+    def wake() -> None:
+        if waiter is not None and not waiter.done():
+            waiter.set_result(None)
 
-    def __init__(
-        self,
-        limiter: anyio.CapacityLimiter,
-        borrower: object,
-        caller_scope: anyio.CancelScope,
-    ):
-        self.limiter = limiter
-        self.borrower = borrower
-        self.caller_scope = caller_scope
-
-    async def __aenter__(self) -> None:
-        await anyio.lowlevel.checkpoint_if_cancelled()
+    def work() -> None:
+        if not start.acquire(blocking=False):
+            return
         try:
-            self.limiter.acquire_on_behalf_of_nowait(self.borrower)
-        except anyio.WouldBlock:
-            await self.limiter.acquire_on_behalf_of(self.borrower)
-        self.caller_scope.shield = True
+            outcomes.append((context.run(call), None))
+        except BaseException as exc:  # noqa: BLE001 - the caller raises it
+            outcomes.append((None, exc))
+        with contextlib.suppress(RuntimeError):  # the caller did not wait, and its loop is closed
+            loop.call_soon_threadsafe(wake)
 
-    async def __aexit__(self, *_exc: object) -> None:
-        self.limiter.release_on_behalf_of(self.borrower)
-
-
-async def _run_sync_shielded(
-    func: Callable[..., R], args: tuple[Any, ...], limiter: anyio.CapacityLimiter | None
-) -> R:
-    actual_limiter = (
-        limiter if limiter is not None else anyio.to_thread.current_default_thread_limiter()
-    )
-    settled = anyio.Event()
-    results: list[R] = []
-    errors: list[BaseException] = []
-
-    async with anyio.create_task_group() as group:
-        with anyio.CancelScope() as caller_scope:
-            admission = cast(
-                anyio.CapacityLimiter,
-                _WorkerAdmission(actual_limiter, asyncio.current_task(), caller_scope),
-            )
-
-            async def invoke() -> None:
-                try:
-                    results.append(await anyio.to_thread.run_sync(func, *args, limiter=admission))
-                except BaseException as exc:
-                    errors.append(exc)
-                finally:
-                    if caller_scope.shield:
-                        # Shield group teardown after an active call. While running,
-                        # the worker can still see enclosing scope cancellation.
-                        group.cancel_scope.shield = True
-                    settled.set()
-
-            # The child inherits the group's scope, independently of the caller's
-            # admission shield. Native task cancellation unwinds the group and cancels
-            # the child through AnyIO, which shields the active worker's token.
-            group.start_soon(invoke)
-            await settled.wait()
-
-    if errors:
-        raise errors[0]
-    return results[0]
+    if abandon_on_cancel:
+        # Not of the executor: when the loop ends it waits for those threads.
+        threading.Thread(target=work, name="lionagi-run-sync").start()
+    else:
+        loop.run_in_executor(None, work)
+    cancelled = error = None
+    try:
+        while not outcomes:
+            # Not asyncio.wait: on Python 3.14 its frame holds the task, and the task what it was cancelled with.
+            waiter = loop.create_future()
+            try:
+                await waiter
+            except asyncio.CancelledError as exc:
+                never_started = start.acquire(blocking=False)  # and now it never will
+                if never_started or abandon_on_cancel:
+                    raise
+                cancelled = cancelled or exc
+        if cancelled is not None:
+            raise cancelled
+        value, error = outcomes.pop()
+        if error is not None:
+            raise error
+        return value
+    finally:
+        # An exception that a frame of its own traceback holds is freed only by the collector.
+        del cancelled, error
 
 
 async def run_sync(
@@ -113,37 +95,25 @@ async def run_sync(
     limiter: CapacityLimiter | None = None,
     **kwargs: Any,
 ) -> R:
-    """Run a synchronous callable in an AnyIO worker thread.
+    """Run a synchronous callable in a worker thread of the event loop's default executor.
 
     Other keyword arguments belong to the callable. Prebind them with
     ``functools.partial`` when the callable itself needs a keyword named
     ``abandon_on_cancel`` or ``limiter``.
 
-    The default shields the active worker wait through settlement. Native asyncio
-    task cancellation propagates after the worker finishes. AnyIO scope cancellation
-    still leaves an active worker's result or error available to the caller.
-    Waiting for admission can be cancelled before the callable starts.
-    With ``abandon_on_cancel=True``, cancellation stops waiting but leaves the
-    thread running, discarding its eventual result or error. ``limiter`` selects an
-    ln capacity limiter instead of AnyIO's default. On asyncio, abandoning the
-    wait releases its token; on Trio, the token stays borrowed until the worker
-    finishes.
+    A thread cannot be interrupted. A caller cancelled before the callable starts
+    leaves at once, and the callable never runs. After that it waits for the callable
+    to end and is then cancelled: what the callable returned or raised is dropped.
+    With ``abandon_on_cancel=True`` the callable has a thread of its own: the caller
+    leaves at once and the thread runs on.
+    ``limiter`` holds one of its tokens while the caller waits.
     """
     if limiter is not None and not isinstance(limiter, CapacityLimiter):
         raise TypeError("limiter must be a lionagi.ln.concurrency.CapacityLimiter or None")
     if type(abandon_on_cancel) is not bool:
         raise TypeError("abandon_on_cancel must be a bool")
-    if kwargs:
-        func = partial(func, **kwargs)
-    backend_limiter = limiter._lim if limiter is not None else None
-    if not abandon_on_cancel and current_async_library() == "asyncio":
-        return await _run_sync_shielded(func, args, backend_limiter)
-    return await anyio.to_thread.run_sync(
-        func,
-        *args,
-        abandon_on_cancel=abandon_on_cancel,
-        limiter=backend_limiter,
-    )
+    async with contextlib.nullcontext() if limiter is None else limiter:
+        return await _in_thread(partial(func, *args, **kwargs), abandon_on_cancel)
 
 
 async def maybe_await(result: Any, *, classifier: Callable[[Any], bool] | None = None) -> Any:
@@ -155,8 +125,9 @@ async def maybe_await(result: Any, *, classifier: Callable[[Any], bool] | None =
 
 
 async def sleep(seconds: float) -> None:
-    await anyio.sleep(seconds)
+    await asyncio.sleep(seconds)
 
 
 def current_time() -> float:
-    return anyio.current_time()
+    """The running event loop's clock, in seconds."""
+    return asyncio.get_running_loop().time()

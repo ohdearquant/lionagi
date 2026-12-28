@@ -10,15 +10,12 @@ import contextlib
 import inspect
 import json
 import logging
-import math
 import os
 import threading
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
-
-import anyio
 
 from lionagi._errors import ExecutionError, OperationError
 from lionagi.ln import AlcallParams, coerce_created_at, to_dict
@@ -29,6 +26,7 @@ from lionagi.ln.concurrency import (
     ConcurrencyEvent,
     Lock,
     create_task_group,
+    current_time,
     get_cancelled_exc_class,
     is_cancelled,
 )
@@ -290,7 +288,10 @@ class DependencyAwareExecutor:
         # terminal signal, whether or not execution ever reached it.
         self._queued_announced: dict[Any, Operation] = {}
         self._pause_event: ConcurrencyEvent | None = None
-        # AnyIO task group backing the current run, if any: work added meanwhile starts in it.
+        # An operation was cancelled. The task group ends with it, but only after the tasks that
+        # were waiting for it, or for its place, have woken: they start nothing.
+        self._ending = False
+        # Task group backing the current run, if any: work added meanwhile starts in it.
         self._tg: Any = None
         # While a Session of lionagi.conversation runs this: its flow, which keeps the record, the
         # operations whose results each operation was given, and the lock of each Branch in use.
@@ -688,7 +689,12 @@ class DependencyAwareExecutor:
         cancellation path, so a new path that forgets strands whatever it
         announced in `queued`.
         """
+        deferred = self._admission.deferred if self._admission is not None else ()
         for operation in list(self._queued_announced.values()):
+            status = operation.execution.status
+            # A deferred operation stays pending: the next flow over the graph runs it.
+            if status not in Event._TERMINAL_STATUSES and operation.id not in deferred:
+                operation.execution.status = EventStatus.CANCELLED
             self._emit_abandoned_terminal(operation, "cancelled", require_started=False)
 
     def _emit_abandoned_terminal(
@@ -755,11 +761,7 @@ class DependencyAwareExecutor:
     def _defer_if_expired(self, operation: Operation) -> bool:
         """End the queued attempt, leaving the assignment pending for resume."""
         admission = self._admission
-        if (
-            admission is None
-            or admission.deadline is None
-            or anyio.current_time() < admission.deadline
-        ):
+        if admission is None or admission.deadline is None or current_time() < admission.deadline:
             return False
         admission.deferred.add(operation.id)
         self._emit_abandoned_terminal(operation, "cancelled", require_started=False)
@@ -887,10 +889,12 @@ class DependencyAwareExecutor:
                     await gate.wait()
                 else:
                     # Expiry wakes this waiter only. An invocation holds no deadline scope.
-                    with anyio.CancelScope(deadline=self._admission.deadline):
+                    with CancelScope(deadline=self._admission.deadline):
                         await gate.wait()
 
             async with limiter:
+                if self._ending:
+                    raise asyncio.CancelledError("an operation of this flow was cancelled")
                 if self._defer_if_expired(operation):
                     return
                 self._prepare_operation(operation)
@@ -1013,6 +1017,7 @@ class DependencyAwareExecutor:
             # the normal completed/failed paths above; emit the terminal
             # this started operation is still owed so it never renders as
             # perpetually running.
+            self._ending = True
             if operation.execution.status not in Event._TERMINAL_STATUSES:
                 operation.execution.status = EventStatus.CANCELLED
             self._emit_abandoned_terminal(operation, "cancelled", require_started=False)
@@ -1511,6 +1516,8 @@ class ReactiveExecutor(DependencyAwareExecutor):
                 for node in initial:
                     self._announce_queued(node)
                     tg.start_soon(self._run_tracked, node)
+            if self._ending:  # what was added since then was announced, and never started
+                self._cancel_announced_unfinished()
         except (get_cancelled_exc_class(), KeyboardInterrupt, SystemExit):
             # Any entry point that announces must also sweep -- see the note
             # at the first of these. Hand-placed, so a new entry point repeats
@@ -1561,21 +1568,21 @@ class ReactiveExecutor(DependencyAwareExecutor):
 
         capacity = self.max_concurrent if self.max_concurrent is not None else UNLIMITED_CONCURRENCY
         self._limiter = CapacityLimiter(capacity)
-        send, recv = anyio.create_memory_object_stream(math.inf)
-        self._result_sink = send
+        events: asyncio.Queue[FlowEvent | None] = asyncio.Queue()  # None is the end
+        self._result_sink = events
 
         initial = [n for n in self.graph.internal_nodes.values() if isinstance(n, Operation)]
         self._running = True
 
         driver_cancel_scope = CancelScope()
-        driver_done = anyio.Event()
+        driver_done = asyncio.Event()
         driver_errors: list[BaseException] = []
 
         async def _driver():
             # Owns its own task group (entered/exited in THIS task). The
-            # generator must not span a task group across `yield` — anyio forbids
-            # it — so the driver runs detached and the generator only drains the
-            # channel. Closing `send` on completion ends the consumer's loop.
+            # generator must not span a task group across `yield`: whoever resumes it may be
+            # another task. So the driver runs detached and the generator only
+            # drains the queue, whose None on completion ends the consumer's loop.
             try:
                 with driver_cancel_scope:
                     try:
@@ -1584,6 +1591,8 @@ class ReactiveExecutor(DependencyAwareExecutor):
                             for node in initial:
                                 self._announce_queued(node)
                                 tg.start_soon(self._run_tracked, node)
+                        if self._ending:  # as in execute
+                            self._cancel_announced_unfinished()
                     except get_cancelled_exc_class():
                         # Any entry point that announces must also sweep -- see the
                         # note at the first of these. Hand-placed, so a new entry
@@ -1593,7 +1602,7 @@ class ReactiveExecutor(DependencyAwareExecutor):
                     except BaseException as e:  # noqa: BLE001
                         driver_errors.append(e)
                     finally:
-                        await send.aclose()
+                        events.put_nowait(None)
             finally:
                 # Also when the driver task itself is cancelled from outside (the event loop
                 # shutting down): a stream closed after that waits on this and would never end.
@@ -1603,9 +1612,8 @@ class ReactiveExecutor(DependencyAwareExecutor):
         # See docs/internals/providers.md#flow-stream-driver-task.
         driver = asyncio.ensure_future(_driver())  # noqa: F841 -- held while this runs
         try:
-            async with recv:
-                async for event in recv:
-                    yield event
+            while (event := await events.get()) is not None:
+                yield event
             await driver_done.wait()  # normal end: surface any driver exception
         finally:
             self._running = False
@@ -1633,7 +1641,7 @@ class ReactiveExecutor(DependencyAwareExecutor):
         if restored or (self._admission is not None and node.id in self._admission.deferred):
             return
         if self._result_sink is not None:
-            self._result_sink.send_nowait(self._make_event(node))
+            self._result_sink.put_nowait(self._make_event(node))
         from lionagi.protocols.flow_requests import EscalationRequest  # noqa: PLC0415
 
         for req in _extract_spawn_requests(self.results.get(node.id), self.spawn_type):

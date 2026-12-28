@@ -1,16 +1,15 @@
+import asyncio
 from contextlib import nullcontext
 
-import anyio
 import pytest
 
 from lionagi.ln.concurrency import fail_after, gather, move_on_after
 
 
 @pytest.mark.slow
-@pytest.mark.anyio
-async def test_gather_first_error_cancels_peers(anyio_backend):
-    peer_ready = anyio.Event()
-    failure_released = anyio.Event()
+async def test_gather_first_error_cancels_peers():
+    peer_ready = asyncio.Event()
+    failure_released = asyncio.Event()
     cancellation_order: list[str] = []
 
     async def boom():
@@ -25,7 +24,7 @@ async def test_gather_first_error_cancels_peers(anyio_backend):
             # next scheduler checkpoint to cancel this peer. A late/absent
             # cancellation lets the checkpoint complete and fails below.
             await failure_released.wait()
-            await anyio.lowlevel.checkpoint()
+            await asyncio.sleep(0)
         except BaseException:
             cancellation_order.append("cancelled_before_deadline")
             raise
@@ -37,20 +36,18 @@ async def test_gather_first_error_cancels_peers(anyio_backend):
     assert cancellation_order == ["cancelled_before_deadline"]
 
 
-@pytest.mark.anyio
-async def test_gather_empty_returns_empty(anyio_backend):
+async def test_gather_empty_returns_empty():
     res = await gather()
     assert res == []
 
 
-@pytest.mark.anyio
-async def test_gather_return_exceptions_true(anyio_backend):
+async def test_gather_return_exceptions_true():
     async def success(x):
-        await anyio.sleep(0.001 * x)  # Reduced timing
+        await asyncio.sleep(0.001 * x)  # Reduced timing
         return f"result_{x}"
 
     async def failure(x):
-        await anyio.sleep(0.001 * x)  # Reduced timing
+        await asyncio.sleep(0.001 * x)  # Reduced timing
         raise ValueError(f"error_{x}")
 
     # Mix successes and failures
@@ -65,11 +62,10 @@ async def test_gather_return_exceptions_true(anyio_backend):
     assert str(results[3]) == "error_4"
 
 
-@pytest.mark.anyio
-async def test_gather_return_exceptions_preserves_order(anyio_backend):
+async def test_gather_return_exceptions_preserves_order():
     async def task(i):
         # Reverse sleep times to test order preservation
-        await anyio.sleep(0.001 * (6 - i))  # Much reduced timing
+        await asyncio.sleep(0.001 * (6 - i))  # Much reduced timing
         if i % 2 == 0:
             return i
         raise RuntimeError(f"error_{i}")

@@ -3,6 +3,7 @@
 
 """Tests for lionagi.session.exchange message routing."""
 
+import asyncio
 from uuid import UUID, uuid4
 
 import pytest
@@ -150,7 +151,6 @@ class TestMessageRouting:
 
         assert msg.channel == "updates"
 
-    @pytest.mark.anyio
     async def test_send_direct(self):
         exchange = Exchange()
         sender_id = uuid4()
@@ -168,7 +168,6 @@ class TestMessageRouting:
         assert len(mail) == 1
         assert mail[0].content == {"text": "Direct message"}
 
-    @pytest.mark.anyio
     async def test_send_broadcast(self):
         exchange = Exchange()
         sender_id = uuid4()
@@ -191,7 +190,6 @@ class TestMessageRouting:
         assert mail1[0].content == {"text": "Broadcast to all"}
         assert mail2[0].content == {"text": "Broadcast to all"}
 
-    @pytest.mark.anyio
     async def test_receive_messages(self):
         exchange = Exchange()
         sender_id = uuid4()
@@ -211,7 +209,6 @@ class TestMessageRouting:
         assert "Message 1" in contents
         assert "Message 2" in contents
 
-    @pytest.mark.anyio
     async def test_receive_from_multiple_senders(self):
         exchange = Exchange()
         sender1 = uuid4()
@@ -239,7 +236,6 @@ class TestMessageRouting:
         all_mail = exchange.receive(recipient)
         assert len(all_mail) == 2
 
-    @pytest.mark.anyio
     async def test_pop_message(self):
         exchange = Exchange()
         sender_id = uuid4()
@@ -260,7 +256,6 @@ class TestMessageRouting:
 
 
 class TestExchangeAsync:
-    @pytest.mark.anyio
     async def test_collect_all(self):
         exchange = Exchange()
         sender1 = uuid4()
@@ -280,7 +275,6 @@ class TestExchangeAsync:
         mail = exchange.receive(recipient)
         assert len(mail) == 2
 
-    @pytest.mark.anyio
     async def test_sync(self):
         exchange = Exchange()
         sender_id = uuid4()
@@ -297,14 +291,12 @@ class TestExchangeAsync:
         mail = exchange.receive(recipient_id)
         assert len(mail) == 1
 
-    @pytest.mark.anyio
     async def test_collect_unregistered_raises(self):
         exchange = Exchange()
 
         with pytest.raises(ValueError, match="not registered"):
             await exchange.collect(uuid4())
 
-    @pytest.mark.anyio
     async def test_message_to_unregistered_dropped(self):
         exchange = Exchange()
         sender_id = uuid4()
@@ -320,7 +312,6 @@ class TestExchangeAsync:
     # asyncio only: schedules exchange.run() as an asyncio task.
     @pytest.mark.asyncio
     async def test_stop_run_loop(self):
-        import asyncio
 
         exchange = Exchange()
 
@@ -364,7 +355,6 @@ class TestExchangeEdgeCases:
 
         assert result is None
 
-    @pytest.mark.anyio
     async def test_stop_before_first_tick_task_group_exits_promptly(self):
         """Mirrors fanout.py's task-group shape: exchange.run() is scheduled via
         start_soon, then the DAG body raises immediately (before run() gets its
@@ -377,7 +367,7 @@ class TestExchangeEdgeCases:
         async def _failing_dag():
             raise RuntimeError("boom")
 
-        # anyio's task group wraps a body-raised exception in an
+        # A task group wraps a body-raised exception in an
         # ExceptionGroup even with a single failure — same as the real
         # fanout.py call site. fail_after(2) is the regression guard: before
         # the fix, exchange.run() cleared the stop signal on its first turn
@@ -404,7 +394,6 @@ class TestExchangeEdgeCases:
         is scheduled as a task, the DAG raises before it ticks, stop() fires in
         `finally`, and awaiting the runner task must complete promptly (not hang
         forever) so the original exception still propagates to the caller."""
-        import asyncio
 
         from lionagi.ln.concurrency import fail_after
 
@@ -431,7 +420,6 @@ class TestExchangeEdgeCases:
         completed a run/stop cycle must raise loudly instead of silently
         returning without ever syncing again -- a caller starting a
         "restart" task would otherwise get no signal that nothing ran."""
-        import asyncio
 
         from lionagi.ln.concurrency import fail_after
 
@@ -446,7 +434,6 @@ class TestExchangeEdgeCases:
         with pytest.raises(RuntimeError, match="already been run"):
             await exchange.run(0.01)
 
-    @pytest.mark.anyio
     async def test_stop_before_first_tick_does_not_raise_on_first_call(self):
         """The stop()-races-ahead-of-run() shape (the fix target of the
         earlier task-group tests above) is a legitimate first call and must
@@ -460,7 +447,6 @@ class TestExchangeEdgeCases:
 
         assert exchange._stop is True
 
-    @pytest.mark.anyio
     async def test_collect_empty_outbox(self):
         exchange = Exchange()
         owner_id = uuid4()
@@ -488,7 +474,6 @@ class TestExchangeDeliveryFailureRecovery:
 
         monkeypatch.setattr(Flow, "add_item", _boom)
 
-    @pytest.mark.anyio
     async def test_async_collect_retains_message_on_delivery_failure(self, monkeypatch):
         exchange = Exchange()
         sender, recipient = uuid4(), uuid4()

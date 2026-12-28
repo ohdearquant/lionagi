@@ -754,3 +754,49 @@ async def test_an_escalation_retry_of_an_emitter_that_inherits_context_runs():
     retries = [node for node in graph.internal_nodes.values() if node is not emitter]
     assert len(retries) == 1
     assert "inherit_context" not in retries[0].metadata
+
+
+@pytest.mark.parametrize("streamed", [False, True])
+async def test_an_operation_added_while_a_flow_ends_is_told_cancelled(streamed):
+    """One operation cancelled itself, and another adds work as it is cancelled with it."""
+    from lionagi.operations.flow import ReactiveExecutor
+    from lionagi.protocols.generic.event import EventStatus
+    from lionagi.protocols.graph.graph import Graph
+
+    ran = []
+    late = create_operation("late", parameters={})
+
+    async def cancels_itself(**kw):
+        await asyncio.sleep(0.01)
+        raise asyncio.CancelledError
+
+    async def adds(**kw):
+        try:
+            await asyncio.sleep(5)
+        except asyncio.CancelledError:
+            executor.inject(late, independent=True)
+            raise
+
+    async def runs(**kw):
+        ran.append(True)
+
+    session = _session_with_ops(cancels_itself=cancels_itself, adds=adds, late=runs)
+    graph = Graph()
+    for name in ("cancels_itself", "adds"):
+        operation = create_operation(name, parameters={})
+        operation.branch_id = session.new_branch().id  # on one branch they would take turns
+        graph.add_node(operation)
+    executor = ReactiveExecutor(session, graph)
+
+    async def drive():
+        if not streamed:
+            return await executor.execute()
+        async for _ in executor.execute_stream():
+            pass
+
+    await asyncio.wait_for(drive(), timeout=5)
+    assert ran == []
+    for kind in ("queued", "cancelled"):
+        told = session.bus.events(f"flow.operation.{kind}")
+        assert [e.payload["operation"] for e in told].count(str(late.id)) == 1
+    assert late.execution.status == EventStatus.CANCELLED

@@ -1,14 +1,11 @@
 # Copyright (c) 2025-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
-"""Error/cancellation utilities with backend-agnostic behavior."""
+"""What a cancellation is, alone and inside an exception group."""
 
 from __future__ import annotations
 
 import asyncio
-import sys
-
-import anyio
 
 __all__ = (
     "get_cancelled_exc_class",
@@ -18,20 +15,16 @@ __all__ = (
 
 
 def get_cancelled_exc_class() -> type[BaseException]:
-    """Backend-specific cancellation exception type (asyncio.CancelledError or trio.Cancelled)."""
-    return anyio.get_cancelled_exc_class()
+    """``asyncio.CancelledError``."""
+    return asyncio.CancelledError
 
 
 def is_cancelled(exc: BaseException) -> bool:
-    """True if exc is asyncio's or, once trio is imported, trio's cancellation exception."""
-    if isinstance(exc, asyncio.CancelledError):
-        return True
-    # trio's can only be raised once trio has been imported.
-    trio = sys.modules.get("trio")
-    return trio is not None and isinstance(exc, trio.Cancelled)
+    """True if exc is a cancellation."""
+    return isinstance(exc, asyncio.CancelledError)
 
 
 def non_cancel_subgroup(eg: BaseExceptionGroup) -> BaseExceptionGroup | None:
     """Non-cancellation sub-group of eg; None if all exceptions were cancellations."""
-    _, rest = eg.split(anyio.get_cancelled_exc_class())
+    _, rest = eg.split(asyncio.CancelledError)
     return rest

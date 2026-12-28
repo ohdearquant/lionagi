@@ -5,7 +5,8 @@
 
 from __future__ import annotations
 
-import anyio
+import asyncio
+
 import pytest
 
 from lionagi import Session
@@ -35,7 +36,7 @@ async def test_yields_each_op_on_completion():
         return "fast-done"
 
     async def slow(**kw):
-        await anyio.sleep(0.05)
+        await asyncio.sleep(0.05)
         return "slow-done"
 
     session = _session(fast=fast, slow=slow)
@@ -88,7 +89,7 @@ async def test_early_break_does_not_hang():
         return "x"
 
     async def slow(**kw):
-        await anyio.sleep(10)  # would hang if not cancelled on break
+        await asyncio.sleep(10)  # would hang if not cancelled on break
         return "never"
 
     session = _session(quick=quick, slow=slow)
@@ -97,7 +98,7 @@ async def test_early_break_does_not_hang():
     g.add_node(create_operation("slow", parameters={}))
 
     seen = 0
-    with anyio.fail_after(2):  # whole thing must finish well under slow's 10s
+    async with asyncio.timeout(2):  # whole thing must finish well under slow's 10s
         async for _ev in session.flow_stream(g):
             seen += 1
             break  # bail after first — generator close must cancel the driver
@@ -116,7 +117,7 @@ def test_a_stream_left_open_at_loop_shutdown_lets_the_loop_close(entry):
         return "x"
 
     async def slow(**kw):
-        await anyio.sleep(10)
+        await asyncio.sleep(10)
         return "never"
 
     async def main():

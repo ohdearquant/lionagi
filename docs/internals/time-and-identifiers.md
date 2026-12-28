@@ -1,11 +1,11 @@
 # Time
 
-Elapsed time inside an async backend can be read with
-`lionagi.ln.concurrency.current_time()`.
+`lionagi.ln.concurrency.current_time()` is the clock of the running event loop, in
+seconds. The deadline of a `CancelScope` is a time of that clock.
 
 `lionagi.testing.helpers.assert_eventually` measures its polling timeout with a
 monotonic clock. Wall-clock adjustments do not change the timeout; its polling
-continues to use asyncio.
+uses asyncio.
 
 `lionagi.ln.coerce_created_at` accepts datetime objects, numeric epoch seconds
 and timestamp strings. Naive datetime objects and naive ISO strings are read

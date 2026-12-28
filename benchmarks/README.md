@@ -5,14 +5,10 @@ It establishes a baseline for core patterns to help catch regressions.
 
 How to run (concurrency)
 
-- Asyncio backend (default):
-  - `python -m benchmarks.concurrency_bench`
-- Trio backend:
-  - `python -m benchmarks.concurrency_bench --backend trio`
+- `python -m benchmarks.concurrency_bench`
 
 Options
 
-- `--backend {asyncio,trio}`: Select async backend (default: asyncio)
 - `--repeat N`: Repeat each scenario N times and report aggregates (default: 3)
 - `--json`: Also print JSON to stdout (besides saving to file)
 - `--output PATH`: Save results JSON to a custom path
@@ -20,18 +16,14 @@ Options
 
 How to run (ln functions)
 
-- Asyncio backend (default):
-  - `python -m benchmarks.ln_bench`
-- Trio backend:
-  - `python -m benchmarks.ln_bench --backend trio`
+- `python -m benchmarks.ln_bench`
 
 Options are the same as the concurrency runner.
 
 Results
 
-- Results are saved under `benchmarks/results/<timestamp>-<backend>.json`
-  (concurrency) and `benchmarks/results/ln-<timestamp>-<backend>.json` (ln
-  functions) by default.
+- Results are saved under `benchmarks/results/<timestamp>.json` (concurrency)
+  and `benchmarks/results/ln-<timestamp>.json` (ln functions) by default.
 - Each scenario reports min/mean/median/max (seconds) over the configured
   repeats.
 

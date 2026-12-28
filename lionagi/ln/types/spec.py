@@ -278,7 +278,7 @@ class Spec:
 
 
 def _is_coro_func(obj: Any) -> bool:
-    """Deferred import: avoids pulling anyio/.concurrency onto the cold `import lionagi` path."""
+    """Deferred import: avoids pulling .concurrency onto the cold `import lionagi` path."""
     from lionagi.ln.concurrency.utils import is_coro_func
 
     return is_coro_func(obj)
