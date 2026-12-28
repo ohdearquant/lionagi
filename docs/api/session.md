@@ -87,7 +87,7 @@ async for message in branch.run("Delete my notes.", tools=True):
 assert refused == [("delete", "refused")]
 ```
 
-They come after 2.0.0b1, with the next beta. [Hooks and events](../reference/agent-hooks.md) has what a hook may return
+[Hooks and events](../reference/agent-hooks.md) has what a hook may return
 and all the kinds of events.
 
 ## Reference

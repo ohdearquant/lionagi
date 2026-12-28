@@ -1992,6 +1992,13 @@ class Actor:
                     f"neither a dict nor {spec.__name__}"
                 )
                 return Result(la.name, False, error=why, reason="refused")
+            if verdict is not None and not isinstance(verdict, dict | BaseModel):
+                # an answer it does not know, `False` among them, refuses: a gate fails closed
+                why = (
+                    f"refused: {_hook_name(hook)} returned {type(verdict).__name__}, "
+                    f"neither None, a text, a dict nor {spec.__name__}"
+                )
+                return Result(la.name, False, error=why, reason="refused")
         return request
 
     async def _deref(self, run: Run, la: Lact) -> dict[str, Any]:
