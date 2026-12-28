@@ -37,6 +37,7 @@ _EXPECTED_ALL = (
     "OperationError",
     "ExecutionError",
     "ProviderStreamError",
+    "RequestRefusedError",
     "ConfigurationError",
     "CredentialMissingError",
     "TimeoutError",

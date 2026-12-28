@@ -13,6 +13,57 @@
   [ADR-0086](ADR-0086-local-tool-controls-and-session-authorization.md) and
   [ADR-0120](ADR-0120-interception-observation-and-durable-delivery-planes.md)
 
+## Amendment 1 (2026-12-27): a hook before each request to a model
+
+D3 left one thing to the program: a guard that must see every prompt had to be a function around the model. Such a function guards
+the model it is around and no other, so each `parse_model` and each model that a call names needed its own, and the Branch lost
+what an `iModel` gives it: the options of a call, the count of tokens and the model's name in the events. The alternatives
+deferred a hook for it to a decision of its own. This is that decision, and the reference shows the hook where it showed such a
+function.
+
+```python
+class Session:
+    def before_model(self, fn: BeforeModelFn) -> BeforeModelFn: ...
+
+class Branch:
+    def before_model(self, fn: BeforeModelFn) -> BeforeModelFn: ...
+
+# lionagi/conversation/_chat.py
+BeforeModelFn = Callable[[Run, Any, Sequence[Message]], str | None | Awaitable[str | None]]
+```
+
+- **What is asked.** Every request a Branch makes to a model: by `chat`, `communicate`, `operate`, `parse`, `interpret`, `ReAct` and
+  `run`, each turn of a run by itself, the one after an answer that cannot be used too, and whichever model it goes to. The hook is given the run, the
+  model and the messages as they are sent, the system message among them. There is one place all of them pass, and the hook is
+  asked there.
+- **Allowed.** The hook returns None. The messages are sent as they are: what is sent is what the run's record holds, so a hook cannot
+  change them. A function given as the model can.
+- **Refused.** It returns a text. The model is not asked, and the operation raises a `RequestRefusedError` with the text. No model
+  reads it, as none was asked. The error is an `ExecutionError`, and a `parse` that would keep the unparsed text, or a `ReAct` that
+  would go on, raises it all the same. It is not asked again.
+- **Anything else refuses too.** For a hook that raises, the error names the hook and the class of what it raised, which is its
+  `__cause__`. A value that is neither None nor a text is refused by its type: True may mean yes or no.
+- **Order, joining, leaving and clones** are as in D1: the Session's first, then the Branch's, and the first refusal ends it. The lists
+  are `Session.model_befores` and `Branch.model_befores`. No hook is in a saved Session or Branch.
+- **No place is held.** The hook is asked before the request takes one of the model's places, so one that waits for a person holds
+  up no other Branch.
+- **What is told.** `model.asked` and then `model.answered` with the status `error`, the class of the error, and neither a latency
+  nor tokens. The text of the refusal is in no event.
+- **What it does not see.** A command-line agent makes requests of its own inside its turn. lionagi hands it the turn, and the hook is
+  asked about that once. A model that a tool or a hook asks by itself, past every Branch, is not seen either. A hook that asks a
+  model does so on a Branch outside the Session, or it is asked about its own request.
+
+**Why this way.** A hook that returns other messages was compared. The record and the conversation would then hold one text and the
+provider another, or both would have to be rewritten after the fact. One hook for tools and models, told apart by an argument, was
+compared too: the two are given different things, and every guard on tools would have to let models through first. `on_turn`
+stays what it is, a listener of the conversation that can refuse a turn of it.
+
+Checked by: each way to ask a model with a hook that refuses and with one that does not; clones, a clone of a clone and a flow; a
+Branch that joins later and one that leaves; a refusal at the second request of a run; an answer that cannot be used and is asked
+for again; `parse` under each `handle_validation`; and a hook that waits while another Branch asks the same model.
+
+The event text of D2 names `Tools`, the Branch's registry, where it named the class it extends.
+
 ## Context
 
 lionagi 2 runs every tool call through an actor of the runtime. The actor has a gate before a command,
@@ -146,7 +197,7 @@ The other kinds of the runtime (`turn.started`, `turn.retry`, `inbox.queued`, `i
 - **A tool call is told once.** In `run` the model's command and the `act` that makes the call are two commands of the
   runtime. The Branch's bus has the one of the `act`, and the model's own when no tool was called for it. A call that is
   over before the runtime has it is told as one that was not executed, and its `run` is None: no tool the model was offered has
-  its name, its arguments do not fit, `ActionManager` refuses it, or its run ends first.
+  its name, its arguments do not fit, `Tools` refuses it, or its run ends first.
 
 - **A run that was told to start is told to be over**, once: as `run.completed`, also when it was told to stop, or as
   `run.failed` when an error ended it or it was cancelled. The runtime told nothing of the second until this record. `ending`
@@ -287,7 +338,7 @@ Amendment 10 says for the others, before the final release.
   not reach the run, its record or its bounds. Lost to having one signature.
 - **Keep `lionagi.hooks` for its names in agent profiles.** The two handlers it registers, `log_api_metrics` and `log_tool_call`, are
   a few lines with `on`. Profiles are read by the 1.x programs.
-- **A hook asked before each request to a model**, for a whole Session and kept by a clone, as `before` is for tools. DEFERRED to a
-  decision of its own before the final 2.0.0. It would do what D3 leaves to a function around the model, and keep the `iModel`.
+- **A hook asked before each request to a model**, for a whole Session and kept by a clone, as `before` is for tools. DEFERRED by
+  this record to a decision of its own, which is Amendment 1.
 - **A Session-wide `on_turn`.** DEFERRED. It would be called with the Branch and the turn. Nobody needs it yet, and passing the same
   function to each Branch does the same.
