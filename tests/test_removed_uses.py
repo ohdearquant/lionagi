@@ -1069,17 +1069,17 @@ def the_request_the_manager_makes():
 
 @use("exchange", name="Session.register_participant")
 def a_mailbox_of_a_session():
-    session = Session()
+    session = Session(default_branch=a_branch())
     session.register_participant(session.id)  # said
 
 
 @use("exchange", name="Session.sync")
 async def routing_the_mail_of_a_session():
-    await Session().sync()  # said
+    await Session(default_branch=a_branch()).sync()  # said
 
 
 def a_mailed_session():
-    session = Session()
+    session = Session(default_branch=a_branch())
     with unwarned():
         session.register_participant(session.id)
     return session
@@ -1087,7 +1087,7 @@ def a_mailed_session():
 
 @use("exchange", name="Session.exchange")
 def the_mail_of_a_session():
-    Session().exchange  # noqa: B018 # said
+    Session(default_branch=a_branch()).exchange  # noqa: B018 # said
 
 
 def a_mailbox():
@@ -1100,12 +1100,12 @@ def a_mailbox():
 @use("exchange", name="Session.exchange")
 def a_session_given_its_mail():
     mail = a_mailbox()
-    Session(exchange=mail)  # said
+    Session(exchange=mail, default_branch=a_branch())  # said
 
 
 @use("exchange", name="Session.exchange")
 def giving_a_session_its_mail():
-    session, mail = Session(), a_mailbox()
+    session, mail = Session(default_branch=a_branch()), a_mailbox()
     session.exchange = mail  # said
 
 
@@ -1114,11 +1114,11 @@ def test_a_session_sends_and_receives_through_the_mail_it_is_given(given):
     mail = a_mailbox()
     with unwarned():
         if given == "made with it":
-            session = Session(exchange=mail)
+            session = Session(exchange=mail, default_branch=a_branch())
             branch = session.default_branch.id
             assert mail.has(branch)
         else:
-            session = Session()
+            session = Session(default_branch=a_branch())
             session.exchange = mail
             branch = session.default_branch.id
             session.register_participant(branch)
@@ -1183,7 +1183,7 @@ def an_id_as_text_asked_of_the_messages():
     "ask for the Branch itself, or look the id up with session.get_branch(id)",
 )
 def an_id_asked_of_the_branches():
-    session = Session()
+    session = Session(default_branch=a_branch())
     assert session.default_branch.id in session.branches  # said
 
 
@@ -1610,7 +1610,7 @@ async def copies_and_saves():
 
 @kept
 def asks_what_2_0_answers_alike():
-    branch, session = a_branch(system="Be short."), Session()
+    branch, session = a_branch(system="Be short."), Session(default_branch=a_branch())
     message = branch.messages[0]
     assert message in branch.messages and [message] == list(branch.messages)
     assert session.default_branch in session.branches and len(list(session.branches)) == 1
