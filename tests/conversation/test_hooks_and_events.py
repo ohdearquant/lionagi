@@ -899,6 +899,11 @@ async def test_a_call_runs_the_tool_it_was_matched_to_when_another_is_registered
     (second,) = await branch.act(asked)
     assert (first.output, second.output) == ("old", "new")
 
+    matched = branch._action_manager.match_tool(asked)  # the one registered now
+    branch.register_tools(look, update=True)
+    await matched.invoke()
+    assert matched.response == "new"
+
 
 async def test_arguments_that_are_not_valid_are_refused_before_any_hook_is_asked():
     asked = []
