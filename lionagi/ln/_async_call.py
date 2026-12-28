@@ -118,6 +118,7 @@ async def _call_with_timeout(
         if is_coro:
             return await func(item, **kwargs)
         await run_sync(call)
+    # The timeout cannot interrupt a thread. What it returned or raised late still counts, as alcall says.
     if not ended:
         raise TimeoutError(f"Function call timed out after {timeout}s")
     result, error = ended.pop()

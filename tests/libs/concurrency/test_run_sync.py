@@ -537,3 +537,26 @@ async def test_a_given_up_call_whose_thread_had_not_begun_never_runs(monkeypatch
     (begin,) = begun
     begin()
     assert ran == []
+
+
+async def test_a_thread_that_ends_after_its_caller_left_reports_no_error():
+    reported = []
+    asyncio.get_running_loop().set_exception_handler(lambda _, context: reported.append(context))
+    begun, go, ended = threading.Event(), threading.Event(), threading.Event()
+
+    def work():
+        begun.set()
+        go.wait(5)
+        ended.set()
+
+    task = asyncio.create_task(run_sync(work, abandon_on_cancel=True))
+    while not begun.is_set():
+        await asyncio.sleep(0.001)
+    task.cancel()
+    await asyncio.wait({task})
+    assert task.cancelled()
+    go.set()
+    while not ended.is_set():
+        await asyncio.sleep(0.001)
+    await asyncio.sleep(0.02)  # the thread's last act is to wake the caller
+    assert reported == []

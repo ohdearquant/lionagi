@@ -44,7 +44,11 @@ async def _in_thread(call: Callable[[], R], abandon_on_cancel: bool) -> R:
     # Taken once: by the worker when it starts, or by a cancelled caller, and then it never does.
     start = threading.Lock()
     outcomes: list[tuple[Any, BaseException | None]] = []
-    ended: asyncio.Future[None] = loop.create_future()
+    waiter: asyncio.Future[None] | None = None
+
+    def wake() -> None:
+        if waiter is not None and not waiter.done():
+            waiter.set_result(None)
 
     def work() -> None:
         if not start.acquire(blocking=False):
@@ -54,7 +58,7 @@ async def _in_thread(call: Callable[[], R], abandon_on_cancel: bool) -> R:
         except BaseException as exc:  # noqa: BLE001 - the caller raises it
             outcomes.append((None, exc))
         with contextlib.suppress(RuntimeError):  # the caller did not wait, and its loop is closed
-            loop.call_soon_threadsafe(ended.set_result, None)
+            loop.call_soon_threadsafe(wake)
 
     if abandon_on_cancel:
         # Not of the executor: when the loop ends it waits for those threads.
@@ -63,11 +67,14 @@ async def _in_thread(call: Callable[[], R], abandon_on_cancel: bool) -> R:
         loop.run_in_executor(None, work)
     cancelled = error = None
     try:
-        while not ended.done():
+        while not outcomes:
+            # Not asyncio.wait: on Python 3.14 its frame holds the task, and the task what it was cancelled with.
+            waiter = loop.create_future()
             try:
-                await asyncio.wait((ended,))
+                await waiter
             except asyncio.CancelledError as exc:
-                if start.acquire(blocking=False) or abandon_on_cancel:
+                never_started = start.acquire(blocking=False)  # and now it never will
+                if never_started or abandon_on_cancel:
                     raise
                 cancelled = cancelled or exc
         if cancelled is not None:

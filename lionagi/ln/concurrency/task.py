@@ -11,8 +11,7 @@ is cancelled by itself, so whatever waits for that task's work would run without
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Callable, Coroutine
-from contextlib import asynccontextmanager
+from collections.abc import Callable, Coroutine
 from typing import Any
 
 from .cancel import CancelScope
@@ -26,16 +25,56 @@ __all__ = (
 class TaskGroup:
     """Structured concurrency task group; obtain via create_task_group(), not directly."""
 
-    __slots__ = ("_tasks", "_errors", "_joined", "_stopping", "_over", "_cancelled", "cancel_scope")
+    __slots__ = (
+        "_tasks",
+        "_errors",
+        "_joined",
+        "_stopping",
+        "_over",
+        "_cancelled",
+        "_before",
+        "cancel_scope",
+    )
 
-    def __init__(self, scope: CancelScope) -> None:
+    def __init__(self) -> None:
         self._tasks: set[asyncio.Task[Any]] = set()
         self._errors: list[BaseException] = []
         self._joined: asyncio.Future[None] | None = None  # while the block waits for its tasks
         self._stopping = False
         self._over = False
         self._cancelled = False  # the block was cancelled, by the scope or from outside
-        self.cancel_scope = scope  # .cancel() ends the block and every task of the group
+        self._before = 0  # how often the host had been cancelled when it came in
+        self.cancel_scope = CancelScope()  # .cancel() ends the block and every task of the group
+
+    async def __aenter__(self) -> TaskGroup:
+        self.cancel_scope.__enter__()
+        self._before = asyncio.current_task().cancelling()
+        return self
+
+    # Written out, not with contextlib: its frame holds the block's error, and only the collector would free that.
+    async def __aexit__(self, exc_type: Any, error: BaseException | None, traceback: Any) -> bool:
+        try:
+            await self._end(error)
+        except BaseException as exc:
+            if self.cancel_scope.__exit__(type(exc), exc, None):
+                return True
+            host = asyncio.current_task()
+            if (
+                self._cancelled
+                and isinstance(exc, BaseExceptionGroup)
+                and host.cancelling() > self._before
+            ):
+                # Something outside cancelled the host as well, and the errors are raised in place of that. It is
+                # cancelled again, at its next wait, or code that handles the errors would go on for good.
+                host.get_loop().call_soon(_cancel_again, host, self._before)
+            if exc is not error:
+                raise
+            exc.__traceback__ = traceback
+            return False
+        finally:
+            host = None  # as in _end: the host keeps what it was cancelled with
+        self.cancel_scope.__exit__(None, None, None)
+        return False
 
     def start_soon(
         self,
@@ -106,25 +145,6 @@ def _cancel_again(host: asyncio.Task[Any], before: int) -> None:
         host.cancel()
 
 
-@asynccontextmanager
-async def create_task_group() -> AsyncIterator[TaskGroup]:
+def create_task_group() -> TaskGroup:
     """Async context manager yielding a TaskGroup; all tasks complete before exit."""
-    host = asyncio.current_task()
-    before = host.cancelling()
-    error = None
-    try:
-        with CancelScope() as scope:
-            group = TaskGroup(scope)
-            try:
-                yield group
-            except BaseException as exc:  # noqa: BLE001 - raised by _end, alone or with the tasks' errors
-                error = exc
-            await group._end(error)
-    except BaseExceptionGroup:
-        if group._cancelled and host.cancelling() > before:
-            # Something outside cancelled the host as well, and the errors are raised in place of that. It is
-            # cancelled again, at its next wait, or code that handles the errors would go on for good.
-            host.get_loop().call_soon(_cancel_again, host, before)
-        raise
-    finally:
-        del error, host  # as in _end: the host keeps what it was cancelled with
+    return TaskGroup()

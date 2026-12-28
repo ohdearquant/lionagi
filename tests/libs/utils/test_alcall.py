@@ -282,6 +282,21 @@ class TestAlcallRetryTimeout:
                 retry_attempts=0,
             )
 
+    @pytest.mark.parametrize("fails", [False, True])
+    async def test_a_thread_that_outlives_the_timeout_still_gives_its_outcome(self, fails):
+        def late(x: int) -> int:
+            time.sleep(0.05)
+            if fails:
+                raise ValueError(x)
+            return x
+
+        call_it = alcall([1], late, retry_timeout=0.001)
+        if fails:
+            with pytest.raises(ValueError):
+                await call_it
+        else:
+            assert await call_it == [1]
+
     async def test_alcall_retry_backoff(self):
         with patch("lionagi.ln._async_call.sleep", new_callable=AsyncMock) as mock_sleep:
             inputs = [3]  # Only one item that triggers error

@@ -459,3 +459,72 @@ async def test_a_host_cancelled_once_more_before_it_waits_is_cancelled_once():
     task.cancel()
     await asyncio.wait({task})
     assert went_on == [True]
+
+
+async def test_a_cancellation_that_ends_a_group_is_not_sent_again():
+    went_on = []
+
+    async def host():
+        try:
+            async with create_task_group() as tg:
+                tg.start_soon(asyncio.sleep, 30)
+        except asyncio.CancelledError:
+            await asyncio.sleep(0.01)
+            went_on.append(1)
+
+    task = asyncio.create_task(host())
+    await asyncio.sleep(0)
+    task.cancel()
+    await task
+    assert went_on == [1]
+
+
+async def test_a_cancellation_the_block_handled_is_not_sent_again_after_an_error():
+    went_on = []
+
+    async def host():
+        with pytest.raises(ExceptionGroup):
+            async with create_task_group():
+                try:
+                    await asyncio.Event().wait()
+                except asyncio.CancelledError:
+                    raise ValueError("handled") from None
+        await asyncio.sleep(0.01)
+        went_on.append(1)
+
+    task = asyncio.create_task(host())
+    await asyncio.sleep(0)
+    task.cancel()
+    await task
+    assert went_on == [1]
+
+
+async def test_a_cancellation_handled_before_a_group_is_not_sent_again_by_it():
+    went_on = []
+
+    async def fails():
+        raise ValueError("task")
+
+    async def host():
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.Event().wait()
+        with pytest.raises(ExceptionGroup):
+            async with create_task_group() as tg:
+                tg.start_soon(fails)
+                await asyncio.Event().wait()
+        await asyncio.sleep(0.01)
+        went_on.append(1)
+
+    task = asyncio.create_task(host())
+    await asyncio.sleep(0)
+    task.cancel()
+    await task
+    assert went_on == [1]
+
+
+async def test_cancelling_the_scope_of_a_group_that_is_over_does_nothing():
+    async with create_task_group() as tg:
+        pass
+    tg.cancel_scope.cancel()
+    await asyncio.sleep(0.01)
+    assert not tg.cancel_scope.cancel_called
