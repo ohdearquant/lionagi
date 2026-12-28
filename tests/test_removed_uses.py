@@ -1130,6 +1130,33 @@ def test_a_session_sends_and_receives_through_the_mail_it_is_given(given):
         assert [message.content for message in mail.receive(branch)] == ["hi"]
 
 
+def test_a_session_made_with_mail_in_its_dict_shape_holds_an_exchange_made_from_it():
+    from lionagi.session.exchange import Exchange
+
+    mail = a_mailbox()
+    with unwarned():
+        session = Session(exchange=mail.to_dict(), default_branch=a_branch())
+        assert isinstance(session.exchange, Exchange)
+        assert session.exchange.id == mail.id
+        assert session.exchange.has(session.default_branch.id)
+
+
+def test_a_session_refuses_mail_that_is_no_exchange_with_the_error_its_field_gave():
+    from pydantic import ValidationError
+
+    from lionagi.session.exchange import Exchange
+
+    class Held(BaseModel):
+        exchange: Exchange
+
+    with pytest.raises(ValidationError) as expected:
+        Held(exchange="mail")
+    with unwarned(), pytest.raises(ValidationError) as refused:
+        Session(exchange="mail", default_branch=a_branch())
+    assert refused.value.title == "Session"
+    assert refused.value.errors() == expected.value.errors()
+
+
 @use("exchange", name="Session.send")
 def sending_through_a_session():
     session = a_mailed_session()

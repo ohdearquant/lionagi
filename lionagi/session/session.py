@@ -13,7 +13,15 @@ if TYPE_CHECKING:
 
     from .observer import SessionObserver
 
-from pydantic import Field, JsonValue, PrivateAttr, field_serializer, model_validator
+from pydantic import (
+    Field,
+    JsonValue,
+    PrivateAttr,
+    TypeAdapter,
+    ValidationError,
+    field_serializer,
+    model_validator,
+)
 from typing_extensions import Self
 
 from lionagi._deprecation import REMOVAL_RELEASE
@@ -40,6 +48,8 @@ from ..protocols.messages import Message
 from .branch import Branch, OperationManager, Tool
 from .exchange import Exchange
 
+_EXCHANGE = TypeAdapter(Exchange)
+
 
 class Session(Node, Relational):
     """Multi-branch conversation session with exchange, observer, and hook bus."""
@@ -63,6 +73,24 @@ class Session(Node, Relational):
         exchange: Exchange | None = None,
         **kwargs: Any,
     ):
+        if exchange is not None:
+            # The field of 1.5 took an Exchange, made one from its to_dict shape and refused anything else
+            # when the Session was made, with the error a field gives. So does this.
+            try:
+                exchange = _EXCHANGE.validate_python(exchange)
+            except ValidationError as error:
+                raise ValidationError.from_exception_data(
+                    type(self).__name__,
+                    [
+                        {
+                            "type": detail["type"],
+                            "loc": ("exchange", *detail["loc"]),
+                            "input": detail["input"],
+                            **({"ctx": detail["ctx"]} if "ctx" in detail else {}),
+                        }
+                        for detail in error.errors()
+                    ],
+                ) from None
         super().__init__(**kwargs)
         if exchange is not None:
             # A program that hands a Session its own Exchange keeps it, with the branches registered on it.
@@ -327,6 +355,7 @@ class Session(Node, Relational):
 
     @exchange.setter
     def exchange(self, value: Exchange) -> None:
+        # Not checked, as in 1.5: an Element does not validate an assignment.
         warn_removed("exchange", name="Session.exchange")
         self._exchange = value
 
