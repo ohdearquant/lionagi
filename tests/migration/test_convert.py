@@ -499,6 +499,11 @@ def test_a_trust_record_with_a_key_without_a_value_is_left_out_whole(tmp_path, m
     [
         ("base: &b {x: 1}\nchild:\n  <<: *b\n  y: 2\n", {"x": 1, "y": 2}),
         ("base: &b [1, 2]\nchild: *b\n", [1, 2]),
+        (
+            "base: &b {x: 1}\nmid: &m\n  <<: *b\n  x: 2\nchild:\n  <<: *m\n  y: 3\n",
+            {"x": 2, "y": 3},
+        ),
+        ("a: &a {x: 1}\nb: &b {y: 2}\nchild:\n  <<: [*a, *b]\n", {"x": 1, "y": 2}),
         ("base: 0\nchild: 9223372036854775807\n", 9223372036854775807),
         ("base: 0\nchild: -9223372036854775808\n", -9223372036854775808),
     ],
@@ -521,6 +526,12 @@ def test_a_settings_file_that_says_nothing_becomes_an_empty_one(tmp_path, mappin
     assert (tmp_path / "out" / "settings.toml").read_text(encoding="utf-8") == ""
 
 
+# Each mapping merges the one before it twice: PyYAML would copy 2**39 entries while it reads.
+_NESTED_MERGES = "l0: &l0 {k0: 1}\n" + "".join(
+    f"l{i}: &l{i} {{<<: [*l{i - 1}, *l{i - 1}], k{i}: 1}}\n" for i in range(1, 40)
+)
+
+
 @pytest.mark.parametrize(
     ("text", "problem"),
     [
@@ -534,6 +545,9 @@ def test_a_settings_file_that_says_nothing_becomes_an_empty_one(tmp_path, mappin
         ("a: {b: [[[[1]]]]}", None),
         ("a: 1\nb: 2\na: 3", "line 3: the key 'a' is given twice"),
         ("a: {b: 1, b: 2}", "line 1: the key 'b' is given twice"),
+        ("a: {<<: &m {x: 1, x: 2}}", "line 1: the key 'x' is given twice"),
+        ("a: {<<: [{x: 1}, {y: 1, y: 2}]}", "line 1: the key 'y' is given twice"),
+        (_NESTED_MERGES, "aliases stand for more values than the file has characters"),
         (
             "a: 9223372036854775808",
             "a: 9223372036854775808 is beyond the 64 bits of a TOML integer",

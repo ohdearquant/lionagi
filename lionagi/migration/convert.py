@@ -481,15 +481,38 @@ class _RepeatedKeyError(Exception):
     """A key given twice in one mapping of a YAML file."""
 
 
+class _TooManyValuesError(Exception):
+    """Aliases or merges in a YAML file that stand for more values than it has characters."""
+
+
+_TOO_MANY_VALUES = "its aliases stand for more values than the file has characters"
+
+
 def _toml_of_yaml(text: str, left_out: list[str], changed: list[str]) -> str:
     """The TOML text of a YAML file with the values PyYAML reads in it."""
     import yaml
 
-    class _Loader(yaml.SafeLoader):
-        """PyYAML's safe loader, refusing a key given twice in one mapping where it keeps the last."""
+    limit = len(text) + 1
 
-        def construct_mapping(self, node, deep=False):
-            if isinstance(node, yaml.MappingNode):
+    class _Loader(yaml.SafeLoader):
+        """PyYAML's safe loader, refusing a key given twice in one mapping and merges past ``limit``.
+
+        PyYAML keeps the last of two equal keys, and it copies the entries of a merged mapping
+        (``<<``) into the mapping that merges it while it reads. It calls ``flatten_mapping`` for
+        every mapping it builds and for every mapping merged into one, so both checks run there: a
+        mapping's own keys are checked once, before any merge is copied into it, and the entries
+        each call leaves count against one budget of ``limit``, which stops the copying before it
+        does more work than that.
+        """
+
+        def __init__(self, stream):
+            super().__init__(stream)
+            self.checked: set[int] = set()
+            self.entries = 0
+
+        def flatten_mapping(self, node):
+            if id(node) not in self.checked:
+                self.checked.add(id(node))
                 seen = set()
                 for key_node, _ in node.value:
                     if key_node.tag == "tag:yaml.org,2002:merge":
@@ -503,13 +526,18 @@ def _toml_of_yaml(text: str, left_out: list[str], changed: list[str]) -> str:
                         line = key_node.start_mark.line + 1
                         raise _RepeatedKeyError(f"line {line}: the key {key!r} is given twice")
                     seen.add(key)
-            return super().construct_mapping(node, deep=deep)
+            super().flatten_mapping(node)
+            self.entries += len(node.value)
+            if self.entries > limit:
+                raise _TooManyValuesError
 
     try:
         # The loader is PyYAML's SafeLoader with one more refusal.
         document = yaml.load(text, Loader=_Loader)  # noqa: S506
     except _RepeatedKeyError as exc:
         raise ValueError(str(exc)) from None
+    except _TooManyValuesError:
+        raise ValueError(_TOO_MANY_VALUES) from None
     except yaml.YAMLError as exc:
         raise ValueError(str(exc)) from exc
     except RecursionError:
@@ -521,8 +549,8 @@ def _toml_of_yaml(text: str, left_out: list[str], changed: list[str]) -> str:
             document = {}
         if not isinstance(document, dict):
             raise ValueError(f"the file holds a {type(document).__name__}, not a mapping")
-        if _count_values(document, len(text) + 1) > len(text) + 1:
-            raise ValueError("its aliases stand for more values than the file has characters")
+        if _count_values(document, limit) > limit:
+            raise ValueError(_TOO_MANY_VALUES)
         document = _without_nulls(document, (), left_out, changed)
         out = toml_text(document)
         out.encode("utf-8")  # an escaped lone surrogate parses, and no UTF-8 file can hold it
