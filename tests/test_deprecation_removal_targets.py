@@ -113,7 +113,7 @@ def test_each_create_message_spelling_names_itself_and_the_removal_release(modul
 
     warning = _naming(caught, REMOVED)
     assert str(warning.message).startswith(f"{spelling} is deprecated")
-    assert "MessageManager.create_message" in str(warning.message)
+    assert "make the message from its class" in str(warning.message)
     assert warning.filename == __file__
     assert type(message).__name__ == "Instruction"
     assert create_message.__name__ == "create_message"

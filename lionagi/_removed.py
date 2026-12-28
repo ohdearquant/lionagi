@@ -22,6 +22,7 @@ from contextvars import ContextVar
 from types import FrameType, ModuleType, SimpleNamespace
 from typing import Any
 from urllib.parse import urlsplit
+from uuid import UUID
 from weakref import WeakKeyDictionary
 
 from ._deprecation import REMOVAL_RELEASE
@@ -29,9 +30,12 @@ from ._moved import MOVED
 
 __all__ = (
     "LEFT",
+    "MANAGER_METHODS",
     "REMOVED",
     "OldAttribute",
     "check_call",
+    "check_in",
+    "check_loop",
     "check_logs",
     "check_model",
     "check_observed",
@@ -48,6 +52,11 @@ __all__ = (
 _FUNCTION = "in 2.0.0 a chat_model may be a function from messages to a reply"
 _STAYS = "lionagi 1.x keeps it"
 _BUS = "attach a HookBus to the Branch with attach_hook_bus"
+_COLLECTION = "keep the items in a dict by id, or in a list or a tuple"
+_IDS = "keep the ids in a list"
+_EXCHANGE = (
+    "give one Branch's answer to another as the context of its next call, or as an edge of a flow"
+)
 
 REMOVED: dict[str, tuple[str, str]] = {
     # ADR-0158 D9
@@ -224,10 +233,57 @@ REMOVED: dict[str, tuple[str, str]] = {
     "name": ("{name} from {module}", "{instead}"),
     "adapt": (
         "{name}, with every adapter",
-        "write a Pile with dump or to_df, and read and write anything else with from_dict and to_dict",
+        "write each item with to_dict and read it back with from_dict, and keep a collection as a list of those dicts",
     ),
     "spec-adapter": ("adapter= of {name}", "leave it out; the model is a pydantic model"),
     "capabilities": ("Branch.{name}", "give the Branch a tool that takes the same fields"),
+    # ADR-0162 D8
+    "pile": ("Pile", _COLLECTION),
+    "progression": ("{name}", _IDS),
+    "message-manager": ("MessageManager.{name}", "{instead}"),
+    "exchange": ("{name}", _EXCHANGE),
+    "asked-in": (
+        "asking `in` of {name} with {what}",
+        "in 2.0.0 the answer is False, with no error, because {name} is {kind}; {instead}",
+    ),
+    "graph-loop": (
+        "looping over Graph.{name}",
+        "loop over Graph.{name}.values(), since in 2.0.0 it is a dict by id and looping over it gives the ids",
+    ),
+}
+
+_MAKE = "make the message from its class, as Instruction(content={'instruction': ...})"
+# What to use instead of each method of MessageManager that the messages of a Branch do not have in 2.0.0.
+MANAGER_METHODS: dict[str, str] = {
+    **dict.fromkeys(
+        (
+            "create_action_request",
+            "create_action_response",
+            "create_assistant_response",
+            "create_instruction",
+            "create_message",
+            "create_system",
+        ),
+        _MAKE,
+    ),
+    **dict.fromkeys(
+        ("a_add_message", "add_message"),
+        "add the message with branch.msgs.add, which 2.0.0 has in its place",
+    ),
+    **dict.fromkeys(
+        ("aclear_messages", "clear_messages"),
+        "empty them with branch.msgs.clear, which 2.0.0 has in its place",
+    ),
+    "remove_messages": "remove each one with branch.msgs.remove, which 2.0.0 has in its place",
+    "actions": "read action_requests and action_responses",
+    **dict.fromkeys(
+        (
+            "concat_recent_action_responses_to_instruction",
+            "remove_last_instruction_tool_schemas",
+            "to_chat_msgs",
+        ),
+        "leave it out: a Branch does it itself",
+    ),
 }
 
 
@@ -239,11 +295,21 @@ _FIELD = "declare a field with Spec of lionagi.ln.types"
 _FORM = "use pydantic.create_model, or Operable of lionagi.ln.types over some Specs"
 _ADAPTER = REMOVED["adapt"][1]
 _GRANT = REMOVED["capabilities"][1]
+_EVENT = "an operation of a flow is an Operation, with the same execution, status and invoke"
+_EXECUTOR = "use asyncio.TaskGroup with an asyncio.Semaphore"
+_QUEUE = "pass the items between two tasks with an asyncio.Queue, or give one Branch's answer to the next as the context of its call"
+_MESSAGES = (
+    "read and change the messages of a Branch through branch.msgs, which has get, add, remove, set_system and "
+    "clear in 2.0.0"
+)
 # By the module a program takes it from, or a package that module is in, what to use instead of a name. `*` is any
 # other name there.
 LEFT: dict[str, dict[str, str]] = {
     "lionagi": {
+        "Event": _EVENT,
         "FieldModel": _FIELD,
+        "Pile": _COLLECTION,
+        "Progression": _IDS,
         "OperableModel": _FORM,
         **dict.fromkeys(
             (
@@ -271,6 +337,21 @@ LEFT: dict[str, dict[str, str]] = {
         "CacheConfig": "keep the replies in the program; 2.0.0 asks the model each time",
     },
     "lionagi.ln": {"hash_dict": "use hash_obj of lionagi.ln"},
+    "lionagi.protocols.action": {
+        "FunctionCalling": "call a tool with await branch.act(request), which gives back its response",
+        "RevalidationDeniedError": "catch ActionGovernanceDeniedError, which it was a kind of",
+    },
+    "lionagi.protocols.generic": {
+        "Event": _EVENT,
+        "Executor": _EXECUTOR,
+        "Flow": _QUEUE,
+        "Pile": _COLLECTION,
+        "Processor": _EXECUTOR,
+        "Progression": _IDS,
+        "prog": _IDS,
+        "to_list_type": "make the list of the items yourself",
+    },
+    "lionagi.protocols.messages": {"MessageManager": _MESSAGES},
     "lionagi.models": {
         "FieldModel": _FIELD,
         "HashableModel": "use pydantic.BaseModel",
@@ -281,11 +362,12 @@ LEFT: dict[str, dict[str, str]] = {
     },
     "lionagi.protocols.types": {
         **_from("lionagi.protocols.generic.element", "Element", "ID", "validate_order"),
-        **_from("lionagi.protocols.generic.event", "Event", "EventStatus", "Execution"),
+        "Event": _EVENT,
+        **_from("lionagi.protocols.generic.event", "EventStatus", "Execution"),
         **_from("lionagi.protocols.generic.log", "DataLogger", "DataLoggerConfig", "Log"),
-        **_from("lionagi.protocols.generic.pile", "Pile"),
-        **_from("lionagi.protocols.generic.processor", "Executor", "Processor"),
-        **_from("lionagi.protocols.generic.progression", "Progression", "prog"),
+        "Pile": _COLLECTION,
+        **dict.fromkeys(("Executor", "Processor"), _EXECUTOR),
+        **dict.fromkeys(("Progression", "prog"), _IDS),
         **_from("lionagi.protocols.graph.edge", "Edge", "EdgeCondition"),
         **_from("lionagi.protocols.graph.graph", "Graph"),
         **_from("lionagi.protocols.graph.node", "Node"),
@@ -300,11 +382,11 @@ LEFT: dict[str, dict[str, str]] = {
             "AssistantResponse",
             "Instruction",
             "Message",
-            "MessageManager",
             "RoledMessage",
             "SenderRecipient",
             "System",
         ),
+        "MessageManager": _MESSAGES,
         **_from(
             "lionagi.protocols.messages.base",
             "MESSAGE_FIELDS",
@@ -331,6 +413,7 @@ LEFT: dict[str, dict[str, str]] = {
     "lionagi.session": {
         **_from("lionagi", "Branch", "Session"),
         **_from("lionagi.protocols.messages", "Message"),
+        "Exchange": _EXCHANGE,
         **dict.fromkeys(
             (
                 "CAP_BEGIN",
@@ -577,6 +660,52 @@ def module_leaves(name: str) -> None:
     """Say each name a program takes from the module `name`, or from one in it, whenever that is imported."""
     package, _, last = name.rpartition(".")
     _leaves_with(sys.modules[package], last, sys.modules[name])
+
+
+# ------ a collection 2.0.0 holds in another type (ADR-0162 D8)
+
+# By the name a program reads it as: what it is in 2.0.0, and what to ask in place of an id.
+_HELD_BY_ID = {
+    "Branch.messages": (
+        "a tuple of the messages",
+        "ask for the message itself, or look the id up with branch.msgs.get(id), which 2.0.0 has",
+    ),
+    "Session.branches": (
+        "a tuple of the Branches",
+        "ask for the Branch itself, or look the id up with session.get_branch(id)",
+    ),
+}
+_KEYED = {"Graph.internal_nodes": "a node", "Graph.internal_edges": "an edge"}
+
+
+def _is_element(item: Any) -> bool:
+    return isinstance(getattr(item, "id", None), UUID)
+
+
+def check_in(name: str, item: Any) -> None:
+    """Says `item in` the collection a program reads as `name`, where 2.0.0 answers False."""
+    if name in _HELD_BY_ID:
+        if _is_element(item):
+            return
+        what = "an id"
+        kind, instead = _HELD_BY_ID[name]
+    elif name in _KEYED:
+        if _is_element(item):
+            what, instead = _KEYED[name], "ask for its id"
+        elif isinstance(item, str):
+            what, instead = "an id as text", "ask for the id as a UUID"
+        else:
+            return
+        kind = "a dict by id"
+    else:
+        return
+    warn_removed("asked-in", skip=2, what=what, name=name, kind=kind, instead=instead)
+
+
+def check_loop(name: str) -> None:
+    """Says a loop over the collection a program reads as `name`, where 2.0.0 gives the ids."""
+    if name in _KEYED:
+        warn_removed("graph-loop", skip=2, name=name.removeprefix("Graph."))
 
 
 def _shown(names: Iterable[str]) -> str:
