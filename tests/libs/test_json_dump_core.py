@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import datetime as dt
 import decimal
+import json
 from enum import Enum
 from pathlib import Path
 from uuid import UUID
 
-import orjson
 import pytest
 
 from lionagi.ln._json_dump import (
@@ -58,7 +58,7 @@ def test_json_dumpb_basic():
     """Test basic JSON serialization to bytes."""
     result = json_dumpb({"key": "value"})
     assert isinstance(result, bytes)
-    assert orjson.loads(result) == {"key": "value"}
+    assert json.loads(result) == {"key": "value"}
 
 
 def test_json_dumps_basic():
@@ -72,7 +72,7 @@ def test_json_dumps_bytes_mode():
     """Test json_dumps with decode=False returns bytes."""
     result = json_dumps({"key": "value"}, decode=False)
     assert isinstance(result, bytes)
-    assert orjson.loads(result) == {"key": "value"}
+    assert json.loads(result) == {"key": "value"}
 
 
 def test_path_serialization():
@@ -93,7 +93,7 @@ def test_decimal_as_float():
     """Test Decimal serialization as float."""
     value = decimal.Decimal("123.456")
     result = json_dumps(value, decimal_as_float=True)
-    data = orjson.loads(result)
+    data = json.loads(result)
     assert isinstance(data, float)
     assert abs(data - 123.456) < 0.001
 
@@ -109,7 +109,6 @@ def test_datetime_serialization():
     """Test datetime serialization."""
     dt_val = dt.datetime(2024, 1, 1, 12, 0, 0)
     result = json_dumps(dt_val)
-    # orjson handles datetime natively
     assert "2024-01-01" in result
 
 
@@ -130,11 +129,11 @@ def test_time_serialization():
 def test_enum_default_value():
     """Test Enum serialization with default (value)."""
     result = json_dumps(Color.RED)
-    assert result == "1"  # orjson uses .value by default
+    assert result == "1"
 
 
 def test_enum_as_name():
-    """Test Enum serialization as name; orjson native handling overrides enum_as_name, returns value."""
+    """An Enum member is written by its value before enum_as_name is asked."""
     result = json_dumps(Color.RED, enum_as_name=True)
     assert result == "1"
 
@@ -142,7 +141,7 @@ def test_enum_as_name():
 def test_set_basic():
     """Test basic set serialization."""
     result = json_dumps({"numbers"})
-    data = orjson.loads(result)
+    data = json.loads(result)
     assert isinstance(data, list)
 
 
@@ -157,7 +156,7 @@ def test_set_deterministic():
     assert result1 == result2
 
     # Verify sorting works
-    data = orjson.loads(result1)
+    data = json.loads(result1)
     assert isinstance(data, list)
 
 
@@ -165,7 +164,7 @@ def test_frozenset_deterministic():
     """Test deterministic frozenset serialization."""
     test_frozenset = frozenset([3, 1, 2])
     result = json_dumps(test_frozenset, deterministic_sets=True)
-    data = orjson.loads(result)
+    data = json.loads(result)
     assert isinstance(data, list)
     assert sorted(data) == [1, 2, 3]
 
@@ -178,7 +177,7 @@ def test_set_with_objects_deterministic():
     test_set = {obj1, obj2}
 
     result = json_dumps(test_set, deterministic_sets=True, safe_fallback=True)
-    data = orjson.loads(result)
+    data = json.loads(result)
     assert isinstance(data, list)
     assert len(data) == 2
 
@@ -187,7 +186,7 @@ def test_safe_fallback_exception():
     """Test safe fallback with Exception - COVERS LINE 55."""
     exception = ValueError("test error")
     result = json_dumps(exception, safe_fallback=True)
-    data = orjson.loads(result)
+    data = json.loads(result)
 
     assert data["type"] == "ValueError"
     assert data["message"] == "test error"
@@ -197,7 +196,7 @@ def test_safe_fallback_complex_object():
     """Test safe fallback with non-serializable object."""
     obj = ComplexObject("test")
     result = json_dumps(obj, safe_fallback=True)
-    data = orjson.loads(result)
+    data = json.loads(result)
 
     # Should contain repr of object
     assert "ComplexObject" in data
@@ -211,7 +210,7 @@ def test_safe_fallback_long_string():
     obj = ComplexObject(long_value)
 
     result = json_dumps(obj, safe_fallback=True, fallback_clip=2048)
-    data = orjson.loads(result)
+    data = json.loads(result)
 
     # Should be clipped with placeholder
     assert "..." in data
@@ -224,7 +223,7 @@ def test_safe_fallback_custom_clip():
     obj = ComplexObject(long_value)
 
     result = json_dumps(obj, safe_fallback=True, fallback_clip=100)
-    data = orjson.loads(result)
+    data = json.loads(result)
 
     # Should be clipped at custom length
     assert "..." in data
@@ -251,7 +250,7 @@ def test_model_dump_method():
     """Test object with model_dump method."""
     obj = DummyModel()
     result = json_dumps(obj)
-    data = orjson.loads(result)
+    data = json.loads(result)
     assert data == {"field": "value"}
 
 
@@ -259,7 +258,7 @@ def test_dict_method():
     """Test object with dict method."""
     obj = DummyDict()
     result = json_dumps(obj)
-    data = orjson.loads(result)
+    data = json.loads(result)
     assert data == {"data": "test"}
 
 
@@ -275,7 +274,7 @@ def test_failing_model_dump():
 
     obj = ObjectWithBoth()
     result = json_dumps(obj)
-    data = orjson.loads(result)
+    data = json.loads(result)
     assert data == {"fallback": "dict"}
 
 

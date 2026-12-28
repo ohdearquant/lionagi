@@ -423,7 +423,7 @@ class TestElementToDictRoundtrip:
     def test_json_and_db_modes_reject_ints_outside_int64_range(self):
         """mode='python' serializes metadata via plain model_dump and
         tolerates arbitrary-precision Python ints. mode='json' and mode='db'
-        both route through orjson.dumps, which only accepts 64-bit integers —
+        both route through json_dumps, which only accepts 64-bit integers —
         a value one below int64-min raises TypeError in those two modes but
         not in 'python'. This asymmetry is a real, currently-shipping
         limitation of Element serialization worth pinning explicitly."""
@@ -447,7 +447,7 @@ class TestElementToDictRoundtrip:
                 alphabet=st.characters(whitelist_categories=("Ll", "Lu")),
             ),
             # bounded to the int64 range: mode="json"/"db" route through
-            # orjson.dumps, which rejects wider ints (see
+            # json_dumps, which rejects wider ints (see
             # test_json_and_db_modes_reject_ints_outside_int64_range below).
             # An unbounded strategy here would fail on that orthogonal
             # limitation instead of exercising the roundtrip contract.

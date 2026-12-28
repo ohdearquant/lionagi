@@ -14,7 +14,6 @@ from pathlib import Path
 from typing import Any
 
 import anyio
-import orjson
 
 from benchmarks._compat import cpu_probe, dep_version, lionagi_provenance, soft_import
 
@@ -198,21 +197,9 @@ def scenario_std_json_valid_1000() -> Callable[[], None]:
     return _run
 
 
-def scenario_orjson_valid_1000() -> Callable[[], None]:
-    data = {"a": 1, "b": list(range(100)), "s": "hello"}
-    s = orjson.dumps(data)
-
-    def _run():
-        for _ in range(1000):
-            orjson.loads(s)
-
-    return _run
-
-
 SCENARIOS.extend(
     [
         ("ref_std_json_valid_1000", scenario_std_json_valid_1000()),
-        ("ref_orjson_valid_1000", scenario_orjson_valid_1000()),
     ]
 )
 
@@ -230,7 +217,6 @@ def system_info() -> dict[str, Any]:
         "python": sys.version.split()[0],
         "platform": platform.platform(),
         "anyio": dep_version("anyio"),
-        "orjson": dep_version("orjson"),
         "timestamp": datetime.now(UTC).isoformat(),
         "cpu_probe_seconds": cpu_probe(),
         **lionagi_provenance(),

@@ -53,7 +53,7 @@ ROOT_MODULES = {
 
 REQUIREMENT_GROUPS = {
     ("foundation", "concurrency"): "anyio sniffio",
-    ("foundation", "serialization"): "orjson pyyaml",
+    ("foundation", "serialization"): "pyyaml",
     ("foundation", "models"): "pydantic typing-extensions",
     ("foundation", "collections"): "pandas",
     ("foundation", "primitives"): "xmltodict",

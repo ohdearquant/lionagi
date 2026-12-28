@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from ._cache import BoundedLRUCache
 from ._hash import MAX_HASH_INPUT_BYTES, HashAlgorithm, compute_hash, hash_file, hash_obj
-from ._json_dump import get_orjson_default, json_dumpb, json_dumps, make_options
+from ._json_dump import get_json_default, json_dumpb, json_dumps
 from ._json_load import JSONDecodeError, json_loads
 from ._lazy_init import LazyInit, lazy_import
 from ._list_call import lcall
@@ -109,11 +109,10 @@ __all__ = (
     "compute_hash",
     "hash_file",
     "hash_obj",
-    "get_orjson_default",
+    "get_json_default",
     "json_dumps",
     "json_loads",
     "JSONDecodeError",
-    "make_options",
     "json_dumpb",
     "lcall",
     "to_list",

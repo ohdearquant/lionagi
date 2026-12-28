@@ -3,9 +3,9 @@
 
 """Equivalence and invalidation coverage for the per-message render cache."""
 
+import json
 from typing import Any
 
-import orjson
 import pytest
 from pydantic import BaseModel, Field
 
@@ -63,14 +63,14 @@ def test_response_format_structure_derives_from_tracked_copy():
     schema["answer"]["description"] = "external-alias-edit"
     cached = branch.msgs.to_chat_msgs()
     uncached = branch.msgs.to_chat_msgs(_use_render_cache=False)
-    assert orjson.dumps(cached) == orjson.dumps(uncached)
+    assert json.dumps(cached) == json.dumps(uncached)
     assert "external-alias-edit" not in cached[0]["content"]
 
     # Mutating the tracked field advances the revision and stays in parity.
     revision = message.content._render_revision
     message.content.response_format["answer"]["description"] = "tracked-edit"
     assert message.content._render_revision > revision
-    assert orjson.dumps(branch.msgs.to_chat_msgs()) == orjson.dumps(
+    assert json.dumps(branch.msgs.to_chat_msgs()) == json.dumps(
         branch.msgs.to_chat_msgs(_use_render_cache=False)
     )
 
@@ -275,8 +275,8 @@ def test_copied_dict_response_format_stays_wired_to_structure(via: str):
     manager = MessageManager(messages=[clone])
     cached = manager.to_chat_msgs()
     uncached = manager.to_chat_msgs(_use_render_cache=False)
-    assert orjson.dumps(cached) == orjson.dumps(uncached)
-    assert "after" in orjson.dumps(cached).decode()
+    assert json.dumps(cached) == json.dumps(uncached)
+    assert "after" in json.dumps(cached)
 
 
 def test_model_response_format_message_pickles_after_render():
