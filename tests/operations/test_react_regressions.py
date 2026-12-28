@@ -129,7 +129,7 @@ async def test_error_feedback_when_tool_missing():
     # No tools registered
 
     # Try to call a missing tool
-    from lionagi.protocols.messages.manager import ActionRequest
+    from lionagi.protocols.messages import ActionRequest
 
     request = ActionRequest(content={"function": "subtract", "arguments": {"a": 10, "b": 3}})
 

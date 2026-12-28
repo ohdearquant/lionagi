@@ -117,6 +117,10 @@
       "layer": "sdk",
       "owner": "conversation"
     },
+    "lionagi.conversation._messages": {
+      "layer": "sdk",
+      "owner": "conversation"
+    },
     "lionagi.conversation._models": {
       "layer": "sdk",
       "owner": "conversation"
@@ -662,10 +666,6 @@
       "owner": "messages"
     },
     "lionagi.protocols.messages.instruction": {
-      "layer": "sdk",
-      "owner": "messages"
-    },
-    "lionagi.protocols.messages.manager": {
       "layer": "sdk",
       "owner": "messages"
     },

@@ -17,6 +17,7 @@ import lionagi.backends.openrouter as openrouter
 from lionagi._errors import ExecutionError
 from lionagi.conversation.branch import Branch
 from lionagi.conversation.model import iModel
+from lionagi.protocols.messages import ActionRequest, ActionResponse
 from lionagi.runtime.actor import Reply
 from lionagi.runtime.runstore import MemoryStore, SqliteStore, StoreError
 
@@ -68,8 +69,8 @@ async def test_a_runs_entry_names_the_results_shown_with_its_instruction():
     store = Kept()
     b = Branch(chat_model=echo, store=store)
     await b.chat_and_record("look")
-    asked = await b.msgs.a_add_message(action_function="see", action_arguments={"at": "it"})
-    came = await b.msgs.a_add_message(action_request=asked, action_output="a cat")
+    asked = b.msgs.add(ActionRequest(content={"function": "see", "arguments": {"at": "it"}}))
+    came = b.msgs.add(ActionResponse.answering(asked, "a cat"))
     await b.chat_and_record("and now")
     await b.chat("last")
     named = [e.meta.get("messages") for e in await store.history(store.opened[2])]
@@ -105,8 +106,8 @@ async def test_another_message_with_the_same_words_is_not_taken_from_an_earlier_
     await b.chat_and_record("First")
     first = b.messages[0]
     again = first.clone()
-    b.messages.exclude(first)
-    b.messages.insert(0, again)
+    b.msgs.remove(first)
+    b.msgs.replace([again, *b.messages])
     await b.chat("Second")
     assert not (await store.result(store.opened[1]))["replays"]
     held = await store.history(store.opened[1])

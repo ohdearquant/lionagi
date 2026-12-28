@@ -12,7 +12,7 @@ from lionagi.ln.types import ModelConfig, Params
 from lionagi.operations.schema.structure import Structure
 from lionagi.protocols.action.tool import ToolRef
 from lionagi.protocols.generic.element import ID
-from lionagi.protocols.messages.manager import SenderRecipient
+from lionagi.protocols.messages import SenderRecipient
 
 if TYPE_CHECKING:
     from lionagi.conversation import Branch, iModel

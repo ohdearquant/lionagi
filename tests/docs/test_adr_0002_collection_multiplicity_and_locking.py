@@ -178,16 +178,6 @@ def test_the_four_named_callers_do_not_await_under_the_lock():
             r"def ainclude_branches",
             r"async with self\.branches:",
         ),
-        (
-            "lionagi/protocols/messages/manager.py",
-            r"def aclear_messages",
-            r"async with self\.messages:",
-        ),
-        (
-            "lionagi/protocols/messages/manager.py",
-            r"def a_add_message",
-            r"async with self\.messages:",
-        ),
         ("lionagi/session/exchange.py", r"def collect\b", r"async with self\.flows:"),
         ("lionagi/protocols/generic/log.py", r"def alog\b", r"async with self\.logs:"),
     ):

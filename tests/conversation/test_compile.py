@@ -9,8 +9,9 @@ from pydantic import BaseModel
 
 from lionagi._errors import EmptyOutgoingContentError
 from lionagi.conversation._compile import compile_chat
+from lionagi.conversation._messages import instruction_of
 from lionagi.conversation.branch import Branch
-from lionagi.protocols.messages import AssistantResponse
+from lionagi.protocols.messages import ActionRequest, ActionResponse, AssistantResponse
 
 from ._programs import of_1x
 
@@ -46,13 +47,16 @@ def conversation(r):
     for _ in range(r.randrange(9)):
         kind = r.random()
         if kind < 0.35:
-            b.messages.include(instruction(r, b.msgs.create_instruction))
+            b.msgs.add(instruction(r, instruction_of))
         elif kind < 0.65:
             said = r.choice(["ans", "", "  ", "two\nlines", "z" * 30])
-            b.messages.include(AssistantResponse.from_response(said))
+            b.msgs.add(AssistantResponse.from_response(said))
         else:
-            asked = b.msgs.create_action_request(
-                function=r.choice(["f", "g"]), arguments={"q": r.choice([1, "a", None])}
+            asked = ActionRequest(
+                content={
+                    "function": r.choice(["f", "g"]),
+                    "arguments": {"q": r.choice([1, "a", None])},
+                }
             )
             came = r.choice(
                 [
@@ -65,10 +69,8 @@ def conversation(r):
                     {"body": "v" * 2500, "success": True},
                 ]
             )
-            b.messages.include(asked)
-            b.messages.include(
-                b.msgs.create_action_response(action_request=asked, action_output=came)
-            )
+            b.msgs.add(asked)
+            b.msgs.add(ActionResponse.answering(asked, came))
     return b
 
 
@@ -97,22 +99,22 @@ def compiled(b, asked, shown, blocks, model):
 
 def test_plain_content_is_shown_in_place_of_the_system_message():
     b = Branch(system="You are x.")
-    plain = b.msgs.create_instruction(instruction="one", plain_content="just this")
-    after = b.msgs.create_instruction(instruction="two")
+    plain = instruction_of(instruction="one", plain_content="just this")
+    after = instruction_of(instruction="two")
     model = SimpleNamespace(tool_result_max_chars=None)
     assert compiled(b, plain, None, None, model) == [["user", "just this"]]
     assert "You are x." in compiled(b, after, None, None, model)[0][1]
-    b.messages.include(plain)
-    b.messages.include(AssistantResponse.from_response("yes"))
+    b.msgs.add(plain)
+    b.msgs.add(AssistantResponse.from_response("yes"))
     said = [text for _, text in compiled(b, after, None, None, model)]
     assert said[:2] == ["just this", "yes"] and "You are x." not in said[2]
 
 
 def test_an_empty_progression_shows_no_earlier_message():
     b = Branch()
-    b.messages.include(b.msgs.create_instruction(instruction="before"))
-    b.messages.include(AssistantResponse.from_response("yes"))
-    asked = b.msgs.create_instruction(instruction="now")
+    b.msgs.add(instruction_of(instruction="before"))
+    b.msgs.add(AssistantResponse.from_response("yes"))
+    asked = instruction_of(instruction="now")
     model = SimpleNamespace(tool_result_max_chars=None)
     said = str(compiled(b, asked, [], None, model))
     assert "now" in said and "before" not in said
@@ -125,7 +127,7 @@ def test_the_request_is_the_one_1x_makes(hundred):
     for seed in range(hundred * 100, hundred * 100 + 100):
         r = random.Random(seed)
         b = conversation(r)
-        asked = instruction(r, b.msgs.create_instruction)
+        asked = instruction(r, instruction_of)
         shown = [uid for uid in b.msgs.progression if r.random() < 0.6]
         shown = r.choice([None, None, None, None, shown, shown, []])
         if shown and r.random() < 0.2:

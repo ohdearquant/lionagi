@@ -13,11 +13,12 @@ from pydantic import BaseModel
 from lionagi._errors import InputTokenCapError, RequestRefusedError
 from lionagi.backends import openrouter
 from lionagi.conversation import Branch, Session, iModel
+from lionagi.conversation._messages import Messages
 from lionagi.operations.node import create_operation
 from lionagi.protocols.action.tool import Tool
 from lionagi.protocols.action.tool_hooks import ActionGovernanceDeniedError
 from lionagi.protocols.flow_requests import EscalationRequest, SpawnRequest
-from lionagi.protocols.messages import ActionRequest, MessageManager
+from lionagi.protocols.messages import ActionRequest, ActionResponse
 from lionagi.runtime import Handler, Result
 from lionagi.runtime.record import Kind
 from lionagi.runtime.spec import spec_name
@@ -696,14 +697,14 @@ async def test_a_call_whose_request_cannot_be_kept_is_told_as_failed(monkeypatch
     deletes = Deletes()
     made = New('<lact a>delete(path="notes.txt")</lact>', "Done.", tools=[deletes.tool()])
     session = Session(default_branch=made.branch)
-    keep = MessageManager.a_add_message
+    keep = Messages.add
 
-    async def breaks(self, **given):
-        if "action_request" in given:
+    def breaks(self, message):
+        if isinstance(message, ActionRequest):
             raise OSError("no room")
-        return await keep(self, **given)
+        return keep(self, message)
 
-    monkeypatch.setattr(MessageManager, "a_add_message", breaks)
+    monkeypatch.setattr(Messages, "add", breaks)
     with suppress(Exception):
         async for _ in made.branch.run("tidy", tools=True):
             pass
@@ -729,14 +730,14 @@ async def test_the_calls_after_an_error_that_ends_the_run_are_told_as_failed(mon
     asked = "".join(f'<lact {a}>{name}(path="{a}.txt")</lact>' for a in "abc")
     made = New(asked, "Done.", tools=[Handler(Look, look, effect=effect)])
     session = Session(default_branch=made.branch)
-    keep = MessageManager.a_add_message
+    keep = Messages.add
 
-    async def breaks(self, **given):
-        if "action_request" in given:
+    def breaks(self, message):
+        if isinstance(message, ActionRequest):
             raise OSError("no room")
-        return await keep(self, **given)
+        return keep(self, message)
 
-    monkeypatch.setattr(MessageManager, "a_add_message", breaks)
+    monkeypatch.setattr(Messages, "add", breaks)
     with pytest.raises(OSError, match="no room"):
         async for _ in made.branch.run("look", tools=True):
             pass

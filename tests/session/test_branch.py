@@ -2,7 +2,9 @@ import pytest
 from pydantic import BaseModel
 
 from lionagi import Branch
+from lionagi.conversation._messages import instruction_of
 from lionagi.protocols.generic.progression import Progression
+from lionagi.protocols.messages import ActionRequest
 from lionagi.protocols.messages.base import MessageRole
 
 
@@ -19,15 +21,15 @@ async def test_clone_maps_delivery_and_clipped_original_links_across_two_clones(
     from lionagi.protocols.messages import ActionResponse
 
     source = Branch(system="preserve this system at record index zero")
-    request = await source.msgs.a_add_message(
-        action_function="reader", action_arguments={"path": "a.py"}
+    request = source.msgs.add(
+        ActionRequest(content={"function": "reader", "arguments": {"path": "a.py"}})
     )
-    original = await source.msgs.a_add_message(action_request=request, action_output="original")
+    original = source.msgs.add(ActionResponse.answering(request, "original"))
     copy = ActionResponse(
         content={"function": "reader", "arguments": {"path": "a.py"}, "output": "clip"},
         metadata={"clipped_from": str(original.id)},
     )
-    await source.msgs._a_add_built_response(copy)
+    source.msgs.add(copy)
     source.metadata["current_progression"] = Progression(order=[source.system.id, copy.id])
     source.metadata["context_delivered"] = [str(request.id), str(original.id)]
     before = source.to_dict()
@@ -48,9 +50,7 @@ async def test_clone_maps_delivery_and_clipped_original_links_across_two_clones(
         assert list(cloned.progression) == [system.id, cloned_copy.id]
         restored = Branch.from_dict(cloned.to_dict())
         assert restored.metadata["context_delivered"] == cloned.metadata["context_delivered"]
-        assert restored.msgs.messages[cloned_copy.id].metadata["clipped_from"] == str(
-            cloned_original.id
-        )
+        assert restored.msgs.get(cloned_copy.id).metadata["clipped_from"] == str(cloned_original.id)
         previous = cloned
     assert source.to_dict() == before
 
@@ -58,11 +58,11 @@ async def test_clone_maps_delivery_and_clipped_original_links_across_two_clones(
 @pytest.mark.parametrize("given", [list, lambda pile: pile], ids=["list", "pile"])
 def test_a_branch_begins_with_the_messages_it_is_given(given):
     before = Branch(system="Be brief.")
-    before.msgs.add_message(instruction="one", sender="user", recipient=before.id)
+    before.msgs.add(instruction_of(instruction="one", sender="user", recipient=before.id))
     branch = Branch(messages=given(before.messages))
     assert [m.id for m in branch.messages] == [m.id for m in before.messages]
     assert branch.system is before.system
-    branch.msgs.add_message(instruction="two", sender="user", recipient=branch.id)
+    branch.msgs.add(instruction_of(instruction="two", sender="user", recipient=branch.id))
     assert (len(branch.messages), len(before.messages)) == (3, 2)
 
 
@@ -210,10 +210,10 @@ def test_branch_clone_rejects_invalid_sender_and_rewrites_valid_sender():
     import uuid
 
     branch = Branch(system="hello", user="tester")
-    branch.msgs.add_message(
-        instruction="test instruction",
-        sender=branch.user or "user",
-        recipient=branch.id,
+    branch.msgs.add(
+        instruction_of(
+            instruction="test instruction", sender=branch.user or "user", recipient=branch.id
+        )
     )
 
     with pytest.raises(ValueError, match="is not a valid sender"):
@@ -230,10 +230,8 @@ def test_branch_round_trips_without_duplicate_system_message():
     from lionagi.protocols.messages import System
 
     original = Branch(system="You are a helpful assistant.", user="tester")
-    original.msgs.add_message(
-        instruction="hello",
-        sender=original.user or "user",
-        recipient=original.id,
+    original.msgs.add(
+        instruction_of(instruction="hello", sender=original.user or "user", recipient=original.id)
     )
 
     original_msg_count = len(original.msgs.messages)

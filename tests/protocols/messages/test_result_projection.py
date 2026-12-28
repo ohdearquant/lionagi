@@ -15,10 +15,12 @@ def _message(ident, output, **metadata):
 
 
 def _branch(*messages):
+    by_id = {message.id: message for message in messages}
     return SimpleNamespace(
         msgs=SimpleNamespace(
-            messages={message.id: message for message in messages},
+            messages=tuple(messages),
             progression=[message.id for message in messages],
+            get=by_id.__getitem__,
         )
     )
 

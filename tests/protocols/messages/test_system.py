@@ -2,8 +2,8 @@ from datetime import datetime
 
 import pytest
 
+from lionagi.protocols.messages import System
 from lionagi.protocols.messages.base import MessageRole
-from lionagi.protocols.messages.manager import System
 from lionagi.protocols.messages.system import SystemContent
 
 

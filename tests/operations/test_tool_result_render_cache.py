@@ -11,7 +11,8 @@ import pytest
 
 from lionagi import Branch
 from lionagi.conversation._compile import compile_chat
-from lionagi.protocols.messages import ActionResponse
+from lionagi.conversation._messages import instruction_of
+from lionagi.protocols.messages import ActionResponse, AssistantResponse
 
 
 def _branch():
@@ -20,7 +21,7 @@ def _branch():
 
 def _compile(branch, *, bound=None, cached=True, ins=None):
     """The request as bytes. With `cached=False` nothing that was rendered before is used, or kept."""
-    ins = ins or branch.msgs.create_instruction(instruction="current instruction")
+    ins = ins or instruction_of(instruction="current instruction")
     kept = [(m, dict(m._render_cache)) for m in branch.messages]
     if not cached:
         for message, _ in kept:
@@ -41,10 +42,10 @@ async def _history():
     branch = _branch()
     results = []
     for i in range(3):
-        await branch.msgs.a_add_message(
-            instruction=f"read item {i}", context=[{"known": [0, False]}]
+        branch.msgs.add(
+            instruction_of(instruction=f"read item {i}", context=[{"known": [0, False]}])
         )
-        await branch.msgs.a_add_message(assistant_response=f"reading item {i}")
+        branch.msgs.add(AssistantResponse(content={"assistant_response": f"reading item {i}"}))
         for j in range(2):
             result = ActionResponse(
                 content={
@@ -53,7 +54,7 @@ async def _history():
                     "output": {"lines": [f"item {i}.{j}\n\n", {"value": "one"}]},
                 }
             )
-            await branch.msgs._a_add_built_response(result)
+            branch.msgs.add(result)
             results.append(result)
     return branch, results
 
@@ -104,7 +105,7 @@ async def test_a_changed_bound_retained_count_and_recovery_position_use_current_
         assert warm != previous and warm != unbounded
         previous = warm
     old_index = len(branch.msgs.progression) - 1
-    branch.msgs.messages.progression.order.remove(results[0].id)
+    branch.msgs.remove(results[0].id)
     changed_position = _compile(branch, bound=1024)
     assert f"index={old_index - 1}".encode() in changed_position
     assert changed_position == _compile(branch, bound=1024, cached=False)
@@ -118,7 +119,7 @@ async def test_untracked_result_and_ambiguous_context_use_the_full_current_value
     branch, results = await _history()
     inner = {"label": "before"}
     results[-1].content.output = (inner,)
-    current = branch.msgs.create_instruction(
+    current = instruction_of(
         instruction="next",
         context=["__lionagi_tool_result_tail__", {"basis": [1, 0]}],
         tool_schemas=[{"name": "reader"}],
@@ -146,7 +147,7 @@ async def test_merged_result_sequence_ends_and_deduplication_match_the_whole_doc
             ["__lionagi_tool_result_tail__"],
             ["before", "also before\n\n"],
         ):
-            ins = branch.msgs.create_instruction(
+            ins = instruction_of(
                 instruction="current\n\n", context=context, tool_schemas=trailing_tools
             )
             warm = _compile(branch, ins=ins)
@@ -170,9 +171,9 @@ async def test_equal_ids_in_independent_branches_keep_separate_result_bytes():
         assert clone.id == results[-1].id and not clone._render_cache
         clone.content.output = "independent-account-result"
         other = _branch()
-        await other.msgs.a_add_message(instruction="account B")
-        await other.msgs.a_add_message(assistant_response="reading")
-        await other.msgs._a_add_built_response(clone)
+        other.msgs.add(instruction_of(instruction="account B"))
+        other.msgs.add(AssistantResponse(content={"assistant_response": "reading"}))
+        other.msgs.add(clone)
         assert b"independent-account-result" in _compile(other)
         assert b"independent-account-result" not in _compile(branch)
         assert _compile(other) == _compile(other, cached=False)

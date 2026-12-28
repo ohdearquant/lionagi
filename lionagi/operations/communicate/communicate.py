@@ -102,7 +102,7 @@ async def communicate(
     request_fields: dict | None = None,
 ) -> Any:
     if clear_messages:
-        branch.msgs.clear_messages()
+        branch.msgs.clear()
 
     ins, res = await branch._turn(instruction, chat_param, record=True)
 

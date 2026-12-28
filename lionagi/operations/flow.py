@@ -1358,16 +1358,15 @@ class DependencyAwareExecutor:
                         primary_dep_id, self.session.default_branch
                     )
 
-                    # Copy messages without creating a new branch to avoid locking.
-                    if hasattr(branch, "_message_manager") and hasattr(
-                        primary_branch, "_message_manager"
-                    ):
-                        branch._message_manager.messages.clear()
-                        for msg in primary_branch._message_manager.messages:
-                            if hasattr(msg, "clone"):
-                                branch._message_manager.messages.append(msg.clone())
-                            else:
-                                branch._message_manager.messages.append(msg)
+                    # The conversation of the operation it depends on, copied. The Branch keeps its own
+                    # system message, which is the one a chat shows, and none of the other's.
+                    from lionagi.protocols.messages import System
+
+                    branch.msgs.replace(
+                        msg.clone()
+                        for msg in primary_branch.msgs.messages
+                        if not isinstance(msg, System)
+                    )
 
                     branch.metadata["pending_context_inheritance"] = False
 

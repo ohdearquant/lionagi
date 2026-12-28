@@ -7,12 +7,14 @@ from types import SimpleNamespace
 import pytest
 
 from lionagi.conversation._budget import TokenBudget, context_window
+from lionagi.conversation._messages import instruction_of
 from lionagi.conversation.branch import Branch
 from lionagi.conversation.model import iModel
 from lionagi.protocols.action.lion_tool import LionTool
 from lionagi.protocols.action.tool import Tool
 from lionagi.protocols.generic import Element, Progression
 from lionagi.protocols.memory import InMemoryStore
+from lionagi.protocols.messages import AssistantResponse
 from lionagi.runtime.record import IMAGE_TOKENS
 from lionagi.session.control import LoopDirective
 
@@ -96,25 +98,29 @@ def test_a_directive_is_read_once_and_the_last_one_stands():
 
 def test_a_budget_counts_what_1x_counts():
     branch = New(system="Be brief.").branch
-    branch.msgs.add_message(instruction="one two three", sender="user", recipient="user")
-    branch.msgs.add_message(assistant_response="four", sender="user", recipient="user")
+    branch.msgs.add(instruction_of(instruction="one two three", sender="user", recipient="user"))
+    branch.msgs.add(
+        AssistantResponse(content={"assistant_response": "four"}, sender="user", recipient="user")
+    )
     assert (branch.token_budget.used, branch.token_budget.limit) == (68, 128_000)
 
 
 def test_a_budget_leaves_out_what_the_view_hides():
     branch = Branch(system="Be brief.", chat_model="openai/gpt-4.1-mini")
     alone = branch.token_budget
-    said = branch.msgs.add_message(instruction="one", sender="user", recipient=branch.id)
+    said = branch.msgs.add(instruction_of(instruction="one", sender="user", recipient=branch.id))
     assert branch.token_budget.used > alone.used > 0
     branch.metadata["current_progression"] = Progression(order=[branch.system.id, uuid.uuid4()])
-    assert branch.token_budget == alone and said.id in branch.messages
+    assert branch.token_budget == alone and said.id in branch.msgs
     assert (alone.limit, alone.model) == (1_000_000, "gpt-4.1-mini")
 
 
 def test_a_picture_counts_for_a_fixed_size():
     big = IMAGE + "A" * 40_000
     branch = Branch(chat_model="openai/m")
-    branch.msgs.add_message(instruction="look", images=[big], sender="user", recipient=branch.id)
+    branch.msgs.add(
+        instruction_of(instruction="look", images=[big], sender="user", recipient=branch.id)
+    )
     assert IMAGE_TOKENS < branch.token_budget.used < IMAGE_TOKENS + 200
 
 
@@ -161,7 +167,7 @@ def test_a_ceiling_given_is_the_window():
 def test_the_messages_as_a_table():
     pytest.importorskip("pandas")
     branch = New(system="Be brief.").branch
-    said = branch.msgs.add_message(instruction="one", sender="user", recipient=branch.id)
+    said = branch.msgs.add(instruction_of(instruction="one", sender="user", recipient=branch.id))
     table = branch.to_df()
     assert len(table) == 2 and "content" in table.columns
     assert len(branch.to_df(progression=Progression(order=[said.id]))) == 1

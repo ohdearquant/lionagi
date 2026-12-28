@@ -247,7 +247,7 @@ def _project_original(
 class _ProjectionSession:
     def __init__(self, branch: Any, max_chars: int):
         self.max_chars = max_chars
-        self._pile = branch.msgs.messages
+        self._messages = branch.msgs
         self._positions = {str(uid): i for i, uid in enumerate(branch.msgs.progression)}
         self._sources: dict[str, _OriginalResult] = {}
 
@@ -259,9 +259,11 @@ class _ProjectionSession:
         if key not in self._positions:
             raise _ProjectionError("Tool-result projection has no authoritative original index.")
         if key not in self._sources:
+            from lionagi._errors import ItemNotFoundError
+
             try:
-                original = self._pile[original_id]
-            except (KeyError, TypeError, ValueError) as exc:
+                original = self._messages.get(original_id)
+            except (ItemNotFoundError, KeyError, TypeError, ValueError) as exc:
                 raise _ProjectionError(
                     "Tool-result projection has no authoritative original."
                 ) from exc

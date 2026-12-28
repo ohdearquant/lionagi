@@ -7,6 +7,7 @@ import pytest
 from pydantic import BaseModel
 
 from lionagi._errors import ExecutionError
+from lionagi.conversation._messages import instruction_of
 from lionagi.protocols.generic import Progression
 
 from ._programs import IMAGE, OTHER, New, assistant, held, user
@@ -46,7 +47,7 @@ async def test_a_message_edited_or_removed_is_so_in_the_next_request():
     await p.branch.chat_and_record("Second")
     first, answer, *_ = list(p.branch.messages)
     first.content = first.content.with_updates(instruction="Changed")
-    p.branch.messages.exclude(answer)
+    p.branch.msgs.remove(answer)
     await p.branch.chat("Third")
     assert p.sent[2] == [
         user("Instruction: Changed"),
@@ -57,7 +58,7 @@ async def test_a_message_edited_or_removed_is_so_in_the_next_request():
 
 async def test_an_instruction_made_before_is_asked_as_it_is():
     p = New("a cat")
-    asked = p.branch.msgs.create_instruction(instruction="Look", images=[IMAGE], image_detail="low")
+    asked = instruction_of(instruction="Look", images=[IMAGE], image_detail="low")
     instruction, answer = await p.branch.chat(asked, return_ins_res_message=True)
     assert instruction.id == asked.id
     assert answer.response == "a cat"
@@ -77,7 +78,7 @@ async def test_an_instruction_made_before_is_asked_as_it_is():
 
 async def test_what_is_given_beside_an_instruction_goes_over_what_it_holds():
     p = New("ok", "ok")
-    asked = p.branch.msgs.create_instruction(
+    asked = instruction_of(
         instruction="Look",
         images=[IMAGE],
         image_detail="low",
@@ -208,7 +209,7 @@ async def test_a_view_curated_before_the_call_is_what_the_call_shows():
     p = New("one", "two", "three", "four")
     await p.branch.chat_and_record("First")
     await p.branch.chat_and_record("Second")
-    view = Progression(order=list(p.branch.messages.progression)[2:])
+    view = list(p.branch.msgs.progression)[2:]
     p.branch.metadata["current_progression"] = view
     await p.branch.chat_and_record("Third")
     shown = [user("Instruction: Second"), assistant("two"), user("Instruction: Third")]
@@ -221,7 +222,7 @@ async def test_a_view_curated_before_the_call_is_what_the_call_shows():
 async def test_messages_are_announced_in_the_order_they_are_added():
     p = New("hello")
     added = []
-    p.branch.msgs._on_message_added.append(lambda message: added.append(type(message).__name__))
+    p.branch.msgs._added.append(lambda message: added.append(type(message).__name__))
     await p.branch.chat_and_record("Hi")
     assert added == ["Instruction", "AssistantResponse"]
 

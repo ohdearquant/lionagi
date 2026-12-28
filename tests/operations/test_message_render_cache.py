@@ -10,6 +10,7 @@ import pytest
 from pydantic import BaseModel, Field
 
 from lionagi import Branch
+from lionagi.conversation._messages import instruction_of
 
 
 class _SelectionResponse(BaseModel):
@@ -18,11 +19,16 @@ class _SelectionResponse(BaseModel):
     selected: list[Any] = Field(default_factory=list)
 
 
+def chat_msgs(messages, *, _use_render_cache=True):
+    """The chat form of each message, in order, as the request is built from them."""
+    return [m._chat_msg(use_render_cache=_use_render_cache) for m in messages.messages]
+
+
 def test_content_object_replacement_invalidates_rendering():
     branch = Branch()
-    message = branch.msgs.add_message(instruction="Original text.")
+    message = branch.msgs.add(instruction_of(instruction="Original text."))
 
-    assert "Original text." in branch.msgs.to_chat_msgs()[0]["content"]
+    assert "Original text." in chat_msgs(branch.msgs)[0]["content"]
 
     # update() swaps in a brand-new content object at revision zero; the
     # cache must key on the content object itself, not its address, so the
@@ -31,7 +37,7 @@ def test_content_object_replacement_invalidates_rendering():
     entry = message._render_cache["chat"]
     assert entry[0] is not message.content
 
-    rendered = branch.msgs.to_chat_msgs()[0]["content"]
+    rendered = chat_msgs(branch.msgs)[0]["content"]
     assert "Replaced text." in rendered
     assert "Original text." not in rendered
     assert message._render_cache["chat"][0] is message.content
@@ -40,29 +46,29 @@ def test_content_object_replacement_invalidates_rendering():
 def test_render_cache_is_message_identity_scoped_across_branches():
     first = Branch()
     second = Branch()
-    first_message = first.msgs.add_message(instruction="Same text.")
-    second_message = second.msgs.add_message(instruction="Same text.")
+    first_message = first.msgs.add(instruction_of(instruction="Same text."))
+    second_message = second.msgs.add(instruction_of(instruction="Same text."))
 
-    assert first.msgs.to_chat_msgs() == second.msgs.to_chat_msgs()
+    assert chat_msgs(first.msgs) == chat_msgs(second.msgs)
     second_before = second_message._render_cache["chat"]
 
     first_message.content.instruction = "First branch changed."
-    assert "First branch changed." in first.msgs.to_chat_msgs()[0]["content"]
-    assert second.msgs.to_chat_msgs()[0]["content"] != first.msgs.to_chat_msgs()[0]["content"]
+    assert "First branch changed." in chat_msgs(first.msgs)[0]["content"]
+    assert chat_msgs(second.msgs)[0]["content"] != chat_msgs(first.msgs)[0]["content"]
     assert second_message._render_cache["chat"] is second_before
 
 
 def test_response_format_structure_derives_from_tracked_copy():
     schema = {"answer": {"type": "string", "description": "before"}}
     branch = Branch()
-    message = branch.msgs.add_message(instruction="historic", response_format=schema)
-    branch.msgs.to_chat_msgs()
+    message = branch.msgs.add(instruction_of(instruction="historic", response_format=schema))
+    chat_msgs(branch.msgs)
 
     # Mutating the caller's original dict is invisible: the structure was
     # built from the tracked copy, so cached and uncached renderings agree.
     schema["answer"]["description"] = "external-alias-edit"
-    cached = branch.msgs.to_chat_msgs()
-    uncached = branch.msgs.to_chat_msgs(_use_render_cache=False)
+    cached = chat_msgs(branch.msgs)
+    uncached = chat_msgs(branch.msgs, _use_render_cache=False)
     assert json.dumps(cached) == json.dumps(uncached)
     assert "external-alias-edit" not in cached[0]["content"]
 
@@ -70,8 +76,8 @@ def test_response_format_structure_derives_from_tracked_copy():
     revision = message.content._render_revision
     message.content.response_format["answer"]["description"] = "tracked-edit"
     assert message.content._render_revision > revision
-    assert json.dumps(branch.msgs.to_chat_msgs()) == json.dumps(
-        branch.msgs.to_chat_msgs(_use_render_cache=False)
+    assert json.dumps(chat_msgs(branch.msgs)) == json.dumps(
+        chat_msgs(branch.msgs, _use_render_cache=False)
     )
 
 
@@ -83,9 +89,9 @@ def test_response_format_nested_object_mutated_in_place_invalidates_cache():
 
     answer = Answer(note="draft")
     branch = Branch()
-    branch.msgs.add_message(instruction="historic", response_format={"answer": answer})
+    branch.msgs.add(instruction_of(instruction="historic", response_format={"answer": answer}))
 
-    first = branch.msgs.to_chat_msgs()[0]["content"]
+    first = chat_msgs(branch.msgs)[0]["content"]
     assert "draft" in first
 
     # `answer` is a live object nested inside a tracked dict value; mutating
@@ -94,8 +100,8 @@ def test_response_format_nested_object_mutated_in_place_invalidates_cache():
     # pre-mutation rendering.
     answer.note = "final"
 
-    cached = branch.msgs.to_chat_msgs()[0]["content"]
-    uncached = branch.msgs.to_chat_msgs(_use_render_cache=False)[0]["content"]
+    cached = chat_msgs(branch.msgs)[0]["content"]
+    uncached = chat_msgs(branch.msgs, _use_render_cache=False)[0]["content"]
     assert "final" in cached
     assert "draft" not in cached
     assert cached == uncached
@@ -114,9 +120,9 @@ def test_response_format_mutable_dict_key_mutation_invalidates_cache():
 
     key = Key("draft")
     branch = Branch()
-    branch.msgs.add_message(instruction="historic", response_format={key: "string"})
+    branch.msgs.add(instruction_of(instruction="historic", response_format={key: "string"}))
 
-    first = branch.msgs.to_chat_msgs()[0]["content"]
+    first = chat_msgs(branch.msgs)[0]["content"]
     assert "draft" in first
 
     # `key` is a live object used as a dict KEY (not a value) inside a
@@ -125,8 +131,8 @@ def test_response_format_mutable_dict_key_mutation_invalidates_cache():
     # keeps serving the pre-mutation rendering.
     key.value = "final"
 
-    cached = branch.msgs.to_chat_msgs()[0]["content"]
-    uncached = branch.msgs.to_chat_msgs(_use_render_cache=False)[0]["content"]
+    cached = chat_msgs(branch.msgs)[0]["content"]
+    uncached = chat_msgs(branch.msgs, _use_render_cache=False)[0]["content"]
     assert "final" in cached
     assert "draft" not in cached
     assert cached == uncached
@@ -138,9 +144,9 @@ def test_a_dict_held_by_a_tuple_renders_as_it_is_now(tracked_by):
     selection = {"menu": "draft"}
     if tracked_by:
         # A dict another message tracks reports its changes to that message only.
-        other = branch.msgs.add_message(instruction="other", context=[selection])
+        other = branch.msgs.add(instruction_of(instruction="other", context=[selection]))
         selection = other.content.prompt_context[0]
-    message = branch.msgs.add_message(instruction="historic", context=[(selection,)])
+    message = branch.msgs.add(instruction_of(instruction="historic", context=[(selection,)]))
 
     assert "draft" in message.chat_msg["content"]
     selection["menu"] = "final"
@@ -171,10 +177,8 @@ def test_cyclic_prompt_context_does_not_raise_recursion_error():
     # the untracked-mutable guard itself: the guard still walks every
     # allowed() field, including `prompt_context`, regardless of what the
     # renderer actually uses.
-    message = branch.msgs.add_message(
-        instruction="ignored",
-        plain_content="stable",
-        context=[cyclic_tuple],
+    message = branch.msgs.add(
+        instruction_of(instruction="ignored", plain_content="stable", context=[cyclic_tuple])
     )
 
     chat = message.chat_msg
@@ -186,14 +190,14 @@ def test_cyclic_prompt_context_does_not_raise_recursion_error():
     # go stale. (Pre-fix this test passed on "no exception" alone, which did
     # not prove the bypass — assert the bypass directly.)
     assert message._render_cache == {}
-    assert branch.msgs.to_chat_msgs()[0]["content"] == "stable"
+    assert chat_msgs(branch.msgs)[0]["content"] == "stable"
 
 
 def test_json_safe_content_untracked_mutable_walk_runs_once_per_revision(monkeypatch):
     import lionagi.protocols.messages.message as message_module
 
     branch = Branch()
-    branch.msgs.add_message(instruction="historic", context=[{"a": 1, "b": [1, 2, 3]}])
+    branch.msgs.add(instruction_of(instruction="historic", context=[{"a": 1, "b": [1, 2, 3]}]))
 
     calls: list = []
     original = message_module._content_has_untracked_mutable
@@ -204,14 +208,14 @@ def test_json_safe_content_untracked_mutable_walk_runs_once_per_revision(monkeyp
 
     monkeypatch.setattr(message_module, "_content_has_untracked_mutable", counting)
 
-    branch.msgs.to_chat_msgs()
+    chat_msgs(branch.msgs)
     assert len(calls) == 1
 
     # Two more warm, revision-unchanged renders: the walk verdict is
     # memoized per (content identity, tracked revision), so the fast path
     # must not re-run the full traversal on either hit.
-    branch.msgs.to_chat_msgs()
-    branch.msgs.to_chat_msgs()
+    chat_msgs(branch.msgs)
+    chat_msgs(branch.msgs)
     assert len(calls) == 1
 
 
@@ -270,11 +274,11 @@ def test_copied_dict_response_format_stays_wired_to_structure(via: str):
     assert "before" not in clone.rendered
     assert "before" in message.rendered
 
-    from lionagi.protocols.messages.manager import MessageManager
+    from lionagi.conversation._messages import Messages
 
-    manager = MessageManager(messages=[clone])
-    cached = manager.to_chat_msgs()
-    uncached = manager.to_chat_msgs(_use_render_cache=False)
+    manager = Messages([clone])
+    cached = chat_msgs(manager)
+    uncached = chat_msgs(manager, _use_render_cache=False)
     assert json.dumps(cached) == json.dumps(uncached)
     assert "after" in json.dumps(cached)
 
@@ -300,19 +304,19 @@ def test_warmed_message_clone_starts_uncached():
     import copy
     import pickle
 
+    from lionagi.conversation._messages import Messages
     from lionagi.protocols.messages.instruction import Instruction, InstructionContent
-    from lionagi.protocols.messages.manager import MessageManager
 
     source = Instruction(
         content=InstructionContent(instruction="warm", response_format={"answer": "before"})
     )
     source.content.response_format["answer"] = "changed"
-    MessageManager(messages=[source]).to_chat_msgs()
+    chat_msgs(Messages([source]))
     assert source._render_cache
 
     for op in (copy.deepcopy, lambda x: pickle.loads(pickle.dumps(x, pickle.HIGHEST_PROTOCOL))):
         clone = op(source)
         assert clone._render_cache == {}
-        MessageManager(messages=[clone]).to_chat_msgs()
+        chat_msgs(Messages([clone]))
         assert clone._render_cache
     assert source._render_cache

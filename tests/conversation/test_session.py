@@ -8,6 +8,7 @@ from uuid import uuid4
 import pytest
 
 from lionagi._errors import ItemNotFoundError
+from lionagi.conversation._messages import instruction_of
 from lionagi.conversation.branch import Branch
 from lionagi.conversation.session import Session
 from lionagi.protocols.generic import Pile
@@ -27,7 +28,7 @@ def names(branches):
 
 
 def say(branch, text):
-    return branch.msgs.add_message(instruction=text, sender="user", recipient=branch.id)
+    return branch.msgs.add(instruction_of(instruction=text, sender="user", recipient=branch.id))
 
 
 def test_every_name_of_the_1x_session_is_here_or_known_to_be_missing():
@@ -268,7 +269,7 @@ def test_the_messages_of_the_branches_come_together_each_once():
     assert len(session.concat_messages()) == 0 and len(session.to_df()) == 0
     assert "content" in session.to_df().columns
     texts = [say(one, "first"), say(two, "second"), say(one, "third")]
-    two.messages.include(texts[0])
+    two.msgs.add(texts[0])
     ids = [m.id for m in texts]
     assert [m.id for m in session.concat_messages()] == [ids[0], ids[2], ids[1]]
     assert [m.id for m in session.concat_messages([two.id, one])] == [ids[1], ids[0], ids[2]]

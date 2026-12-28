@@ -27,7 +27,7 @@ from lionagi.operations.parse import (
 from lionagi.operations.parse.parse import _validate_dict_or_model
 from lionagi.operations.parse.parse import parse as _parse
 from lionagi.operations.types import ParseParam
-from lionagi.protocols.messages.manager import AssistantResponse
+from lionagi.protocols.messages import AssistantResponse
 
 
 class Course(BaseModel):

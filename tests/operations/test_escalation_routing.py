@@ -17,6 +17,7 @@ from typing import Any
 import pytest
 
 from lionagi import Branch, Session
+from lionagi.conversation._messages import instruction_of
 from lionagi.operations import Operation
 from lionagi.operations import flow as _flow
 from lionagi.operations.builder import OperationGraphBuilder
@@ -219,7 +220,7 @@ async def test_escalation_retry_inherits_the_emitter_branch_not_the_session_defa
     session = _session(cheap=cheap)
     emitter_branch = Branch(name="cheap-branch")
     emitter_branch.register_tools(emitter_only_tool)
-    emitter_branch.msgs.add_message(instruction="prior turn only the emitter should see")
+    emitter_branch.msgs.add(instruction_of(instruction="prior turn only the emitter should see"))
     session.include_branches(emitter_branch)
 
     builder = OperationGraphBuilder()

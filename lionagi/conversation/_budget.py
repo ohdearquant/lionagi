@@ -102,11 +102,11 @@ def token_budget(branch: Branch) -> TokenBudget:
     import tiktoken
 
     encoding = tiktoken.get_encoding("o200k_base")
-    used, messages = 0, branch.messages
+    used, messages = 0, branch.msgs
     for uid in branch.progression:
         if uid not in messages:
             continue
-        content = messages[uid].content
+        content = messages.get(uid).content
         text = str(content)
         for image in getattr(content, "images", None) or ():
             text = text.replace(str(image), "")
