@@ -109,7 +109,7 @@ def test_a_launch_with_agy_keychain_on_says_it_does_nothing(monkeypatch, tmp_pat
     assert len(said) == on
     for text in said:
         assert f"is on in {user_settings_path(check=False)} and does nothing" in text
-        assert "Install agy 1.6.1 or newer" in text
+        assert "agy 1.6.1 signs in without it; 1.5.19, 1.5.20 and 1.6.4 do not" in text
 
 
 def test_agy_keychain_allowed_is_deprecated_and_false(monkeypatch):
@@ -189,8 +189,69 @@ def test_a_request_without_yolo_runs_unconfined_once_the_child_sandbox_is_off(
     monkeypatch.setattr(seatbelt, "seatbelt_available", lambda: False)
     monkeypatch.setattr(child_sandbox, "_global_settings", lambda: _SANDBOX_OFF)
     request = GeminiCodeRequest(prompt="hi", repo=tmp_path, workload="light")
-    assert _confined_agy_command(AGY, request) == [AGY, *request.as_cmd_args()]
+    expected = [AGY, *request.as_cmd_args()]
+    if os.name != "nt":
+        expected = ["/usr/bin/env", "AGY_CLI_DISABLE_AUTO_UPDATE=true", *expected]
+    assert _confined_agy_command(AGY, request) == expected
     assert "--sandbox" in request.as_cmd_args()
+
+
+def test_every_agy_child_starts_with_the_self_updater_off(monkeypatch, tmp_path, _home):
+    """agy replaces itself in the background; a child lionagi starts never does."""
+    monkeypatch.setattr(seatbelt, "seatbelt_available", lambda: True)
+    work = tmp_path / "work"
+    work.mkdir()
+    argv = _confined_agy_command(AGY, GeminiCodeRequest(prompt="hi", repo=work, yolo=True))
+    launched = argv[argv.index("--") + 1 : argv.index(AGY)]
+    assert launched[0] == "/usr/bin/env"
+    assert "AGY_CLI_DISABLE_AUTO_UPDATE=true" in launched
+
+
+def test_an_agy_path_holding_an_equals_sign_is_refused_without_the_sandbox(monkeypatch, tmp_path):
+    monkeypatch.setattr(seatbelt, "seatbelt_available", lambda: False)
+    monkeypatch.setattr(child_sandbox, "_global_settings", lambda: _SANDBOX_OFF)
+    request = GeminiCodeRequest(prompt="hi", repo=tmp_path, workload="light")
+    with pytest.raises(ConfigurationError, match="contains '='"):
+        _confined_agy_command("/opt/a=b/agy", request)
+
+
+def _fake_agy(tmp_path: Path, body: str) -> str:
+    path = tmp_path / "agy"
+    path.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+    path.chmod(0o755)
+    return str(path)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a shell script stands for agy")
+def test_the_agy_version_is_read_with_the_self_updater_off(tmp_path):
+    gemini_code._agy_version.cache_clear()
+    binary = _fake_agy(
+        tmp_path,
+        '[ "$AGY_CLI_DISABLE_AUTO_UPDATE" = true ] || exit 3\necho "agy version 1.6.4 (build 77)"',
+    )
+    assert gemini_code._agy_version(binary) == "1.6.4"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a shell script stands for agy")
+@pytest.mark.parametrize("body", ["echo 1.6.4; exit 1", "echo no version here", "sleep 5"])
+def test_an_agy_version_that_cannot_be_read_is_none(tmp_path, body):
+    gemini_code._agy_version.cache_clear()
+    assert gemini_code._agy_version(_fake_agy(tmp_path, body)) is None
+    gemini_code._agy_version.cache_clear()
+    assert gemini_code._agy_version(str(tmp_path / "missing")) is None
+
+
+@pytest.mark.parametrize("version", ["1.6.4", None])
+def test_the_sign_in_hint_names_the_agy_found(monkeypatch, version):
+    monkeypatch.setattr(seatbelt, "seatbelt_available", lambda: True)
+    monkeypatch.setattr(gemini_code, "AGY_CLI", AGY)
+    monkeypatch.setattr(gemini_code, "_agy_version", lambda binary: version)
+    hint = gemini_code._agy_sign_in_hint()
+    assert "1.5.19, 1.5.20 and 1.6.4 keep it there and 1.6.1 does not" in hint
+    if version:
+        assert hint.endswith(f"agy {version} is installed")
+    else:
+        assert hint.endswith("the installed agy's version could not be read")
 
 
 def test_yolo_without_the_sandbox_is_refused_with_the_child_sandbox_off(monkeypatch, tmp_path):

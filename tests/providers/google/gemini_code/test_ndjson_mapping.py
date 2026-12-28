@@ -169,7 +169,7 @@ _KEYCHAIN_SETTINGS = pytest.mark.parametrize(
 
 @pytest.mark.asyncio
 @_KEYCHAIN_SETTINGS
-async def test_a_failed_sign_in_under_the_sandbox_says_to_install_a_newer_agy(
+async def test_a_failed_sign_in_under_the_sandbox_names_the_versions_that_use_the_keychain(
     monkeypatch, settings
 ):
     """An agy that keeps its sign-in in the macOS keychain cannot read it under the sandbox, whatever
@@ -182,7 +182,8 @@ async def test_a_failed_sign_in_under_the_sandbox_says_to_install_a_newer_agy(
     content = errors[0].content
     assert content.startswith(f"agy returned status=ERROR: {_SIGN_IN_FAILED}. ")
     assert "\n" not in content
-    assert "install a newer agy (1.6.1 signs in without the keychain)" in content
+    assert "1.5.19, 1.5.20 and 1.6.4 keep it there and 1.6.1 does not" in content
+    assert content.endswith(("is installed", "version could not be read"))
     assert "child_sandbox" not in content
     cause = classify_provider_error(content)
     assert type(cause) is ProviderAuthError

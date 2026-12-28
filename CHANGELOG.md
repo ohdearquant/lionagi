@@ -49,8 +49,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 - The macOS sandbox a gemini-cli child runs in never opens the keychain service or
   `~/Library/Keychains`. `child_sandbox.agy_keychain` in `~/.lionagi/settings.yaml` is still accepted
   and does nothing: with it on, a launch runs confined and logs one warning. An Antigravity CLI that
-  keeps its sign-in in the login keychain (1.5.19 and 1.5.20 do) cannot sign in under the sandbox;
-  install a newer one. Antigravity CLI 1.6.1 signs in without the keychain.
+  keeps its sign-in in the login keychain cannot sign in under the sandbox: 1.5.19, 1.5.20 and 1.6.4
+  keep it there, and 1.6.1 signs in without it. The sign-in error names the version installed.
+
+- Every Antigravity CLI child starts with `AGY_CLI_DISABLE_AUTO_UPDATE=true`, so a run never
+  replaces the installed CLI with a newer one.
 
 - `PydanticSpecAdapter` builds fields and models without importing `lionagi.models`. A `Spec` with
   more than 10 metadata entries no longer warns there that a `FieldModel` has too many.
