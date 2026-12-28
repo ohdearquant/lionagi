@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel
 
-from lionagi._errors import RequestRefusedError
+from lionagi._errors import InputTokenCapError, RequestRefusedError
 from lionagi.backends import openrouter
 from lionagi.conversation import Branch, Session, iModel
 from lionagi.operations.node import create_operation
@@ -430,6 +430,21 @@ async def test_parse_neither_repeats_nor_hides_a_refused_request(handling):
             "Tell me.", response_format=Answer, max_retries=3, handle_validation=handling
         )
     assert len(asked) == 1
+
+
+@pytest.mark.parametrize("handling", ["raise", "return_none", "return_value"])
+async def test_parse_neither_repeats_nor_hides_a_request_over_the_models_tokens(
+    monkeypatch, handling
+):
+    served = Served()
+    monkeypatch.setattr(openrouter._transport, "_open", served)
+    model = iModel(model="openai/m", api_key="a.made.up.key", max_input_tokens=5)
+    session = Session(default_branch=Branch(parse_model=model))
+    with pytest.raises(InputTokenCapError, match="refused before sending"):
+        await session.default_branch.parse(
+            "Tell me. " * 40, response_format=Answer, max_retries=3, handle_validation=handling
+        )
+    assert len(session.bus.events("model.asked")) == 1 and served.bodies == []
 
 
 async def test_the_hook_is_asked_about_every_model_a_call_names():

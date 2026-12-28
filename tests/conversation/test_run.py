@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from lionagi._errors import ExecutionError
+from lionagi._errors import ExecutionError, InputTokenCapError
 from lionagi.backends import claude_code, codex, openrouter
 from lionagi.conversation import Branch, Session, _chat, _run, iModel
 from lionagi.conversation._operation import Feed
@@ -848,13 +848,13 @@ async def test_a_conversation_over_the_models_tokens_is_not_sent(monkeypatch):
     model = iModel(model="openai/m", api_key="a.made.up.key", max_input_tokens=5)
     branch = Branch(chat_model=model, tools=[add])
     with pytest.raises(
-        ExecutionError, match=r"the conversation is ~\d+ tokens, over the 5 it"
+        InputTokenCapError, match=r"the conversation is ~\d+ tokens, over the 5 it"
     ) as e:
         await everything(branch.run("Go on. " * 40, tools=True))
     assert e.value.details == {"reason": "context", "turns": 0}
     assert isinstance(e.value.__cause__, JobError)
     for asked in (everything(branch.run("Go on. " * 40)), branch.chat("Go on. " * 40)):
-        with pytest.raises(ExecutionError, match="refused before sending") as e:
+        with pytest.raises(InputTokenCapError, match="refused before sending") as e:
             await asked
         assert e.value.details == {"reason": "context", "turns": 0}
     assert served.bodies == []
@@ -871,7 +871,7 @@ async def test_a_run_the_backend_finds_over_the_models_tokens_says_so(monkeypatc
     # what the run reckons is under the limit, and the request that would be sent is over it
     monkeypatch.setattr("lionagi.runtime.actor._over", lambda run: None)
     branch = Branch(chat_model=model, tools=[look])
-    with pytest.raises(ExecutionError, match="refused before sending") as e:
+    with pytest.raises(InputTokenCapError, match="refused before sending") as e:
         await everything(branch.run("Go", tools=True))
     assert e.value.details == {"reason": "context", "turns": 1} and len(served.bodies) == 1
 
@@ -883,7 +883,7 @@ async def test_only_a_run_over_its_tokens_names_them():
     for asked in ({"tools": True}, {}):
         with pytest.raises(ExecutionError, match="no route") as e:
             await everything(Branch(chat_model=refused, tools=[add]).run("Go", **asked))
-        assert e.value.details == {}
+        assert e.value.details == {} and type(e.value) is ExecutionError
     image = "data:image/png;base64,iVBORw0KGgo="
     blind = Branch(chat_model=lambda messages: "never", tools=[add])
     with pytest.raises(JobError, match="sends none") as e:

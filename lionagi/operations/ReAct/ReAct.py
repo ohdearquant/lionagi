@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
 from pydantic import BaseModel, create_model
 
-from lionagi._errors import ExecutionError, InputTokenCapError
+from lionagi._errors import ExecutionError
 from lionagi.libs.schema.as_readable import as_readable
 from lionagi.libs.validate.common_field_validators import validate_model_to_type
 from lionagi.ln.types import Spec
@@ -616,8 +616,8 @@ async def ReActStream(  # noqa: N802  # public name preserves the ReAct acronym
                     "This might be due to a failed response. "
                     "Set `continue_after_failed_response=True` to ignore this error."
                 )
-    except (ExecutionError, InputTokenCapError):
-        # The provider, or the input cap before the send, refused the final call; an earlier
+    except ExecutionError:
+        # The provider, a hook or the input cap before the send refused the final call; an earlier
         # round's reply is not its answer.
         raise
     except Exception as exc:

@@ -199,13 +199,9 @@ class EmptyOutgoingContentError(LionError, ValueError):
     __slots__ = ()
 
 
-class InputTokenCapError(LionError):
-    """Raised when an API request's estimated input exceeds the model's
-    ``max_input_tokens``, refused before the request is sent.
-
-    Not a ValueError: pydantic wraps one that is raised inside a validator in an error that
-    carries the whole input. ``details`` carries ``estimate`` and ``cap``.
-    """
+class InputTokenCapError(ExecutionError):
+    """A request is over the input tokens its model may be given, the ``max_input_tokens`` of the model or what a run may
+    hold, so the model was not asked. ``details`` has the ``reason``, which is ``"context"``, and the ``turns`` before it."""
 
     default_message = "Request input exceeds max_input_tokens"
     default_status_code = 400

@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from itertools import takewhile
 from typing import TYPE_CHECKING, Any
 
-from lionagi._errors import ExecutionError, RequestRefusedError
+from lionagi._errors import ExecutionError, InputTokenCapError, RequestRefusedError
 from lionagi.protocols.generic import Log
 from lionagi.protocols.messages import (
     AssistantResponse,
@@ -443,6 +443,12 @@ def over_tokens(run: Run | None, error: BaseException) -> dict[str, Any] | None:
     return {"reason": "context", "turns": run.turn - 1}
 
 
+def call_failed(error: BaseException, over: dict[str, Any] | None) -> ExecutionError:
+    """What a program is raised for a model's call that failed. `over` is what `over_tokens` says of the error."""
+    kind = ExecutionError if over is None else InputTokenCapError
+    return kind(f"API call failed: {error}", details=over)
+
+
 async def chat(
     branch: Branch,
     instruction: Instruction,
@@ -492,9 +498,7 @@ async def chat(
         except BaseException as error:
             ran = opened[0] if opened else None
             if failed(branch, model, ran, backend, notices, error):
-                raise ExecutionError(
-                    f"API call failed: {error}", details=over_tokens(ran, error)
-                ) from error
+                raise call_failed(error, over_tokens(ran, error)) from error
             raise
         finally:
             if isinstance(model, iModel):

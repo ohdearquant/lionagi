@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, PrivateAttr, create_model, model_validator
 
-from lionagi._errors import ExecutionError
+from lionagi._errors import ExecutionError, InputTokenCapError
 from lionagi.protocols.messages import ActionRequest
 from lionagi.runtime import lndl
 from lionagi.runtime.actor import (
@@ -35,6 +35,7 @@ from ._chat import (
     admitted,
     answer_of,
     backend_of,
+    call_failed,
     chat,
     entered,
     failed,
@@ -231,9 +232,9 @@ class _Acting:
             except BaseException as error:
                 run, spent = self._run, over_tokens(self._run, error)
                 if failed(branch, model, run, backend, self._notices, error):
-                    raise ExecutionError(f"API call failed: {error}", details=spent) from error
+                    raise call_failed(error, spent) from error
                 if spent is not None:
-                    raise ExecutionError(
+                    raise InputTokenCapError(
                         f"the model was not asked: the conversation is ~{run.context_figure} tokens, over "
                         f"the {run.bounds['context_budget']} it may hold",
                         details=spent,

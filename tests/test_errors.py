@@ -308,14 +308,9 @@ class TestInputTokenCapError:
         assert error.message == "Request input exceeds max_input_tokens"
         assert error.status_code == 400
 
-    def test_details_carry_estimate_and_cap(self):
-        error = InputTokenCapError("over", details={"estimate": 120, "cap": 100})
-        assert error.details == {"estimate": 120, "cap": 100}
-
-    def test_is_not_a_value_error(self):
-        """Raised inside APICalling's validator, so it must not be a ValueError that
-        pydantic would wrap together with the whole request payload."""
-        assert issubclass(InputTokenCapError, LionError)
+    def test_is_the_failure_of_a_call_and_not_a_value_error(self):
+        """A ValueError raised inside a validator is wrapped by pydantic with the whole input."""
+        assert issubclass(InputTokenCapError, ExecutionError)
         assert not issubclass(InputTokenCapError, ValueError)
 
 

@@ -224,7 +224,7 @@ async def parse(
                 recipient=branch.id,
                 return_ins_res_message=True,
             )
-        except RequestRefusedError as e:
+        except (InputTokenCapError, RequestRefusedError) as e:
             return e  # not raised here, where it would be tried again
 
         res.metadata["is_parsed"] = True
@@ -270,7 +270,7 @@ async def parse(
             attempts.record_failure(empty)
             raise empty
         result = await _call([0], _inner_parse)
-        if isinstance(result[0], RequestRefusedError):
+        if isinstance(result[0], (InputTokenCapError, RequestRefusedError)):
             raise result[0]
     except get_cancelled_exc_class():
         raise
