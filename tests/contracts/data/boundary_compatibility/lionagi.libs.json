@@ -9,6 +9,9 @@
     ],
     "lionagi/libs/schema/extract_code_block.py": [
       "__all__ = (\"extract_fenced_blocks\",)"
+    ],
+    "lionagi/libs/schema/minimal_yaml.py": [
+      "__all__ = (\"minimal_yaml\",)"
     ]
   },
   "public_definitions": {
@@ -44,7 +47,6 @@
       "function_to_schema"
     ],
     "lionagi/libs/schema/minimal_yaml.py": [
-      "MinimalDumper",
       "minimal_yaml"
     ],
     "lionagi/libs/validate/common_field_validators.py": [

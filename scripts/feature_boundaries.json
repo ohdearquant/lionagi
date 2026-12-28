@@ -856,8 +856,8 @@
       "owner": "serialization"
     },
     "packaging": {
-      "layer": "foundation",
-      "owner": "version"
+      "layer": "root",
+      "owner": "testing"
     },
     "pandas": {
       "layer": "foundation",
@@ -870,10 +870,6 @@
     "pydantic": {
       "layer": "foundation",
       "owner": "models"
-    },
-    "pydantic-settings": {
-      "layer": "sdk",
-      "owner": "configuration"
     },
     "pygments": {
       "layer": "root",

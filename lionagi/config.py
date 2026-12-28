@@ -1,25 +1,91 @@
 # Copyright (c) 2023-2025, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
+import codecs
 import os
+import re
+from collections.abc import Iterable
 from inspect import getattr_static
 from pathlib import Path
 from typing import Any, ClassVar, get_args
 
-from pydantic import PrivateAttr, SecretStr
-from pydantic_settings import BaseSettings, DotEnvSettingsSource, SettingsConfigDict
+from pydantic import BaseModel, ConfigDict, PrivateAttr, SecretStr
 
 from lionagi._paths import LIONAGI_HOME
 
+_BLANK = re.compile(r"\s*(?:export[^\S\n]+)?")
+_KEY = re.compile(r"'([^']+)'|(?!['#])([^=\#\s]+)|(?=\#)")
+_EQUALS = re.compile(r"[^\S\n]*(=[^\S\n]*)?")
+_QUOTED = {
+    "'": (re.compile(r"'((?:\\'|[^'])*)'"), re.compile(r"\\[\\']")),
+    '"': (re.compile(r'"((?:\\"|[^"])*)"'), re.compile(r"\\[\\'\"abfnrtv]")),
+}
+_REST = re.compile(r"[^\n]*")
+_END = re.compile(r"(?:[^\S\n]*#[^\n]*)?[^\S\n]*(?:\n|\Z)")
+_COMMENT = re.compile(r"\s+#.*")
+_REFERENCE = re.compile(r"\$\{([^\}:]*)(?::-([^\}]*))?\}")
 
-class AppSettings(BaseSettings, frozen=True):
-    model_config = SettingsConfigDict(
-        # A later file overrides an earlier one and the environment overrides every file, so the
-        # user-wide file under LIONAGI_HOME supplies defaults the working directory can replace.
-        env_file=(LIONAGI_HOME / ".env", ".env", ".env.local", ".secrets.env"),
-        env_file_encoding="utf-8",
-        case_sensitive=False,
-        extra="ignore",
+
+def _bindings(text: str) -> Iterable[tuple[str, str | None]]:
+    """Each name of a dotenv file with its text, None for a name without `=`. A line that is no binding is skipped."""
+    at = 0
+    while (at := _BLANK.match(text, at).end()) < len(text):
+        name = value = None
+        if key := _KEY.match(text, at):
+            name = key[1] or key[2]
+            equals = _EQUALS.match(text, key.end())
+            at = equals.end()
+            if equals[1]:
+                pattern, escapes = _QUOTED.get(text[at : at + 1], (None, None))
+                if pattern is None:
+                    rest = _REST.match(text, at)
+                    value, at = _COMMENT.sub("", rest[0]).rstrip(), rest.end()
+                elif quoted := pattern.match(text, at):
+                    value = escapes.sub(lambda m: codecs.decode(m[0], "unicode-escape"), quoted[1])
+                    at = quoted.end()
+        end = _END.match(text, at) if key else None
+        if end and name:
+            yield name, value
+        at = end.end() if end else _REST.match(text, at).end()
+
+
+def _read_dotenv(paths: Iterable[Path]) -> dict[str, str | None]:
+    """What the files hold, by the name in lower case. A later file wins over an earlier one.
+
+    `${NAME}` and `${NAME:-default}` in a value stand for a name set above it in the file, or else in the environment.
+    """
+    held: dict[str, str | None] = {}
+    for path in paths:
+        if not (path.is_file() or path.is_fifo()):
+            continue
+        known: dict[str, str | None] = {}
+
+        def named(reference: re.Match[str], known: dict[str, str | None] = known) -> str:
+            name, default = reference.groups()
+            found = known[name] if name in known else os.environ.get(name, default)
+            return found or ""
+
+        for name, value in _bindings(path.read_text(encoding="utf-8")):
+            known[name] = value and _REFERENCE.sub(named, value)
+        held.update((name.lower(), value) for name, value in known.items())
+    return held
+
+
+class AppSettings(BaseModel):
+    """lionagi's settings: what is passed, else the environment's, else the dotenv files', else the default.
+
+    A name is read in any case.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="ignore")
+
+    # A later file overrides an earlier one and the environment overrides every file, so the
+    # user-wide file under LIONAGI_HOME supplies defaults the working directory can replace.
+    DOTENV_FILES: ClassVar[tuple[Path, ...]] = (
+        LIONAGI_HOME / ".env",
+        Path(".env"),
+        Path(".env.local"),
+        Path(".secrets.env"),
     )
 
     OPENAI_API_KEY: SecretStr | None = None
@@ -61,24 +127,16 @@ class AppSettings(BaseSettings, frozen=True):
     _dotenv_files: tuple[Path, ...] = PrivateAttr(default=())
 
     def __init__(self, **values: Any) -> None:
-        super().__init__(**values)
-        files = values["_env_file"] if "_env_file" in values else self.model_config.get("env_file")
-        if files is None:
-            files = ()
-        elif isinstance(files, str | os.PathLike):
-            files = (files,)
-        self._dotenv_files = tuple(Path(f).expanduser().absolute() for f in files)
+        files = tuple(path.expanduser().absolute() for path in self.DOTENV_FILES)
+        held = _read_dotenv(files)
+        held.update((name.lower(), value) for name, value in os.environ.items())
+        found = {name: held.get(name.lower()) for name in type(self).model_fields}
+        super().__init__(**{k: v for k, v in found.items() if v is not None} | values)
+        self._dotenv_files = files
 
     def dotenv_value(self, name: str) -> str | None:
         """What the dotenv files hold under `name`, in any case, read now. None when none of them does."""
-        config = type(self).model_config
-        source = DotEnvSettingsSource(
-            type(self),
-            env_file=self._dotenv_files,
-            env_file_encoding=config.get("env_file_encoding"),
-            case_sensitive=False,
-        )
-        return source.env_vars.get(name.lower())
+        return _read_dotenv(self._dotenv_files).get(name.lower())
 
     def get_secret(self, key_name: str) -> str:
         field = type(self).model_fields.get(key_name)

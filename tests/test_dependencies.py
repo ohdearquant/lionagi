@@ -58,7 +58,11 @@ EXTRAS = {
 
 def test_the_package_requires_what_it_imports_and_nothing_else():
     assert len(IMPORTED) > len(REQUIRED)
-    assert {name for name, needed in IMPORTED.items() if needed} - {"pandas", "pytest"} <= REQUIRED
+    assert {name for name, needed in IMPORTED.items() if needed} - {
+        "httpx",
+        "pandas",
+        "pytest",
+    } <= REQUIRED
     assert not REQUIRED - set(IMPORTED)
 
 

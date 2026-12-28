@@ -363,6 +363,13 @@ def test_a_server_at_an_address_is_sent_its_headers():
     assert (client._headers, client.timeout) == ({"X-Key": "a.made.up.key"}, 5.0)
 
 
+def test_a_server_at_an_address_names_the_extra_it_needs(monkeypatch):
+    monkeypatch.setitem(sys.modules, "httpx", None)
+    monkeypatch.delitem(sys.modules, "lionagi.backends.mcp_http", raising=False)
+    with pytest.raises(ImportError, match=r"'far' .*lionagi\[mcp-http\]"):
+        _mcp._connection("far", {"url": "https://mcp.example/mcp"}, TRUSTED)
+
+
 def test_a_server_run_as_a_command_is_given_what_the_file_says():
     config = {"command": "serve", "args": ["a"], "cwd": "/srv", "timeout": 5}
     client = _mcp._connection("near", config, TRUSTED)()

@@ -1,76 +1,218 @@
+# Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
+# SPDX-License-Identifier: Apache-2.0
+
+"""The YAML a model reads: tool results, instructions and their context.
+
+It is written here and read by no program, so the writer knows only what such a text holds: text, numbers, `true`, `false`,
+`null`, lists, and mappings with text or whole numbers as keys. For these it writes what PyYAML wrote in lionagi 1.x, byte
+for byte, and the tests compare the two. Anything else is written in its place as JSON text, bytes as base64.
+"""
+
 from __future__ import annotations
 
 import re
-from contextvars import ContextVar as _ContextVar
+from base64 import b64encode
 from typing import Any
 
-import yaml
-from yaml.emitter import ScalarAnalysis as _ScalarAnalysis
+from lionagi.ln import get_orjson_default, json_dumps, json_loads
 
-from lionagi.ln import copy as _copy
-from lionagi.ln._json_load import json_loads
+__all__ = ("minimal_yaml",)
 
-# YAML Dumper with minimal, readable settings
-
-# Characters a literal block cannot carry as written: the ones PyYAML's emitter will not print
-# (tab and line feed aside, which a literal block holds as they are), the carriage return, which a
-# YAML reader takes as a line break, so a lone CR would end the block early, and the next-line
-# character, which a reader turns into a line feed. The line and paragraph separators stay: the
-# emitter indents the text after them and the reader keeps them as they are.
-_NOT_BLOCK_SAFE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\ud800-\udfff\ufeff\ufffe\uffff]")
-_NON_ASCII = re.compile(r"[^\x00-\x7f]")
-# Whitespace other than a line feed, followed by nothing but line feeds. Callers strip the rendered
-# document, so a block that ends it would lose that whitespace.
+_BREAKS = "\n\x85\u2028\u2029"
+_BREAK = re.compile(f"[{_BREAKS}]")
+_LINE = re.compile(f"[^{_BREAKS}]+")
+# What a text cannot hold outside double quotes.
+_SPECIAL = re.compile(
+    "[^\n\x20-\x7e\x85\xa0-\ud7ff\ue000-\ufefe\uff00-\ufffd\U00010000-\U0010fffe]"
+)
+# What makes a reader take a text for something else than plain text: an indicator at the beginning, or `: ` or ` #` inside.
+_INDICATOR = re.compile(
+    r"""\A(?:---|\.\.\.|[#,\[\]{}&*!|>'"%@`]|[?-](?:[ \t]|\Z))|:(?:[ \t]|\Z)|(?<=[ \t])\#"""
+)
+# A text that a reader takes for a boolean, a number, null, a date, `<<` or `=`.
+_NOT_TEXT = re.compile(
+    r"""(?:yes|Yes|YES|no|No|NO|true|True|TRUE|false|False|FALSE|on|On|ON|off|Off|OFF
+    |[-+]?[0-9][0-9_]*\.[0-9_]*(?:[eE][-+][0-9]+)?
+    |\.[0-9][0-9_]*(?:[eE][-+][0-9]+)?
+    |[-+]?[0-9][0-9_]*(?::[0-5]?[0-9])+\.[0-9_]*
+    |[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN)
+    |[-+]?0b[0-1_]+|[-+]?0[0-7_]+|[-+]?(?:0|[1-9][0-9_]*)|[-+]?0x[0-9a-fA-F_]+
+    |[-+]?[1-9][0-9_]*(?::[0-5]?[0-9])+
+    |<<|=|~|null|Null|NULL
+    |[0-9]{4}-[0-9]{2}-[0-9]{2}
+    |[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}(?:[Tt]|[ \t]+)[0-9]{1,2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]*)?
+     (?:[ \t]*(?:Z|[-+][0-9]{1,2}(?::[0-9]{2})?))?)""",
+    re.VERBOSE,
+)
+# What a literal block cannot hold as it is: control characters other than tab and line feed, the carriage return, which
+# ends a line for a reader, and the next-line character, which a reader turns into a line feed.
+_NOT_IN_A_BLOCK = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\ud800-\udfff\ufeff\ufffe\uffff]")
+# Whitespace at the end, other than line feeds. The callers strip the document, and a block at its end would lose it.
 _ENDS_IN_SPACE = re.compile(r"[^\S\n]\n*\Z")
-# A clip pass may price the same immutable Unicode scalars many times. Only the
-# caller's selected strings are retained, for the duration of its synchronous estimates.
-_scalar_analyses: _ContextVar[dict[str, _ScalarAnalysis | None] | None] = _ContextVar(
-    "minimal_yaml_scalar_analyses", default=None
+_ESCAPED = re.compile(
+    r"[^\x20\x21\x23-\x5b\x5d-\x7e\xa0-\u2027\u202a-\ud7ff\ue000-\ufefe\uff00-\ufffd]"
+)
+_ESCAPES = {
+    "\0": "\\0",
+    "\x07": "\\a",
+    "\x08": "\\b",
+    "\t": "\\t",
+    "\n": "\\n",
+    "\x0b": "\\v",
+    "\x0c": "\\f",
+    "\r": "\\r",
+    "\x1b": "\\e",
+    '"': '\\"',
+    "\\": "\\\\",
+    "\x85": "\\N",
+    "\u2028": "\\L",
+    "\u2029": "\\P",
+}
+_LONGEST_KEY = 122  # a longer one is written after a `?`, on a line of its own
+# A block that keeps the empty lines at its end. When it ends the document, `...` has to say so.
+_KEEPS_ITS_END = re.compile(r" ?\|2?\+\n")
+_as_json = get_orjson_default(
+    order=[bytes],
+    additional={bytes: lambda data: b64encode(data).decode()},
+    deterministic_sets=True,
 )
 
 
-class MinimalDumper(yaml.SafeDumper):
-    # Disable anchors/aliases (&id001, *id001) for repeated objects.
-    def ignore_aliases(self, data: Any) -> bool:  # type: ignore[override]
-        return True
+def minimal_yaml(value: Any, *, drop_empties: bool = True) -> str:
+    """`value` as YAML in block style. A text is read as JSON first.
 
-    # PyYAML refuses a literal block for text holding a tab or a space before a line break,
-    # and falls back to one double-quoted line with every newline escaped; it also writes a
-    # block for text holding a next-line character, which loads back as a line feed. Decide
-    # from the characters instead: a block whenever every character is safe to write as is
-    # and the text does not end in whitespace other than line feeds, double quotes otherwise.
-    # Single quotes are never used for such text: a reader folds a line break inside them
-    # into a space.
-    def analyze_scalar(self, scalar: str):  # type: ignore[override]
-        cache = _scalar_analyses.get()
-        if cache is not None and self.allow_unicode and type(scalar) is str and scalar in cache:
-            if (analysis := cache[scalar]) is not None:
-                return _copy(analysis, deep=False)
+    `drop_empties` leaves out what is None, blank or an empty collection, at every depth.
+    """
+    if isinstance(value, str):
+        value = json_loads(value)
+    if drop_empties:
+        value = _prune(value)
+    out: list[str] = []
+    if _is_mapping(value) and value:
+        _mapping(value, 0, out)
+    elif isinstance(value, list | tuple) and value:
+        _sequence(value, 0, out)
+    else:
+        out.append(_scalar(value, 2))
+        if out[0][0] not in "|'\"[{":
+            out.append("...\n")
+    if _KEEPS_ITS_END.match(out[-1]):
+        out.append("...\n")
+    return "".join(out)
+
+
+def _is_mapping(value: Any) -> bool:
+    return isinstance(value, dict) and all(type(key) in (str, int) for key in value)
+
+
+def _mapping(value: dict[str | int, Any], column: int, out: list[str], begun: bool = False) -> None:
+    """One entry on each line from `column`. `begun`: the first one follows an indicator on the same line."""
+    pad = " " * column
+    for key, held in value.items():
+        if not begun:
+            out.append(pad)
+        begun = False
+        if type(key) is int:
+            out.append(f"{key}:")
+            _held(held, column, out, own_line=True)
+        elif key and len(key) <= _LONGEST_KEY and not _BREAK.search(key):
+            out.append(_line(key) + ":")
+            _held(held, column, out, own_line=True)
         else:
-            cache = None
-        analysis = super().analyze_scalar(scalar)
-        if analysis.multiline:
-            analysis.allow_block = (
-                not _NOT_BLOCK_SAFE.search(scalar)
-                and not _ENDS_IN_SPACE.search(scalar)
-                and (self.allow_unicode or not _NON_ASCII.search(scalar))
-            )
-            analysis.allow_single_quoted = False
-        if cache is not None:
-            cache[scalar] = _copy(analysis, deep=False)
-        return analysis
+            out.append("? " + _text(key, column + 2) + pad + ":")
+            _held(held, column, out)
 
 
-def _represent_str(dumper: yaml.SafeDumper, data: str):
-    # Use block scalars for multiline text; plain style otherwise.
-    if "\n" in data:
-        return dumper.represent_scalar("tag:yaml.org,2002:str", data, style="|")
-    return dumper.represent_scalar("tag:yaml.org,2002:str", data)
+def _sequence(value: list | tuple, column: int, out: list[str], begun: bool = False) -> None:
+    pad = " " * column + "-"
+    for held in value:
+        out.append("-" if begun else pad)
+        begun = False
+        _held(held, column, out)
 
 
-MinimalDumper.add_representer(str, _represent_str)
+def _held(value: Any, column: int, out: list[str], own_line: bool = False) -> None:
+    """What an indicator at `column` holds. `own_line`: a collection begins on the next line, and a list in the same column."""
+    if value and isinstance(value, list | tuple):
+        out.append("\n" if own_line else " ")
+        _sequence(value, column if own_line else column + 2, out, not own_line)
+    elif value and _is_mapping(value):
+        out.append("\n" if own_line else " ")
+        _mapping(value, column + 2, out, not own_line)
+    else:
+        out.append(" " + _scalar(value, column + 2))
 
-# Optional pruning of empty values
+
+def _scalar(value: Any, column: int) -> str:
+    """`value` with the end of its line. `column` is where the lines of a block begin."""
+    kind = type(value)
+    if kind is str:
+        return _text(value, column)
+    if value is None:
+        return "null\n"
+    if kind is bool:
+        return "true\n" if value else "false\n"
+    if kind is int:
+        return f"{value}\n"
+    if kind is float:
+        return _number(value) + "\n"
+    return json_dumps(value, default=_as_json, allow_non_str_keys=True) + "\n"
+
+
+def _number(value: float) -> str:
+    if value != value:
+        return ".nan"
+    if value in (float("inf"), float("-inf")):
+        return ".inf" if value > 0 else "-.inf"
+    text = repr(value)
+    # YAML 1.1 reads 1e+16 as a text, and 1.0e+16 as a number.
+    return text if "." in text else text.replace("e", ".0e", 1)
+
+
+def _text(text: str, column: int) -> str:
+    if not _BREAK.search(text):
+        return _line(text) + "\n"
+    if "\n" not in text or _NOT_IN_A_BLOCK.search(text) or _ENDS_IN_SPACE.search(text):
+        return _quoted(text) + "\n"
+    begins = "2" if text[0] in " " + _BREAKS else ""
+    if text[-1] not in _BREAKS:
+        ends, last = "-", "\n"
+    else:
+        ends, last = "+" if len(text) == 1 or text[-2] in _BREAKS else "", ""
+    return f"|{begins}{ends}\n" + _LINE.sub(" " * column + r"\g<0>", text) + last
+
+
+def _line(text: str) -> str:
+    """A text without a line break: as it is, or in the quotes it needs."""
+    if _SPECIAL.search(text):
+        return _quoted(text)
+    if (
+        not text
+        or text[0] == " "
+        or text[-1] == " "
+        or _INDICATOR.search(text)
+        or _NOT_TEXT.fullmatch(text)
+    ):
+        return "'" + text.replace("'", "''") + "'"
+    return text
+
+
+def _quoted(text: str) -> str:
+    return '"' + _ESCAPED.sub(_escape, text) + '"'
+
+
+def _escape(match: re.Match[str]) -> str:
+    char = match[0]
+    if char in _ESCAPES:
+        return _ESCAPES[char]
+    code = ord(char)
+    return (
+        f"\\x{code:02X}"
+        if code <= 0xFF
+        else f"\\u{code:04X}"
+        if code <= 0xFFFF
+        else f"\\U{code:08X}"
+    )
 
 
 def _is_empty(x: Any) -> bool:
@@ -103,30 +245,3 @@ def _prune(x: Any) -> Any:
         pruned_set = {_prune(v) for v in x if not _is_empty(v)}
         return {v for v in pruned_set if not _is_empty(v)}
     return x
-
-
-# Public API
-
-
-def minimal_yaml(
-    value: Any,
-    *,
-    drop_empties: bool = True,
-    indent: int = 2,
-    line_width: int = 2**31 - 1,  # avoid PyYAML inserting line-wraps
-    sort_keys: bool = False,
-) -> str:
-    """Serialize Python value to minimal YAML (block style, no aliases, optional empty-pruning)."""
-    if isinstance(value, str):
-        value = json_loads(value)
-
-    data = _prune(value) if drop_empties else value
-    return yaml.dump(
-        data,
-        Dumper=MinimalDumper,
-        default_flow_style=False,  # block style
-        sort_keys=sort_keys,  # preserve insertion order
-        allow_unicode=True,
-        indent=indent,
-        width=line_width,
-    )

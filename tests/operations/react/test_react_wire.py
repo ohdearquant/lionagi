@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import pytest
-import yaml
 
 from lionagi.protocols.messages import Instruction, _context
 from lionagi.protocols.messages._context import _carries_context, _render_context
@@ -21,7 +20,7 @@ def test_a_context_that_cannot_be_rendered_is_left_out_of_nothing():
 
     token = _context._react_context.set([Silent()])
     try:
-        with pytest.raises(yaml.YAMLError):
+        with pytest.raises(TypeError):
             _render_context([Silent()])
         assert _context._shown_once() is None
     finally:
