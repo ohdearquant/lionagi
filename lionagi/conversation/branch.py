@@ -65,7 +65,7 @@ if TYPE_CHECKING:
     from lionagi.session.control import LoopControl, LoopDirective
 
     from ._budget import TokenBudget
-    from ._chat import Admission, Held
+    from ._chat import Admission, BeforeModelFn, Held
     from ._models import Model
     from ._turns import Turn
     from .model import iModel
@@ -122,11 +122,12 @@ class Branch(Element, Relational):
     _models: Models = PrivateAttr()
     _tools: ActionManager | None = PrivateAttr(None)
     _memory: MemoryStore | None = PrivateAttr(None)
-    # what a Session gives its Branches: its before and after hooks, what is called with each event of the
-    # actor's bus, and what ends that
-    _shared: tuple[list[BeforeFn], list[AfterFn]] = PrivateAttr(
-        default_factory=quick_factory(lambda: ([], []))
+    # what a Session gives its Branches: its before, after and before_model hooks, what is called with each
+    # event of the actor's bus, and what ends that
+    _shared: tuple[list[BeforeFn], list[AfterFn], list[BeforeModelFn]] = PrivateAttr(
+        default_factory=quick_factory(lambda: ([], [], []))
     )
+    _model_befores: list[BeforeModelFn] = PrivateAttr([])
     _heard_by: Callable[[Event], None] | None = PrivateAttr(None)
     _unheard: Callable[[], None] | None = PrivateAttr(None)
     _owning_session_id: Any = PrivateAttr(None)
@@ -341,6 +342,21 @@ class Branch(Element, Relational):
         the result by returning None and replaces it by returning another `Result`. When it raises, the result
         stands. A decorator, and `fn` may be async."""
         return self.actor.after(fn)
+
+    @property
+    def model_befores(self) -> list[BeforeModelFn]:
+        """The functions given to `before_model`, in the order they are asked."""
+        return self._model_befores
+
+    def before_model(self, fn: BeforeModelFn) -> BeforeModelFn:
+        """Calls `fn(run, model, messages)` before each request this Branch makes to a model, whichever operation
+        makes it and whichever model it names. It lets the request go by returning None, and refuses it by
+        returning the reason or by raising: the operation raises a `RequestRefusedError` and the model is not
+        asked. A decorator, and `fn` may be async.
+
+        The Session's are asked first. A clone has the same ones."""
+        self._model_befores.append(fn)
+        return fn
 
     @property
     def memory(self) -> MemoryStore:

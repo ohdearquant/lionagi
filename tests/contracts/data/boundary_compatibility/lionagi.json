@@ -31,7 +31,7 @@
       "__all__ = (\"KEPT_USE_REMOVAL_RELEASE\", \"REMOVAL_RELEASE\")"
     ],
     "lionagi/_errors.py": [
-      "__all__ = (\n    \"LionError\",\n    \"ValidationError\",\n    \"NotFoundError\",\n    \"ExistsError\",\n    \"ObservationError\",\n    \"ResourceError\",\n    \"RateLimitError\",\n    \"RelationError\",\n    \"OperationError\",\n    \"ExecutionError\",\n    \"ProviderStreamError\",\n    \"ConfigurationError\",\n    \"CredentialMissingError\",\n    \"TimeoutError\",\n    \"EmptyOutgoingContentError\",\n    \"InputTokenCapError\",\n    \"ItemNotFoundError\",\n    \"ItemExistsError\",\n)"
+      "__all__ = (\n    \"LionError\",\n    \"ValidationError\",\n    \"NotFoundError\",\n    \"ExistsError\",\n    \"ObservationError\",\n    \"ResourceError\",\n    \"RateLimitError\",\n    \"RelationError\",\n    \"OperationError\",\n    \"ExecutionError\",\n    \"ProviderStreamError\",\n    \"RequestRefusedError\",\n    \"ConfigurationError\",\n    \"CredentialMissingError\",\n    \"TimeoutError\",\n    \"EmptyOutgoingContentError\",\n    \"InputTokenCapError\",\n    \"ItemNotFoundError\",\n    \"ItemExistsError\",\n)"
     ],
     "lionagi/_lionagi_dir_trust.py": [
       "__all__ = (\n    \"GATE_ENV_VAR\",\n    \"RECORD_KEY\",\n    \"UntrustedLionagiDirError\",\n    \"check_lionagi_dir\",\n    \"gate_active\",\n    \"is_trusted\",\n    \"trusted_lionagi_dirs\",\n)"
@@ -61,6 +61,7 @@
       "ProviderStreamError",
       "RateLimitError",
       "RelationError",
+      "RequestRefusedError",
       "ResourceError",
       "TimeoutError",
       "ValidationError"

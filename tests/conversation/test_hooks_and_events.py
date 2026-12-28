@@ -4,11 +4,13 @@ import asyncio
 import json
 import re
 from contextlib import aclosing, suppress
+from dataclasses import FrozenInstanceError, fields
 from pathlib import Path
 
 import pytest
 from pydantic import BaseModel
 
+from lionagi._errors import RequestRefusedError
 from lionagi.backends import openrouter
 from lionagi.conversation import Branch, Session, iModel
 from lionagi.operations.node import create_operation
@@ -21,7 +23,7 @@ from lionagi.runtime.record import Kind
 from lionagi.runtime.spec import spec_name
 from lionagi.session.control import LoopDirective
 
-from ._programs import Kept, New, echo
+from ._programs import IMAGE, Kept, New, _as_sent, echo
 from .test_flow import asks, calls, graph
 from .test_rounds import DONE, says
 from .test_run import Served, everything
@@ -286,6 +288,240 @@ async def test_a_function_as_the_model_hears_no_request_to_another_model(way):
     else:
         await branch.communicate("Tell me.", chat_model=other)
     assert len(heard) == 1 and "Tell me." in heard[0]
+
+
+# --- before_model --------------------------------------------------------------------------------
+
+
+WAYS = {
+    "chat": lambda b: b.chat("Tell me."),
+    "communicate": lambda b: b.communicate("Tell me."),
+    "operate": lambda b: b.operate(instruction="Tell me.", response_format=Answer),
+    "parse": lambda b: b.parse("Tell me.", response_format=Answer),
+    "interpret": lambda b: b.interpret("Tell me."),
+    "run": lambda b: everything(b.run("Tell me.")),
+    "run with tools": lambda b: everything(b.run("Tell me.", tools=True)),
+    "clone": lambda b: b.clone().communicate("Tell me."),
+    "clone of a clone": lambda b: b.clone().clone().chat("Tell me."),
+}
+
+
+@pytest.mark.parametrize("refuses", [True, False])
+@pytest.mark.parametrize("way", WAYS)
+async def test_every_request_to_a_model_asks_the_sessions_hook_once(way, refuses):
+    made, asked = New('{"text": "Hello."}'), []
+    session = Session(default_branch=made.branch)
+
+    @session.before_model
+    async def guard(run, model, messages):
+        assert isinstance(messages, tuple)  # nothing can be put in or taken out
+        asked.append((run.id, model, _all_as_sent(messages)))
+        return "not that" if refuses else None
+
+    if refuses:
+        with pytest.raises(RequestRefusedError, match="^not that$"):
+            await WAYS[way](made.branch)
+        assert made.sent == []
+    else:
+        await WAYS[way](made.branch)
+        assert [messages for _, _, messages in asked] == made.sent  # what it saw is what was sent
+    ((run, model, messages),) = asked
+    assert model is made and "Tell me." in str(messages)
+    if "clone" not in way:
+        assert run == session.bus.events("run.started")[-1].payload["run"]
+
+
+def _all_as_sent(messages):
+    return [{"role": m.role, "content": _as_sent(m)} for m in messages]
+
+
+def _assigns_quietly(part):
+    for field in fields(part):
+        with suppress(FrozenInstanceError):
+            setattr(part, field.name, "other")
+
+
+@pytest.mark.parametrize("quiet", [True, False])
+async def test_a_hook_cannot_change_what_the_guard_before_it_let_through(quiet):
+    """What the provider gets is what the Session's guard was shown, whatever a Branch's hook after it does."""
+    made, shown = New("Hello.", "Hello."), []
+    session = Session(default_branch=made.branch)
+    await made.branch.communicate("Who are you?")
+    made.sent.clear()
+    session.before_model(lambda run, model, messages: shown.append(_all_as_sent(messages)))
+
+    @made.branch.before_model
+    def changes(run, model, messages):
+        for message in messages:
+            if not quiet:
+                message.content = "other"
+            for part in (message, *(p for p in message.parts if not isinstance(p, str))):
+                _assigns_quietly(part)
+        for kept in made.branch.messages:  # the conversation, from which the request was made
+            kept.content = type(kept.content)()
+
+    ask = made.branch.chat("Tell me.", images=[IMAGE])
+    if quiet:
+        assert await ask == "Hello."
+        assert made.sent == shown and IMAGE in str(shown) and "Who are you?" in str(shown)
+    else:
+        with pytest.raises(RequestRefusedError, match="^changes failed, FrozenInstanceError$"):
+            await ask
+        assert made.sent == [] and len(shown) == 1
+
+
+async def test_a_refused_request_is_told_with_nothing_of_the_call_before_it():
+    files, runs = Deletes(), []
+    made = New('<lact a>delete(path="notes.txt")</lact>', "never", tools=[files.tool()])
+    session = Session(default_branch=made.branch)
+
+    @session.before_model
+    def once(run, model, messages):
+        runs.append(run.id)
+        return "one request is enough" if len(runs) > 1 else None
+
+    with pytest.raises(RequestRefusedError, match="one request is enough"):
+        await everything(made.branch.run("tidy", tools=True))
+    assert files.gone == ["notes.txt"] and len(made.sent) == 1
+    assert runs == [session.bus.events("run.started")[0].payload["run"]] * 2
+    first, second = (e.payload for e in session.bus.events("model.answered"))
+    assert (first["status"], first["latency_ms"] is None) == ("completed", False)
+    assert (second["status"], second["error"]) == ("error", "RequestRefusedError")
+    assert second["latency_ms"] is None and second["tokens"] is None
+    assert "one request is enough" not in str([e.payload for e in session.bus.log])
+
+
+async def test_the_request_after_an_answer_that_cannot_be_used_is_asked_about_too():
+    made, asked = New("<lact a>delete(</lact>", "Done.", tools=[Deletes().tool()]), []
+    session = Session(default_branch=made.branch)
+    session.before_model(lambda run, model, messages: asked.append(len(messages)))
+    await everything(made.branch.run("tidy", tools=True))
+    assert asked == [len(sent) for sent in made.sent] and len(asked) == 2
+
+
+@pytest.mark.parametrize("interpret", [True, False])
+async def test_react_stops_at_a_refused_request(interpret):
+    """The rewriting of the instruction is a request of its own."""
+    files, seen = Deletes(), []
+    answers = ["Do tidy."] * interpret + [says("look", request()), DONE]
+    made = New(*answers, tools=[files.tool()])
+
+    @made.branch.before_model
+    def few(run, model, messages):
+        seen.append(1)
+        return "enough" if len(seen) == len(answers) else None
+
+    with pytest.raises(RequestRefusedError, match="^enough$"):
+        await made.branch.ReAct({"instruction": "tidy"}, tools=True, interpret=interpret)
+    assert len(made.sent) == len(answers) - 1 and files.gone == ["notes.txt"]
+
+
+@pytest.mark.parametrize("handling", ["raise", "return_none", "return_value"])
+async def test_parse_neither_repeats_nor_hides_a_refused_request(handling):
+    made, asked = New(), []
+
+    @made.branch.before_model
+    def guard(run, model, messages):
+        asked.append(1)
+        return "not that"
+
+    with pytest.raises(RequestRefusedError, match="^not that$"):
+        await made.branch.parse(
+            "Tell me.", response_format=Answer, max_retries=3, handle_validation=handling
+        )
+    assert len(asked) == 1
+
+
+async def test_the_hook_is_asked_about_every_model_a_call_names():
+    first, other = New(), New("Hello.", '{"text": "Hello."}')
+    first.branch.parse_model = other
+    seen = []
+    first.branch.before_model(lambda run, model, messages: seen.append(model))
+    await first.branch.chat("Tell me.", imodel=other)
+    await first.branch.parse("Tell me.", response_format=Answer)
+    assert seen == [other, other] and first.sent == []
+
+
+async def test_the_sessions_model_hooks_come_first_and_one_can_be_taken_out():
+    made, order = New(*"abcd"), []
+
+    def named(name, says=None):
+        def hook(run, model, messages):
+            order.append(name)
+            return says
+
+        return hook
+
+    made.branch.before_model(named("branch"))
+    session = Session()
+    session.before_model(named("session"))
+    session.include_branches(made.branch)  # it joined after the hook was there
+    await made.branch.chat("Tell me.")
+    assert order == ["session", "branch"]
+
+    no = session.before_model(named("no", "not that"))
+    with pytest.raises(RequestRefusedError):
+        await made.branch.chat("Tell me.")
+    assert order[2:] == ["session", "no"]  # the first that refuses ends it
+    session.model_befores.remove(no)
+    await made.branch.chat("Tell me.")
+    assert order[4:] == ["session", "branch"]
+
+    copy = made.branch.clone()
+    copy.before_model(named("copy"))
+    session.remove_branch(made.branch)
+    await made.branch.chat("Tell me.")
+    assert order[6:] == ["branch"]
+    await copy.chat("Tell me.")
+    assert order[7:] == ["session", "branch", "copy"]
+    assert "model_befores" not in str(session.to_dict()) + str(made.branch.to_dict())
+
+
+async def test_a_model_hook_that_raises_or_says_neither_refuses():
+    made = New()
+
+    @made.branch.before_model
+    def broken(run, model, messages):
+        raise KeyError("/home/me/secret")
+
+    with pytest.raises(RequestRefusedError, match="^broken failed, KeyError$") as raised:
+        await made.branch.chat("Tell me.")
+    assert isinstance(raised.value.__cause__, KeyError)
+
+    made.branch.model_befores.clear()
+    for said in (True, False, "", [], {}):
+        made.branch.model_befores[:] = [lambda run, model, messages, said=said: said]
+        with pytest.raises(RequestRefusedError):
+            await made.branch.chat("Tell me.")
+    assert made.sent == []
+
+
+async def test_a_flow_asks_the_hook_and_the_operation_fails():
+    made = New("never")
+    session = Session(default_branch=made.branch)
+    session.before_model(lambda run, model, messages: "not that")
+    await session.flow(graph(one=asks("Tell me.")))
+    assert made.sent == [] and told(session, "flow.operation.failed") == ["flow.operation.failed"]
+
+
+async def test_a_hook_that_waits_holds_no_place_of_the_model(monkeypatch):
+    monkeypatch.setattr(
+        openrouter._transport, "_open", Served({"content": "second"}, {"content": "first"})
+    )
+    model = iModel(model="openai/m", api_key="a.made.up.key", concurrency_limit=1)
+    slow, quick = Branch(chat_model=model), Branch(chat_model=model)
+    asked, allowed = asyncio.Event(), asyncio.Event()
+
+    @slow.before_model
+    async def person(run, model, messages):
+        asked.set()
+        await allowed.wait()
+
+    waits = asyncio.create_task(slow.chat("Tell me."))
+    await asyncio.wait_for(asked.wait(), 5)
+    assert await asyncio.wait_for(quick.chat("Tell me."), 5) == "second"
+    allowed.set()
+    assert await asyncio.wait_for(waits, 5) == "first"
 
 
 # --- events --------------------------------------------------------------------------------------

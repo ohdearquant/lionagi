@@ -187,7 +187,7 @@ class _Acting:
         self._view = {h.name: h.spec for h in _VIEW}
         specs.extend(self._view.values())
         backend = backend_of(model, options, specs=specs, actor=self._actor)
-        self._backend = _Backend(self._ask, backend, model)
+        self._backend = _Backend(self._ask, backend, model, branch)
 
     async def __call__(self, instruction: Instruction) -> None:
         branch, model, backend = self._branch, self._model, self._backend
@@ -197,7 +197,7 @@ class _Acting:
             self._feed.admission = backend.admission = admission
 
             async def prepare(run: Run) -> Prepared:
-                self._run, admission.run = run, run.id
+                self._run, backend.run, admission.run = run, run, run.id
                 return await opening(
                     branch,
                     admission,
@@ -392,8 +392,10 @@ class _Acting:
 class _Backend(Watched):
     """The backend of an acting run, whose turns `ask` makes."""
 
-    def __init__(self, ask: Callable[[Callable[[], Any]], Any], backend: Any, model: Any) -> None:
-        super().__init__(backend, model)
+    def __init__(
+        self, ask: Callable[[Callable[[], Any]], Any], backend: Any, model: Any, branch: Branch
+    ) -> None:
+        super().__init__(backend, model, branch)
         self._ask = ask
 
     async def __call__(self, messages: list[Message]) -> Any:

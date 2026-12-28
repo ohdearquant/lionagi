@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from pydantic import BaseModel
 from pydantic import ValidationError as PydanticValidationError
 
-from lionagi._errors import InputTokenCapError
+from lionagi._errors import InputTokenCapError, RequestRefusedError
 from lionagi.ln import (
     AlcallParams,
     extract_json,
@@ -199,30 +199,33 @@ async def parse(
             attempts.record_failure(e)
 
     async def _inner_parse(i):
-        _, res = await branch.chat(
-            instruction="reformat text into specified model or structure",
-            guidance=attempts.guidance(),
-            context=[{"text_to_format": text}],
-            request_fields=(
-                parse_param.response_format
-                if isinstance(parse_param.response_format, dict)
-                else None
-            ),
-            response_format=(
-                parse_param.response_format
-                if isinstance(parse_param.response_format, BaseModel)
-                or is_pydantic_model_class(parse_param.response_format)
-                else None
-            ),
-            imodel=(
-                branch.parse_model
-                if parse_param._is_sentinel(parse_param.imodel)
-                else parse_param.imodel
-            ),
-            sender=branch.user,
-            recipient=branch.id,
-            return_ins_res_message=True,
-        )
+        try:
+            _, res = await branch.chat(
+                instruction="reformat text into specified model or structure",
+                guidance=attempts.guidance(),
+                context=[{"text_to_format": text}],
+                request_fields=(
+                    parse_param.response_format
+                    if isinstance(parse_param.response_format, dict)
+                    else None
+                ),
+                response_format=(
+                    parse_param.response_format
+                    if isinstance(parse_param.response_format, BaseModel)
+                    or is_pydantic_model_class(parse_param.response_format)
+                    else None
+                ),
+                imodel=(
+                    branch.parse_model
+                    if parse_param._is_sentinel(parse_param.imodel)
+                    else parse_param.imodel
+                ),
+                sender=branch.user,
+                recipient=branch.id,
+                return_ins_res_message=True,
+            )
+        except RequestRefusedError as e:
+            return e  # not raised here, where it would be tried again
 
         res.metadata["is_parsed"] = True
         res.metadata["original_text"] = text
@@ -267,11 +270,13 @@ async def parse(
             attempts.record_failure(empty)
             raise empty
         result = await _call([0], _inner_parse)
+        if isinstance(result[0], RequestRefusedError):
+            raise result[0]
     except get_cancelled_exc_class():
         raise
-    except InputTokenCapError:
-        # The repair request was refused by max_input_tokens before it was sent; that is no
-        # parse failure, and an unparsed fallback would let the caller go on as if it were.
+    except (InputTokenCapError, RequestRefusedError):
+        # The repair request was refused by max_input_tokens or by a hook before it was sent; that is
+        # no parse failure, and an unparsed fallback would let the caller go on as if it were.
         raise
     except Exception as e:
         from .._unrecorded import unrecorded

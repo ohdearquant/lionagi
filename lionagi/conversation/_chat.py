@@ -11,14 +11,22 @@ import inspect
 import threading
 import time
 from collections import deque
-from collections.abc import AsyncIterator, Iterable, Iterator, Mapping
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Iterable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from contextlib import asynccontextmanager, contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass
 from itertools import takewhile
 from typing import TYPE_CHECKING, Any
 
-from lionagi._errors import ExecutionError
+from lionagi._errors import ExecutionError, RequestRefusedError
 from lionagi.protocols.generic import Log
 from lionagi.protocols.messages import (
     AssistantResponse,
@@ -54,6 +62,7 @@ if TYPE_CHECKING:
 
 __all__ = (
     "Admission",
+    "BeforeModelFn",
     "Held",
     "Watched",
     "actor_of",
@@ -74,6 +83,10 @@ __all__ = (
 )
 
 _PLAIN = Profile("chat", language="plain")
+
+# asked before each request to a model, with the run it is in, the model and what it would be sent: None lets
+# it go, and a text refuses it
+BeforeModelFn = Callable[[Run, Any, Sequence[Message]], str | None | Awaitable[str | None]]
 
 
 class Admission:
@@ -247,12 +260,15 @@ class Held:
 
 
 class Watched:
-    """The backend of one run. It takes a place among its model's calls, and keeps what the backend reported
-    of the call and what the call raised. `admission` is that of a run whose model may call tools. Its turn
-    waits for them, and lends its place to one call at a time that they make to the same model."""
+    """The backend of one run. It asks the Branch's `before_model` hooks, takes a place among its model's calls,
+    and keeps what the backend reported of the call and what the call raised. `admission` is that of a run
+    whose model may call tools. Its turn waits for them, and lends its place to one call at a time that they
+    make to the same model."""
 
-    def __init__(self, backend: Any, model: Any) -> None:
+    def __init__(self, backend: Any, model: Any, branch: Branch) -> None:
         self.backend = backend
+        self.run: Run | None = None
+        self._branch, self._model = branch, model
         self.admission: Admission | None = None
         self.called = False
         self.error: Exception | None = None
@@ -265,6 +281,8 @@ class Watched:
         return getattr(self.backend, name)
 
     async def __call__(self, messages: list[Message]) -> Any:
+        self.reply, self.envelope, self.latency_ms = None, {}, None  # those of the call before
+        await self._allowed(messages)  # before it takes a place: a hook may wait for a person
         slots, admission = self._slots, self.admission
         if slots is None:
             return await self._call(messages)
@@ -279,6 +297,23 @@ class Watched:
             return await self._call(messages)
         finally:
             lent.end()
+
+    async def _allowed(self, messages: list[Message]) -> None:
+        """Raises what the first hook says that refuses the request. A hook cannot change what is sent: a
+        `Message` is frozen, and so is all it holds."""
+        shown = tuple(messages)
+        for hook in (*self._branch._shared[2], *self._branch._model_befores):
+            try:
+                said = hook(self.run, self._model, shown)
+                if inspect.isawaitable(said):
+                    said = await said
+            except Exception as e:
+                raise RequestRefusedError(f"{_name(hook)} failed, {type(e).__name__}") from e
+            if said is None:
+                continue
+            if not isinstance(said, str):  # maybe a True for yes: it is not guessed
+                said = f"{_name(hook)} returned a {type(said).__name__}, not None or a text"
+            raise RequestRefusedError(said)
 
     async def _call(self, messages: list[Message]) -> Any:
         self.called = True
@@ -316,6 +351,10 @@ class Watched:
         if read is None and wrote is None:
             return None
         return {"input_tokens": read or 0, "output_tokens": wrote or 0}
+
+
+def _name(hook: Any) -> str:
+    return getattr(hook, "__name__", type(hook).__name__)
 
 
 def _said(reply: Any) -> dict[str, Any]:
@@ -423,12 +462,13 @@ async def chat(
     """
     async with admitted(branch) as admission:
         model = branch.chat_model if model is None else model
-        backend = Watched(backend_of(model, options), model)
+        backend = Watched(backend_of(model, options), model, branch)
         notices = Notices(branch, model)
         opened: list[Run] = []
 
         async def prepare(run: Run) -> Prepared:
             opened.append(run)
+            backend.run = run
             if admission.run is None:
                 admission.run = run.id
             if feed is not None:
@@ -500,7 +540,7 @@ def actor_of(branch: Branch, *, runs: bool = False) -> Actor:
 def joined(branch: Branch) -> None:
     """Gives the actor of a Branch the hooks of the Session it is in, which are asked before its own, and tells
     that Session what the actor's bus hears (ADR-0161). A Branch in none is heard by its own bus alone."""
-    branch._actor.shared = branch._shared
+    branch._actor.shared = branch._shared[:2]
     if branch._unheard is not None:
         branch._unheard()
     hears = branch._heard_by

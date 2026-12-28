@@ -1,12 +1,12 @@
 # Hooks and events
 
-A hook is a function of yours that is asked before a tool is called, or given the result after it. An event tells what
-happened, and nothing waits for whoever listens. A `Session` has both for all of its Branches, and a `Branch` has hooks
-of its own.
+A hook is a function of yours that is asked before a tool is called or a model is asked, or given the result of a tool.
+An event tells what happened, and nothing waits for whoever listens. A `Session` has both for all of its Branches, and a
+`Branch` has hooks of its own.
 
 !!! note
-    `before`, `after`, `on` and `bus` of a `Session`, and `before` and `after` of a `Branch`, come after 2.0.0b1, with the
-    next beta.
+    `before`, `after`, `before_model`, `on` and `bus` of a `Session`, and `before`, `after` and `before_model` of a `Branch`,
+    come after 2.0.0b1, with the next beta.
 
 ## Refuse a call
 
@@ -85,13 +85,56 @@ assert len(answer.output) == 1_000
 
 When an `after` hook raises, the result stands.
 
+## Refuse a request to a model
+
+`before_model` is asked before each request to a model. When it returns a text the model is not asked, and your program gets a
+`RequestRefusedError` with the text:
+
+<!-- the model answers: ["Hello."] -->
+```python
+from lionagi import Session
+from lionagi._errors import RequestRefusedError
+
+session = Session()
+
+
+@session.before_model
+def no_keys(run, model, messages):
+    if any("password" in str(message.content) for message in messages):
+        return "leave the password out"
+
+
+branch = session.new_branch(chat_model="openai/gpt-4.1-mini")
+assert await branch.chat("Hi.") == "Hello."
+refused = None
+try:
+    await branch.chat("My password is 1234.")
+except RequestRefusedError as error:
+    refused = str(error)
+assert refused == "leave the password out"
+```
+
+`messages` are what the model would be sent, the system message and the earlier turns among them, and `model` is the one that
+would be asked. It sees the requests of every operation, those of `parse` and each turn of a `run` or a `ReAct` included, and those
+to a `parse_model` or a model that one call names.
+
+- Returning `None` lets the request go, as it is. To change what is sent, give a function as the model: it is called with the
+  messages of each request to it.
+- A hook that raises refuses the request too, and so does one that returns anything but `None` or a text. The error names the hook
+  and the class of what it raised, which is its `__cause__`.
+- An async hook may wait for a person. It holds up no other Branch that asks the same model.
+- A command-line agent such as `claude_code` makes requests of its own while it works. The hook is asked once, before its turn.
+- A hook that asks a model itself does so on a Branch outside the Session, or it is asked about its own request.
+
 ## Which hooks are asked
 
 - Hooks add up. The Session's are asked first and then the Branch's, each in the order they were added. The first one that
   refuses ends it.
 - A Branch that joins the Session later has the Session's hooks from then on, and one that leaves has them no more.
-- A clone has the hooks of the Branch it was made from, so what refuses a call refuses it in a [flow](../api/flow.md) too.
-- `session.befores` and `session.afters` are lists. `session.befores.remove(keep_files)` takes a hook out.
+- A clone has the hooks of the Branch it was made from, so what refuses a call or a request refuses it in a
+  [flow](../api/flow.md) too.
+- `session.befores`, `session.afters` and `session.model_befores` are lists. `session.befores.remove(keep_files)` takes a hook
+  out.
 - A hook may be async.
 
 ## Listen
@@ -153,7 +196,7 @@ Beside what the table lists, each payload on the Session's bus has `branch`, the
 
 A refused call is `command.settled` with `ok` false and `reason` `refused`, or `privilege` when the Branch may not use the
 tool. `reason` is `unknown` when no tool the model was offered has the name, `invalid` when the arguments do not fit,
-`cancelled` when its run ended before the call was made, and `failed` when an error came before it. `run` is `None` for a call that ended before it had one. `model.answered` may come after the event that ends its run. `error` of `model.answered` and of `run.failed` is the class of the error. `ending` is `failed`, `timed_out` or
+`cancelled` when its run ended before the call was made, and `failed` when an error came before it. `run` is `None` for a call that ended before it had one. `model.answered` may come after the event that ends its run. `error` of `model.answered` and of `run.failed` is the class of the error. A request that a hook refused is told by both `model.` kinds, with the status `error` and `RequestRefusedError`. `ending` is `failed`, `timed_out` or
 `cancelled`.
 
 ## Messages, and refusing a prompt
@@ -182,32 +225,4 @@ It is this Branch's alone, and it is told of the conversation. It is not asked a
 `chat`, `interpret`, `parse`, and the call of `ReAct(interpret=True)` that rewrites the instruction. A clone has none, also
 in a flow.
 
-What must see every prompt goes around the model. A function given as the model is called with the messages of each
-request, on a clone too, and asks the model itself. It guards the model it is around and no other, so a `parse_model` of the
-Branch, or an `imodel` or `chat_model` that one call names, needs its own:
-
-<!-- the model answers: ["Hello."] -->
-```python
-from lionagi import Branch, iModel
-
-model = iModel(model="openai/gpt-4.1-mini")
-
-
-async def guarded(messages):
-    if any("password" in str(message.content) for message in messages):
-        raise ValueError("leave the password out")
-    return await model.backend()(messages)
-
-
-branch = Branch(chat_model=guarded)
-assert await branch.chat("Hi.") == "Hello."
-refused = False
-try:
-    await branch.chat("My password is 1234.")
-except Exception:
-    refused = True
-assert refused
-```
-
-The options of a call, such as `temperature`, are then given to the `iModel` when it is made, and the events name the model
-`unknown`.
+What must see every prompt is a [`before_model`](#refuse-a-request-to-a-model) hook.
