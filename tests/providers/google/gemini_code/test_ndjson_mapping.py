@@ -223,7 +223,8 @@ async def test_the_raised_sign_in_failure_carries_the_same_hint(monkeypatch, set
     assert info.value.retryable is False
     text = str(info.value)
     assert text.startswith(_SIGN_IN_FAILED)
-    assert "install a newer agy" in text and "child_sandbox" not in text
+    assert "a newer agy is not always one that signs in" in text
+    assert "child_sandbox" not in text
     assert "\n" not in text
 
 

@@ -1,0 +1,16 @@
+ImportError while loading conftest '/Volumes/kc-lionagi/runs/07dbd3ca-b7af-4e2f-b16c-4b1bf9a32d2a/tests/conftest.py'.
+tests/conftest.py:11: in <module>
+    from tests._shared_conftest import (  # noqa: F401
+tests/_shared_conftest.py:156: in <module>
+    import lionagi.config as _config  # noqa: E402
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+lionagi/__init__.py:7: in <module>
+    from . import ln as ln
+lionagi/ln/__init__.py:7: in <module>
+    from ._hash import (
+lionagi/ln/_hash.py:14: in <module>
+    from ._json_dump import json_dumpb
+lionagi/ln/_json_dump.py:24: in <module>
+    import orjson
+E   ModuleNotFoundError: No module named 'orjson'
+exit=4

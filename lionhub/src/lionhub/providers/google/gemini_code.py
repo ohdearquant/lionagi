@@ -108,8 +108,10 @@ _AGY_VERSION = re.compile(rb"\b(\d+\.\d+\.\d+)\b")
 @functools.lru_cache(maxsize=4)
 def _agy_version(binary: str) -> str | None:
     """The version `binary --version` prints, as digits and dots only, or None when it cannot be
-    read within two seconds. Read once per binary for the life of the process."""
-    env = dict(os.environ)
+    read within two seconds. Read once per binary for the life of the process. The child gets
+    only PATH and HOME from this process: printing a version needs no more, and no sign-in or
+    key of this process reaches it."""
+    env = {name: os.environ[name] for name in ("PATH", "HOME") if name in os.environ}
     env.update(item.split("=", 1) for item in _AGY_CHILD_ENV)
     try:
         done = subprocess.run(  # noqa: S603  the agy this module resolved, with no shell
