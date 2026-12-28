@@ -57,7 +57,8 @@ time.
 ## The conversation is too long for the model
 
 `branch.token_budget` says how much of the model's context the messages take, as lionagi counts it. Set the model's
-own limit with `max_input_tokens=` on the `iModel`, and pass `progression=` to show the model fewer messages.
+own limit with `max_input_tokens=` on the `iModel`, and pass `progression=` to show the model fewer messages. A request over
+the limit is not sent and raises `InputTokenCapError`.
 
 ## Something of 1.x is missing
 

@@ -78,6 +78,7 @@
       "admitted",
       "answer_of",
       "backend_of",
+      "call_failed",
       "chat",
       "entered",
       "failed",
