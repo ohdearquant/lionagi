@@ -35,7 +35,7 @@ record ([ADR-0154](ADR-0154-the-record-the-view-and-the-notes.md)). Source: `Run
   `run.more(bound, amount, reason)`.
 - **`extend`**: the job's callable that answers `run.more`.
 - **`accept`**: the job's gate on the output beyond validation: it returns why the output is not
-  acceptable, or nothing.
+  acceptable, or None or True when it is. Any other answer refuses (S8).
 - **`out`**: the command `OUT{}` is dispatched as.
 
 ## Assumptions
@@ -103,7 +103,8 @@ cost and refusals are not named (S4).
 
 - **Subject**: every turn with `OUT{}`.
 - **Violated when**: `OUT{}` is validated or refused by a path the other commands do not go through,
-  or `accept` runs before the fields have assembled.
+  `accept` runs before the fields have assembled, or an output leaves after `accept` answered anything
+  but None or True.
 
 `out` waits for what `OUT{}` references, pending included ([ADR-0149/C1](ADR-0149-the-run.md)),
 assembles the fields and validates them with the `emits` Spec class
@@ -229,3 +230,8 @@ refuse, and the caller receives the value it judged.
   (`test_a_reported_cost_that_is_not_an_int_or_float_of_zero_or_more_reads_as_spent`,
   `test_a_malformed_cost_reaches_no_row_and_the_run_still_closes`,
   `test_a_malformed_cost_figure_stops_a_capped_run_as_spent`).
+- **S8**: Amended 2026-12-28. `accept` approves with None or True. A text refuses and is the reason;
+  any other answer, `False` and a model among them, refuses with a reason that names its class. Before,
+  an answer it did not know approved the output, and an `Output` it returned replaced what it judged
+  without being held to the run's outputs (D4). ADR-0152/S10 is the same rule for a before hook
+  (`test_accept_approves_with_none_or_true_and_any_other_answer_refuses`).

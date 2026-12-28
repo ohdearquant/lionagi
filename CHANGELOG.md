@@ -94,8 +94,9 @@ final. The entries say what differs from 1.6.0.
   a list with a `close`.
 
 - The settings file is `settings.toml` and a plugin's manifest is `plugin.toml`. `python -m lionagi.migration convert`
-  writes them from the YAML files of 1.x, which stay as they are, and a plugin trusted in 1.x stays trusted. A tool call
-  ends its operation with an error when a plugin is installed and the settings file cannot be read.
+  writes them from the YAML files of 1.x, which stay as they are, and a plugin trusted in 1.x stays trusted. The command
+  needs PyYAML, which 1.x installs and 2.0.0 does not: run `pip install pyyaml` first. A tool call ends its operation
+  with an error when a plugin is installed and the settings file cannot be read.
 
 - lionagi supports asyncio only, and `lionagi.ln.concurrency` is written over it. A `CancelScope` cancels the code inside
   once, as `asyncio.Task.cancel` does. `run_sync` uses the event loop's default executor and drops the result of a

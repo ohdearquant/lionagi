@@ -2332,6 +2332,42 @@ def test_accept_judges_the_rewrite_validated_and_the_caller_receives_what_it_app
     assert judged == [run.output] and judged[0]["done"] is run.output["done"]
 
 
+@pytest.mark.parametrize(
+    ("answer", "why"),
+    [
+        (None, None),
+        (True, None),
+        ("not yet", "not yet"),
+        (False, "accept returned bool, neither None, True nor a text"),
+        (0, "accept returned int, neither None, True nor a text"),
+        (1, "accept returned int, neither None, True nor a text"),
+        ({}, "accept returned dict, neither None, True nor a text"),
+        (
+            Output(fields={"done": Done(summary="swapped", files=[])}),
+            "accept returned Output, neither None, True nor a text",
+        ),
+    ],
+)
+def test_accept_approves_with_none_or_true_and_any_other_answer_refuses(answer, why, store):
+    def accept(run, output):
+        return answer
+
+    actor = Actor("b-out-accept-answers", store=store)
+    run = asyncio.run(
+        actor.run(
+            Profile("p", defaults={"max_refusals": 1}),
+            RunRequest(inputs=("go",), emits=(Done,), max_turns=1, accept=accept),
+            scripted('OUT{done: {summary: "s", files: []}}'),
+        )
+    )
+    if why is None:
+        assert isinstance(run.outcome, Success)
+        assert run.output == {"done": Done(summary="s", files=[])}
+    else:
+        assert isinstance(run.outcome, Refused) and run.outcome.why == why
+        assert run.output is None
+
+
 def test_accept_is_not_asked_about_a_rewrite_the_outputs_refuse(store):
     actor = Actor("b-out-accept-unasked", store=store)
     actor.before(lambda run, la, req: Output(fields={"done": "not a Done"}))
