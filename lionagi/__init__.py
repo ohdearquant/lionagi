@@ -23,7 +23,6 @@ if TYPE_CHECKING:
         ProviderReport,
     )
     from .protocols.generic.element import Element
-    from .protocols.generic.event import Event
     from .protocols.generic.pile import Pile
     from .protocols.generic.progression import Progression
     from .protocols.graph.edge import Edge
@@ -49,7 +48,6 @@ _LAZY_MAP: dict[str, tuple[str, str | None]] = {
     "Node": ("protocols.graph.node", "Node"),
     "Edge": ("protocols.graph.edge", "Edge"),
     "Graph": ("protocols.graph.graph", "Graph"),
-    "Event": ("protocols.generic.event", "Event"),
     "Message": ("protocols.messages", "Message"),
     "MemoryItem": ("protocols.memory", "MemoryItem"),
     "MemoryQuery": ("protocols.memory", "MemoryQuery"),
@@ -86,7 +84,6 @@ __all__ = (
     "DataClass",
     "Edge",
     "Element",
-    "Event",
     "Field",
     "Graph",
     "InMemoryStore",

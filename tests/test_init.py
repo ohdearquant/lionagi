@@ -21,7 +21,6 @@ class TestMainImports:
         "DataClass",
         "Edge",
         "Element",
-        "Event",
         "Field",
         "Graph",
         "HookRegistry",
@@ -144,7 +143,7 @@ class TestLazyLoadingBehavior:
         assert obj1 is obj2 is obj3
 
     def test_all_protocol_types_importable(self):
-        from lionagi import Edge, Element, Event, Graph, Node, Pile, Progression
+        from lionagi import Edge, Element, Graph, Node, Pile, Progression
 
         assert Element is not None
         assert Pile is not None
@@ -152,7 +151,6 @@ class TestLazyLoadingBehavior:
         assert Node is not None
         assert Edge is not None
         assert Graph is not None
-        assert Event is not None
 
     def test_all_operation_types_importable(self):
         from lionagi import Builder, Operation, load_mcp_tools

@@ -97,6 +97,10 @@
       "layer": "sdk",
       "owner": "conversation"
     },
+    "lionagi.conversation._calling": {
+      "layer": "sdk",
+      "owner": "conversation"
+    },
     "lionagi.conversation._chat": {
       "layer": "sdk",
       "owner": "conversation"
@@ -546,10 +550,6 @@
       "owner": "protocol_contracts"
     },
     "lionagi.protocols.action": {
-      "layer": "sdk",
-      "owner": "tools"
-    },
-    "lionagi.protocols.action.function_calling": {
       "layer": "sdk",
       "owner": "tools"
     },

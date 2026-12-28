@@ -14,9 +14,11 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ValidationError
 
-from lionagi.protocols.action.function_calling import FunctionCalling, RevalidationDeniedError
 from lionagi.protocols.action.tool import ActionGovernanceDeniedError, Tool
+from lionagi.protocols.generic.event import EventStatus
 from lionagi.protocols.messages.action_request import ActionRequest
+
+from ._calling import FunctionCalling, RevalidationDeniedError
 
 if TYPE_CHECKING:
     from lionagi.runtime import Result
@@ -113,9 +115,7 @@ class Tools:
             tool = self._resolve_plugin_tool(func)
         if not isinstance(tool, Tool):
             raise ValueError(f"Function {func} is not registered.")
-        calling = FunctionCalling(func_tool=tool, arguments=args)
-        calling._runner = self._call
-        return calling
+        return FunctionCalling(func_tool=tool, arguments=args)
 
     def _warn_if_plugin_tool_shadowed(self, name: str) -> None:
         """Log a named diagnostic (once per plugin+tool identity) when an active
@@ -178,22 +178,42 @@ class Tools:
         return Tool(func_callable=callable_, tool_schema=schema)
 
     async def invoke(self, func_call: Any) -> FunctionCalling:
-        """The actor tells of each call it is given. One that ends before that is told of here."""
-        try:
-            calling = self.match_tool(func_call)
-        except Exception as e:
-            read = func_call.get if isinstance(func_call, dict) else partial(getattr, func_call)
-            reason = "invalid" if isinstance(e, ValidationError | TypeError) else "unknown"
-            self.not_made(read("function", None), read("arguments", None), reason)
-            raise
+        """Runs the call the request names and gives back its record. Whatever the tool does, the record
+        ends: a failure is its error, with the status FAILED, and only a cancellation is raised. The actor
+        tells of each call it is given; one that ends before that is told of here.
+
+        A record `match_tool` made earlier runs with the tool it was matched to, whatever the registry
+        holds by then, and runs once: a record that has run is given back as it is."""
+        if isinstance(func_call, FunctionCalling):
+            if func_call.status != EventStatus.PENDING:
+                return func_call
+            calling = func_call
+        else:
+            try:
+                calling = self.match_tool(func_call)
+            except Exception as e:
+                read = func_call.get if isinstance(func_call, dict) else partial(getattr, func_call)
+                reason = "invalid" if isinstance(e, ValidationError | TypeError) else "unknown"
+                self.not_made(read("function", None), read("arguments", None), reason)
+                raise
+        execution = calling.execution
+        execution.status = EventStatus.PROCESSING
+        start = time.monotonic()
         error: Any = None
         try:
-            await calling.invoke()
-            error = calling.execution.error
+            execution.response = await self._call(calling)
+            execution.status = EventStatus.COMPLETED
+        except Exception as e:
+            execution.status = EventStatus.FAILED
+            execution.add_error(e)
+            error = execution.error
         except BaseException as e:
+            execution.add_error(e)
+            execution.status = EventStatus.CANCELLED
             error = e
             raise
         finally:
+            execution.duration = time.monotonic() - start
             if error is not None and not calling._told:
                 self.not_made(calling.function, calling.arguments, _why(error))
         return calling

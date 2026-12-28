@@ -53,7 +53,7 @@ RoledMessage
 
 ### Tools / Utilities / Config
 
-- **Tools** (`protocols/action/`): `Tool` and `FunctionCalling` derive a schema and call the function, registered with `branch.register_tools()`. Sync, async and MCP.
+- **Tools** (`protocols/action/`): `Tool` derives a schema from a function, registered with `branch.register_tools()` and called with `branch.act()`. Sync, async and MCP.
 - **Utilities** (`ln/`): `alcall()` · `fuzzy_json()` for malformed LLM JSON · `Undefined`/`Unset` sentinels (`is_sentinel()`).
 - **Config** (`config.py`): `AppSettings` from env. Defaults: `LIONAGI_CHAT_PROVIDER=openai`, `LIONAGI_CHAT_MODEL=gpt-4.1-mini`.
 

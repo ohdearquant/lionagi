@@ -16,9 +16,9 @@ from uuid import uuid4
 import pytest
 
 from lionagi._errors import ValidationError
+from lionagi.operations.node import Operation
 from lionagi.protocols._concepts import Observable
 from lionagi.protocols.generic.element import Element
-from lionagi.protocols.generic.event import Event
 from lionagi.protocols.generic.log import Log
 from lionagi.protocols.generic.pile import Pile
 from lionagi.protocols.generic.progression import Progression
@@ -40,7 +40,7 @@ class TestObservableIsStructural:
         assert element.id is not None
 
     def test_event_is_observable(self):
-        assert isinstance(Event(), Observable)
+        assert isinstance(Operation(operation="chat"), Observable)
 
     def test_log_is_observable(self):
         assert isinstance(Log(content={"message": "test"}), Observable)

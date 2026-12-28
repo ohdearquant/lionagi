@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import ClassVar
 
-from lionagi.protocols.generic.event import Event, EventStatus
+from lionagi.protocols.generic.event import EventStatus
 
 
 class TestHandleFieldModels:

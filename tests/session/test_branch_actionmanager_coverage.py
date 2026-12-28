@@ -266,7 +266,7 @@ class TestActionManagerMatchTool:
         assert fc is not None
 
     def test_match_tool_returns_function_calling(self, populated_manager):
-        from lionagi.protocols.action.function_calling import FunctionCalling
+        from lionagi.conversation._calling import FunctionCalling
 
         fc = populated_manager.match_tool({"function": "add", "arguments": {"a": 1, "b": 2}})
         assert isinstance(fc, FunctionCalling)
@@ -280,7 +280,7 @@ class TestActionManagerMatchTool:
             populated_manager.match_tool({"function": "unknown", "arguments": {}})
 
     def test_match_tool_with_action_request(self, populated_manager):
-        from lionagi.protocols.action.function_calling import FunctionCalling
+        from lionagi.conversation._calling import FunctionCalling
 
         content = ActionRequestContent(function="add", arguments={"a": 3, "b": 4})
         req = ActionRequest(content=content)
@@ -367,7 +367,7 @@ class TestActionManagerInvoke:
 
     @pytest.mark.asyncio
     async def test_invoke_returns_function_calling(self, populated_manager):
-        from lionagi.protocols.action.function_calling import FunctionCalling
+        from lionagi.conversation._calling import FunctionCalling
 
         fc = await populated_manager.invoke({"function": "add", "arguments": {"a": 1, "b": 1}})
         assert isinstance(fc, FunctionCalling)

@@ -20,18 +20,18 @@
     ],
     "lionagi/protocols/generic/__init__.py": [
       "from .element import ID, Element",
-      "from .event import Event, EventStatus, Execution",
+      "from .event import EventStatus, Execution",
       "from .flow import Flow",
       "from .log import DataLogger, DataLoggerConfig, Log",
       "from .pile import Pile",
       "from .progression import Progression",
-      "__all__ = (\n    \"Element\",\n    \"ID\",\n    \"Event\",\n    \"Execution\",\n    \"Flow\",\n    \"Log\",\n    \"DataLogger\",\n    \"DataLoggerConfig\",\n    \"Pile\",\n    \"Progression\",\n    \"EventStatus\",\n)"
+      "__all__ = (\n    \"Element\",\n    \"ID\",\n    \"Execution\",\n    \"Flow\",\n    \"Log\",\n    \"DataLogger\",\n    \"DataLoggerConfig\",\n    \"Pile\",\n    \"Progression\",\n    \"EventStatus\",\n)"
     ],
     "lionagi/protocols/generic/element.py": [
       "__all__ = (\n    \"Element\",\n    \"validate_order\",\n)"
     ],
     "lionagi/protocols/generic/event.py": [
-      "__all__ = (\n    \"EventStatus\",\n    \"Execution\",\n    \"Event\",\n)"
+      "__all__ = (\n    \"EventStatus\",\n    \"Execution\",\n)"
     ],
     "lionagi/protocols/generic/flow.py": [
       "__all__ = (\"Flow\",)"
@@ -98,10 +98,6 @@
       "Relational",
       "Sendable"
     ],
-    "lionagi/protocols/action/function_calling.py": [
-      "FunctionCalling",
-      "RevalidationDeniedError"
-    ],
     "lionagi/protocols/action/lion_tool.py": [
       "LionTool"
     ],
@@ -129,7 +125,6 @@
       "validate_order"
     ],
     "lionagi/protocols/generic/event.py": [
-      "Event",
       "EventStatus",
       "Execution"
     ],

@@ -32,7 +32,7 @@ from lionagi.ln.concurrency import (
 )
 from lionagi.operations._unrecorded import unrecorded_in
 from lionagi.operations.node import Operation, create_operation
-from lionagi.protocols.generic.event import Event, EventStatus
+from lionagi.protocols.generic.event import EventStatus
 from lionagi.protocols.graph.edge import Edge
 
 if TYPE_CHECKING:
@@ -693,7 +693,7 @@ class DependencyAwareExecutor:
         for operation in list(self._queued_announced.values()):
             status = operation.execution.status
             # A deferred operation stays pending: the next flow over the graph runs it.
-            if status not in Event._TERMINAL_STATUSES and operation.id not in deferred:
+            if status not in Operation._TERMINAL_STATUSES and operation.id not in deferred:
                 operation.execution.status = EventStatus.CANCELLED
             self._emit_abandoned_terminal(operation, "cancelled", require_started=False)
 
@@ -768,7 +768,7 @@ class DependencyAwareExecutor:
         return True
 
     async def _execute_operation(self, operation: Operation, limiter: CapacityLimiter):
-        if operation.execution.status in Event._TERMINAL_STATUSES:
+        if operation.execution.status in Operation._TERMINAL_STATUSES:
             if operation.execution.status == EventStatus.FAILED:
                 self.failed_operations.add(operation.id)
                 self._preterminal_failed_operations.add(operation.id)
@@ -1018,7 +1018,7 @@ class DependencyAwareExecutor:
             # this started operation is still owed so it never renders as
             # perpetually running.
             self._ending = True
-            if operation.execution.status not in Event._TERMINAL_STATUSES:
+            if operation.execution.status not in Operation._TERMINAL_STATUSES:
                 operation.execution.status = EventStatus.CANCELLED
             self._emit_abandoned_terminal(operation, "cancelled", require_started=False)
             raise
@@ -1635,7 +1635,9 @@ class ReactiveExecutor(DependencyAwareExecutor):
             raise refusal or driver_errors[0]
 
     async def _run_tracked(self, node: Operation) -> None:
-        restored = self._admission is not None and node.execution.status in Event._TERMINAL_STATUSES
+        restored = (
+            self._admission is not None and node.execution.status in Operation._TERMINAL_STATUSES
+        )
         await self._execute_operation(node, self._limiter)
         if restored or (self._admission is not None and node.id in self._admission.deferred):
             return

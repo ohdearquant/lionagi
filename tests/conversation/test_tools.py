@@ -10,8 +10,8 @@ import pytest
 from pydantic import BaseModel, Field
 
 from lionagi.conversation import Branch, Session
+from lionagi.conversation._calling import RevalidationDeniedError
 from lionagi.conversation._chat import Admission, working
-from lionagi.protocols.action.function_calling import RevalidationDeniedError
 from lionagi.protocols.action.tool import ActionGovernanceDeniedError, Tool
 from lionagi.protocols.messages import ActionRequest
 from lionagi.runtime.actor import Handler

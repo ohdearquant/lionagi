@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 from .element import ID, Element
-from .event import Event, EventStatus, Execution
+from .event import EventStatus, Execution
 from .flow import Flow
 from .log import DataLogger, DataLoggerConfig, Log
 from .pile import Pile
@@ -11,7 +11,6 @@ from .progression import Progression
 __all__ = (
     "Element",
     "ID",
-    "Event",
     "Execution",
     "Flow",
     "Log",

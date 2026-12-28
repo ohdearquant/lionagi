@@ -77,8 +77,9 @@ def test_async_callable_class_constructor_stays_sync(wrapping):
     assert is_coro_func(_wrapped(_AsyncRecorder, wrapping)) is False
 
 
+@pytest.mark.usefixtures("plugin_home")
 async def test_async_callable_tool_is_awaited():
-    from lionagi.protocols.action.function_calling import FunctionCalling
+    from lionagi import Branch
     from lionagi.protocols.action.tool import Tool
     from lionagi.protocols.generic.event import EventStatus
 
@@ -105,8 +106,9 @@ async def test_async_callable_tool_is_awaited():
             },
         },
     )
-    call = FunctionCalling(func_tool=tool, arguments={"value": 0})
-    await call.invoke()
+    tools = Branch()._action_manager
+    tools.register_tool(tool)
+    call = await tools.invoke({"function": "increment", "arguments": {"value": 0}})
 
     assert call.status == EventStatus.COMPLETED
     assert call.response == 1
