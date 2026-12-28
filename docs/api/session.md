@@ -55,7 +55,8 @@ With `None` as the recipient the message is for everyone.
 
 ## Hooks and events
 
-`before` can refuse a tool call on any Branch of the Session, and `on` calls a function with each event of a kind:
+`before` can refuse a tool call on any Branch of the Session, `before_model` a request to a model, and `on` calls a function with
+each event of a kind:
 
 <!-- the model answers: [{"call": "delete", "arguments": {"path": "notes.txt"}}, "I may not."] -->
 ```python
@@ -105,6 +106,7 @@ and all the kinds of events.
         - operation
         - before
         - after
+        - before_model
         - "on"
         - bus
         - send

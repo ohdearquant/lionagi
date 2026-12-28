@@ -40,6 +40,8 @@ if TYPE_CHECKING:
     from lionagi.runtime.runstore import RunStore
     from lionagi.session.exchange import Exchange
 
+    from ._chat import BeforeModelFn
+
 __all__ = ("Session",)
 
 _1X = "lionagi.session.session.Session"  # the class a Session saved by lionagi 1.x names
@@ -63,9 +65,9 @@ def _settle(branch: Branch) -> None:
 class Session(Node, Relational):
     """Branches that work together, one of them the default.
 
-    Every Branch in a Session has the Session's hooks, `before` and `after`, is heard on its `bus`, and has its
-    memory and its store of runs unless the Branch came with its own. Messages go between them by `send`,
-    `sync` and `receive`, which no model sees. A Branch is in one Session at a time.
+    Every Branch in a Session has the Session's hooks, `before`, `after` and `before_model`, is heard on its
+    `bus`, and has its memory and its store of runs unless the Branch came with its own. Messages go between
+    them by `send`, `sync` and `receive`, which no model sees. A Branch is in one Session at a time.
 
     `branches` are the ones to begin with, and `default_branch` the one an operation uses when none is named:
     the first of them when it is left out, and a new one when there is none. `store` keeps the record of every
@@ -78,7 +80,7 @@ class Session(Node, Relational):
     user: SenderRecipient | None = None
 
     _exchange: Exchange = PrivateAttr()
-    _shared: tuple[list[BeforeFn], list[AfterFn]] = PrivateAttr()
+    _shared: tuple[list[BeforeFn], list[AfterFn], list[BeforeModelFn]] = PrivateAttr()
     _bus: Bus | None = PrivateAttr(None)
     _memory: MemoryStore | None = PrivateAttr(None)
     _store: RunStore | None = PrivateAttr(None)
@@ -102,7 +104,7 @@ class Session(Node, Relational):
 
             exchange = Exchange()
         self._exchange = exchange
-        self._shared = ([], [])
+        self._shared = ([], [], [])
         self._memory = memory
         self._store = run_store(store)
         held = list(self.branches)
@@ -153,6 +155,11 @@ class Session(Node, Relational):
     def afters(self) -> list[AfterFn]:
         """The functions given to `after`, in the order they are called."""
         return self._shared[1]
+
+    @property
+    def model_befores(self) -> list[BeforeModelFn]:
+        """The functions given to `before_model`, in the order they are asked."""
+        return self._shared[2]
 
     # --- the Branches -------------------------------------------------------------------------
 
@@ -239,7 +246,7 @@ class Session(Node, Relational):
         self.branches.exclude(gone)
         self.exchange.unregister(gone.id)
         gone._owning_session_id = None
-        gone._shared = ([], [])
+        gone._shared = ([], [], [])
         gone._store_from = gone._heard_by = None
         _settle(gone)
         gone._operations = {}
@@ -440,6 +447,12 @@ class Session(Node, Relational):
     def after(self, fn: AfterFn) -> AfterFn:
         """`Branch.after` for every Branch here, ahead of a Branch's own."""
         self.afters.append(fn)
+        return fn
+
+    def before_model(self, fn: BeforeModelFn) -> BeforeModelFn:
+        """`Branch.before_model` for every Branch here, those that join later and the clones of them included. It
+        is asked ahead of a Branch's own."""
+        self.model_befores.append(fn)
         return fn
 
     def on(self, pattern: str) -> Callable[[Handler], Handler]:

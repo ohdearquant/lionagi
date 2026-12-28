@@ -17,6 +17,7 @@ __all__ = (
     "OperationError",
     "ExecutionError",
     "ProviderStreamError",
+    "RequestRefusedError",
     "ConfigurationError",
     "CredentialMissingError",
     "TimeoutError",
@@ -150,6 +151,15 @@ class ProviderStreamError(ExecutionError):
 
     default_message = "The provider reported a failed call inside its stream"
     default_status_code = 502
+    __slots__ = ()
+
+
+class RequestRefusedError(ExecutionError):
+    """A `before_model` hook refused a request, so the model was not asked. The text is the hook's reason. For a
+    hook that raised it names the hook and the class of the error, which is the ``__cause__``."""
+
+    default_message = "A hook refused the request"
+    default_status_code = 403
     __slots__ = ()
 
 

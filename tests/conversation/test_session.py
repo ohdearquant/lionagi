@@ -35,6 +35,7 @@ def test_every_name_of_the_1x_session_is_here_or_known_to_be_missing():
     new -= {*dir(Node), *Node.model_fields}
     old = {*of_1x("said_by_1x")["Session"]}
     added = {"store", "before", "after", "befores", "afters", "on", "bus"}
+    added |= {"before_model", "model_befores"}
     gone = {"observer", "observe", "route", "emit", "gate", "clear_gate", "authorize", "hooks"}
     assert (old - new, new - old) == (gone, added)
 
