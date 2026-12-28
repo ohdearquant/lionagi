@@ -11,6 +11,7 @@ from lionagi.ln import AlcallParams
 from lionagi.protocols.action.tool_hooks import ActionGovernanceDeniedError
 from lionagi.protocols.generic.event import EventStatus
 from lionagi.protocols.messages import ActionRequest, ActionResponse
+from lionagi.settings import SettingsError
 
 from .._defaults import get_default_action_call as _get_default_call_params
 from ..fields import ActionResponseModel
@@ -168,6 +169,9 @@ async def _act(
 
         # The call may have run, so it is not told to the model as one that failed.
         if unrecorded(e):
+            raise
+        # No tool was looked up: which plugins are on is not known. The model can do nothing about it.
+        if func_call is None and isinstance(e, SettingsError):
             raise
 
         content = {

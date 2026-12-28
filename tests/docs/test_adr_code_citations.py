@@ -92,6 +92,7 @@ PLANNED_SYMBOLS: dict[str, tuple[str, ...]] = {}
 # the citation is checked there. A file of this list that comes back here is read again.
 ON_RELEASE_1X = (
     "apps/",
+    "lionagi/_lionagi_dir_trust.py",
     "lionagi/_moved.py",
     "lionagi/_removed.py",
     "lionagi/_runs/",

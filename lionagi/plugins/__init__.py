@@ -3,7 +3,7 @@
 """LionAGI runtime plugin system: directory-bundle manifest with lazy activation.
 
 A plugin is a ``.lionagi/plugins/<name>/`` directory bundle carrying a
-``plugin.yaml`` manifest (see ``manifest.py``). Discovery and the registry
+``plugin.toml`` manifest (see ``manifest.py``). Discovery and the registry
 are data-only until a declared capability is actually used — importing this
 package does not scan, parse, or import anything.
 """

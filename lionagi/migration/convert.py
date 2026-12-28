@@ -8,7 +8,8 @@ that names a class or a callable by an old path stops loading. This module rewri
 in copies of the files it is given, from a fixed mapping published with lionagi 1.5.0
 (``mapping-2.0.0.json`` beside this file).
 
-It imports only the standard library and never imports or runs a name it reads, so it runs
+It imports only the standard library, but for PyYAML when it reads a YAML file, and never
+imports or runs a name it reads, so it runs
 under lionagi 1.x, under lionagi 2.0, or as this file on its own::
 
     python -m lionagi.migration convert --output-dir converted/ session.json
@@ -24,11 +25,15 @@ What is rewritten, per format:
     left as it is.
 
 ``settings-yaml`` (``.yaml``, ``.yml``)
-    A ``.lionagi/settings.yaml`` file: every ``module:callable`` reference outside a comment,
-    which covers the ``hooks:`` entries and a ``notify.on_terminal`` python adapter ``ref``.
-    The file is rewritten as text, so its comments, quoting and layout are kept. A reference
-    is only ever replaced by another made of the same characters (letters, digits, ``_``,
-    ``.`` and ``:``), which cannot change how the file parses.
+    A ``.lionagi/settings.yaml`` file or a plugin's ``plugin.yaml``, written as TOML, which is
+    what lionagi 2.0 reads: ``settings.yaml`` becomes ``settings.toml``. Every
+    ``module:callable`` reference of a settings file is rewritten, which covers the ``hooks:``
+    entries and a ``notify.on_terminal`` python adapter ``ref``. A manifest names files of its own
+    folder and is trusted by its values, so nothing in it is rewritten. The values are those
+    lionagi 1.x reads; the comments are not carried over. A key without a value is left out, since
+    TOML has no null, and the record names it; the ``enabled`` of a plugin is written as ``false``
+    instead, which is how lionagi 1.x reads it. Reading YAML needs PyYAML, which lionagi 1.x
+    installs.
 
 A name is rewritten by an exact symbol row first, then by the longest module row that ends at
 the name or at a dot, keeping the rest of the name. Originals are never changed: each file is
@@ -55,8 +60,10 @@ import re
 import stat
 import sys
 import tempfile
+import tomllib
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
+from datetime import date, datetime, time
 from pathlib import Path
 from typing import Any
 
@@ -74,10 +81,11 @@ __all__ = (
     "convert_files",
     "convert_settings_text",
     "main",
+    "toml_text",
 )
 
 # Raised whenever what the converter writes for the same input changes.
-CONVERTER_VERSION = 2
+CONVERTER_VERSION = 3
 MAPPING_FILE = "mapping-2.0.0.json"
 # The digest of the mapping published with this converter, over the file's bytes.
 MAPPING_SHA256 = "28f76b39ed537e2a8d015cfe35c19f97e7f450220e618684ca5222ac7ed590f4"
@@ -127,6 +135,7 @@ class FileReport:
     record: str | None = None
     rewrites: list[Rewrite] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
+    left_out: list[str] = field(default_factory=list)  # keys of a YAML file that had no value
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -137,6 +146,7 @@ class FileReport:
             "record": self.record,
             "rewrites": [vars(r) for r in self.rewrites],
             "problems": list(self.problems),
+            "left_out": list(self.left_out),
         }
 
 
@@ -337,6 +347,119 @@ def convert_settings_text(text: str, mapping: Mapping) -> tuple[str, list[Rewrit
     return "".join(lines_out), rewrites
 
 
+_BARE_KEY = re.compile(r"[A-Za-z0-9_-]+")
+
+
+def _quoted(text: str) -> str:
+    # A JSON string is a TOML string but for one character that TOML wants escaped.
+    return json.dumps(text, ensure_ascii=False).replace("\x7f", "\\u007f")
+
+
+def _key(path: tuple[str, ...]) -> str:
+    return ".".join(part if _BARE_KEY.fullmatch(part) else _quoted(part) for part in path)
+
+
+def _inline(value: Any, path: tuple[str, ...]) -> str:
+    match value:
+        case bool():
+            return "true" if value else "false"
+        case str():
+            return _quoted(value)
+        case int() | float():
+            return repr(value)
+        case datetime() | date() | time():
+            return value.isoformat()
+        case list():
+            return f"[{', '.join(_inline(item, path) for item in value)}]"
+        case dict():
+            _check_keys(value, path)
+            rows = [f"{_key((k,))} = {_inline(item, (*path, k))}" for k, item in value.items()]
+            return f"{{ {', '.join(rows)} }}" if rows else "{}"
+    raise ValueError(f"{_key(path)}: TOML has no form for {type(value).__name__}")
+
+
+def _check_keys(table: dict[Any, Any], path: tuple[str, ...]) -> None:
+    for key in table:
+        if not isinstance(key, str):
+            raise ValueError(f"{_key(path) or 'the file'}: the key {key!r} is not text")
+
+
+def _table_lines(table: dict[str, Any], path: tuple[str, ...]) -> Iterator[str]:
+    """The lines of one table: its plain values first, as TOML asks, and then the tables in it."""
+    _check_keys(table, path)
+    inner = []
+    for key, value in table.items():
+        here = (*path, key)
+        if isinstance(value, dict):
+            inner.append((here, value, "[{}]"))
+        elif isinstance(value, list) and value and all(isinstance(v, dict) for v in value):
+            inner.extend((here, item, "[[{}]]") for item in value)
+        else:
+            yield f"{_key((key,))} = {_inline(value, here)}"
+    for here, value, header in inner:
+        yield ""
+        yield header.format(_key(here))
+        yield from _table_lines(value, here)
+
+
+def toml_text(document: dict[str, Any]) -> str:
+    """``document`` as TOML text that ``tomllib`` reads back as an equal document.
+
+    Raises ``ValueError``, naming the key, for a value TOML has no form for, such as ``None``.
+    """
+    return "\n".join(_table_lines(document, ())).lstrip("\n") + ("\n" if document else "")
+
+
+def _without_nulls(value: Any, path: tuple[str, ...], left_out: list[str]) -> Any:
+    """``value`` without the keys that have no value, whose names go to ``left_out``.
+
+    ``plugins.<name>.enabled`` is the one key whose absence means something else: lionagi 1.x reads
+    it without a value as off, and a plugin without the key as on.
+    """
+    if isinstance(value, list):
+        return [_without_nulls(item, path, left_out) for item in value]
+    if not isinstance(value, dict):
+        return value
+    _check_keys(value, path)
+    kept = {}
+    for key, item in value.items():
+        if item is None and key == "enabled" and len(path) == 2 and path[0] == "plugins":
+            kept[key] = False
+        elif item is None:
+            left_out.append(_key((*path, key)))
+        else:
+            kept[key] = _without_nulls(item, (*path, key), left_out)
+    return kept
+
+
+def _toml_of_yaml(text: str, left_out: list[str]) -> str:
+    """The TOML text of a YAML file with the values PyYAML reads in it."""
+    import yaml
+
+    try:
+        document = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        raise ValueError(str(exc)) from exc
+    except RecursionError:
+        raise ValueError("nested too deeply to read") from None
+    except Exception as exc:  # what PyYAML lets through for a value its tag does not fit
+        raise ValueError(f"PyYAML cannot read it: {type(exc).__name__}: {exc}") from exc
+    try:
+        if document is None:
+            document = {}
+        if not isinstance(document, dict):
+            raise ValueError(f"the file holds a {type(document).__name__}, not a mapping")
+        document = _without_nulls(document, (), left_out)
+        out = toml_text(document)
+        out.encode("utf-8")  # an escaped lone surrogate parses, and no UTF-8 file can hold it
+        same = tomllib.loads(out) == document
+    except RecursionError:
+        raise ValueError("nested too deeply to read") from None
+    if not same:
+        raise ValueError("the TOML text does not read back as the same values")
+    return out
+
+
 def _refuse_constant(name: str) -> Any:
     raise ValueError(f"{name} is not JSON")
 
@@ -373,10 +496,7 @@ def _convert_json(text: str, mapping: Mapping) -> tuple[str, list[Rewrite], list
 
 
 def _convert_text(text: str, fmt: str, mapping: Mapping) -> tuple[str, list[Rewrite], list[str]]:
-    """Convert a whole file's text in ``fmt``; raises ValueError when it does not parse."""
-    if fmt == "settings-yaml":
-        converted_text, rewrites = convert_settings_text(text, mapping)
-        return converted_text, rewrites, []
+    """Convert a whole file's JSON text in ``fmt``; raises ValueError when it does not parse."""
     if fmt == "element-json":
         converted, rewrites, problems = _convert_json(text, mapping)
         return converted + "\n", rewrites, problems
@@ -427,16 +547,22 @@ def convert_file(
             "unsupported format: pass --format or use .json, .jsonl, .yaml or .yml"
         )
         return report
-    target = Path(output_dir) / source.name
+    is_yaml = report.format == "settings-yaml"
+    target = Path(output_dir) / (f"{source.stem}.toml" if is_yaml else source.name)
     record_path = Path(output_dir) / (source.name + RECORD_SUFFIX)
     try:
         if target.resolve() == source.resolve():
             report.problems.append("the output would replace the original")
             return report
-        for existing in (target, record_path):
-            if existing.exists():
-                report.problems.append(f"{os.fspath(existing)} already exists")
-                return report
+        if target.exists():
+            report.problems.append(f"{os.fspath(target)} already exists")
+            return report
+        if record_path.exists():
+            report.problems.append(
+                f"{os.fspath(record_path)} already exists without {target.name}, as a conversion "
+                "that was stopped leaves it: delete it and convert again"
+            )
+            return report
         with open(source, encoding="utf-8", newline="") as handle:
             text = handle.read()
             # Read, write and execute bits only: a copy never inherits setuid, setgid or sticky.
@@ -445,18 +571,32 @@ def convert_file(
         report.problems.append(f"cannot read: {exc}")
         return report
     try:
-        converted, rewrites, problems = _convert_text(text, report.format, mapping)
+        if is_yaml:
+            rewrites = []
+            if source.stem != "plugin":  # the trust in a plugin is a hash of its manifest's values
+                text_out, rewrites = convert_settings_text(text, mapping)
+            else:
+                text_out = text
+            converted, problems = _toml_of_yaml(text_out, report.left_out), []
+        else:
+            converted, rewrites, problems = _convert_text(text, report.format, mapping)
+    except ModuleNotFoundError as exc:
+        report.problems.append(
+            f"cannot read YAML ({exc}): install PyYAML with 'pip install pyyaml'"
+        )
+        return report
     except ValueError as exc:
         report.problems.append(f"not {report.format}: {exc}")
         return report
     if problems:
         report.problems.extend(problems)
         return report
-    # The converted file must convert again to itself before it is written.
-    again, more, problems = _convert_text(converted, report.format, mapping)
-    if more or problems or again != converted:
-        report.problems.append("the converted file does not convert to itself")
-        return report
+    if not is_yaml:
+        # The converted file must convert again to itself before it is written.
+        again, more, problems = _convert_text(converted, report.format, mapping)
+        if more or problems or again != converted:
+            report.problems.append("the converted file does not convert to itself")
+            return report
     record = {
         "converter": "lionagi.migration",
         "converter_version": CONVERTER_VERSION,
@@ -470,6 +610,7 @@ def convert_file(
         "output": target.name,
         "output_sha256": _sha256_text(converted),
         "rewrites": [vars(r) for r in rewrites],
+        "left_out": report.left_out,
     }
     # The record goes first, so a copy never exists without it.
     try:
@@ -489,7 +630,7 @@ def convert_file(
     report.rewrites = rewrites
     report.output = os.fspath(target)
     report.record = os.fspath(record_path)
-    report.status = "converted" if rewrites else "unchanged"
+    report.status = "converted" if rewrites or is_yaml else "unchanged"
     return report
 
 

@@ -1,6 +1,6 @@
 # Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
-"""Tests for the ``~/.lionagi/settings.yaml`` read-modify-write lock (``locked_user_settings``).
+"""Tests for the ``~/.lionagi/settings.toml`` read-modify-write lock (``locked_user_settings``).
 
 The regression this guards: `li plugin list` runs a GC pass that used to do an
 unlocked read of the whole settings document, mutate only `trusted_plugins`,

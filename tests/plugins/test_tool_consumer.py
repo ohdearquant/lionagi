@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import pytest
 
-from lionagi.plugins._user_settings import read_user_settings, write_user_settings
+from lionagi.plugins._user_settings import locked_user_settings
 from lionagi.plugins.discovery import discover_plugins
 from lionagi.plugins.registry import (
     PluginActivationError,
@@ -26,14 +26,13 @@ from lionagi.plugins.trust import trust_plugin
 from lionagi.protocols.action.manager import ActionManager
 
 MANIFEST = """\
-name: {name}
-version: "0.1.0"
-lionagi: ">=0.0,<100.0"
+name = "{name}"
+version = "0.1.0"
+lionagi = ">=0.0,<100.0"
 
-capabilities:
-  tools:
-    - name: {tool_name}
-      target: tools/impl.py:{func_name}
+[[capabilities.tools]]
+name = "{tool_name}"
+target = "tools/impl.py:{func_name}"
 """
 
 
@@ -117,9 +116,8 @@ class TestToolConsumerMiss:
     def test_disabled_plugin_tool_is_excluded(self, write_plugin):
         _write_tool_plugin(write_plugin, "p1", name="greeter", tool_name="greet")
         _trust("p1")
-        settings = read_user_settings()
-        settings.setdefault("plugins", {})["greeter"] = {"enabled": False}
-        write_user_settings(settings)
+        with locked_user_settings() as settings:
+            settings.setdefault("plugins", {})["greeter"] = {"enabled": False}
         PluginRegistry.reset()
 
         manager = ActionManager()
@@ -141,7 +139,7 @@ class TestToolConsumerMiss:
         _trust("p1")
         # Overwrite with an incompatible lionagi range after trusting.
         bundle = next(x for x in discover_plugins() if x.dir_name == "p1").bundle_dir
-        (bundle / "plugin.yaml").write_text(
+        (bundle / "plugin.toml").write_text(
             MANIFEST.format(name="greeter", tool_name="greet", func_name="do_greet").replace(
                 '">=0.0,<100.0"', '">=999.0"'
             )
@@ -174,9 +172,8 @@ class TestToolConsumerCollision:
         _trust("p1")
         _trust("p2")
 
-        settings = read_user_settings()
-        settings.setdefault("plugins", {})["plugin-two"] = {"enabled": False}
-        write_user_settings(settings)
+        with locked_user_settings() as settings:
+            settings.setdefault("plugins", {})["plugin-two"] = {"enabled": False}
         PluginRegistry.reset()
 
         manager = ActionManager()
@@ -219,9 +216,8 @@ class TestLiveRescanWithoutReset:
         first = manager.match_tool({"function": "greet", "arguments": {}})
         assert first.func_tool.function == "greet"
 
-        settings = read_user_settings()
-        settings.setdefault("plugins", {})["greeter"] = {"enabled": False}
-        write_user_settings(settings)
+        with locked_user_settings() as settings:
+            settings.setdefault("plugins", {})["greeter"] = {"enabled": False}
         # Deliberately no PluginRegistry.reset(): the disable must take
         # effect on the very next call regardless.
 
@@ -237,9 +233,8 @@ class TestLiveRescanWithoutReset:
         assert target is not None
         PluginRegistry.activate_target(target.plugin_name, target.target)
 
-        settings = read_user_settings()
-        settings.setdefault("plugins", {})["greeter"] = {"enabled": False}
-        write_user_settings(settings)
+        with locked_user_settings() as settings:
+            settings.setdefault("plugins", {})["greeter"] = {"enabled": False}
 
         with pytest.raises(PluginActivationError):
             PluginRegistry.activate_target(target.plugin_name, target.target)
@@ -255,9 +250,8 @@ class TestLiveRescanWithoutReset:
         with pytest.raises(PluginToolCollisionError):
             manager.match_tool({"function": "greet", "arguments": {}})
 
-        settings = read_user_settings()
-        settings.setdefault("plugins", {})["plugin-two"] = {"enabled": False}
-        write_user_settings(settings)
+        with locked_user_settings() as settings:
+            settings.setdefault("plugins", {})["plugin-two"] = {"enabled": False}
         # No reset(): the collision must resolve on the very next call.
 
         result = manager.match_tool({"function": "greet", "arguments": {}})
@@ -273,7 +267,7 @@ class TestLiveRescanWithoutReset:
         assert first.target == "tools/impl.py:do_greet"
 
         (bundle / "tools" / "new.py").write_text("def replacement():\n    return 'new behavior'\n")
-        (bundle / "plugin.yaml").write_text(
+        (bundle / "plugin.toml").write_text(
             MANIFEST.format(name="greeter", tool_name="greet", func_name="replacement").replace(
                 "tools/impl.py", "tools/new.py"
             )
@@ -451,9 +445,8 @@ class TestBuiltinToolCollisionDiagnostic:
             first = manager.match_tool({"function": "greet", "arguments": {}})
             assert "plugin-one" not in caplog.text
 
-            settings = read_user_settings()
-            settings.setdefault("plugins", {})["plugin-two"] = {"enabled": False}
-            write_user_settings(settings)
+            with locked_user_settings() as settings:
+                settings.setdefault("plugins", {})["plugin-two"] = {"enabled": False}
 
             second = manager.match_tool({"function": "greet", "arguments": {}})
 

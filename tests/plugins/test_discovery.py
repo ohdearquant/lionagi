@@ -9,15 +9,16 @@ from pathlib import Path
 from lionagi.plugins.discovery import discover_plugins
 
 VALID_MANIFEST = """\
-name: {name}
-version: "0.1.0"
-lionagi: ">=0.0,<100.0"
+name = "{name}"
+version = "0.1.0"
+lionagi = ">=0.0,<100.0"
 
-capabilities:
-  tools:
-    - name: t1
-      target: tools/t.py:t
-  agents: [agents/a.md]
+[capabilities]
+agents = ["agents/a.md"]
+
+[[capabilities.tools]]
+name = "t1"
+target = "tools/t.py:t"
 """
 
 
@@ -48,7 +49,7 @@ def test_valid_bundle_discovered(write_plugin):
 
 
 def test_malformed_manifest_excluded_not_fatal(write_plugin):
-    write_plugin("broken", "name: 123\nversion: '1.0'\nlionagi: '>=0.0'\n")
+    write_plugin("broken", "name = 123\nversion = '1.0'\nlionagi = '>=0.0'\n")
     write_plugin(
         "good",
         VALID_MANIFEST.format(name="good"),
@@ -68,12 +69,12 @@ def test_traversal_in_declared_capability_path_is_excluded(write_plugin):
     write_plugin(
         "escape-artist",
         """\
-name: escape-artist
-version: "0.1.0"
-lionagi: ">=0.0,<100.0"
+name = "escape-artist"
+version = "0.1.0"
+lionagi = ">=0.0,<100.0"
 
-capabilities:
-  agents: ["../../../../etc/passwd"]
+[capabilities]
+agents = ["../../../../etc/passwd"]
 """,
     )
 
@@ -88,12 +89,12 @@ def test_absolute_declared_path_is_excluded(write_plugin):
     write_plugin(
         "absolute-path",
         """\
-name: absolute-path
-version: "0.1.0"
-lionagi: ">=0.0,<100.0"
+name = "absolute-path"
+version = "0.1.0"
+lionagi = ">=0.0,<100.0"
 
-capabilities:
-  packs: ["/etc/passwd"]
+[capabilities]
+packs = ["/etc/passwd"]
 """,
     )
 
@@ -111,12 +112,12 @@ def test_colon_in_declared_capability_path_is_excluded(write_plugin):
     write_plugin(
         "colon-name",
         """\
-name: colon-name
-version: "0.1.0"
-lionagi: ">=0.0,<100.0"
+name = "colon-name"
+version = "0.1.0"
+lionagi = ">=0.0,<100.0"
 
-capabilities:
-  agents: ["agents/a:b.md"]
+[capabilities]
+agents = ["agents/a:b.md"]
 """,
         files={"agents/a:b.md": "x\n"},
     )
@@ -137,12 +138,12 @@ def test_agent_profile_filename_with_extra_dot_is_excluded(write_plugin):
     write_plugin(
         "profile-dots",
         """\
-name: profile-dots
-version: "0.1.0"
-lionagi: ">=0.0,<100.0"
+name = "profile-dots"
+version = "0.1.0"
+lionagi = ">=0.0,<100.0"
 
-capabilities:
-  agents: ["agents/research.v2.md"]
+[capabilities]
+agents = ["agents/research.v2.md"]
 """,
         files={"agents/research.v2.md": "x\n"},
     )
@@ -158,12 +159,12 @@ def test_symlink_escape_is_excluded(write_plugin, plugin_home: Path):
     bundle = write_plugin(
         "symlink-escape",
         """\
-name: symlink-escape
-version: "0.1.0"
-lionagi: ">=0.0,<100.0"
+name = "symlink-escape"
+version = "0.1.0"
+lionagi = ">=0.0,<100.0"
 
-capabilities:
-  packs: ["escape.yaml"]
+[capabilities]
+packs = ["escape.yaml"]
 """,
     )
     outside = plugin_home / "outside.yaml"

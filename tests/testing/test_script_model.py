@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import sys
 
 import pytest
 
@@ -152,8 +153,12 @@ class TestLoaders:
         assert isinstance(entry, TextResponse)
         assert entry.content == "from-json"
 
-    def test_from_yaml_requires_pyyaml_or_works(self, tmp_path):
-        pytest.importorskip("yaml")
+    def test_from_yaml_without_pyyaml_says_what_to_install(self, tmp_path, monkeypatch):
+        monkeypatch.setitem(sys.modules, "yaml", None)
+        with pytest.raises(ImportError, match="pip install pyyaml"):
+            ScriptModel.from_yaml(tmp_path / "s.yaml")
+
+    def test_from_yaml(self, tmp_path):
         path = tmp_path / "s.yaml"
         path.write_text("version: 1\nresponses:\n  - type: text\n    content: from-yaml\n")
         script = ScriptModel.from_yaml(path)

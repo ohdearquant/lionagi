@@ -162,7 +162,7 @@ allocates a temp directory and registers its removal with `atexit`.
 
 `HOME` is replaced the same way, unconditionally and before any import, with a
 temporary directory of its own. Discovery reads the user-level `.lionagi`
-(agent profiles, MCP configuration, `settings.yaml`) through `HOME` on every
+(agent profiles, MCP configuration, `settings.toml`) through `HOME` on every
 call, so a run that kept the developer's `HOME` would hand any test that builds
 a profiled agent the real directory. Child processes the suite starts inherit
 the replacement. When the password database identifies the account home,
@@ -174,15 +174,8 @@ from a checkout below the account home.
 `test_the_callers_home_reaches_neither_the_suite_nor_its_children` in
 `tests/test_run_directory_isolation.py` checks the replacement from outside.
 
-A run outside the suite is kept apart from the account's settings the same way by
-pointing `HOME`, `LIONAGI_HOME` and `LIONAGI_PROJECT_SEARCH_ROOT` into one scratch
-directory. The last stops the project-settings search at that directory, so a
-`.lionagi/settings.yaml` in a folder above it is not read.
-The suite does not set `LIONAGI_PROJECT_SEARCH_ROOT`: a test that walks for project
-settings from a temporary directory stops at the nearest directory above it that
-holds `.git` or is the account home, and outside both reads only its own directory,
-so a test that needs a parent's settings marks that parent with a `.git` entry or
-sets the variable itself.
+A run outside the suite is kept apart from the account's settings the same way, by
+pointing `HOME` and `LIONAGI_HOME` into one scratch directory.
 
 Keys are read from the environment and from dotenv files. The conftest empties the list of
 dotenv files of the suite's own settings, so a key in a developer's `.env` is no key of the

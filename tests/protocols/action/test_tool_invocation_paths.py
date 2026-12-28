@@ -33,14 +33,13 @@ from lionagi.protocols.generic.event import EventStatus
 from lionagi.protocols.messages import ActionRequest, ActionResponse
 
 PLUGIN_MANIFEST = """\
-name: greeter
-version: "0.1.0"
-lionagi: ">=0.0,<100.0"
+name = "greeter"
+version = "0.1.0"
+lionagi = ">=0.0,<100.0"
 
-capabilities:
-  tools:
-    - name: greet
-      target: tools/impl.py:do_greet
+[[capabilities.tools]]
+name = "greet"
+target = "tools/impl.py:do_greet"
 """
 
 PLUGIN_FILES = {"tools/impl.py": "def do_greet():\n    return 'hi from plugin'\n"}
@@ -150,6 +149,9 @@ async def test_a_manager_pre_hook_refuses_before_the_hooks_of_the_session():
 
 async def test_untrusted_plugin_tool_is_refused_before_any_manager_hook(write_plugin):
     write_plugin("p1", PLUGIN_MANIFEST, files=PLUGIN_FILES)
+    assert [d.manifest.name for d in discover_plugins()] == [
+        "greeter"
+    ]  # it is there, and not trusted
     PluginRegistry.reset()
     manager = ActionManager()
     seen: list[str] = []
