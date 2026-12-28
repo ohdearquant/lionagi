@@ -167,10 +167,8 @@ def deep_update(original: dict[Any, Any], update: dict[Any, Any]) -> dict[Any, A
     return original
 
 
-__all__ = [
-    "get_target_container",
+__all__ = (
     "nget",
     "nset",
     "npop",
-    "deep_update",
-]
+)
