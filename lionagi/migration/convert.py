@@ -458,16 +458,22 @@ def _without_nulls(
 def _count_values(value: Any, limit: int) -> int:
     """The values ``value`` holds, itself included, counting one each time an alias names it.
 
-    It stops past ``limit``, so a value that holds itself counts as ``limit + 1``.
+    It stops past ``limit``, so a value that holds itself counts as more than ``limit``. A value is
+    counted when it is found, before it waits to be looked into, so no more than ``limit`` values
+    ever wait, however many times one list names itself.
     """
-    count, waiting = 0, [value]
+    count, waiting = 1, [value]
     while waiting and count <= limit:
         item = waiting.pop()
-        count += 1
         if isinstance(item, dict):
-            waiting.extend(item.values())
+            found = list(item.values())
         elif isinstance(item, list):
-            waiting.extend(item)
+            found = item
+        else:
+            continue
+        count += len(found)
+        if count <= limit:
+            waiting.extend(found)
     return count
 
 

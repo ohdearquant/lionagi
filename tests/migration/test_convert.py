@@ -461,6 +461,23 @@ def test_the_settings_writer_is_the_converters_own_writer_word_for_word():
     assert _toml._BARE_KEY.pattern == conv._BARE_KEY.pattern
 
 
+def test_a_list_that_names_itself_many_times_is_counted_in_bounded_memory():
+    import tracemalloc
+
+    looped: list = []
+    looped.extend([looped] * 1000)
+    tracemalloc.start()
+    try:
+        assert conv._count_values(looped, 4000) > 4000
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 200_000, (
+        peak
+    )  # about 4,000 waiting values at most; counted when popped it was millions
+    assert conv._count_values({"a": [1, 2], "b": {"c": 3}}, 100) == 6
+
+
 def test_a_trust_record_with_a_key_without_a_value_is_left_out_whole(tmp_path, mapping):
     source = tmp_path / "settings.yaml"
     source.write_text(
