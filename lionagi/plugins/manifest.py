@@ -208,7 +208,7 @@ class ProviderCapability(BaseModel):
 
 
 class Capabilities(BaseModel):
-    """``capabilities:`` block: tools, external hooks, agent profiles, playbooks,
+    """``capabilities`` table: tools, external hooks, agent profiles, playbooks,
     providers — plus pack files as data."""
 
     model_config = ConfigDict(extra="forbid")
@@ -254,7 +254,7 @@ class PluginManifest(BaseModel):
         return v
 
     def is_compatible(self, installed_version: str) -> bool:
-        """True if *installed_version* satisfies this manifest's ``lionagi:`` range."""
+        """True if *installed_version* satisfies this manifest's ``lionagi`` range."""
         version = _parts(installed_version)
         return all(_admits(version, *bound) for bound in _bounds(self.lionagi))
 

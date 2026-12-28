@@ -149,8 +149,9 @@ class ActionManager(Manager):
 
     def _warn_if_plugin_tool_shadowed(self, name: str) -> None:
         """Log a named diagnostic (once per plugin+tool identity) when an active
-        plugin also declares *name* already in this manager's registry -- purely
-        diagnostic, never raised. See docs/internals/core.md for the resolution
+        plugin also declares *name* already in this manager's registry. A collision is only
+        logged; the ``SettingsError`` of the settings file it reads is raised, so the tool call that
+        asked ends with it. See docs/internals/core.md for the resolution
         caching and generation-invalidation contract."""
         from lionagi.plugins._user_settings import user_settings_revision
         from lionagi.plugins.registry import PluginRegistry, PluginToolCollisionError

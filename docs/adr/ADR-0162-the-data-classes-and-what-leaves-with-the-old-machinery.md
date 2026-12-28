@@ -23,7 +23,7 @@ Its readers are the hooks, the notification commands and the child processes of 
   them the other names of `lionagi.settings` that served it. Each has a row in the guide, and 1.x warns of it before the final 2.0.0.
 
 It also says when the second row of D7's table applies. 2.0 stops at a `settings.yaml` that is alone when it needs the file, which is
-when a plugin is installed. A program without one uses nothing in it, and would otherwise fail at its first tool call on every
+when a plugin with a valid `plugin.toml` is installed. A program without one uses nothing in it, and would otherwise fail at its first tool call on every
 machine that has the file. Where 2.0 stops, the error ends the operation whose tool call asked, and is not given to the model as
 the answer of a tool.
 

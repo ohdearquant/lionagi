@@ -70,6 +70,7 @@ async def _act(
     suppress_errors: bool = False,
     verbose_action: bool = False,
     offered: frozenset[str] | None = None,
+    stopped: list[SettingsError] | None = None,
 ):
     _request = action_request
     if isinstance(action_request, ActionRequest):
@@ -172,6 +173,8 @@ async def _act(
             raise
         # No tool was looked up: which plugins are on is not known. The model can do nothing about it.
         if func_call is None and isinstance(e, SettingsError):
+            if stopped is not None:
+                stopped.append(e)
             raise
 
         content = {
@@ -324,12 +327,19 @@ async def _concurrent_act(
 ) -> list:
     """Execute actions concurrently using AlcallParams."""
 
+    # A settings error ends the operation. It is kept here too, so call_params that return
+    # exceptions or a default value do not make it the result of a call.
+    stopped: list[SettingsError] = []
+
     async def _wrapper(req):
-        return await _act(branch, req, suppress_errors, verbose_action, offered)
+        return await _act(branch, req, suppress_errors, verbose_action, offered, stopped)
 
     action_request_list = action_request if isinstance(action_request, list) else [action_request]
 
-    return await call_params(action_request_list, _wrapper)
+    results = await call_params(action_request_list, _wrapper)
+    if stopped:
+        raise stopped[0]
+    return results
 
 
 async def _sequential_act(

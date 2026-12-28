@@ -15,8 +15,9 @@ import pytest
 import yaml
 
 from lionagi import Branch, Session
-from lionagi.migration.convert import toml_text
-from lionagi.plugins import PluginRegistry, PluginState, discovery
+from lionagi._toml import toml_text
+from lionagi.ln import AlcallParams
+from lionagi.plugins import PluginRegistry, PluginState, discovery, trust
 from lionagi.settings import SettingsError, SettingsNotConvertedError, convert_command
 from lionagi.testing import TestBranch
 
@@ -88,6 +89,7 @@ def test_a_plugin_trusted_in_1x_is_trusted_once_both_files_are_converted(plugin_
         PluginRegistry.list_plugins()
     command = convert_command(settings)
     assert command in str(refused.value)
+    assert "pip install pyyaml" in str(refused.value)  # what the command needs where 2 is alone
     _run(command)
 
     (record,) = PluginRegistry.list_plugins()
@@ -136,6 +138,24 @@ async def test_a_tool_call_ends_its_operation_while_the_settings_cannot_be_read(
     assert len(TestBranch.calls(branch)) == (0 if ask is _act else 1)
 
 
+@pytest.mark.parametrize(
+    "params",
+    [
+        AlcallParams(return_exceptions=True),
+        AlcallParams(retry_attempts=1, retry_initial_delay=0, retry_default="kept"),
+    ],
+    ids=["return_exceptions", "retry_default"],
+)
+async def test_call_params_that_keep_errors_still_end_the_operation_on_unread_settings(
+    plugin_home, params
+):
+    _bundle(plugin_home, ".toml")
+    (plugin_home / ".lionagi" / "settings.yaml").write_text("plugins: {}\n")
+    branch = Branch(tools=[add])
+    with pytest.raises(SettingsNotConvertedError):
+        await branch.act(CALL, call_params=params)
+
+
 async def test_a_tool_that_raises_a_settings_error_of_its_own_is_told_as_any_other(plugin_home):
     def broken():
         """Fail."""
@@ -166,6 +186,22 @@ async def test_a_bundle_with_the_old_manifest_alone_is_named_once_and_stops_no_o
         assert answer.output == 3
     (message,) = warned()
     assert convert_command(bundle / "plugin.yaml") in message
+
+
+def test_a_trust_record_with_an_empty_key_asks_for_trust_again_once_converted(plugin_home):
+    bundle = plugin_home / ".lionagi" / "plugins" / "quiet"
+    bundle.mkdir(parents=True)
+    manifest = {**MANIFEST, "name": "quiet", "capabilities": {}}
+    (bundle / "plugin.toml").write_text(toml_text(manifest))
+    (found,) = discovery.discover_plugins()
+    hashes = trust.compute_trust_hashes(found)
+    assert hashes["targets"] == {}  # a plugin that declares no file
+    record = {"manifest": hashes["manifest"], "targets": None, "bundle_path": str(bundle.resolve())}
+    settings = plugin_home / ".lionagi" / "settings.yaml"
+    settings.write_text(yaml.safe_dump({"trusted_plugins": {"quiet": record}}))
+    _run(convert_command(settings))
+    (listed,) = PluginRegistry.list_plugins()
+    assert listed.state is PluginState.UNTRUSTED
 
 
 def test_a_plugin_turned_off_by_an_empty_enabled_is_off_once_converted(plugin_home):

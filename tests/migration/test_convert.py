@@ -8,6 +8,7 @@ from __future__ import annotations
 import ast
 import errno
 import hashlib
+import inspect
 import json
 import os
 import shutil
@@ -439,8 +440,59 @@ def test_a_plugin_whose_enabled_has_no_value_stays_off(tmp_path, mapping):
         "other.a.enabled",
         "enabled",
     ]
+    assert report.changed == ["plugins.a.enabled"]
     written = tomllib.loads((tmp_path / "out" / "settings.toml").read_text(encoding="utf-8"))
     assert written == {"plugins": {"a": {"enabled": False}, "b": {"x": {}}}, "other": {"a": {}}}
+    record = json.loads(Path(report.record).read_text(encoding="utf-8"))
+    assert (record["changed"], report.as_dict()["changed"]) == (["plugins.a.enabled"],) * 2
+
+
+def test_the_settings_writer_is_the_converters_own_writer_word_for_word():
+    from lionagi import _toml
+
+    names = {"_quoted", "_key", "_inline", "_check_keys", "_table_lines", "toml_text"}
+
+    def functions(module):
+        body = ast.parse(inspect.getsource(module)).body
+        return {n.name: ast.unparse(n) for n in body if getattr(n, "name", None) in names}
+
+    assert functions(_toml).keys() == names
+    assert functions(_toml) == functions(conv)
+    assert _toml._BARE_KEY.pattern == conv._BARE_KEY.pattern
+
+
+def test_a_trust_record_with_a_key_without_a_value_is_left_out_whole(tmp_path, mapping):
+    source = tmp_path / "settings.yaml"
+    source.write_text(
+        "trusted_plugins:\n"
+        "  a: {manifest: m, targets: , bundle_path: /p}\n"
+        "  b: {manifest: m, targets: {x.py: }}\n"
+        "  c: {manifest: m, targets: {x.py: h}}\n"
+        "  d:\n",
+        encoding="utf-8",
+    )
+    report = conv.convert_file(source, tmp_path / "out", mapping)
+    assert report.left_out == ["trusted_plugins.a", "trusted_plugins.b", "trusted_plugins.d"]
+    written = tomllib.loads((tmp_path / "out" / "settings.toml").read_text(encoding="utf-8"))
+    assert written == {"trusted_plugins": {"c": {"manifest": "m", "targets": {"x.py": "h"}}}}
+
+
+@pytest.mark.parametrize(
+    ("text", "value"),
+    [
+        ("base: &b {x: 1}\nchild:\n  <<: *b\n  y: 2\n", {"x": 1, "y": 2}),
+        ("base: &b [1, 2]\nchild: *b\n", [1, 2]),
+        ("base: 0\nchild: 9223372036854775807\n", 9223372036854775807),
+        ("base: 0\nchild: -9223372036854775808\n", -9223372036854775808),
+    ],
+)
+def test_merge_keys_small_aliases_and_64_bit_numbers_convert(tmp_path, mapping, text, value):
+    source = tmp_path / "settings.yaml"
+    source.write_text(text, encoding="utf-8")
+    report = conv.convert_file(source, tmp_path / "out", mapping)
+    assert report.status == "converted", report.problems
+    written = tomllib.loads((tmp_path / "out" / "settings.toml").read_text(encoding="utf-8"))
+    assert written["child"] == value
 
 
 @pytest.mark.parametrize("text", ["", "# only a comment\n", "---\n"])
@@ -461,7 +513,20 @@ def test_a_settings_file_that_says_nothing_becomes_an_empty_one(tmp_path, mappin
         ("a: !!binary aGk=", "a: TOML has no form for bytes"),
         ("a: {b: !!set {x}}", "a.b: TOML has no form for set"),
         ("a: .nan", "does not read back as the same values"),
-        ("a: &x [*x]", "nested too deeply to read"),
+        ("a: &x [*x]", "aliases stand for more values than the file has characters"),
+        ("a: {b: [[[[1]]]]}", None),
+        ("a: 1\nb: 2\na: 3", "line 3: the key 'a' is given twice"),
+        ("a: {b: 1, b: 2}", "line 1: the key 'b' is given twice"),
+        (
+            "a: 9223372036854775808",
+            "a: 9223372036854775808 is beyond the 64 bits of a TOML integer",
+        ),
+        ("a: [-9223372036854775809]", "is beyond the 64 bits of a TOML integer"),
+        (
+            "a: &a [1, 1, 1, 1, 1, 1, 1, 1, 1, 1]\nb: &b [*a, *a, *a, *a, *a, *a, *a, *a, *a, *a]\n"
+            "c: &c [*b, *b, *b, *b, *b, *b, *b, *b, *b, *b]\nd: [*c, *c, *c, *c, *c, *c, *c, *c, *c, *c]",
+            "aliases stand for more values than the file has characters",
+        ),
         ('a: "\\ud800"', "surrogates not allowed"),
         ("- 1", "the file holds a list, not a mapping"),
         ("a: [", "while parsing"),
@@ -475,6 +540,9 @@ def test_a_yaml_file_toml_cannot_say_is_refused(tmp_path, mapping, text, problem
     source = tmp_path / "settings.yaml"
     source.write_text(text, encoding="utf-8")
     report = conv.convert_file(source, tmp_path / "out", mapping)
+    if problem is None:  # a control: deep but plain
+        assert report.status == "converted", report.problems
+        return
     assert report.status == "refused"
     assert len(report.problems) == 1 and problem in report.problems[0], report.problems
     assert not (tmp_path / "out").exists()

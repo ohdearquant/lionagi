@@ -10,7 +10,7 @@ import pytest
 
 from lionagi._errors import ConfigurationError
 from lionagi._paths import LionagiHomeRelativeError
-from lionagi.migration.convert import toml_text
+from lionagi._toml import toml_text
 from lionagi.plugins._user_settings import locked_user_settings, read_user_settings
 from lionagi.settings import (
     LionagiHomeNotAbsoluteError,

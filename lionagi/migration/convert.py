@@ -27,18 +27,22 @@ What is rewritten, per format:
 ``settings-yaml`` (``.yaml``, ``.yml``)
     A ``.lionagi/settings.yaml`` file or a plugin's ``plugin.yaml``, written as TOML, which is
     what lionagi 2.0 reads: ``settings.yaml`` becomes ``settings.toml``. Every
-    ``module:callable`` reference of a settings file is rewritten, which covers the ``hooks:``
+    ``module:callable`` reference of a settings file that the mapping names is rewritten, which covers the ``hooks:``
     entries and a ``notify.on_terminal`` python adapter ``ref``. A manifest names files of its own
     folder and is trusted by its values, so nothing in it is rewritten. The values are those
     lionagi 1.x reads; the comments are not carried over. A key without a value is left out, since
-    TOML has no null, and the record names it; the ``enabled`` of a plugin is written as ``false``
-    instead, which is how lionagi 1.x reads it. Reading YAML needs PyYAML, which lionagi 1.x
-    installs.
+    TOML has no null, and the record names it under ``left_out``. Two keys are written otherwise:
+    an ``enabled`` of a plugin without a value is written as ``false``, which is how lionagi 1.x
+    reads it, and named under ``changed``; a record of a trusted plugin that holds a key without a
+    value is left out whole, so lionagi 2 asks to trust that plugin again. A key given twice in one
+    mapping, aliases that stand for more values than the file has characters, and a whole number
+    beyond 64 bits are refused. Reading YAML needs PyYAML, which lionagi 1.x installs.
 
 A name is rewritten by an exact symbol row first, then by the longest module row that ends at
 the name or at a dot, keeping the rest of the name. Originals are never changed: each file is
-written to the output directory under its own name, only after its converted form converts
-again with no further change. Beside each copy a record, ``<name>.migration.json``, names the
+written to the output directory under its own name: a JSON file only after its converted form
+converts again with no further change, a YAML file only after its TOML text reads back as the
+same values. Beside each copy a record, ``<name>.migration.json``, names the
 converter version, the mapping and its digest, the digests of both files and every rewrite. Each
 is created with the original's read, write and execute bits and none it lacks. A file in an
 unsupported format, with a JSON object that repeats a key, with text that UTF-8 cannot hold,
@@ -136,6 +140,7 @@ class FileReport:
     rewrites: list[Rewrite] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
     left_out: list[str] = field(default_factory=list)  # keys of a YAML file that had no value
+    changed: list[str] = field(default_factory=list)  # keys of a YAML file given another value
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -147,6 +152,7 @@ class FileReport:
             "rewrites": [vars(r) for r in self.rewrites],
             "problems": list(self.problems),
             "left_out": list(self.left_out),
+            "changed": list(self.changed),
         }
 
 
@@ -365,7 +371,11 @@ def _inline(value: Any, path: tuple[str, ...]) -> str:
             return "true" if value else "false"
         case str():
             return _quoted(value)
-        case int() | float():
+        case int():
+            if not -(2**63) <= value < 2**63:
+                raise ValueError(f"{_key(path)}: {value} is beyond the 64 bits of a TOML integer")
+            return repr(value)
+        case float():
             return repr(value)
         case datetime() | date() | time():
             return value.isoformat()
@@ -410,34 +420,90 @@ def toml_text(document: dict[str, Any]) -> str:
     return "\n".join(_table_lines(document, ())).lstrip("\n") + ("\n" if document else "")
 
 
-def _without_nulls(value: Any, path: tuple[str, ...], left_out: list[str]) -> Any:
+def _holds_null(value: Any) -> bool:
+    if isinstance(value, dict):
+        value = list(value.values())
+    return isinstance(value, list) and any(item is None or _holds_null(item) for item in value)
+
+
+def _without_nulls(
+    value: Any, path: tuple[str, ...], left_out: list[str], changed: list[str]
+) -> Any:
     """``value`` without the keys that have no value, whose names go to ``left_out``.
 
-    ``plugins.<name>.enabled`` is the one key whose absence means something else: lionagi 1.x reads
-    it without a value as off, and a plugin without the key as on.
+    Two keys are not simply left out. lionagi 1.x reads ``plugins.<name>.enabled`` without a value as
+    off, and a plugin without the key as on, so it is written as ``false`` and named in ``changed``.
+    1.x reads a record under ``trusted_plugins`` that holds a key without a value as changed, where
+    the same record without the key could read as trusted, so the whole record is left out: lionagi
+    2 then asks to trust that plugin again.
     """
     if isinstance(value, list):
-        return [_without_nulls(item, path, left_out) for item in value]
+        return [_without_nulls(item, path, left_out, changed) for item in value]
     if not isinstance(value, dict):
         return value
     _check_keys(value, path)
     kept = {}
     for key, item in value.items():
+        here = (*path, key)
         if item is None and key == "enabled" and len(path) == 2 and path[0] == "plugins":
             kept[key] = False
-        elif item is None:
-            left_out.append(_key((*path, key)))
+            changed.append(_key(here))
+        elif item is None or (path == ("trusted_plugins",) and _holds_null(item)):
+            left_out.append(_key(here))
         else:
-            kept[key] = _without_nulls(item, (*path, key), left_out)
+            kept[key] = _without_nulls(item, here, left_out, changed)
     return kept
 
 
-def _toml_of_yaml(text: str, left_out: list[str]) -> str:
+def _count_values(value: Any, limit: int) -> int:
+    """The values ``value`` holds, itself included, counting one each time an alias names it.
+
+    It stops past ``limit``, so a value that holds itself counts as ``limit + 1``.
+    """
+    count, waiting = 0, [value]
+    while waiting and count <= limit:
+        item = waiting.pop()
+        count += 1
+        if isinstance(item, dict):
+            waiting.extend(item.values())
+        elif isinstance(item, list):
+            waiting.extend(item)
+    return count
+
+
+class _RepeatedKeyError(Exception):
+    """A key given twice in one mapping of a YAML file."""
+
+
+def _toml_of_yaml(text: str, left_out: list[str], changed: list[str]) -> str:
     """The TOML text of a YAML file with the values PyYAML reads in it."""
     import yaml
 
+    class _Loader(yaml.SafeLoader):
+        """PyYAML's safe loader, refusing a key given twice in one mapping where it keeps the last."""
+
+        def construct_mapping(self, node, deep=False):
+            if isinstance(node, yaml.MappingNode):
+                seen = set()
+                for key_node, _ in node.value:
+                    if key_node.tag == "tag:yaml.org,2002:merge":
+                        continue
+                    key = self.construct_object(key_node, deep=True)
+                    try:
+                        repeated = key in seen
+                    except TypeError:  # a key no mapping holds, which the constructor refuses
+                        continue
+                    if repeated:
+                        line = key_node.start_mark.line + 1
+                        raise _RepeatedKeyError(f"line {line}: the key {key!r} is given twice")
+                    seen.add(key)
+            return super().construct_mapping(node, deep=deep)
+
     try:
-        document = yaml.safe_load(text)
+        # The loader is PyYAML's SafeLoader with one more refusal.
+        document = yaml.load(text, Loader=_Loader)  # noqa: S506
+    except _RepeatedKeyError as exc:
+        raise ValueError(str(exc)) from None
     except yaml.YAMLError as exc:
         raise ValueError(str(exc)) from exc
     except RecursionError:
@@ -449,7 +515,9 @@ def _toml_of_yaml(text: str, left_out: list[str]) -> str:
             document = {}
         if not isinstance(document, dict):
             raise ValueError(f"the file holds a {type(document).__name__}, not a mapping")
-        document = _without_nulls(document, (), left_out)
+        if _count_values(document, len(text) + 1) > len(text) + 1:
+            raise ValueError("its aliases stand for more values than the file has characters")
+        document = _without_nulls(document, (), left_out, changed)
         out = toml_text(document)
         out.encode("utf-8")  # an escaped lone surrogate parses, and no UTF-8 file can hold it
         same = tomllib.loads(out) == document
@@ -577,7 +645,7 @@ def convert_file(
                 text_out, rewrites = convert_settings_text(text, mapping)
             else:
                 text_out = text
-            converted, problems = _toml_of_yaml(text_out, report.left_out), []
+            converted, problems = _toml_of_yaml(text_out, report.left_out, report.changed), []
         else:
             converted, rewrites, problems = _convert_text(text, report.format, mapping)
     except ModuleNotFoundError as exc:
@@ -611,6 +679,7 @@ def convert_file(
         "output_sha256": _sha256_text(converted),
         "rewrites": [vars(r) for r in rewrites],
         "left_out": report.left_out,
+        "changed": report.changed,
     }
     # The record goes first, so a copy never exists without it.
     try:

@@ -19,6 +19,7 @@ from typing import Any
 
 from lionagi import ln
 from lionagi._paths import ensure_lionagi_dir
+from lionagi._toml import toml_text
 from lionagi.settings import SettingsError, user_settings_path
 
 if sys.platform == "win32":
@@ -135,8 +136,6 @@ def locked_user_settings():
     docs/internals/plugin-runtime.md#settings-lock for why truncating before
     the lock is held is unsafe.
     """
-    from lionagi.migration.convert import toml_text
-
     path = user_settings_path()
     ensure_lionagi_dir(path.parent)
     fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
