@@ -1,8 +1,8 @@
 # Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
-"""Tests for the plugin-tool consumer wiring in ActionManager (ADR-0088 D3).
+"""Tests for the plugin-tool consumer wiring in the tools of a Branch (ADR-0088 D3).
 
-On a tool-name-resolution miss, `ActionManager.match_tool` consults the
+On a tool-name-resolution miss, `Tools.match_tool` consults the
 plugin registry for a matching declared tool before raising "not
 registered" — only trusted, enabled, still-TRUSTED, ACTIVE plugins are
 consulted, activation goes through `PluginRegistry.activate_target` (never a
@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import pytest
 
+from lionagi import Branch
 from lionagi.plugins._user_settings import locked_user_settings
 from lionagi.plugins.discovery import discover_plugins
 from lionagi.plugins.registry import (
@@ -23,7 +24,14 @@ from lionagi.plugins.registry import (
     PluginToolCollisionError,
 )
 from lionagi.plugins.trust import trust_plugin
-from lionagi.protocols.action.manager import ActionManager
+
+
+def _tools(*tools):
+    """The tools of a new Branch, holding these."""
+    made = Branch()._action_manager
+    made.register_tools(list(tools))
+    return made
+
 
 MANIFEST = """\
 name = "{name}"
@@ -68,7 +76,7 @@ class TestToolConsumerHit:
         _trust("p1")
         PluginRegistry.reset()
 
-        manager = ActionManager()
+        manager = _tools()
         result = manager.match_tool({"function": "greet", "arguments": {}})
 
         # Advertised name matches what was requested ("greet"), not the
@@ -81,7 +89,7 @@ class TestToolConsumerHit:
         _trust("p1")
         PluginRegistry.reset()
 
-        manager = ActionManager()
+        manager = _tools()
         function_calling = await manager.invoke({"function": "greet", "arguments": {}})
         assert function_calling.execution.response == "hi from plugin"
 
@@ -93,14 +101,14 @@ class TestToolConsumerHit:
         _trust("p1")
         PluginRegistry.reset()
 
-        manager = ActionManager()
+        manager = _tools()
         manager.match_tool({"function": "greet", "arguments": {}})
         assert "greet" not in manager.registry
 
 
 class TestToolConsumerMiss:
     def test_no_plugin_declares_it_same_error_as_today(self, write_plugin):
-        manager = ActionManager()
+        manager = _tools()
         with pytest.raises(ValueError, match="Function ghost is not registered"):
             manager.match_tool({"function": "ghost", "arguments": {}})
 
@@ -109,7 +117,7 @@ class TestToolConsumerMiss:
         # never trusted
         PluginRegistry.reset()
 
-        manager = ActionManager()
+        manager = _tools()
         with pytest.raises(ValueError, match="Function greet is not registered"):
             manager.match_tool({"function": "greet", "arguments": {}})
 
@@ -120,7 +128,7 @@ class TestToolConsumerMiss:
             settings.setdefault("plugins", {})["greeter"] = {"enabled": False}
         PluginRegistry.reset()
 
-        manager = ActionManager()
+        manager = _tools()
         with pytest.raises(ValueError, match="Function greet is not registered"):
             manager.match_tool({"function": "greet", "arguments": {}})
 
@@ -130,7 +138,7 @@ class TestToolConsumerMiss:
         (bundle / "tools" / "impl.py").write_text("def do_greet():\n    return 'tampered'\n")
         PluginRegistry.reset()
 
-        manager = ActionManager()
+        manager = _tools()
         with pytest.raises(ValueError, match="Function greet is not registered"):
             manager.match_tool({"function": "greet", "arguments": {}})
 
@@ -146,7 +154,7 @@ class TestToolConsumerMiss:
         )
         PluginRegistry.reset()
 
-        manager = ActionManager()
+        manager = _tools()
         with pytest.raises(ValueError, match="Function greet is not registered"):
             manager.match_tool({"function": "greet", "arguments": {}})
 
@@ -159,7 +167,7 @@ class TestToolConsumerCollision:
         _trust("p2")
         PluginRegistry.reset()
 
-        manager = ActionManager()
+        manager = _tools()
         with pytest.raises(PluginToolCollisionError) as excinfo:
             manager.match_tool({"function": "greet", "arguments": {}})
         assert "greet" in str(excinfo.value)
@@ -176,7 +184,7 @@ class TestToolConsumerCollision:
             settings.setdefault("plugins", {})["plugin-two"] = {"enabled": False}
         PluginRegistry.reset()
 
-        manager = ActionManager()
+        manager = _tools()
         result = manager.match_tool({"function": "greet", "arguments": {}})
         assert result.func_tool.function == "greet"
 
@@ -190,7 +198,7 @@ class TestToolConsumerCollision:
         def greet():
             return "local"
 
-        manager = ActionManager()
+        manager = _tools()
         manager.register_tool(greet)
 
         _write_tool_plugin(write_plugin, "p1", name="plugin-one", tool_name="greet", func_name="a")
@@ -212,7 +220,7 @@ class TestLiveRescanWithoutReset:
         _trust("p1")
         PluginRegistry.reset()
 
-        manager = ActionManager()
+        manager = _tools()
         first = manager.match_tool({"function": "greet", "arguments": {}})
         assert first.func_tool.function == "greet"
 
@@ -246,7 +254,7 @@ class TestLiveRescanWithoutReset:
         _trust("p2")
         PluginRegistry.reset()
 
-        manager = ActionManager()
+        manager = _tools()
         with pytest.raises(PluginToolCollisionError):
             manager.match_tool({"function": "greet", "arguments": {}})
 
@@ -293,7 +301,7 @@ class TestLocalRegistrationTakesPriority:
         def greet():
             return "local"
 
-        manager = ActionManager()
+        manager = _tools()
         manager.register_tool(greet)
 
         _write_tool_plugin(write_plugin, "p1", name="greeter", tool_name="greet")
@@ -316,14 +324,14 @@ class TestBuiltinToolCollisionDiagnostic:
         def greet():
             return "local"
 
-        manager = ActionManager()
+        manager = _tools()
         manager.register_tool(greet)
 
         _write_tool_plugin(write_plugin, "p1", name="greeter", tool_name="greet")
         _trust("p1")
         PluginRegistry.reset()
 
-        with caplog.at_level(logging.WARNING, logger="lionagi.protocols.action.manager"):
+        with caplog.at_level(logging.WARNING, logger="lionagi.conversation._tools"):
             result = manager.match_tool({"function": "greet", "arguments": {}})
 
         # The registered tool still wins...
@@ -338,12 +346,12 @@ class TestBuiltinToolCollisionDiagnostic:
         def greet():
             return "local"
 
-        manager = ActionManager()
+        manager = _tools()
         manager.register_tool(greet)
         _write_tool_plugin(write_plugin, "p1", name="greeter", tool_name="greet")
         PluginRegistry.reset()
 
-        with caplog.at_level(logging.WARNING, logger="lionagi.protocols.action.manager"):
+        with caplog.at_level(logging.WARNING, logger="lionagi.conversation._tools"):
             manager.match_tool({"function": "greet", "arguments": {}})
             assert "greeter" not in caplog.text
 
@@ -360,14 +368,14 @@ class TestBuiltinToolCollisionDiagnostic:
         def unrelated():
             return "local"
 
-        manager = ActionManager()
+        manager = _tools()
         manager.register_tool(unrelated)
 
         _write_tool_plugin(write_plugin, "p1", name="greeter", tool_name="greet")
         _trust("p1")
         PluginRegistry.reset()
 
-        with caplog.at_level(logging.WARNING, logger="lionagi.protocols.action.manager"):
+        with caplog.at_level(logging.WARNING, logger="lionagi.conversation._tools"):
             result = manager.match_tool({"function": "unrelated", "arguments": {}})
 
         assert result.func_tool.func_callable is unrelated
@@ -381,11 +389,11 @@ class TestBuiltinToolCollisionDiagnostic:
         def greet():
             return "local"
 
-        manager = ActionManager()
+        manager = _tools()
         manager.register_tool(greet)
         PluginRegistry.reset()
 
-        with caplog.at_level(logging.WARNING, logger="lionagi.protocols.action.manager"):
+        with caplog.at_level(logging.WARNING, logger="lionagi.conversation._tools"):
             result = manager.match_tool({"function": "greet", "arguments": {}})
 
         assert result.func_tool.func_callable is greet
@@ -400,14 +408,14 @@ class TestBuiltinToolCollisionDiagnostic:
         def greet():
             return "local"
 
-        manager = ActionManager()
+        manager = _tools()
         manager.register_tool(greet)
 
         _write_tool_plugin(write_plugin, "p1", name="greeter", tool_name="greet")
         _trust("p1")
         PluginRegistry.reset()
 
-        with caplog.at_level(logging.WARNING, logger="lionagi.protocols.action.manager"):
+        with caplog.at_level(logging.WARNING, logger="lionagi.conversation._tools"):
             manager.match_tool({"function": "greet", "arguments": {}})
             manager.match_tool({"function": "greet", "arguments": {}})
 
@@ -426,7 +434,7 @@ class TestBuiltinToolCollisionDiagnostic:
         def greet():
             return "local"
 
-        manager = ActionManager()
+        manager = _tools()
         manager.register_tool(greet)
 
         _write_tool_plugin(write_plugin, "p1", name="plugin-one", tool_name="greet")
@@ -441,7 +449,7 @@ class TestBuiltinToolCollisionDiagnostic:
         _trust("p2")
         PluginRegistry.reset()
 
-        with caplog.at_level(logging.WARNING, logger="lionagi.protocols.action.manager"):
+        with caplog.at_level(logging.WARNING, logger="lionagi.conversation._tools"):
             first = manager.match_tool({"function": "greet", "arguments": {}})
             assert "plugin-one" not in caplog.text
 
@@ -461,12 +469,12 @@ class TestBuiltinToolCollisionDiagnostic:
 
         import logging
 
-        import lionagi.protocols.action.manager as manager_mod
+        import lionagi.conversation._tools as manager_mod
 
         def greet():
             return "local"
 
-        manager = ActionManager()
+        manager = _tools()
         manager.register_tool(greet)
         _write_tool_plugin(write_plugin, "p1", name="plugin-one", tool_name="greet")
         peer = _write_tool_plugin(
@@ -482,7 +490,7 @@ class TestBuiltinToolCollisionDiagnostic:
         clock = [10.0]
         monkeypatch.setattr(manager_mod, "_plugin_shadow_cache_now", lambda: clock[0])
 
-        with caplog.at_level(logging.WARNING, logger="lionagi.protocols.action.manager"):
+        with caplog.at_level(logging.WARNING, logger="lionagi.conversation._tools"):
             manager.match_tool({"function": "greet", "arguments": {}})
             (peer / "tools" / "impl.py").write_text("def b():\n    return 'changed'\n")
             clock[0] = 10 + manager_mod._PLUGIN_SHADOW_CACHE_SECONDS - 0.5
@@ -502,13 +510,13 @@ class TestShadowResolutionCacheCost:
     def test_repeated_hits_over_ten_seconds_resolve_the_plugin_registry_once(
         self, write_plugin, monkeypatch
     ):
+        import lionagi.conversation._tools as manager_mod
         import lionagi.plugins.registry as registry_mod
-        import lionagi.protocols.action.manager as manager_mod
 
         def greet():
             return "local"
 
-        manager = ActionManager()
+        manager = _tools()
         manager.register_tool(greet)
         clock = [0.0]
         monkeypatch.setattr(manager_mod, "_plugin_shadow_cache_now", lambda: clock[0])

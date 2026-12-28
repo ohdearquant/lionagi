@@ -18,19 +18,15 @@ from typing_extensions import Self
 from lionagi.ln.concurrency import is_coro_func
 
 from ..generic.event import Event
-from .tool import Tool
-from .tool_hooks import ActionGovernanceDeniedError
+from .tool import ActionGovernanceDeniedError, Tool
 
 ARGUMENTS_TOO_DEEP = "<arguments too deeply nested>"
 """Recorded in place of call arguments that are too deeply nested to serialize."""
 
 
 class RevalidationDeniedError(ActionGovernanceDeniedError):
-    """Raised when rewritten tool arguments fail schema revalidation after a
-    hook rewrote them. A governance denial, not an ordinary tool
-    exception -- distinct from a tool body raising ``PermissionError`` for
-    its own business reasons.
-    """
+    """Raised when the arguments of a call do not validate against the tool's schema. A refusal,
+    not an ordinary tool exception."""
 
 
 def _add_alias_keys(alias: Any, keys: set[str]) -> None:

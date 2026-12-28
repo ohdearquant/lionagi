@@ -1,10 +1,12 @@
-"""The tools of a Branch. 1.x's manager keeps them, and the Branch's actor runs each call of one, so its
+"""The tools of a Branch. They are kept by name, and the Branch's actor runs each call of one, so its
 arguments are validated and its result is on the run of the operation it was made in (ADR-0159 D4)."""
 
 from __future__ import annotations
 
 import asyncio
 import inspect
+import logging
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from functools import partial
@@ -13,9 +15,8 @@ from typing import TYPE_CHECKING, Any
 from pydantic import BaseModel, ValidationError
 
 from lionagi.protocols.action.function_calling import FunctionCalling, RevalidationDeniedError
-from lionagi.protocols.action.manager import ActionManager
-from lionagi.protocols.action.tool import Tool
-from lionagi.protocols.action.tool_hooks import ActionGovernanceDeniedError
+from lionagi.protocols.action.tool import ActionGovernanceDeniedError, Tool
+from lionagi.protocols.messages.action_request import ActionRequest
 
 if TYPE_CHECKING:
     from lionagi.runtime import Result
@@ -24,6 +25,16 @@ if TYPE_CHECKING:
     from .branch import Branch
 
 __all__ = ("Tools",)
+
+logger = logging.getLogger(__name__)
+
+# Bundle changes without a settings revision are rechecked at most once per minute.
+_PLUGIN_SHADOW_CACHE_SECONDS = 60.0
+
+
+def _plugin_shadow_cache_now() -> float:
+    return time.monotonic()
+
 
 # (the arguments, the request they were read from, the context) to the result
 _Run = Callable[[dict[str, Any], BaseModel, "Context"], Any]
@@ -42,26 +53,44 @@ class _Command:
     effect: str = "write"  # what orders it among the calls of one turn (ADR-0152 C6)
 
 
-class Tools(ActionManager):
-    """The tools of one Branch."""
+class Tools:
+    """The tools of one Branch, by name. A name it does not have is looked for among the tools of the
+    plugins that are on (ADR-0088 D3)."""
 
     def __init__(self, branch: Branch) -> None:
-        super().__init__()
         self._branch = branch
+        self.registry: dict[str, Tool] = {}
         self._commands: dict[str, _Command] = {}
+        self._plugin_shadow_warned: set[tuple[str, str]] = set()
+        # Keyed by (PluginRegistry.snapshot_generation(), tool name). Each value also carries the user-settings
+        # revision and a short deadline: enable and trust writes invalidate it at once, bundle edits within a minute.
+        # The tool registered here is the one that runs throughout.
+        self._plugin_shadow_resolution_cache: dict[
+            tuple[int, str], tuple[tuple[Any, ...] | None, float, Any]
+        ] = {}
+
+    def __contains__(self, tool: Any) -> bool:
+        if isinstance(tool, Tool):
+            return tool.function in self.registry
+        if isinstance(tool, str):
+            return tool in self.registry
+        if callable(tool):
+            return tool.__name__ in self.registry
+        return False
 
     def register_tool(self, tool: Any, update: bool = False) -> None:
+        """Adds a tool. A name that is taken is refused unless `update` is true."""
         command = _command(tool)  # a tool that could not be called is refused here
-        super().register_tool(command.tool, update=update)
-        self._commands[command.tool.function] = command
+        name = command.tool.function
+        if not update and name in self.registry:
+            raise ValueError(f"Tool {name} is already registered.")
+        self.registry[name] = command.tool
+        self._commands[name] = command
 
-    def _get_tool_schema(self, tool: Any, auto_register: bool = True, update: bool = False) -> Any:
-        if _is_handler(tool):
-            made = _command(tool)
-            if made.tool.function not in self.registry and auto_register:
-                self.register_tool(tool, update=update)
-            tool = made.tool.function
-        return super()._get_tool_schema(tool, auto_register=auto_register, update=update)
+    def register_tools(self, tools: Any, update: bool = False) -> None:
+        """Adds each in order. One that is refused stops the rest; those before it stay."""
+        for tool in tools if isinstance(tools, list) else [tools]:
+            self.register_tool(tool, update=update)
 
     def command(self, tool: Tool) -> _Command:
         command = self._commands.get(tool.function)
@@ -70,9 +99,83 @@ class Tools(ActionManager):
         return command
 
     def match_tool(self, action_request: Any) -> FunctionCalling:
-        calling = super().match_tool(action_request)
+        """The call of the tool the request names, with its arguments, not yet run."""
+        if not isinstance(action_request, ActionRequest | BaseModel | dict):
+            raise TypeError(f"Unsupported type {type(action_request)}")
+        if isinstance(action_request, dict):
+            func, args = action_request["function"], action_request["arguments"]
+        else:
+            func, args = action_request.function, action_request.arguments
+        tool = self.registry.get(func, None)
+        if isinstance(tool, Tool):
+            self._warn_if_plugin_tool_shadowed(func)
+        else:
+            tool = self._resolve_plugin_tool(func)
+        if not isinstance(tool, Tool):
+            raise ValueError(f"Function {func} is not registered.")
+        calling = FunctionCalling(func_tool=tool, arguments=args)
         calling._runner = self._call
         return calling
+
+    def _warn_if_plugin_tool_shadowed(self, name: str) -> None:
+        """Log a named diagnostic (once per plugin+tool identity) when an active
+        plugin also declares *name* already in this registry. A collision is only
+        logged; the ``SettingsError`` of the settings file it reads is raised, so the tool call that
+        asked ends with it. See docs/internals/core.md for the resolution
+        caching and generation-invalidation contract."""
+        from lionagi.plugins._user_settings import user_settings_revision
+        from lionagi.plugins.registry import PluginRegistry, PluginToolCollisionError
+
+        if all(record.manifest is None for record in PluginRegistry.list_plugins()):
+            return  # nothing declares a tool, so the settings are not asked
+        cache_key = (PluginRegistry.snapshot_generation(), name)
+        settings_revision = user_settings_revision()
+        now = _plugin_shadow_cache_now()
+        cached = self._plugin_shadow_resolution_cache.get(cache_key)
+        if cached is not None and cached[0] == settings_revision and now < cached[1]:
+            resolved = cached[2]
+        else:
+            try:
+                resolved = PluginRegistry.resolve_tool_target(name)
+            except PluginToolCollisionError:
+                resolved = None
+            self._plugin_shadow_resolution_cache[cache_key] = (
+                settings_revision,
+                now + _PLUGIN_SHADOW_CACHE_SECONDS,
+                resolved,
+            )
+        if resolved is None:
+            return
+        warn_key = (resolved.plugin_name, name)
+        if warn_key in self._plugin_shadow_warned:
+            return
+        self._plugin_shadow_warned.add(warn_key)
+        logger.warning(
+            "plugin %r declares tool %r, which is already registered; "
+            "the registered tool wins and this plugin declaration is "
+            "rejected (ADR-0088 D6)",
+            resolved.plugin_name,
+            name,
+        )
+
+    def _resolve_plugin_tool(self, name: str) -> Tool | None:
+        """ADR-0088 D3: on a registry miss, resolve *name* against the plugin
+        registry (fresh trust check each call). See docs/internals/core.md."""
+        from lionagi.libs.schema.function_to_schema import function_to_schema
+        from lionagi.plugins.registry import PluginRegistry
+
+        resolved = PluginRegistry.resolve_tool_target(name)
+        if resolved is None:
+            return None
+
+        callable_ = PluginRegistry.activate_target(resolved.plugin_name, resolved.target)
+        # The manifest's declared tool `name` (what the caller/model asked
+        # for) is independent of the underlying callable's own `__name__` —
+        # the schema advertised for this Tool must reflect the requested
+        # name, not whatever the plugin author called the Python function.
+        schema = function_to_schema(callable_)
+        schema["function"]["name"] = name
+        return Tool(func_callable=callable_, tool_schema=schema)
 
     async def invoke(self, func_call: Any) -> FunctionCalling:
         """The actor tells of each call it is given. One that ends before that is told of here."""
@@ -85,7 +188,7 @@ class Tools(ActionManager):
             raise
         error: Any = None
         try:
-            await self._make(calling)
+            await calling.invoke()
             error = calling.execution.error
         except BaseException as e:
             error = e
@@ -94,6 +197,50 @@ class Tools(ActionManager):
             if error is not None and not calling._told:
                 self.not_made(calling.function, calling.arguments, _why(error))
         return calling
+
+    @property
+    def schema_list(self) -> list[dict[str, Any]]:
+        return [tool.tool_schema for tool in self.registry.values()]
+
+    def get_tool_schema(
+        self,
+        tools: Any = False,
+        auto_register: bool = True,
+        update: bool = False,
+    ) -> dict:
+        if isinstance(tools, list | tuple) and len(tools) == 1:
+            tools = tools[0]
+        if isinstance(tools, bool):
+            if tools is True:
+                return {"tools": self.schema_list}
+            return []
+        else:
+            schemas = self._get_tool_schema(tools, auto_register=auto_register, update=update)
+            return {"tools": schemas}
+
+    def _get_tool_schema(self, tool: Any, auto_register: bool = True, update: bool = False) -> Any:
+        if _is_handler(tool):
+            made = _command(tool)
+            if made.tool.function not in self.registry and auto_register:
+                self.register_tool(tool, update=update)
+            tool = made.tool.function
+        if isinstance(tool, dict):
+            return tool
+        if isinstance(tool, Tool | str):
+            name = tool.function if isinstance(tool, Tool) else tool
+            if name in self.registry:
+                return self.registry[name].tool_schema
+            raise ValueError(f"Tool {name} is not registered.")
+        if isinstance(tool, list):
+            return [self._get_tool_schema(t, auto_register=auto_register) for t in tool]
+        if callable(tool):
+            name = tool.__name__
+            if name not in self.registry:
+                if not auto_register:
+                    raise ValueError(f"Tool {name} is not registered.")
+                self.register_tool(tool, update=update)
+            return self.registry[name].tool_schema
+        raise TypeError(f"Unsupported type {type(tool)}")
 
     def not_made(self, name: Any, arguments: Any, reason: str) -> None:
         """Tells of a call that went to no tool, as the runtime tells of one it refuses. It has no run."""

@@ -1,13 +1,18 @@
 import pytest
 
+from lionagi import Branch
 from lionagi.operations.fields import ActionRequestModel
-from lionagi.protocols.action.manager import (
-    ActionManager,
-    ActionRequest,
-    FunctionCalling,
-    Tool,
-)
+from lionagi.protocols.action.function_calling import FunctionCalling
+from lionagi.protocols.action.tool import Tool
 from lionagi.protocols.generic.event import EventStatus
+from lionagi.protocols.messages.action_request import ActionRequest
+
+
+def _tools(*tools):
+    """The tools of a new Branch, holding these."""
+    made = Branch()._action_manager
+    made.register_tools(list(tools))
+    return made
 
 
 # Helper functions for testing
@@ -21,24 +26,24 @@ def another_helper_func(x: int = 0) -> int:
 
 @pytest.fixture
 def action_manager():
-    return ActionManager()
+    return _tools()
 
 
 @pytest.fixture
 def populated_manager():
-    manager = ActionManager()
+    manager = _tools()
     manager.register_tools([helper_func, another_helper_func])
     return manager
 
 
 def test_action_manager_init():
-    manager = ActionManager()
+    manager = _tools()
     assert isinstance(manager.registry, dict)
     assert len(manager.registry) == 0
 
     # Test with pre-registered tools
     tool = Tool(func_callable=helper_func)
-    manager = ActionManager()
+    manager = _tools()
     manager.register_tool(tool)
     assert len(manager.registry) == 1
     assert "helper_func" in manager.registry
@@ -184,7 +189,7 @@ async def failing_func():
 
 
 def test_register_duplicate_name_different_functions():
-    manager = ActionManager()
+    manager = _tools()
     manager.register_tool(duplicate_name_func1)  # This references the second definition
 
     # The name that ends up registered is the last one in Python scope
@@ -202,7 +207,7 @@ def test_register_tool_update_with_different_callable():
     def func_updated(x: int) -> str:
         return f"Updated {x}"
 
-    manager = ActionManager()
+    manager = _tools()
     manager.register_tool(func_original)
     assert "func_original" in manager.registry
     original_tool = manager.registry["func_original"]
@@ -253,7 +258,7 @@ async def test_invoke_failure_scenario(action_manager):
 
 
 def test_get_tool_schema_with_auto_register():
-    manager = ActionManager()
+    manager = _tools()
 
     def unregistered_tool(x: int) -> int:
         return x * 2
@@ -268,7 +273,7 @@ def test_get_tool_schema_with_auto_register():
 
 
 def test_get_tool_schema_without_auto_register():
-    manager = ActionManager()
+    manager = _tools()
 
     def unregistered_tool(x: int) -> int:
         return x * 2
@@ -308,7 +313,7 @@ def test_get_tool_schema_partial_list(populated_manager):
 
 class TestRegisterToolDuplicateToolObject:
     def test_duplicate_tool_object_raises_with_function_name(self):
-        manager = ActionManager()
+        manager = _tools()
 
         def my_func(x: int) -> int:
             return x
@@ -323,7 +328,7 @@ class TestRegisterToolDuplicateToolObject:
             manager.register_tool(tool, update=False)
 
     def test_duplicate_callable_tool_registered_as_name(self):
-        manager = ActionManager()
+        manager = _tools()
 
         def another_fn(y: str) -> str:
             return y

@@ -12,6 +12,7 @@ from typing_extensions import Self
 from lionagi.protocols.generic.element import Element
 
 __all__ = (
+    "ActionGovernanceDeniedError",
     "Tool",
     "FuncTool",
     "FuncToolRef",
@@ -27,6 +28,12 @@ _REMOVED = {
         "put what it does in the function",
     ),
 }
+
+
+class ActionGovernanceDeniedError(PermissionError):
+    """A tool call that was refused before the tool ran: by `before` of a Session or a Branch, for a
+    privilege the Branch lacks, or because its arguments did not validate. A `PermissionError` that a
+    tool's own body raises is not one."""
 
 
 class Tool(Element):

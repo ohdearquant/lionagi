@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 from collections.abc import Callable, Iterable, Mapping
 from functools import partial
 from typing import Any, Self
@@ -13,7 +14,6 @@ from pydantic_core import to_jsonable_python
 
 from lionagi.backends.mcp_client import MCPClient, MCPConnection, MCPError, handlers
 from lionagi.ln._env import _mcp_server_env
-from lionagi.protocols.action.manager import qualified_mcp_name
 from lionagi.protocols.action.mcp_config import (
     MCPSecurityConfig,
     _filter_env,
@@ -26,6 +26,29 @@ from lionagi.protocols.action.mcp_config import (
 from lionagi.protocols.action.tool import Tool
 
 __all__ = ("MCPTools", "load_mcp_tools")
+
+_QUALIFIED_MCP_NAME_PATTERN = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
+
+
+def qualified_mcp_name(server_name: str, tool_name: str) -> str:
+    """Return the registry name for a tool discovered on an MCP server."""
+    if not isinstance(server_name, str) or not server_name:
+        raise ValueError(
+            f"MCP tool {tool_name!r} requires a non-empty server alias; "
+            "load the server under a shorter alias before registration."
+        )
+
+    qualified_name = f"mcp__{server_name}__{tool_name}"
+    if _QUALIFIED_MCP_NAME_PATTERN.fullmatch(qualified_name):
+        return qualified_name
+
+    raise ValueError(
+        f"Invalid qualified MCP tool name for server {server_name!r}, tool "
+        f"{tool_name!r}: {qualified_name!r} has length {len(qualified_name)}; "
+        "the name must match ^[a-zA-Z0-9_-]{1,64}$. Load the server under "
+        "a shorter alias using only letters, digits, underscores, or hyphens."
+    )
+
 
 logger = logging.getLogger(__name__)
 

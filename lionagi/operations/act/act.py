@@ -9,7 +9,7 @@ from pydantic import BaseModel
 
 from lionagi._errors import ConfigurationError
 from lionagi.ln import AlcallParams
-from lionagi.protocols.action.tool_hooks import ActionGovernanceDeniedError
+from lionagi.protocols.action.tool import ActionGovernanceDeniedError
 from lionagi.protocols.generic.event import EventStatus
 from lionagi.protocols.messages import ActionRequest, ActionResponse
 from lionagi.settings import SettingsError
@@ -169,7 +169,7 @@ async def _act(
         if verbose_action:
             logger.debug("Action %s invoked, status: %s.", _request["function"], func_call.status)
 
-        # ActionManager.invoke() is total: failures are captured as FAILED
+        # Tools.invoke() is total: failures are captured as FAILED
         # status, not raised. Every captured failure must take the error path
         # below, or it is kept as if the tool returned None.
         if func_call.status == EventStatus.FAILED:

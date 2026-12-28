@@ -15,8 +15,7 @@ from lionagi.backends import openrouter
 from lionagi.conversation import Branch, Session, iModel
 from lionagi.conversation._messages import Messages
 from lionagi.operations.node import create_operation
-from lionagi.protocols.action.tool import Tool
-from lionagi.protocols.action.tool_hooks import ActionGovernanceDeniedError
+from lionagi.protocols.action.tool import ActionGovernanceDeniedError, Tool
 from lionagi.protocols.flow_requests import EscalationRequest, SpawnRequest
 from lionagi.protocols.messages import ActionRequest, ActionResponse
 from lionagi.runtime import Handler, Result
@@ -609,7 +608,6 @@ async def test_a_run_tells_of_calls_that_no_tool_was_there_for():
 @pytest.mark.parametrize(
     ("function", "arguments", "reason"),
     [
-        ("delete", {"path": "notes.txt"}, "refused"),
         ("delete", {}, "invalid"),
         ("nothing", {"x": 1}, "unknown"),
         ("", {}, "invalid"),
@@ -622,10 +620,6 @@ async def test_a_call_that_goes_to_no_tool_is_told_once(function, arguments, rea
     session = Session(default_branch=Branch(tools=[deletes.tool()]))
     branch = session.default_branch
 
-    async def denies(name, given):
-        raise PermissionError("not that")
-
-    branch._action_manager.add_tool_pre_hook(denies)
     asked = {"function": function, "arguments": arguments}
     await branch.act(asked, suppress_errors=True)
     requested, settled = session.bus.events("command.")
@@ -654,14 +648,14 @@ async def test_a_call_that_ends_before_the_actor_has_it_is_told_once(monkeypatch
     branch = session.default_branch
     late = reason == "cancelled"
 
-    async def waits(name, given):
+    async def waits(calling):
         await asyncio.sleep(60)
 
     def breaks(tool):
         raise TypeError("no such tool")
 
     if late:
-        branch._action_manager.add_tool_pre_hook(waits)
+        monkeypatch.setattr(branch._action_manager, "_call", waits)
     else:
         monkeypatch.setattr(branch._action_manager, "command", breaks)
     with pytest.raises(TimeoutError if late else TypeError):

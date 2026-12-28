@@ -1,10 +1,10 @@
 # Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 """Characterizes the lifecycle of a plugin-declared tool resolved by
-``ActionManager``: each resolution builds a fresh ``Tool`` wrapper, and each
+``Tools``: each resolution builds a fresh ``Tool`` wrapper, and each
 resolution revalidates trust against freshly scanned bundle content.
 
-Pins today's behavior at ``ActionManager._resolve_plugin_tool`` and
+Pins today's behavior at ``Tools._resolve_plugin_tool`` and
 ``PluginRegistry.resolve_tool_target``/``activate_target``: the wrapper is new
 on every call (so a hook attached to a resolved ``Tool`` does not survive to
 the next call), while the activated callable behind it may be the cached
@@ -18,11 +18,19 @@ import sys
 
 import pytest
 
+from lionagi import Branch
 from lionagi.plugins._user_settings import locked_user_settings
 from lionagi.plugins.discovery import discover_plugins
 from lionagi.plugins.registry import PluginActivationError, PluginRegistry
 from lionagi.plugins.trust import trust_plugin
-from lionagi.protocols.action.manager import ActionManager
+
+
+def _tools(*tools):
+    """The tools of a new Branch, holding these."""
+    made = Branch()._action_manager
+    made.register_tools(list(tools))
+    return made
+
 
 MANIFEST = """\
 name = "{name}"
@@ -65,7 +73,7 @@ class TestPluginToolIsBuiltFreshPerCall:
         _trust("p1")
         PluginRegistry.reset()
 
-        manager = ActionManager()
+        manager = _tools()
         first = manager.match_tool({"function": "greet", "arguments": {}})
         second = manager.match_tool({"function": "greet", "arguments": {}})
 
@@ -78,7 +86,7 @@ class TestPluginToolIsBuiltFreshPerCall:
         _trust("p1")
         PluginRegistry.reset()
 
-        manager = ActionManager()
+        manager = _tools()
         first = manager.match_tool({"function": "greet", "arguments": {}})
         second = manager.match_tool({"function": "greet", "arguments": {}})
 
@@ -106,7 +114,7 @@ class TestPluginToolIsBuiltFreshPerCall:
             classmethod(counting_activate_target),
         )
 
-        manager = ActionManager()
+        manager = _tools()
         manager.match_tool({"function": "greet", "arguments": {}})
         manager.match_tool({"function": "greet", "arguments": {}})
 
@@ -117,7 +125,7 @@ class TestPluginToolIsBuiltFreshPerCall:
         _trust("p1")
         PluginRegistry.reset()
 
-        manager = ActionManager()
+        manager = _tools()
         manager.match_tool({"function": "greet", "arguments": {}})
 
         assert "greet" not in manager.registry
@@ -129,7 +137,7 @@ class TestPluginActivationRevalidatesEachCall:
         _trust("p1")
         PluginRegistry.reset()
 
-        manager = ActionManager()
+        manager = _tools()
         assert (
             manager.match_tool({"function": "greet", "arguments": {}}).func_tool.function == "greet"
         )
@@ -144,7 +152,7 @@ class TestPluginActivationRevalidatesEachCall:
         _trust("p1")
         PluginRegistry.reset()
 
-        manager = ActionManager()
+        manager = _tools()
         assert (
             manager.match_tool({"function": "greet", "arguments": {}}).func_tool.function == "greet"
         )
@@ -162,7 +170,7 @@ class TestPluginActivationRevalidatesEachCall:
         _trust("p1")
         PluginRegistry.reset()
 
-        manager = ActionManager()
+        manager = _tools()
         assert (
             manager.match_tool({"function": "greet", "arguments": {}}).func_tool.function == "greet"
         )
