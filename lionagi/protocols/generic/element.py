@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_valid
 
 from lionagi._class_registry import _cut, _quoted, get_class
 from lionagi.ln import to_dict
-from lionagi.ln._json_dump import get_orjson_default, json_dumps
+from lionagi.ln._json_dump import get_json_default, json_dumps
 from lionagi.ln._json_load import json_loads
 from lionagi.ln._utils import now_utc
 from lionagi.ln.types import not_sentinel
@@ -234,7 +234,7 @@ def _lion_class_type(lion_class: Any) -> type[Element]:
     return resolved
 
 
-DEFAULT_ELEMENT_SERIALIZER = get_orjson_default(
+DEFAULT_ELEMENT_SERIALIZER = get_json_default(
     order=[Element, BaseModel],
     additional={
         Element: lambda o: o.to_dict(),

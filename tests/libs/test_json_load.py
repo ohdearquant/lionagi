@@ -1,23 +1,20 @@
 # Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
-"""Strict-loader migration gates; these do not approve stdlib call-site changes."""
+"""What ``json_loads`` reads, what it refuses, and where it says the refused part is."""
 
 from __future__ import annotations
 
 import json
 import math
 
-import orjson
 import pytest
 
 from lionagi import ln
 from lionagi.ln import _json_load
 
 
-def test_json_decode_error_keeps_the_native_class_and_stdlib_compatibility():
-    assert ln.JSONDecodeError is orjson.JSONDecodeError
-    assert issubclass(ln.JSONDecodeError, json.JSONDecodeError)
-    assert issubclass(ln.JSONDecodeError, ValueError)
+def test_json_decode_error_is_the_standard_class():
+    assert ln.JSONDecodeError is json.JSONDecodeError
 
 
 @pytest.mark.parametrize("input_type", (str, bytes, bytearray))
@@ -54,58 +51,50 @@ def test_json_loads_refuses_non_utf8_bytes(encoding):
         ln.json_loads(data)
 
 
-@pytest.mark.parametrize("data", ('{"x": }', '\n{"é": }', b'{"x":]'))
-def test_json_loads_reports_the_native_error_position(data):
-    # The messages are the standard parser's; the class and the position are orjson's.
-    with pytest.raises(orjson.JSONDecodeError) as native:
-        orjson.loads(data)
-    with pytest.raises(ln.JSONDecodeError) as shared:
+@pytest.mark.parametrize(
+    ("data", "pos", "lineno", "colno"),
+    (
+        ('{"x": }', 6, 1, 7),
+        ('\n{"é": }', 7, 2, 7),
+        (b'{"x":]', 5, 1, 6),
+    ),
+)
+def test_json_loads_reports_the_position_of_a_syntax_error(data, pos, lineno, colno):
+    with pytest.raises(ln.JSONDecodeError) as refused:
         ln.json_loads(data)
 
-    assert type(shared.value) is type(native.value)
-    for field in ("doc", "pos", "lineno", "colno"):
-        assert getattr(shared.value, field) == getattr(native.value, field)
-    assert isinstance(shared.value.msg, str)
-    assert isinstance(shared.value.doc, str)
-    assert isinstance(shared.value.pos, int)
+    error = refused.value
+    assert (error.pos, error.lineno, error.colno) == (pos, lineno, colno)
+    assert error.doc == (data if isinstance(data, str) else data.decode())
 
 
 @pytest.mark.parametrize(
-    "data",
+    ("data", "number"),
     (
-        "18446744073709551615",
-        "18446744073709551616",
-        "-9223372036854775808",
-        "-9223372036854775809",
-        "0.1",
-        "-0.0",
-        "123456789012345678901234567890",
-        "999999999999999999",
-        "-999999999999999999",
-        "9223372036854775807",
-        "1e99",
-        "-1.5E+99",
-        "123456789012345678e99",
-        "1e308",
-        "1.7976931348623157e308",
-        "1e-400",
+        ("18446744073709551615", 18446744073709551615),
+        ("18446744073709551616", 1.8446744073709552e19),
+        ("-9223372036854775808", -9223372036854775808),
+        ("-9223372036854775809", -9.223372036854776e18),
+        ("0.1", 0.1),
+        ("-0.0", -0.0),
+        ("123456789012345678901234567890", 1.2345678901234568e29),
+        ("999999999999999999", 999999999999999999),
+        ("-999999999999999999", -999999999999999999),
+        ("9223372036854775807", 9223372036854775807),
+        ("1e99", 1e99),
+        ("-1.5E+99", -1.5e99),
+        ("123456789012345678e99", 1.2345678901234568e116),
+        ("1e308", 1e308),
+        ("1.7976931348623157e308", 1.7976931348623157e308),
+        ("1e-400", 0.0),
     ),
 )
-def test_json_loads_keeps_native_numeric_results(data):
-    try:
-        native = orjson.loads(data)
-    except orjson.JSONDecodeError as native_error:
-        with pytest.raises(ln.JSONDecodeError) as shared_error:
-            ln.json_loads(data)
-        assert type(shared_error.value) is type(native_error)
-        assert shared_error.value.args == native_error.args
-        return
-    shared = ln.json_loads(data)
+def test_json_loads_reads_an_integer_past_64_bits_as_a_float(data, number):
+    read = ln.json_loads(data)
 
-    assert type(shared) is type(native)
-    assert shared == native
-    if isinstance(native, float):
-        assert math.copysign(1.0, shared) == math.copysign(1.0, native)
+    assert type(read) is type(number)
+    assert read == number
+    assert math.copysign(1.0, read) == math.copysign(1.0, number)
 
 
 class _RecordingDecoder:
@@ -165,35 +154,10 @@ def test_json_loads_refuses_a_memoryview():
         ln.json_loads(memoryview(b"{}"))
 
 
-def test_json_loads_does_not_call_orjson_loads(monkeypatch):
-    def refuse(*_args, **_kwargs):
-        raise AssertionError("orjson.loads was called")
-
-    monkeypatch.setattr(orjson, "loads", refuse)
-    assert ln.json_loads('{"a": [1, 2.5, null]}') == {"a": [1, 2.5, None]}
-    assert ln.fuzzy_json("{'a': 1,}") == {"a": 1}
-    assert ln.extract_json('```json\n{"a": 1}\n```') == {"a": 1}
-
-
-def test_reads_back_of_serialized_content_do_not_call_orjson_loads(monkeypatch):
-    from lionagi.ln._json_dump import _to_json_value
-    from lionagi.protocols.generic.element import Element
-
-    def refuse(*_args, **_kwargs):
-        raise AssertionError("orjson.loads was called")
-
-    monkeypatch.setattr(orjson, "loads", refuse)
-    assert ln.json_dumps({"k": [1, "x"]}, as_loaded=True) == {"k": [1, "x"]}
-    assert _to_json_value({"k": (1, 2)}) == {"k": [1, 2]}
-    element = Element(metadata={"caller key": "value"})
-    assert element.to_dict(mode="json")["metadata"]["caller key"] == "value"
-    assert "id" in element.to_dict(mode="db")
-
-
-def test_json_loads_keeps_the_last_of_duplicate_keys_as_orjson_did():
+def test_json_loads_keeps_the_last_of_duplicate_keys():
     data = '{"a": 1, "b": 2, "a": 3}'
 
-    assert ln.json_loads(data) == orjson.loads(data) == {"a": 3, "b": 2}
+    assert ln.json_loads(data) == {"a": 3, "b": 2}
 
 
 @pytest.mark.parametrize(
@@ -210,7 +174,7 @@ def test_json_loads_reports_where_a_refused_number_is(data, pos):
     with pytest.raises(ln.JSONDecodeError) as refused:
         ln.json_loads(data)
 
-    assert type(refused.value) is orjson.JSONDecodeError
+    assert type(refused.value) is ln.JSONDecodeError
     assert refused.value.pos == pos
 
 
@@ -316,56 +280,3 @@ def test_the_fuzzy_parsers_refuse_non_finite_numbers(token):
         ln.fuzzy_json('{"a": ' + token + "}")
     assert ln.extract_json('{"a": ' + token + "}") == []
     assert ln.extract_json('```json\n{"a": ' + token + "}\n```") == []
-
-
-@pytest.mark.parametrize(
-    "case",
-    (
-        "nan",
-        "infinity",
-        "negative-infinity",
-        "utf-16-bytes",
-        "utf-32-bytes",
-        "beyond-u64",
-        "u64-maximum",
-        "float",
-        "negative-zero",
-    ),
-)
-def test_native_encoder_fixtures_with_the_shared_decoder(case):
-    # These pin the native codec's boundaries for the issue's migration gate;
-    # they do not authorize changing any stdlib writer to these semantics.
-    value = {
-        "nan": float("nan"),
-        "infinity": float("inf"),
-        "negative-infinity": float("-inf"),
-        "utf-16-bytes": '{"x":1}'.encode("utf-16"),
-        "utf-32-bytes": '{"x":1}'.encode("utf-32"),
-        "beyond-u64": 18446744073709551616,
-        "u64-maximum": 18446744073709551615,
-        "float": 1.25,
-        "negative-zero": -0.0,
-    }[case]
-    if case in ("utf-16-bytes", "utf-32-bytes", "beyond-u64"):
-        with pytest.raises(orjson.JSONEncodeError):
-            orjson.dumps(value)
-        return
-
-    encoded = orjson.dumps(value)
-    decoded = ln.json_loads(encoded)
-    if case in ("nan", "infinity", "negative-infinity"):
-        assert encoded == b"null"
-        assert decoded is None
-    else:
-        assert (
-            encoded
-            == {
-                "u64-maximum": b"18446744073709551615",
-                "float": b"1.25",
-                "negative-zero": b"-0.0",
-            }[case]
-        )
-        assert type(decoded) is type(value)
-        assert decoded == value
-        if case == "negative-zero":
-            assert math.copysign(1.0, decoded) == -1.0

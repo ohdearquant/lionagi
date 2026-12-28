@@ -14,7 +14,7 @@ import re
 from base64 import b64encode
 from typing import Any
 
-from lionagi.ln import get_orjson_default, json_dumps, json_loads
+from lionagi.ln import get_json_default, json_dumps, json_loads
 
 __all__ = ("minimal_yaml",)
 
@@ -71,7 +71,7 @@ _ESCAPES = {
 _LONGEST_KEY = 122  # a longer one is written after a `?`, on a line of its own
 # A block that keeps the empty lines at its end. When it ends the document, `...` has to say so.
 _KEEPS_ITS_END = re.compile(r" ?\|2?\+\n")
-_as_json = get_orjson_default(
+_as_json = get_json_default(
     order=[bytes],
     additional={bytes: lambda data: b64encode(data).decode()},
     deterministic_sets=True,

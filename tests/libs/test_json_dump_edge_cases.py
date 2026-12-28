@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import decimal
+import json
 from enum import Enum
 from pathlib import Path
 
-import orjson
 import pytest
 
 from lionagi.ln._json_dump import (
@@ -65,7 +65,7 @@ def test_nested_structures():
     }
 
     result = json_dumps(nested)
-    data = orjson.loads(result)
+    data = json.loads(result)
 
     assert data["level1"]["level2"]["level3"] == [1, 2, 3]
     assert data["level1"]["level2"]["path"] == "/tmp/test"
@@ -81,7 +81,7 @@ def test_list_with_special_types():
     ]
 
     result = json_dumps(data, enum_as_name=True)
-    parsed = orjson.loads(result)
+    parsed = json.loads(result)
 
     assert parsed[0] == "/tmp"
     assert parsed[1] == "1.23"
@@ -118,7 +118,7 @@ def test_numeric_types():
         "zero": 0,
     }
     result = json_dumps(data)
-    parsed = orjson.loads(result)
+    parsed = json.loads(result)
     assert parsed == data
 
 
@@ -165,6 +165,6 @@ def test_allow_non_str_keys():
     data = {1: "one", 2: "two", 3: "three"}
 
     result = json_dumps(data, allow_non_str_keys=True)
-    parsed = orjson.loads(result)
+    parsed = json.loads(result)
 
     assert parsed == {"1": "one", "2": "two", "3": "three"}

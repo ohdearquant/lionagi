@@ -190,7 +190,7 @@ class TestDumpWithoutPandas:
     @staticmethod
     def _block_pandas(monkeypatch):
         # A None entry makes `import pandas` raise ImportError, leaving json/csv
-        # /orjson untouched — a precise stand-in for a pandas-free install.
+        # untouched — a precise stand-in for a pandas-free install.
         monkeypatch.setitem(sys.modules, "pandas", None)
         with pytest.raises(ImportError):
             import pandas  # noqa: F401
