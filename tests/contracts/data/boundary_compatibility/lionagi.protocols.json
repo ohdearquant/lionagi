@@ -19,7 +19,7 @@
       "__all__ = (\n    \"MCPSecurityConfig\",\n    \"read_mcp_config\",\n    \"validate_mcp_tool_admission\",\n)"
     ],
     "lionagi/protocols/action/tool.py": [
-      "__all__ = (\n    \"Tool\",\n    \"FuncTool\",\n    \"FuncToolRef\",\n    \"ToolRef\",\n)"
+      "__all__ = (\n    \"ActionGovernanceDeniedError\",\n    \"Tool\",\n    \"FuncTool\",\n    \"FuncToolRef\",\n    \"ToolRef\",\n)"
     ],
     "lionagi/protocols/action/tool_hooks.py": [
       "__all__ = (\n    \"ActionGovernanceDeniedError\",\n    \"ToolHookDeniedError\",\n    \"ToolPostDecision\",\n    \"ToolPostHook\",\n    \"ToolPreDecision\",\n    \"ToolPreHook\",\n    \"run_tool_post_hooks\",\n    \"run_tool_pre_hooks\",\n)"

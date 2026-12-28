@@ -60,7 +60,7 @@ def test_log_tool_use_names_the_removal_release_at_the_awaiting_line():
         asyncio.run(caller())
 
     warning = _naming(caught, REMOVED)
-    assert "log_tool_call" in str(warning.message)
+    assert "session.before" in str(warning.message)
     assert warning.filename == __file__
 
 

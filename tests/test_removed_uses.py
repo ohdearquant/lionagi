@@ -1513,7 +1513,7 @@ TOLD = [
     (
         "lionagi.protocols.action.tool_hooks",
         "ActionGovernanceDeniedError",
-        "2.0.0 has it in lionagi.protocols.action.tool",
+        "import it from lionagi.protocols.action.tool",
     ),
     (
         "lionagi.protocols.action.manager",
@@ -1533,7 +1533,7 @@ TOLD = [
     ("lionagi.ln.concurrency", "fail_at", "use asyncio.timeout_at"),
     ("lionagi.ln.concurrency.utils", "sigterm_received", "use loop.add_signal_handler of asyncio"),
     ("lionagi.ln.concurrency", "bounded_map", "use asyncio.TaskGroup with an asyncio.Semaphore"),
-    ("lionagi.ln", "get_orjson_default", "use get_json_default of lionagi.ln"),
+    ("lionagi.ln", "get_orjson_default", "use get_json_default of lionagi.ln, which 2.0.0 has"),
     ("lionagi.ln.types", "Registry", "lionagi 1.x keeps it"),
     ("lionagi.ln.concurrency", "fail_after", "use asyncio.timeout"),
     ("lionagi.ln.concurrency", "Event", "use asyncio.Event"),
@@ -1825,6 +1825,50 @@ async def test_what_lionagi_does_with_them_itself_is_not_said():
     assert "asked" in seen and len(seen) > 3
 
 
+@needs_hub
+def test_the_signals_of_a_graph_an_engine_runs_reach_the_observer_where_warnings_are_errors():
+    """The engine sends each signal in a task of its own, above which there is only the program's loop."""
+    from lionagi import Builder
+    from lionhub.orchestration.engines import Engine
+
+    session = Session(default_branch=a_branch(text("one")))
+    seen = []
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        session.observe(object, handler=lambda event, _: seen.append(type(event).__name__))
+    builder = Builder()
+    builder.add_operation("communicate", instruction="go")
+
+    async def program():
+        await Engine().new_run(session=session).run_dag(builder.get_graph())
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DeprecationWarning)
+        asyncio.run(program())
+    assert [name for name in seen if name.startswith("Node")] == [
+        "NodeQueued",
+        "NodeStarted",
+        "NodeCompleted",
+    ]
+
+
+async def test_a_method_that_leaves_still_answers_what_it_did():
+    session = Session(default_branch=a_branch())
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        session.gate(lambda action: action == "read")
+        assert await session.authorize("read") is True
+        assert await session.authorize("write") is False
+        assert await session.default_branch.authorize("write") is False
+        session.clear_gate()
+        assert await session.authorize("write") is True
+        kept = Kept(content=1)
+        first = kept.rehash()
+        assert first and first == kept.rehash()
+        kept.content = 2
+        assert kept.rehash() != first
+
+
 # ------ programs that use none of them
 
 
@@ -2052,6 +2096,22 @@ def test_a_function_for_process_groups_is_said_to_the_program_after_lionhub_took
     take = f"from lionagi.ln import {name}"
     assert not heard(lambda: exec(take, {"__name__": "lionhub.tools"}))
     assert len(heard(lambda: exec(take, {"__name__": "program"}))) == 1
+
+
+@pytest.mark.parametrize(
+    ("run", "said"),
+    [
+        ("lionagi_studio.a_server", 0),
+        ("lionhub.a_command", 0),
+        ("a_program.__main__", 1),
+        (None, 1),
+    ],
+)
+def test_a_module_run_as_main_is_whose_it_is_by_the_name_it_is_run_by(run, said):
+    spec = run and importlib.machinery.ModuleSpec(run, None)
+    module = {"__name__": "__main__", "__spec__": spec}
+    take = "from lionagi.ln.concurrency import sleep"
+    assert len(heard(lambda: exec(take, module))) == said
 
 
 def test_what_lionhub_uses_is_not_said():

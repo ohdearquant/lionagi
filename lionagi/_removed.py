@@ -506,7 +506,10 @@ METHODS: dict[str, str] = {
     "Event.as_fresh_event": _STAYS,
 }
 
-# persist_branch_end is said by lionagi.hooks.builtins itself
+# Its other five names moved to lionhub, and are said as moved.
+LEFT["lionagi.hooks.builtins"] = dict.fromkeys(
+    ("log_api_metrics", "log_tool_call", "log_tool_use"), _HOOKS
+)
 LEFT["lionagi.hooks"] = dict.fromkeys(
     (
         "DEFAULT_HOOKS",
@@ -519,13 +522,6 @@ LEFT["lionagi.hooks"] = dict.fromkeys(
         "build_session_bus",
         "hook",
         "load_hooks_for_agent",
-        "log_api_metrics",
-        "log_tool_call",
-        "log_tool_use",
-        "persist_branch_provenance",
-        "persist_message",
-        "persist_session_end",
-        "persist_session_start",
         "register_handler",
         "resolve_handler",
         "route_message_persistence",
@@ -567,8 +563,8 @@ LEFT["lionagi.protocols.action.manager"] = {
 }
 LEFT["lionagi.protocols.action.gate"] = {"*": _GATE}
 LEFT["lionagi.protocols.action.tool_hooks"] = {
-    "ActionGovernanceDeniedError": "2.0.0 has it in lionagi.protocols.action.tool",
     "*": _GATE,
+    **_from("lionagi.protocols.action.tool", "ActionGovernanceDeniedError"),
 }
 LEFT["lionagi.protocols.flow_requests"] = {"SPAWN_ALLOWED_OPERATIONS": _STAYS}
 LEFT["lionagi.protocols.generic"].update(
@@ -670,7 +666,7 @@ LEFT["lionagi.ln"].update(
         "race": "use asyncio.wait with return_when=asyncio.FIRST_COMPLETED",
         "acreate_path": "use create_path of lionagi.ln",
         "fuzzy_validate_pydantic": "use fuzzy_validate_mapping of lionagi.ln, then model_validate of the model",
-        "get_orjson_default": "use get_json_default of lionagi.ln",
+        "get_orjson_default": "use get_json_default of lionagi.ln, which 2.0.0 has",
         "retry": "write the loop, and catch what you retry on",
         "bounded_map": _EXECUTOR,
         "async_synchronized": "take the lock with async with, in the method",
@@ -773,7 +769,14 @@ _quiet: ContextVar[bool] = ContextVar("lionagi_removed_quiet", default=False)
 
 
 def _package(frame: FrameType) -> str:
-    return str(frame.f_globals.get("__name__")).partition(".")[0]
+    package = str(frame.f_globals.get("__name__")).partition(".")[0]
+    if (
+        package == "__main__"
+    ):  # a module of lionagi or the hub that `python -m` runs is still theirs
+        run = str(getattr(frame.f_globals.get("__spec__"), "name", None)).partition(".")[0]
+        if run == "lionagi" or run in _HUB:
+            return run
+    return package
 
 
 def _program(skip: int, passed_on: bool) -> FrameType | None:
