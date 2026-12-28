@@ -36,8 +36,14 @@ BeforeModelFn = Callable[[Run, Any, Sequence[Message]], str | None | Awaitable[s
   `run`, each turn of a run by itself, the one after an answer that cannot be used too, and whichever model it goes to. The hook is given the run, the
   model and the messages as they are sent, the system message among them. There is one place all of them pass, and the hook is
   asked there.
-- **Allowed.** The hook returns None. The messages are sent as they are: what is sent is what the run's record holds, so a hook cannot
-  change them. A function given as the model can.
+- **Allowed.** The hook returns None. The messages are sent as they are: what is sent is what the run's record holds. A function
+  given as the model can change them.
+- **A hook cannot change them.** Each is a `Message` of the runtime, a frozen dataclass that holds only texts and frozen images, and
+  they come in a tuple. It is not a message of the Branch, which can be assigned to: the request was made from those before the hook
+  is asked, so changing one there changes no text of this request, and the next request is asked about anew. An assignment to a
+  `Message` raises, and a hook that raises refuses. A guard of the Session is therefore asked about the very text the model gets,
+  whatever a hook of the Branch does after it. Code that goes round a frozen dataclass with `object.__setattr__` is not stopped: a
+  hook is part of the program and not outside it.
 - **Refused.** It returns a text. The model is not asked, and the operation raises a `RequestRefusedError` with the text. No model
   reads it, as none was asked. The error is an `ExecutionError`, and a `parse` that would keep the unparsed text, or a `ReAct` that
   would go on, raises it all the same. It is not asked again.
@@ -60,7 +66,8 @@ stays what it is, a listener of the conversation that can refuse a turn of it.
 
 Checked by: each way to ask a model with a hook that refuses and with one that does not; clones, a clone of a clone and a flow; a
 Branch that joins later and one that leaves; a refusal at the second request of a run; an answer that cannot be used and is asked
-for again; `parse` under each `handle_validation`; and a hook that waits while another Branch asks the same model.
+for again; a hook that assigns to the messages, their images and the conversation after a guard let the request go; `parse` under
+each `handle_validation`; and a hook that waits while another Branch asks the same model.
 
 The event text of D2 names `Tools`, the Branch's registry, where it named the class it extends.
 

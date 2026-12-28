@@ -299,10 +299,12 @@ class Watched:
             lent.end()
 
     async def _allowed(self, messages: list[Message]) -> None:
-        """Raises what the first hook says that refuses the request."""
+        """Raises what the first hook says that refuses the request. A hook cannot change what is sent: a
+        `Message` is frozen, and so is all it holds."""
+        shown = tuple(messages)
         for hook in (*self._branch._shared[2], *self._branch._model_befores):
             try:
-                said = hook(self.run, self._model, tuple(messages))
+                said = hook(self.run, self._model, shown)
                 if inspect.isawaitable(said):
                     said = await said
             except Exception as e:

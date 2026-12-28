@@ -4,6 +4,7 @@ import asyncio
 import json
 import re
 from contextlib import aclosing, suppress
+from dataclasses import FrozenInstanceError, fields
 from pathlib import Path
 
 import pytest
@@ -22,7 +23,7 @@ from lionagi.runtime.record import Kind
 from lionagi.runtime.spec import spec_name
 from lionagi.session.control import LoopDirective
 
-from ._programs import Kept, New, _as_sent, echo
+from ._programs import IMAGE, Kept, New, _as_sent, echo
 from .test_flow import asks, calls, graph
 from .test_rounds import DONE, says
 from .test_run import Served, everything
@@ -314,7 +315,7 @@ async def test_every_request_to_a_model_asks_the_sessions_hook_once(way, refuses
     @session.before_model
     async def guard(run, model, messages):
         assert isinstance(messages, tuple)  # nothing can be put in or taken out
-        asked.append((run.id, model, [{"role": m.role, "content": _as_sent(m)} for m in messages]))
+        asked.append((run.id, model, _all_as_sent(messages)))
         return "not that" if refuses else None
 
     if refuses:
@@ -328,6 +329,45 @@ async def test_every_request_to_a_model_asks_the_sessions_hook_once(way, refuses
     assert model is made and "Tell me." in str(messages)
     if "clone" not in way:
         assert run == session.bus.events("run.started")[-1].payload["run"]
+
+
+def _all_as_sent(messages):
+    return [{"role": m.role, "content": _as_sent(m)} for m in messages]
+
+
+def _assigns_quietly(part):
+    for field in fields(part):
+        with suppress(FrozenInstanceError):
+            setattr(part, field.name, "other")
+
+
+@pytest.mark.parametrize("quiet", [True, False])
+async def test_a_hook_cannot_change_what_the_guard_before_it_let_through(quiet):
+    """What the provider gets is what the Session's guard was shown, whatever a Branch's hook after it does."""
+    made, shown = New("Hello.", "Hello."), []
+    session = Session(default_branch=made.branch)
+    await made.branch.communicate("Who are you?")
+    made.sent.clear()
+    session.before_model(lambda run, model, messages: shown.append(_all_as_sent(messages)))
+
+    @made.branch.before_model
+    def changes(run, model, messages):
+        for message in messages:
+            if not quiet:
+                message.content = "other"
+            for part in (message, *(p for p in message.parts if not isinstance(p, str))):
+                _assigns_quietly(part)
+        for kept in made.branch.messages:  # the conversation, from which the request was made
+            kept.content = type(kept.content)()
+
+    ask = made.branch.chat("Tell me.", images=[IMAGE])
+    if quiet:
+        assert await ask == "Hello."
+        assert made.sent == shown and IMAGE in str(shown) and "Who are you?" in str(shown)
+    else:
+        with pytest.raises(RequestRefusedError, match="^changes failed, FrozenInstanceError$"):
+            await ask
+        assert made.sent == [] and len(shown) == 1
 
 
 async def test_a_refused_request_is_told_with_nothing_of_the_call_before_it():
