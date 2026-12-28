@@ -38,7 +38,8 @@ Required checks, besides D7's:
 
 ## Amendment 2 (2026-12-28): the collections are Python's own types
 
-D2's open rows are answered with form A. `Pile` and `Progression` leave lionagi 2.0 and stay in 1.x.
+D2's open rows are answered with form A. `Pile` and `Progression` leave lionagi 2.0 and stay in 1.x. The 2.0.0b1 of
+January 1 still contains both; they leave in a later beta, before the final 2.0.0.
 
 - `branch.messages`, `branch.logs` and `session.branches` are tuples, `branch.progression` is a tuple of ids, and a graph keeps
   its nodes and edges in dictionaries by id, as form A says. Adding and removing go through `branch.msgs`, and a Branch of a
