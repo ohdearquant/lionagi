@@ -52,7 +52,7 @@ class PluginRecord:
     """One plugin's resolved state, as ``PluginRegistry.list_plugins`` gives it."""
 
     name: str
-    """Manifest `name:` field (the namespace), or the directory name when the manifest is invalid."""
+    """Manifest `name` (the namespace), or the directory name when the manifest is invalid."""
     dir_name: str
     bundle_dir: Path
     manifest_path: Path
@@ -160,7 +160,7 @@ def _build_snapshot() -> list[PluginRecord]:
         return records  # and the settings file is not read: it says nothing about these
     settings = read_user_settings()
 
-    # Two plugins declaring the same `name:` field is a namespace collision —
+    # Two plugins declaring the same `name` is a namespace collision —
     # nothing else about them is well-defined until resolved.
     by_name: dict[str, list[DiscoveredPlugin]] = {}
     for d in valid:

@@ -85,7 +85,9 @@ class SettingsNotConvertedError(SettingsError):
         super().__init__(
             f"{path} is a settings file of lionagi 1.x. lionagi 2 reads "
             f"{path.with_suffix('.toml')}, which does not exist. Write it with: "
-            f"{convert_command(path)}. The YAML file stays as it is, for lionagi 1.x."
+            f"{convert_command(path)}. The YAML file stays as it is, for lionagi 1.x. The command "
+            "reads YAML with PyYAML, which lionagi 1.x installs: where lionagi 2 is installed alone, "
+            "run 'pip install pyyaml' first."
         )
 
 

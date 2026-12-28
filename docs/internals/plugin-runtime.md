@@ -72,7 +72,7 @@ lionagi 1.x wrote the same settings to `settings.yaml` and read a manifest from 
   warning gives the command once in a process.
 - When a plugin with a valid `plugin.toml` is found and the settings directory has only a `settings.yaml`, `user_settings_path()`
   raises `SettingsNotConvertedError`, which names the command. The operation whose tool call asked
-  ends with it (`lionagi/operations/act/act.py`). Without such a plugin the settings are not read at all.
+  ends with it (`lionagi/operations/act/act.py`). Without such a plugin a tool call does not read the settings.
 - A `settings.yaml` or `settings.toml` in the `.lionagi` directory of a project is not read. A warning
   names it once in a process (`lionagi/plugins/discovery.py`).
 

@@ -21,6 +21,10 @@
       "layer": "foundation",
       "owner": "path_configuration"
     },
+    "lionagi._toml": {
+      "layer": "foundation",
+      "owner": "path_configuration"
+    },
     "lionagi.backends": {
       "layer": "adapter",
       "owner": "backends"
