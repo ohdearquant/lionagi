@@ -696,7 +696,8 @@ class Context:
         self.directive: Directive | None = None
 
     def get(self, name: str) -> Any:
-        return self.run.resolve(name)
+        """What *name* resolves to, as a copy: the handler may change it, and the record stays."""
+        return _captured(self.run.resolve(name))
 
     def emit(self, kind: str, **payload: Any) -> None:
         self.actor.bus.emit(kind, run=self.run.id, alias=self.alias, **payload)
@@ -1853,7 +1854,8 @@ class Actor:
         if prior:  # the effect wait (C6); a command it waits for settles itself, however it ends
             await asyncio.wait(prior)
         try:
-            args = await self._deref(run, la)
+            # copied: a field validation passes through would hand the handler the record's own value
+            args = _captured(await self._deref(run, la))
             request = handler.spec.model_validate(args)
         except KeyError as e:
             return Result(
@@ -2673,25 +2675,20 @@ class _Walk:
                 self.named |= node.named
                 fields: dict[str, Any] = {}
                 sizes: dict[str, int] = {}  # what each field landed as
-                size = 0  # what `_size(fields)` counts, kept as the fields land, scanned whole once at the end
+                size = 0  # what `_size(fields)` counts, kept as the fields land
                 past = f"line {node.line}: the OUT{{}} fields together are past the size limit of {LIMIT}"
                 for key, v in node.fields:
                     if (
                         key in fields
                     ):  # a key written again holds only its last value: what that one landed
-                        size -= sizes[key]  # as leaves, whatever a command made of it since
+                        size -= sizes[key]  # as leaves
                     fields[key] = await evaluate(v, reader)
                     sizes[key] = 1 + len(key) + _size(fields[key])
                     size += sizes[key]
                     # counted as a dict literal is: no field after the one that takes it past the limit runs
                     if size > LIMIT:
                         raise EvalError(past)
-                # a value a command grew after its field was counted, through the pointer both hold: the
-                # whole is measured once more as it is emitted
-                if _size(fields) > LIMIT:
-                    raise EvalError(past)
-                # what is emitted is a copy of what was measured: a command still settling after the walk
-                # holds the stored value, and grows that, not the output
+                # what is emitted is a copy: a hook or `accept` that changes the output leaves the record
                 try:
                     fields = _captured(fields)
                 except (

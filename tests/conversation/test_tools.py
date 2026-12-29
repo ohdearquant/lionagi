@@ -406,7 +406,7 @@ async def test_a_hook_before_the_call_may_change_or_refuse_it():
 
 
 async def test_a_hook_after_the_call_may_put_another_result_in_its_place():
-    b, _ = a_branch(later, broken)
+    b, store = a_branch(later, broken)
     seen, other = [], {}
 
     @b.actor.after
@@ -418,7 +418,10 @@ async def test_a_hook_after_the_call_may_put_another_result_in_its_place():
     with pytest.raises(LookupError, match="no key"):
         await called(b, "broken", text="key")
     other["value"] = {"said": "---"}
-    assert await called(b, "later", text="x") == {"said": "---"} != made
+    given = await called(b, "later", text="x")
+    assert given == {"said": "---"} != made
+    given["said"] = "changed by who asked"  # its own: the run holds what the hook put there
+    assert [e.content.value for e in await results(store, store.opened[-1])] == [{"said": "---"}]
     other["value"], other["error"] = None, "it failed"
     with pytest.raises(RuntimeError, match="^it failed$"):
         await called(b, "broken", text="key")

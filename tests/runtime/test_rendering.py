@@ -3,6 +3,7 @@ keeps no text, and what a handler does later to a value leaves what the model wa
 
 import asyncio
 from collections import Counter
+from typing import Any
 
 import pytest
 from pydantic import BaseModel
@@ -28,6 +29,12 @@ class Spoil(BaseModel):
     name: str
 
 
+class Take(BaseModel):
+    """Change what a pointer brought."""
+
+    page: Any
+
+
 READ_A = "<lact a>rows(n=1)</lact>"
 READ_B = "<lact b>rows(n=2)</lact>"
 DONE = 'OUT{answer: "done"}'
@@ -44,6 +51,11 @@ def play(*turns: str, watch=lambda run: None):
     @actor.handler(Spoil)
     def spoil(req, ctx):
         ctx.get(req.name)["page"].append("spoiled")
+        return "changed"
+
+    @actor.handler(Take)
+    def take(req, ctx):
+        req.page["page"].append("spoiled")
         return "changed"
 
     said, seen = iter(turns), []
@@ -123,3 +135,18 @@ def test_a_value_changed_where_it_is_held_does_not_change_what_the_model_was_sho
     assert run.record.get("c").kind is Kind.RESULT and run.record.get("c").content.ok
     assert "spoiled" not in shown(seen[1], run, "a")
     assert shown(seen[2], run, "a") == shown(seen[1], run, "a")
+
+
+@pytest.mark.parametrize("spoil", ['spoil(name="a")', "take(page=*a)"], ids=["get", "argument"])
+def test_what_a_handler_is_given_of_an_earlier_result_is_its_own_to_change(spoil):
+    # hidden and shown again, the entry is rendered anew from what the record holds
+    run, seen = play(
+        READ_A,
+        f"<lact c>{spoil}</lact>",
+        '<lact h>context.hide(refs=["a"])</lact>',
+        '<lact s>context.show(refs=["a"])</lact>',
+        DONE,
+    )
+    assert run.record.get("c").content.value == "changed"
+    assert run.record.get("a").content.value == {"page": [1, 1, 1]}
+    assert shown(seen[4], run, "a") == shown(seen[1], run, "a")
