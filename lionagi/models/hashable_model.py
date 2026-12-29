@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict
 from typing_extensions import Self
 
 from .. import ln
+from .._removed import warn_form_method
 
 ConversionMode = Literal["python", "json", "db"]
 
@@ -45,6 +46,7 @@ class HashableModel(BaseModel):
 
     def to_dict(self, mode: ConversionMode = "python", **kw) -> dict:
         """Converts this Element to a dictionary."""
+        warn_form_method(type(self), "to_dict")
         match mode:
             case "python":
                 return self._to_dict(**kw)
@@ -60,6 +62,7 @@ class HashableModel(BaseModel):
 
     @classmethod
     def from_dict(cls, data: dict, mode: ConversionMode = "python", **kw) -> Self:
+        warn_form_method(cls, "from_dict")
         match mode:
             case "python":
                 return cls.model_validate(data, **kw)
@@ -76,7 +79,7 @@ class HashableModel(BaseModel):
 
     def to_json(self, decode: bool = True, **kw) -> bytes | str:
         """Converts this Element to a JSON string."""
-
+        warn_form_method(type(self), "to_json")
         dict_ = self._to_dict(**kw)
         return ln.json_dumps(
             dict_,
@@ -90,6 +93,7 @@ class HashableModel(BaseModel):
     @classmethod
     def from_json(cls, data: bytes | str, mode: ConversionMode = "json", **kwargs) -> Self:
         """Creates an instance of this class from a JSON string."""
+        warn_form_method(cls, "from_json")
         return cls.from_dict(data, mode=mode, **kwargs)
 
     __hash__ = None

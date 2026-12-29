@@ -553,6 +553,9 @@ class PluginRegistry:
         capability, across every live-eligible plugin. Consumed by
         ``EndpointRegistry.match`` on a resolution miss; see docs/internals/runtime.md.
         """
+        from lionagi._removed import warn_method
+
+        warn_method("PluginRegistry.active_provider_targets")
         active, _, _ = _fresh_active_plugins(cls._ensure_loaded())
         out: list[tuple[str, str]] = []
         for plugin_name, fresh in active.items():

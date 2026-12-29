@@ -50,6 +50,9 @@ class TaskGroup:
         name: str | None = None,
     ) -> R:
         """Start a task and wait for task_status.started() before returning."""
+        from lionagi._removed import warn_method
+
+        warn_method("TaskGroup.start")
         return await self._tg.start(func, *args, name=name)
 
 

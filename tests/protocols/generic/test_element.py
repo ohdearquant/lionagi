@@ -52,6 +52,13 @@ def test_element_equality():
     assert element1 == element1
 
 
+def test_to_dict_and_to_json_take_include_and_exclude():
+    element = Element()
+    for mode in ("python", "json"):
+        assert element.to_dict(mode=mode, include={"id"}) == {"id": str(element.id)}
+    assert set(element.to_dict(exclude={"metadata"})) == {"id", "created_at"}
+
+
 def test_element_to_dict():
     element = Element()
     element_dict = element.to_dict()

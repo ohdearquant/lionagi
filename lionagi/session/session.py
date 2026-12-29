@@ -25,7 +25,13 @@ from pydantic import (
 from typing_extensions import Self
 
 from lionagi._deprecation import REMOVAL_RELEASE
-from lionagi._removed import check_call, check_observed, warn_method, warn_removed
+from lionagi._removed import (
+    NEW_ON_BRANCH,
+    check_call,
+    check_observed,
+    warn_method,
+    warn_removed,
+)
 from lionagi.protocols.memory import InMemoryStore, MemoryStore
 from lionagi.protocols.types import (
     ID,
@@ -155,6 +161,8 @@ class Session(Node, Relational):
 
     def register_operation(self, operation: str, func: Callable, *, update: bool = False):
         self._operation_manager.register(operation, func, update=update)
+        if operation in NEW_ON_BRANCH:
+            warn_removed("operation-name", passed_on=True, name=operation)
 
     def operation(self, name: str | None = None, *, update: bool = False):
         """Decorator to register a function as a named operation."""

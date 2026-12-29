@@ -31,6 +31,7 @@ from ._moved import MOVED
 __all__ = (
     "LEFT",
     "MANAGER_METHODS",
+    "NEW_ON_BRANCH",
     "REMOVED",
     "OldAttribute",
     "check_call",
@@ -228,6 +229,11 @@ REMOVED: dict[str, tuple[str, str]] = {
         "OperationManager of lionagi.operations.manager",
         "register an operation on a Session with register_operation",
     ),
+    # ADR-0159 Amendment 13
+    "operation-name": (
+        "an operation named {name}",
+        "register it under another name, since Branch has {name} itself in 2.0.0",
+    ),
     # ADR-0159 Amendments 10 to 12, with `instead` from `LEFT`
     "name": ("{name} from {module}", "{instead}"),
     # with `instead` from `METHODS`
@@ -236,6 +242,8 @@ REMOVED: dict[str, tuple[str, str]] = {
         "{name}, with every adapter",
         "write each item with to_dict and read it back with from_dict, and keep a collection as a list of those dicts",
     ),
+    # ADR-0162 D6
+    "form-method": ("{name}", "call {instead}, which pydantic gives every model"),
     "spec-adapter": ("adapter= of {name}", "leave it out; the model is a pydantic model"),
     "capabilities": ("Branch.{name}", "give the Branch a tool that takes the same fields"),
     # ADR-0162 Amendment 3
@@ -254,6 +262,9 @@ REMOVED: dict[str, tuple[str, str]] = {
         "loop over Graph.{name}.values(), since in 2.0.0 it is a dict by id and looping over it gives the ids",
     ),
 }
+
+# The names `Branch` gains in 2.0.0. It is asked for an operation before the functions that were registered.
+NEW_ON_BRANCH = frozenset(("actor", "after", "before", "before_model", "model_befores"))
 
 _MAKE = "make the message from its class, as Instruction(content={'instruction': ...})"
 # What to use instead of each method of MessageManager that the messages of a Branch do not have in 2.0.0.
@@ -504,6 +515,18 @@ METHODS: dict[str, str] = {
     "Node.rehash": _NODE,
     "Event.assert_completed": "compare its status with EventStatus.COMPLETED",
     "Event.as_fresh_event": _STAYS,
+    "TaskGroup.start": "call start_soon with an asyncio.Event that the function sets, and wait for the event",
+    "CapacityLimiter.remaining_tokens": "read available_tokens",
+    "CapacityLimiter.acquire_on_behalf_of": "call acquire; in 2.0.0 any task may release",
+    "CapacityLimiter.release_on_behalf_of": "call release; in 2.0.0 any task may release",
+    "PluginRegistry.active_provider_targets": _STAYS,
+}
+# What pydantic has in place of each method the forms of lionagi inherit from HashableModel.
+FORM_METHODS: dict[str, str] = {
+    "to_dict": "model_dump",
+    "to_json": "model_dump_json",
+    "from_dict": "model_validate",
+    "from_json": "model_validate_json",
 }
 
 # Its other five names moved to lionhub, and are said as moved.
@@ -578,6 +601,8 @@ LEFT["lionagi.protocols.messages"].update(
     {
         **dict.fromkeys(("CustomParser", "CustomRenderer", "StructureFormat"), _STAYS),
         "create_message": _MAKE,
+        "parse_assistant_response": "a Branch reads the answer of a model itself in 2.0.0",
+        "DEFAULT_SYSTEM": _STAYS,
         "prepare_messages_for_chat": _COMPILED,
     }
 )
@@ -730,6 +755,38 @@ LEFT["lionagi.libs"] = {
         ),
         _STAYS,
     ),
+    **dict.fromkeys(
+        (
+            "DANGEROUS_CHARS",
+            "GLOB_CHARS",
+            "check_add_dir_safe",
+            "check_add_dirs_safe",
+            "check_path_safe",
+            "check_paths_safe",
+            "contain_path_in_root",
+            "contain_paths_in_root",
+            "contain_relative_path",
+            "safe_join",
+            "validate_name",
+            "validate_path_component",
+        ),
+        "use contain_and_resolve of lionagi.libs.path_safety, which raises ValueError for a path outside the root",
+    ),
+    **dict.fromkeys(
+        ("DENIED_NAMES", "is_protected_name", "resolve_workspace_path"),
+        "use contain_and_resolve of lionagi.libs.path_safety, and refuse a symlink and a file such as .env yourself",
+    ),
+    **dict.fromkeys(
+        (
+            "validate_dict_kwargs_params",
+            "validate_list_dict_str_keys",
+            "validate_same_dtype_flat_list",
+            "validate_str_str_dict",
+        ),
+        "declare a pydantic field of that type",
+    ),
+    "MinimalDumper": "use a dumper of PyYAML",
+    "NumericType": "write a typing.TypeVar of your own",
 }
 LEFT["lionagi.settings"] = dict.fromkeys(
     (
@@ -845,6 +902,12 @@ def warn_removed_name(key: str, /, **names: Any) -> None:
 def warn_method(name: str) -> None:
     """Say `METHODS[name]` at the line of the program that calls or reads the method this is called from."""
     warn_removed("method", skip=2, name=name, instead=METHODS[name])
+
+
+def warn_form_method(form: type, method: str) -> None:
+    """Say what pydantic has in place of `method`, at the line of the program that calls it on `form`."""
+    name = f"{form.__name__}.{method}"
+    warn_removed("form-method", skip=2, name=name, instead=FORM_METHODS[method])
 
 
 @contextmanager
