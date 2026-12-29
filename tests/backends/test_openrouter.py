@@ -6,7 +6,7 @@ import pytest
 
 from lionagi.backends import OpenRouter, OpenRouterError
 from lionagi.backends import openrouter as mod
-from lionagi.runtime import Actor, Kind, Message, Profile, RunRequest
+from lionagi.runtime import Actor, Exhausted, Kind, Message, Profile, RunRequest
 from lionagi.runtime.checkpoint import entry_of, entry_row
 from lionagi.runtime.lndl import parse
 
@@ -258,11 +258,28 @@ def test_a_sampled_again_answers_bill_is_kept_in_the_envelope(monkeypatch):
     }
     monkeypatch.setattr(mod, "_post", _answers(nothing, fine))
     backend = OpenRouter(model="m", retries=1)
-    assert asyncio.run(backend([Message("user", "hi")])) == "ok"
+    reply = asyncio.run(backend([Message("user", "hi")]))
     call = backend.calls[-1]
+    assert reply == "ok" and reply.cost == call["total_cost_usd"]
     assert call["attempts"] == 2 and call["total_cost_usd"] == pytest.approx(0.35)
     assert call["usage"]["output_tokens"] == 90 and call["usage"]["input_tokens"] == 200
     assert [u["cost"] for u in call["attempt_usage"]] == [0.25, 0.10]
+
+
+def test_a_reply_says_what_its_call_cost_and_none_when_the_provider_did_not(monkeypatch):
+    unsaid = {"choices": [{"message": {"content": "b"}, "finish_reason": "stop"}], "usage": {}}
+    monkeypatch.setattr(mod, "_post", _answers(_ok("a"), unsaid))
+    backend = OpenRouter(model="m")
+    first, second = (asyncio.run(backend([Message("user", "hi")])) for _ in range(2))
+    assert (first, first.cost) == ("a", 0.001)
+    assert (second, second.cost) == ("b", None)
+
+
+def test_a_run_ends_once_its_calls_have_cost_its_budget(monkeypatch):
+    monkeypatch.setattr(mod, "_post", _answers(*[_ok("still thinking")] * 3))
+    request = RunRequest(inputs=("go",), max_turns=5, cost_budget=0.0015)
+    run = asyncio.run(Actor("a").run(Profile("p"), request, OpenRouter(model="m")))
+    assert run.outcome == Exhausted(2, "cost") and run.cost == pytest.approx(0.002)
 
 
 def test_a_call_that_fails_after_a_billed_attempt_keeps_the_bill(monkeypatch):

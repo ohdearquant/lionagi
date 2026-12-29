@@ -425,6 +425,7 @@ class Anthropic:
             reply = Reply(
                 normalize(text),
                 prompt_tokens=prompt,
+                cost=envelope["total_cost_usd"],
                 refused=refused,
                 limited=envelope["finish_reason"] == "length",
             )

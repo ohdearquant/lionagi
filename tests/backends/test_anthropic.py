@@ -201,10 +201,9 @@ def test_cost_is_the_dated_table_at_the_requests_tier_and_unknown_for_a_model_it
     monkeypatch.setattr(mod, "_post", _answers(under, over, other))
     backend = Anthropic(model="claude-haiku-5-5")
     view = [Message("user", "hi", name="j")]
-    asyncio.run(backend(view))
-    asyncio.run(backend(view))
-    asyncio.run(backend(view))
+    replies = [asyncio.run(backend(view)) for _ in range(3)]
     a, b, c = backend.calls
+    assert [r.cost for r in replies] == [call["total_cost_usd"] for call in backend.calls]
     assert a["tier"] == "up to 100000"
     assert a["total_cost_usd"] == pytest.approx(
         (1000 * 0.10 + 2000 * 0.125 + 1000 * 0.20 + 50_000 * 0.01 + 500 * 0.50) / 1e6
