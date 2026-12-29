@@ -492,9 +492,14 @@ A person whose Antigravity CLI keeps its sign-in in the login keychain signs in 
 service denied, or runs the CLI themselves outside lionagi, where this policy does not apply. A sign-in
 kept in a file is readable to the child and to the commands it runs, which have the network, so a command
 the child was tricked into running can send it elsewhere. Amendment 4 names that limit, and no policy here
-removes it: the CLI must read the file in the sandbox its commands run in. It exposes one login, where the
+removes it: the CLI reads the file in the sandbox its commands run in. It exposes one login, where the
 setting exposed every keychain item `/usr/bin/security` may read. The CLI reference states the cost before
 the steps and advises against it for work on untrusted input.
+
+The commands cannot be given a stricter profile of their own: a child inherits the sandbox, and macOS
+refuses to apply a second one inside it. A rule that lets only the CLI's own program read the file
+(`process-path`) is accepted by the profile compiler of macOS 27.2. Whether it holds is not measured, and it
+would not stop a file tool that runs in the CLI's own process, so it is not part of this decision.
 
 Required checks:
 

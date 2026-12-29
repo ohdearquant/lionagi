@@ -464,8 +464,8 @@ once with the keychain out of reach, `agy` keeps the sign-in in a file instead, 
 
 **Decide first whether you accept what that costs.** The agent can read the file, and so can every command it
 runs. A `gemini-cli` agent always has network access, so a command it was tricked into running could send the
-sign-in elsewhere. lionagi cannot hide the file from those commands, because `agy` runs them in the sandbox it
-reads the file in. Do this only with an account you would hand to the agent, and not for agents that work on
+sign-in elsewhere. lionagi does not hide the file from those commands: `agy` runs them in the sandbox it reads the
+file in. Do this only with an account you would hand to the agent, and not for agents that work on
 code or text you do not trust. Otherwise leave the sign-in in the keychain and run `agy` yourself, outside
 lionagi.
 
