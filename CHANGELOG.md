@@ -124,8 +124,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 - `lionagi.adapters`, `adapt_to` and `adapt_from` of a `Node` or a `Pile` with their async forms,
   `Pile.list_adapters`, and `adapter=` of `Operable.create_model`, `Operative` and
-  `Step.request_operative`. Write a `Pile` with `dump` or `to_df`, and anything else with `to_dict` and
-  `from_dict`. The first use of the `lionagi_async_pg` key no longer advises to register that adapter: a
+  `Step.request_operative`. Write each item with `to_dict` and read it with `from_dict`, and keep a
+  collection as a list of those dicts. The first use of the `lionagi_async_pg` key no longer advises to register that adapter: a
   `Node` of 2.0.0 has no adapters.
 
 - `Branch.capabilities`, `Branch.grant_capabilities` and `Branch.revoke_capabilities`. Give the Branch a
