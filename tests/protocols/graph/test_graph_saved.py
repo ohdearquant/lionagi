@@ -86,6 +86,36 @@ def test_a_loaded_1x_graph_saves_and_loads_again_in_the_same_order():
     assert list(again.internal_edges) == [edge.id for edge in edges]
 
 
+@pytest.mark.parametrize(
+    ("field", "kind"), [("internal_nodes", "Node"), ("internal_edges", "Edge")]
+)
+@pytest.mark.parametrize("form", ["1.x", "2.0", "list"])
+def test_two_saved_items_with_one_id_are_refused(field, kind, form):
+    if form == "1.x":
+        saved, _nodes, _edges = _saved_by_1x()
+    else:
+        saved = _chain()[0].to_dict()
+    items = saved[field]["collections"]
+    items.append(dict(items[0]))
+    if form == "list":
+        saved[field] = items
+
+    with pytest.raises(ValueError, match=f"two saved {kind}s have one id"):
+        Graph.from_dict(saved)
+
+
+@pytest.mark.parametrize("end", ["head", "tail"])
+def test_a_saved_edge_that_joins_a_node_the_graph_does_not_hold_is_refused(end):
+    graph, _nodes, edges = _chain()
+    saved = graph.to_dict()
+    saved["internal_edges"]["collections"][1][end] = str(uuid4())
+
+    with pytest.raises(
+        ValueError, match=f"edge {edges[1].id} joins a node the graph does not hold"
+    ):
+        Graph.from_dict(saved)
+
+
 @pytest.mark.parametrize("field", ["internal_nodes", "internal_edges"])
 @pytest.mark.parametrize(
     "wrong",

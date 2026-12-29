@@ -1,5 +1,6 @@
 """Coverage gap tests for lionagi/protocols/generic/log.py."""
 
+import json
 import logging
 from unittest.mock import patch
 
@@ -98,6 +99,14 @@ class TestDataLoggerInitFromDict:
         with pytest.raises(ValueError, match="does not name the saved Logs"):
             DataLogger(logs=saved, auto_save_on_exit=False)
 
+    @pytest.mark.parametrize("form", ["saved", "list"])
+    def test_two_saved_logs_with_one_id_are_refused(self, form):
+        log_ = Log(content={"x": 1})
+        items = [log_.to_dict(), log_.to_dict()]
+        saved = {"collections": items, "progression": {"order": [str(log_.id)]}}
+        with pytest.raises(ValueError, match="two saved Logs have one id"):
+            DataLogger(logs=saved if form == "saved" else items, auto_save_on_exit=False)
+
 
 # DataLogger.log — capacity auto-dump failure
 
@@ -178,6 +187,43 @@ class TestDataLoggerDump:
         ):
             with pytest.raises(RuntimeError, match="unexpected disk failure"):
                 dl.dump(persist_path=json_path)
+
+
+# What a dump removes when the logs change while it writes
+
+
+class TestDumpWhileLogsChange:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("way", ["dump", "adump", "at exit"])
+    async def test_only_the_logs_it_wrote_are_removed(self, tmp_path, way):
+        import lionagi.protocols.generic.log as log_module
+
+        dl = DataLogger(persist_dir=tmp_path, auto_save_on_exit=False)
+        written, replaced = Log(content={"x": 1}), Log(content={"x": 2})
+        dl.log(written)
+        dl.log(replaced)
+        newer = Log.from_dict({**replaced.to_dict(), "content": {"x": "newer"}})
+        added = Log(content={"x": 3})
+        serialize = log_module._serialize_records
+
+        def serialize_while_logs_change(records, obj_key):
+            dl.log(newer)
+            dl.log(added)
+            return serialize(records, obj_key)
+
+        with patch.object(log_module, "_serialize_records", serialize_while_logs_change):
+            if way == "dump":
+                dl.dump()
+            elif way == "adump":
+                await dl.adump()
+            else:
+                dl.save_at_exit()
+
+        assert newer.id == replaced.id
+        assert [log.content for log in dl.logs] == [{"x": "newer"}, {"x": 3}]
+        (file,) = tmp_path.iterdir()
+        saved = [json.loads(line) for line in file.read_text().splitlines()]
+        assert [row["content"] for row in saved] == [{"x": 1}, {"x": 2}]
 
 
 # DataLogger.adump

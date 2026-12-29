@@ -32,6 +32,7 @@ from lionagi.ln.concurrency import (
 )
 from lionagi.operations._unrecorded import unrecorded_in
 from lionagi.operations.node import Operation, create_operation
+from lionagi.protocols.generic.element import ID
 from lionagi.protocols.generic.event import EventStatus
 from lionagi.protocols.graph.edge import Edge
 
@@ -422,10 +423,10 @@ class DependencyAwareExecutor:
                 continue
             if not node.metadata.get("inherit_context"):
                 continue
-            primary_id = node.metadata.get("primary_dependency")
+            primary_id = self._primary_dependency(node)
             if primary_id is None:
                 continue
-            primary = nodes.get(primary_id, None)
+            primary = nodes.get(primary_id)
             if not isinstance(primary, Operation):
                 primary = None
             primary_branch = primary.branch_id if primary is not None else None
@@ -444,6 +445,13 @@ class DependencyAwareExecutor:
                 + ". Drop the operation's branch to run on a clone that inherits the "
                 "conversation, or give it the primary dependency's branch to share it."
             )
+
+    @staticmethod
+    def _primary_dependency(operation: Operation) -> Any:
+        """The id of the operation this one inherits from, as the graph and the results are keyed; a
+        caller may give it as text."""
+        ref = operation.metadata.get("primary_dependency")
+        return ID.get_id(ref) if ID.is_id(ref) else ref
 
     async def _preallocate_all_branches(self):
         """Pre-allocate branches to eliminate runtime locking."""
@@ -505,8 +513,8 @@ class DependencyAwareExecutor:
                 if operation.metadata.get("inherit_context"):
                     branch_clone.metadata = branch_clone.metadata or {}
                     branch_clone.metadata["pending_context_inheritance"] = True
-                    branch_clone.metadata["inherit_from_operation"] = operation.metadata.get(
-                        "primary_dependency"
+                    branch_clone.metadata["inherit_from_operation"] = self._primary_dependency(
+                        operation
                     )
 
         if self.verbose:
