@@ -49,8 +49,11 @@ settings and without them. Three limits of the measurement:
   later version adds under a new name is open until a rule names it. A new version is measured again
   before the reference names it.
 - agy 1.6.1 has no URL tool, and no MCP server was set up. The URL and MCP rules were not seen to act.
-- Without the settings, `run_command` and `run_workflow` did not complete either, for reasons of the test's
-  own sandbox and of print mode. Their refusal rests on agy's message, which names the deny rule.
+- Without the settings, the direct calls of `run_command` and `run_workflow` did not complete either: the
+  test's own sandbox stopped the first and print mode the second. Their refusal rests on agy's message,
+  which names the deny rule. The command rule has its control in the swarm: without the settings the worker
+  called `run_command` a second time with the argument that leaves agy's own sandbox out, and the command
+  ran; with the settings the worker's command was refused.
 
 Decision:
 
