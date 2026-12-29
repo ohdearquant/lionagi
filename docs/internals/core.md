@@ -757,7 +757,7 @@ per line, newline-terminated so `mode="a"` appends valid JSONL (matching the
 old `DataFrame.to_json(orient="records", lines=True)` output). CSV writes a
 header of every key seen across all rows, in first-appearance order; rows
 missing a key render that cell empty, as pandas did. Row values come from
-`to_dict(mode="json")` — lionagi's canonical orjson encoding (ISO datetimes,
+`to_dict(mode="json")` — lionagi's canonical JSON encoding (ISO datetimes,
 shortest round-trippable floats) — which is value-equal and round-trippable
 via `Element.from_dict`, but not byte-identical to the old pandas output for
 datetime and high-precision-float fields (pandas rendered epoch-ms datetimes

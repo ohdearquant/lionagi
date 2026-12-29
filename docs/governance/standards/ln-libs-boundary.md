@@ -18,7 +18,7 @@ layers depend on without restriction.
 | `_async_call.py` | `alcall`, `bcall`, `AlcallParams`, `BcallParams` | async fan-out with retry and concurrency |
 | `_cache.py` | `BoundedLRUCache` | LRU cache; env-configurable max size |
 | `_hash.py` | `compute_hash`, `hash_dict`, `hash_obj`, `GENESIS_HASH`, `HashAlgorithm` | deterministic object hashing |
-| `_json_dump.py` | `json_dumps`, `json_dumpb`, `json_lines_iter`, `get_orjson_default` | orjson serialisation helpers |
+| `_json_dump.py` | `json_dumps`, `json_dumpb`, `json_lines_iter`, `get_orjson_default` | JSON serialisation helpers |
 | `_lazy_init.py` | `LazyInit`, `lazy_import` | deferred attribute initialisation |
 | `_list_call.py` | `lcall` | sync list fan-out |
 | `_proc.py` | `terminate_process_group`, `aterminate_process_group` | safe subprocess teardown |
