@@ -445,7 +445,7 @@ async def test_late_async_success_retains_admission_until_ack_settles(
             assert (await second.attempt_exact(db, event_id)).status == "busy"
             assert calls == ["effect"]
             release_effect.set()
-            with caplog.at_level("INFO", logger=reconciliation.__name__):
+            with caplog.at_level("INFO", logger=reconciliation.logger.name):
                 await asyncio.wait_for(ack_entered.wait(), 1)
                 assert (await second.attempt_exact(db, event_id)).status == "busy"
                 assert not await is_acknowledged(db, event_id, "async-late-ack")
@@ -863,7 +863,7 @@ async def test_cancelled_late_shared_ack_observes_failed_keeper_future(monkeypat
         assert result.status == "failed"
         assert calls == ["effect"]
         release_effect.set()
-        with caplog.at_level("INFO", logger=reconciliation.__name__):
+        with caplog.at_level("INFO", logger=reconciliation.logger.name):
             await asyncio.wait_for(keeper_started.wait(), 1)
             assert len(ack_tasks) == 1
             ack_tasks[0].cancel()
