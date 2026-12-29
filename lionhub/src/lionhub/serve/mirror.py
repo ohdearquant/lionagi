@@ -377,7 +377,7 @@ def _peek_head(path: Path) -> tuple[str, str | None]:
                     break
                 try:
                     ev = json.loads(line)
-                except json.JSONDecodeError:
+                except (json.JSONDecodeError, UnicodeDecodeError):
                     continue
                 if not isinstance(ev, dict):  # non-dict JSON (e.g. `[]`) — skip, don't .get()
                     continue

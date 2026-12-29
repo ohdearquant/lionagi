@@ -2754,6 +2754,65 @@ async def test_startup_missed_fire_run_once_reserve_failure_skips_recovery(monke
 
 
 @pytest.mark.asyncio
+async def test_tick_with_refused_user_settings_keeps_the_outbox_and_fires_the_schedule(
+    monkeypatch, tmp_path, caplog
+):
+    """LIONAGI_HOME names a home with no settings file while ~/.lionagi has one, so reading the
+    settings raises. A long-lived daemon logs that refusal on the outbox pass, leaves the due
+    dispatch as it was for a later tick, and still fires the schedules that are due."""
+    fixed_now = _startup_now(monkeypatch)
+    import lionhub.state.db as state_db_mod
+    from lionagi.settings import SettingsLocationError
+    from lionhub.orchestration.dispatch.outbox import enqueue_dispatch, get_dispatch
+
+    db_path = tmp_path / "state.db"
+    monkeypatch.setattr(state_db_mod, "DEFAULT_DB_PATH", db_path)
+    async with state_db_mod.StateDB(db_path) as db:
+        dispatch_id = await enqueue_dispatch(db, kind="terminal_notify", deliver_to="seat-1")
+        before = await get_dispatch(db, dispatch_id)
+    assert before["status"] == "pending"
+    assert before["next_attempt_at"] <= fixed_now
+
+    home = tmp_path / "home"
+    (home / ".lionagi").mkdir(parents=True)
+    (home / ".lionagi" / "settings.yaml").write_text("dispatch: {}\n", encoding="utf-8")
+    chosen = tmp_path / "chosen"
+    chosen.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LIONAGI_HOME", str(chosen))
+
+    schedule = _minimal_schedule(
+        id="sched-refused-settings",
+        cron_expr="0 0 * * *",
+        next_fire_at=fixed_now - 60,
+    )
+    _, engine = _startup_engine(schedule, update=persisting_update_schedule(schedule))
+    tracked_calls = _track_startup_fires(engine)
+
+    with (
+        caplog.at_level(logging.ERROR, logger="lionhub.orchestration.scheduler.engine"),
+        _successful_agent_subprocess(),
+        patch(
+            "lionhub.orchestration.scheduler.lifecycle.run_periodic_reapers",
+            new=AsyncMock(return_value={}),
+        ),
+        patch(
+            "lionhub.orchestration.scheduler.db_maintenance.checkpoint_state_db",
+            new=AsyncMock(return_value=None),
+        ),
+    ):
+        await asyncio.wait_for(engine._tick(), timeout=5)
+        if engine._fire_tasks:
+            await asyncio.gather(*engine._fire_tasks)
+
+    (refusal,) = [r for r in caplog.records if "Dispatch outbox delivery" in r.getMessage()]
+    assert refusal.exc_info[0] is SettingsLocationError
+    async with state_db_mod.StateDB(db_path) as db:
+        assert await get_dispatch(db, dispatch_id) == before
+    assert len(tracked_calls) == 1
+
+
+@pytest.mark.asyncio
 async def test_startup_missed_fire_skip_records_no_recovery_and_advances(monkeypatch):
     """Same startup ordering, but missed_fire_policy="skip": no recovery
     fire is created, and next_fire_at still ends up in the future (advanced

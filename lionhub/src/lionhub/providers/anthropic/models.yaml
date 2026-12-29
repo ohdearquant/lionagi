@@ -16,6 +16,7 @@ anthropic:
     claude-haiku-5-5: 1000000
     claude-opus-4-7: 1000000
     claude-opus-4-6: 1000000
+    claude-opus-4-5: 200000
     claude-sonnet-4-6: 1000000
     claude-sonnet-4-5: 200000
     claude-haiku-4-5: 200000
@@ -63,6 +64,7 @@ claude_code:
     haiku-5-5: 1000000
     opus-4-7: 1000000
     opus-4-6: 1000000
+    opus-4-5: 200000
     opus: 1000000
     sonnet-5: 1000000
     sonnet-4-6: 1000000

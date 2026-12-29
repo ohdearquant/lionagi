@@ -121,6 +121,20 @@ async def test_run_rejects_non_cli_chat_model():
             pass
 
 
+async def test_run_refusing_a_given_model_leaves_the_branch_on_its_own():
+    """A model passed for one call and refused does not become the branch's chat model."""
+    own, _ = _make_fake_cli_model([StreamChunk(type="text", content="ok")])
+    branch = Branch()
+    branch.chat_model = own
+    refused = iModel(provider="openai", model="gpt-4.1-mini", api_key="test_key")
+
+    with pytest.raises(ValueError, match="got provider='openai'"):
+        async for _ in run(branch, "hello", RunParam(imodel=refused)):
+            pass
+
+    assert branch.chat_model is own
+
+
 async def test_run_passes_resume_from_provider_session_id_and_updates_endpoint_session():
     """resume kwarg forwarded from provider_session_id; system chunk updates endpoint."""
     model, captured = _make_fake_cli_model(
