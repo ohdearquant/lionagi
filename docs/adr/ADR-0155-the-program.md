@@ -374,25 +374,20 @@ computation binds its failure.
   `test_a_write_queued_behind_a_grant_that_held_the_settlement_past_its_deadline_commits_nothing`
   and `test_a_command_the_settlement_cut_is_a_cancelled_result_and_not_a_refusal_of_the_turn` pin
   it.
-- **S13**: A command a pointer hands the stored value can grow or shrink a counted part of a list,
-  dict, comprehension or `OUT{}` unseen; a shrunk part counts as landed. The whole is measured again
-  as the literal returns or the output is emitted, refused there after a later part ran. The output
-  is a copy as a capture is (ADR-0154/C1); anything but a string, list, tuple or dict counts as one,
-  however copied.
-  `test_a_field_of_out_a_command_grew_after_it_was_counted_is_caught_as_the_output_is_emitted`,
-  `test_a_part_of_a_literal_a_command_grew_after_it_was_counted_is_caught_as_it_is_built` and
-  `test_a_command_settling_after_the_output_was_emitted_grows_the_stored_value_not_the_output`,
-  `test_a_part_a_command_shrank_after_it_was_counted_still_counts_at_the_size_it_landed_with` and
+- **S13**: A command gets its own copy of the stored list or dict a pointer names (ADR-0154/C1), so
+  it changes no part of a list, dict, comprehension or `OUT{}` counted before it: each part counts
+  once, as it lands. The output is a copy as a capture is; anything but a string, list, tuple or
+  dict counts as one, however copied. **Amended 2026-12-29:** a command used to hold the stored
+  value itself, and what was built was measured a second time for what a command had made of it.
+  `test_a_command_that_grows_a_list_a_pointer_brought_it_grows_its_own_copy` and
   `test_a_value_of_a_kind_a_capture_shares_is_shared_in_the_output` pin it.
-- **S14**: A key written again gives back what it landed as, whatever a command made of it since:
-  the count is each field as it landed. The copy is the program's candidate; hooks and `accept` may
-  rewrite it after. A failed copy (a model's copy raising, too deep a nesting) refuses the turn; the
-  run goes on. An output built before a late grant commits under the raised bound only if no write
-  was cut or refused as spent (S9, S12).
-  `test_a_key_written_again_gives_back_what_it_landed_as_whatever_a_command_made_of_it_since`,
+- **S14**: A key written again gives back what it landed as. The output's copy is the program's
+  candidate; hooks and `accept` may rewrite it after. A failed copy (a model's copy raising, too deep
+  a nesting) refuses the turn; the run goes on. An output built before a late grant commits under the
+  raised bound only if no write was cut or refused as spent (S9, S12).
+  `test_a_field_of_out_written_twice_counts_by_its_value_at_the_time_as_a_dict_literals_key_does`,
   `test_an_output_built_before_a_late_grant_commits_under_the_raised_bound_when_no_write_was_cut`,
-  `test_an_output_built_before_a_late_grant_commits_nothing_when_the_settlement_cut_a_write`,
-  `test_a_key_written_again_after_its_list_grew_lets_no_part_past_the_limit_run` and
+  `test_an_output_built_before_a_late_grant_commits_nothing_when_the_settlement_cut_a_write` and
   `test_an_output_that_cannot_be_copied_refuses_the_turn_and_the_run_goes_on` pin it.
 - **S15**: A command the walk launched is refused before its handler starts once the walk's or the
   settlement's deadline fired, whatever bound a later grant raised. One queued behind a synchronous

@@ -1870,10 +1870,6 @@ class Grow(BaseModel):
     after: float = 0  # seconds the handler waits before it grows the list
 
 
-class Shrink(BaseModel):
-    rows: Any
-
-
 class Blob(BaseModel):
     text: str
 
@@ -1894,15 +1890,8 @@ def _growing_actor(name: str) -> Actor:
     async def grow(req: Grow, ctx) -> str:
         if req.after:
             await asyncio.sleep(req.after)
-        req.rows.append(
-            "x" * req.n
-        )  # the list the earlier field holds, reached through the pointer
+        req.rows.append("x" * req.n)
         return "grown"
-
-    @actor.handler(Shrink)
-    async def shrink(req: Shrink, ctx) -> str:
-        req.rows.clear()
-        return "shrunk"
 
     @actor.handler(Blob)
     async def blob(req: Blob, ctx) -> bytearray:
@@ -1918,19 +1907,26 @@ def _growing_actor(name: str) -> Actor:
     return actor
 
 
-def test_a_part_a_command_shrank_after_it_was_counted_still_counts_at_the_size_it_landed_with():
-    # a is counted as it lands, near the limit; b empties the list a holds; c would fit beside the emptied
-    # list, but the running size counts a as it landed and the pair with c passes the limit: refused, as
-    # a dict literal built of those parts is (S6)
-    n = (LIMIT - 50) // 2
-    run = _run(
-        _growing_actor("out-shrunk"),
-        fenced(f"rows = rows(n={n})", 'OUT{a: *rows, b: DO shrink(rows=*rows), c: "y" * 100}'),
-    )
-    assert run.output is None and not isinstance(run.outcome, Success)
-    assert (
-        run.retry_error == f"line 2: the OUT{{}} fields together are past the size limit of {LIMIT}"
-    )
+GROWN = f"DO grow(rows=*rows, n={LIMIT})"
+THREE = ["r", "r", "r"]
+
+
+@pytest.mark.parametrize(
+    ("program", "output"),
+    [
+        ((f"OUT{{a: *rows, b: {GROWN}}}",), {"a": THREE, "b": "grown"}),
+        ((f"OUT{{c: [*rows, {GROWN}]}}",), {"c": [THREE, "grown"]}),
+        ((f"OUT{{c: {{a: *rows, b: {GROWN}}}}}",), {"c": {"a": THREE, "b": "grown"}}),
+        ((f"OUT{{c: (*rows for x in [1, 2] if {GROWN} and x == 1)}}",), {"c": [THREE]}),
+        ((f"late = grow(rows=*rows, n={LIMIT}, after=0.05)", "OUT{a: *rows}"), {"a": THREE}),
+    ],
+    ids=["field", "list", "dict", "comprehension", "after the output"],
+)
+def test_a_command_that_grows_a_list_a_pointer_brought_it_grows_its_own_copy(program, output):
+    # the list is counted as it lands in what is built, and nothing a command does later changes that
+    run = _run(_growing_actor("own-copy"), fenced("rows = rows(n=3)", *program))
+    assert isinstance(run.outcome, Success), run.retry_error
+    assert run.output == output and run.record.get("rows").content.value == THREE
 
 
 def test_a_value_of_a_kind_a_capture_shares_is_shared_in_the_output():
@@ -1944,51 +1940,6 @@ def test_a_value_of_a_kind_a_capture_shares_is_shared_in_the_output():
     assert run.output["a"] is run.record.get("blob").content.value and run.output["a"] == bytearray(
         b"ab!"
     )
-
-
-def test_a_field_of_out_a_command_grew_after_it_was_counted_is_caught_as_the_output_is_emitted():
-    run = _run(
-        _growing_actor("out-grown"),
-        fenced("rows = rows(n=3)", f"OUT{{a: *rows, b: DO grow(rows=*rows, n={LIMIT})}}"),
-    )
-    # field a was counted at three items; the command b runs grew that list past the limit, so the running
-    # size reads fit while the dict does not: the whole is measured once more as it is emitted
-    assert run.output is None and not isinstance(run.outcome, Success)
-    assert (
-        run.retry_error == f"line 2: the OUT{{}} fields together are past the size limit of {LIMIT}"
-    )
-
-
-@pytest.mark.parametrize("site", ["literal", "out"])
-def test_a_key_written_again_gives_back_what_it_landed_as_whatever_a_command_made_of_it_since(site):
-    # k lands holding the big list; the command between clears that list through the pointer; k is written
-    # again with a string that fits only if what leaves the count is the size k landed with, not the size
-    # of the emptied list it holds by then
-    big, text = LIMIT // 4, "b" * (LIMIT - 20)  # the list counts two per one-character row
-    inner = f'{{k: *rows, s: DO shrink(rows=*rows), k: "{text}"}}'
-    turn = fenced(
-        f"rows = rows(n={big})", f"OUT{{c: {inner}}}" if site == "literal" else f"OUT{inner}"
-    )
-    run = _run(_growing_actor(f"landed-{site}"), turn)
-    assert isinstance(run.outcome, Success), run.retry_error
-    out = run.output["c"] if site == "literal" else run.output
-    assert out == {"k": text, "s": "shrunk"}
-
-
-@pytest.mark.parametrize("site", ["literal", "out"])
-def test_a_key_written_again_after_its_list_grew_lets_no_part_past_the_limit_run(site):
-    # k landed small; the command grew its list past the limit through the pointer; k is written again, and
-    # what leaves the count is the small size it landed with, so the big field after it is refused as it
-    # lands and the command after that never runs
-    inner = (
-        f'{{k: *rows, g: DO grow(rows=*rows, n={LIMIT}), k: "b", big: "c" * {LIMIT}, '
-        "late: DO grow(rows=*rows, n=1)}"
-    )
-    turn = fenced("rows = rows(n=3)", f"OUT{{c: {inner}}}" if site == "literal" else f"OUT{inner}")
-    run = _run(_growing_actor(f"grown-{site}"), turn)
-    assert run.output is None and not isinstance(run.outcome, Success)
-    assert "past the size limit" in run.retry_error
-    assert len(run.record.get("rows").content.value) == 4  # grown once; the late command never ran
 
 
 def test_an_output_that_cannot_be_copied_refuses_the_turn_and_the_run_goes_on(monkeypatch):
@@ -2027,37 +1978,6 @@ def test_an_output_field_that_runs_past_the_deadline_between_two_yields_commits_
     assert run.retry_error == "OUT{} refused: the time_budget of 0.1 is spent" and run.refused == []
 
 
-def test_a_command_settling_after_the_output_was_emitted_grows_the_stored_value_not_the_output():
-    # the command is launched before OUT{} and settles after the walk: the output emitted is a copy of the
-    # list, and the settling command grows the stored one
-    run = _run(
-        _growing_actor("out-settled"),
-        fenced(
-            "rows = rows(n=3)", f"late = grow(rows=*rows, n={LIMIT}, after=0.05)", "OUT{a: *rows}"
-        ),
-    )
-    assert isinstance(run.outcome, Success) and run.output == {"a": ["r", "r", "r"]}
-    assert len(run.record.get("rows").content.value) == 4  # the stored value did grow
-
-
-@pytest.mark.parametrize(
-    "literal",
-    [
-        f"[*rows, DO grow(rows=*rows, n={LIMIT})]",
-        f"{{a: *rows, b: DO grow(rows=*rows, n={LIMIT})}}",
-        # the second item grows the list the first holds past the limit and is itself left out
-        f"(*rows for x in [1, 2] if DO grow(rows=*rows, n={LIMIT // 2}) and x == 1)",
-    ],
-    ids=["list", "dict", "comprehension"],
-)
-def test_a_part_of_a_literal_a_command_grew_after_it_was_counted_is_caught_as_it_is_built(literal):
-    # a binding is read where it is used: the literal is built under OUT{} and refused as itself, before
-    # the fields are measured together
-    run = _run(_growing_actor("literal-grown"), fenced("rows = rows(n=3)", f"OUT{{c: {literal}}}"))
-    assert run.output is None and not isinstance(run.outcome, Success)
-    assert run.retry_error == f"line 2: the value built here is past the size limit of {LIMIT}"
-
-
 def test_the_fields_of_out_are_each_sized_once_as_they_land_and_never_all_again_after_each(
     monkeypatch,
 ):
@@ -2074,11 +1994,10 @@ def test_the_fields_of_out_are_each_sized_once_as_they_land_and_never_all_again_
     run = _run(
         _actor("out-many", []), fenced("OUT{" + ", ".join(f'k{i}: "a"' for i in range(n)) + "}")
     )
-    # what the sizing visits, summed: a field once as it lands and the whole once more as it is emitted,
-    # so a few per field twice over. Sizing the whole dict after every field visits every field before it
-    # again, some 12,000,000 visits for these
+    # what the sizing visits, summed: a field once as it lands, so a few per field. Sizing the whole dict
+    # after every field visits every field before it again, some 12,000,000 visits for these
     assert isinstance(run.outcome, Success) and len(run.output) == n
-    assert sum(sized) < 8 * n
+    assert sum(sized) < 4 * n
 
 
 @pytest.mark.parametrize(

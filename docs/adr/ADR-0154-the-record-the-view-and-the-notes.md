@@ -2,7 +2,7 @@
 
 - **Status**: Proposed
 - **Kind**: Retrospective
-- **Implementation-status**: partial; lion1 recorded it as operating (the freeze of a captured list or dict and the consumed directive on the closure are owed)
+- **Implementation-status**: partial; lion1 recorded it as operating (the consumed directive on the closure is owed)
 - **Area**: messages-context
 - **Date**: 2026-09-23
 - **Relations**: migrated whole from lion1's record 0007 by [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) Amendment 1 A7; depends on [ADR-0149](ADR-0149-the-run.md), [ADR-0153](ADR-0153-the-notification.md)
@@ -78,8 +78,12 @@ model's names and the record's never meet.
 
 A value's alias names no entry: a later admitted declaration replaces the value and its binding
 ([ADR-0149/C2](ADR-0149-the-run.md)). An entry is frozen and its content captured: an immutable
-value shared, a list or dict copied and frozen, a Spec its stored fields, so nothing that runs later
-changes what it holds. The handler's return and the request it received ride `meta` as provenance no
+value shared, a list or dict copied, a Spec its stored fields. What a handler is given of an entry,
+as an argument or by `Context.get`, is a copy made the same way, so nothing a command does later
+changes what the entry holds. **Amended 2026-12-29:** this said a list or dict was copied and
+frozen, which was never built: a frozen one would refuse a handler the change to its own arguments.
+A value of a kind a capture shares (ADR-0152/C5) stays one object for all who hold it, and a host
+that reads `run.record` reads the entry itself. The handler's return and the request it received ride `meta` as provenance no
 pointer reaches (ADR-0152/C5).
 
 ### C2: The view is append-only; the fold is an event _(enforced: mechanical)_ ^c2
@@ -218,8 +222,9 @@ out-of-view diff and the fold event (ADR-0153).
   `test_a_show_later_in_the_same_program_stands_over_the_hide_of_what_it_consumed`,
   `test_directives_apply_by_date_not_by_where_they_ride_on_the_record` and
   `test_a_directive_dated_before_its_carrier_reaches_only_entries_earlier_than_its_date` (the fold
-  by date). The captures on a RESULT, copied and not yet frozen:
-  `test_the_request_entered_and_the_return_before_the_after_hooks_ride_the_entry_as_copies`.
+  by date). The captures on a RESULT, and what a handler is given of one:
+  `test_the_request_entered_and_the_return_before_the_after_hooks_ride_the_entry_as_copies`,
+  `test_what_a_handler_is_given_of_an_earlier_result_is_its_own_to_change`.
 
 ### D2: Directives ride the entry that made them ^d2
 

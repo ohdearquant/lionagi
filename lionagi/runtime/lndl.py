@@ -1583,9 +1583,7 @@ async def evaluate(node: ast.expr, env: Env, bound: dict[str, Any] | None = None
                 size += 1 + _size(items[-1])
                 if size > LIMIT:
                     raise _past(node)
-            # a part a command grew after it was counted, through the pointer both hold: the whole is
-            # measured once more as it is returned
-            return _built(node, items)
+            return items
         case ast.Dict(keys=keys, values=values):
             fields, sizes, size = {}, {}, 0
             for k, v in zip(keys, values, strict=True):
@@ -1593,13 +1591,13 @@ async def evaluate(node: ast.expr, env: Env, bound: dict[str, Any] | None = None
                 if (
                     key in fields
                 ):  # a key written again holds only its last value: what that one landed as
-                    size -= sizes[key]  # leaves, whatever a command made of it since
+                    size -= sizes[key]  # leaves
                 fields[key] = await evaluate(v, env, bound)
                 sizes[key] = 1 + len(key) + _size(fields[key])
                 size += sizes[key]
                 if size > LIMIT:
                     raise _past(node)
-            return _built(node, fields)
+            return fields
         case ast.Call(keywords=keywords):
             args = {kw.arg: await evaluate(kw.value, env, bound) for kw in keywords}
             return await env.do(_command(node).removeprefix(_DO), args, node.lineno)
@@ -1626,7 +1624,7 @@ async def evaluate(node: ast.expr, env: Env, bound: dict[str, Any] | None = None
                     size += 1 + _size(out[-1])  # the item and what it holds
                     if size > LIMIT:
                         raise _past(node)
-            return _built(node, out)
+            return out
 
 
 def _index(node: ast.expr, value: Any, key: Any) -> Any:
