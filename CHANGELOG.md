@@ -49,6 +49,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 - `lionagi.MCPSecurityConfig`, which says what `load_mcp_tools` may start or reach.
 
+- `ActionGovernanceDeniedError` can be imported from `lionagi.protocols.action.tool`, where 2.0.0 has it.
+
+- The CLI reference shows how to sign in to the Antigravity CLI on macOS so that an agent can use the
+  sign-in: once, with the login keychain out of reach. The error of a failed sign-in under the sandbox
+  gives the address of that section, and so does the error when `agy` is not installed.
+
 ### Changed
 
 - The macOS sandbox a gemini-cli child runs in never opens the keychain service or
@@ -137,6 +143,33 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 - `hash_dict` of `lionagi.ln`, for `hash_obj`, and `AccountConfigError`, `ProviderAccount` and
   `CacheConfig` of `lionagi.config`.
+
+- `Pile`, `Progression` and `prog` now warn when a program makes one, as do fifteen methods of
+  `MessageManager` (`add_message`, `clear_messages`, the `create_*` methods and the rest),
+  `Session.exchange`, the verbs that use it (`register_participant`, `send`, `receive`,
+  `pop_message`, `collect`, `sync`) and `Exchange`. Importing `Event`, `Executor`, `Processor`,
+  `Flow`, `Pile`, `Progression`, `prog` or `to_list_type` from `lionagi.protocols.generic`,
+  `MessageManager` from `lionagi.protocols.messages`, or `FunctionCalling` from
+  `lionagi.protocols.action` warns too. lionagi 2.0.0 removes all of them. Each warning says what
+  to use instead, and says so where only 2.0.0 has it.
+
+- Four uses that answer differently in 2.0.0 without an error now warn: asking `in` of
+  `branch.messages` or `session.branches` with an id, asking `in` of a graph's nodes or edges
+  with a node, an edge or an id as text, and looping over a graph's nodes or edges.
+
+- The hook bus, the signals and the observer of a Session, which 2.0.0 replaces with `session.before`,
+  `session.after` and `session.on`: the names of `lionagi.hooks`, `lionagi.session.signal` and
+  `lionagi.session.observer`; `Session.hooks`, `observer`, `observe`, `route`, `gate`, `clear_gate`,
+  `authorize` and `emit`; and `Branch.attach_hook_bus`, `authorize`, `emit`, `emit_and_log`,
+  `drain_signals` and `on_message_added`.
+
+- Names of `lionagi.ln` and `lionagi.libs` that 2.0.0 does not have, among them the wrappers around
+  asyncio such as `gather`, `sleep` and `fail_after`, the hash functions but `hash_obj`, the filters,
+  the registry and `bcall`. The warning names the call of Python's own library where there is one.
+
+- `Node.touch`, `soft_delete`, `restore` and `rehash`, `Event.assert_completed` and `as_fresh_event`,
+  `Spec.q`, `NodeConfig` and `create_node`, and the functions of `lionagi.settings` that read a
+  project's settings files.
 
 ### Fixed
 
@@ -234,6 +267,20 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 - `python -m lionagi.migration convert` refuses a file that is nested too deeply to read, or whose text no UTF-8 file
   can hold, and converts the others. It stopped there without a report. It also converts a dict written with
   `to_dict(mode="db")`, which it called unchanged and 2.0.0 could not load.
+
+- `from lionagi.ln import concurrency` works in a program that has not imported it before. It ended in
+  a `RecursionError`.
+
+- The 1.6.0 notes say that an Antigravity CLI which keeps its sign-in in the macOS login keychain cannot sign
+  in under the sandbox, and that signing in again the same way does not change that.
+
+- Warnings that advised a `HookBus`, which 2.0.0 does not have, name what 2.0.0 has.
+
+- `DataLogger.dump` and `adump` keep every log when one holds a value of a type JSON does not have, and warn. `dump` removed them
+  all, though none had been written, and `adump` raised the error.
+
+- `OperationGraphBuilder.add_operation` makes the edge of a dependency whose id is given as text. Until now it made none and said
+  nothing, so the operation did not wait. A graph that names its dependencies as text now runs in the order it asks for.
 
 ### Security
 
