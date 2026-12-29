@@ -86,9 +86,27 @@ class TestAsyncTestHelpersPy310:
         with pytest.raises(TimeoutError):
             await AsyncTestHelpers.wait_for_all(tasks, timeout=0.05)
 
-        # Task must be cancelled
-        await asyncio.sleep(0)
-        assert tasks[0].cancelled() or tasks[0].done()
+        assert tasks[0].cancelled()
+
+    async def test_wait_for_all_raises_the_first_error_once_the_others_have_ended(self):
+        from lionagi.testing.helpers import AsyncTestHelpers
+
+        ended = []
+
+        async def _fails():
+            await asyncio.sleep(0)
+            raise ValueError("first")
+
+        async def _closes():
+            try:
+                await asyncio.sleep(9999)
+            finally:
+                await asyncio.sleep(0)
+                ended.append(True)
+
+        with pytest.raises(ValueError, match="first"):
+            await AsyncTestHelpers.wait_for_all([_closes(), _fails()], timeout=5.0)
+        assert ended == [True]
 
 
 # TestDataLoader path traversal boundary

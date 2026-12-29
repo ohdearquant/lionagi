@@ -746,6 +746,7 @@ async def test_the_calls_after_an_error_that_ends_the_run_are_told_as_failed(mon
 async def flows():
     """Sessions whose flows did all that can happen to an operation."""
     session, runs = Session(default_branch=Branch(chat_model=echo)), {}
+    waiting = asyncio.Event()
 
     @session.operation()
     async def more(**_):
@@ -762,10 +763,14 @@ async def flows():
     @session.operation()
     async def pauses(**_):
         runs["executor"].pause()
-        asyncio.get_running_loop().call_later(0.01, runs["executor"].resume)
+
+    @session.on("flow.operation.paused")
+    async def resume(event):
+        runs["executor"].resume()
 
     @session.operation()
     async def waits(**_):
+        waiting.set()
         await asyncio.sleep(60)
 
     def build(asked, emitter):
@@ -780,8 +785,11 @@ async def flows():
         graph(a=calls("breaks"), b=asks("b", "a")), needs_all_success=True, parallel=False
     )
     await session.flow(graph(a=calls("pauses"), b=asks("b", "a")), executor_ref=runs)
-    with pytest.raises(asyncio.TimeoutError):
-        await asyncio.wait_for(session.flow(graph(a=calls("waits"))), 0.05)
+    cancelled = asyncio.create_task(session.flow(graph(a=calls("waits"))))
+    await waiting.wait()
+    cancelled.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await cancelled
     return session
 
 

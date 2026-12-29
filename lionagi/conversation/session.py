@@ -295,7 +295,11 @@ class Session(Node, Relational):
         self, operation: str, func: Callable[..., Awaitable[Any]], *, update: bool = False
     ) -> None:
         """Gives the Branches here an async function as an operation of that name. A name that is taken is
-        refused unless `update` is true."""
+        refused unless `update` is true, and one that `Branch` itself has is always refused."""
+        if hasattr(Branch, operation) or operation in Branch.model_fields:
+            raise ValueError(
+                f"Operation '{operation}' would never run: Branch has that name itself. Use another."
+            )
         if operation in self._operations and not update:
             raise ValueError(f"Operation '{operation}' is already registered.")
         if not is_coro_func(func):
