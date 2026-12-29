@@ -714,6 +714,47 @@ async def test_a_managed_row_keeps_its_project_through_export_and_reapply(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("cwd_line", [None, "cwd: null", "cwd: work"])
+async def test_a_managed_row_keeps_its_working_directory_when_reapplied_elsewhere(
+    tmp_path, monkeypatch, agent_profile, cwd_line
+):
+    """An omitted or relative cwd resolves against the directory of the applied document,
+    so the exported member carries the directory the row was declared to run in."""
+    (agent_profile / "work").mkdir()
+    execution = ["    execution:", f"      {cwd_line}"] if cwd_line else []
+    lines = [
+        "apiVersion: lionagi.io/v1alpha1",
+        "kind: ScheduleSet",
+        "metadata:",
+        "  name: automation",
+        "  project: demo",
+        "schedules:",
+        "  nightly:",
+        "    trigger: {every: 6h}",
+        "    target: {kind: command, executable: refresh-index}",
+        *execution,
+    ]
+    monkeypatch.setenv("LIONAGI_SCHEDULER_COMMAND_ALLOWLIST", "refresh-index")
+    monkeypatch.setattr("lionhub.state.db.DEFAULT_DB_PATH", tmp_path / "source.db")
+    async with StateDB() as db:
+        await apply_schedule_set(db, parse_schedule_set("\n".join(lines) + "\n"), agent_profile)
+        (source,) = await db.list_schedules()
+
+    (doc,), (report,) = build_managed_export_document([source])
+    assert report.status == "READY"
+    reread = parse_schedule_set(dump_schedule_set_yaml(doc))
+
+    elsewhere = tmp_path / "elsewhere"
+    (elsewhere / "work").mkdir(parents=True)
+    monkeypatch.setattr("lionhub.state.db.DEFAULT_DB_PATH", tmp_path / "fresh.db")
+    async with StateDB() as db:
+        await apply_schedule_set(db, reread, elsewhere)
+        (fresh,) = await db.list_schedules()
+    assert fresh["action_cwd"] == source["action_cwd"]
+    assert fresh["resolved_digest"] == source["resolved_digest"]
+
+
+@pytest.mark.asyncio
 async def test_legacy_flow_yaml_with_action_model_is_blocked(temp_db_path, agent_profile):
     async with StateDB() as db:
         await db.create_schedule(

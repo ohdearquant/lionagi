@@ -3383,7 +3383,14 @@ class SchedulerEngine:
         try:
             # Record what was actually sent, not the raw {{var}} template: the
             # operator-facing invocation should show the substituted prompt.
-            rendered_prompt = _subprocess.render_action_prompt(schedule, trigger_context)
+            try:
+                rendered_prompt = _subprocess.render_action_prompt(schedule, trigger_context)
+            except ValueError:
+                # build_argv below renders it again and meets the same refusal, where it is
+                # recorded as a failed run and the timer moves on. Raised from here it would leave
+                # the schedule due, to be refused again on every tick. Nothing was sent, so the
+                # invocation keeps the template.
+                rendered_prompt = schedule.get("action_prompt")
             await self._svc.create_invocation(
                 {
                     "id": inv_id,

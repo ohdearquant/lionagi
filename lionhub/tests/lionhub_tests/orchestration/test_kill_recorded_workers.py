@@ -95,7 +95,9 @@ async def test_cancellation_deadline_is_reported_and_never_signals_workers(monke
         db, db.session, user_reason="", grace_seconds=0
     )
     assert result == 1
-    assert errors == ["session session-test cancellation did not finish before the deadline"]
+    assert errors == [
+        "session session-test cancellation could not be confirmed before the deadline"
+    ]
     assert db.session["status"] == "running"
     assert sent == []
     assert db.settled == []

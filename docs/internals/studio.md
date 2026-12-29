@@ -998,6 +998,11 @@ before as well. A row whose `action_cwd` is an existing absolute directory still
 runs there, and its `agent` or `flow_yaml` command, now without `--project`, takes
 the project detected in that directory.
 
+The managed export also writes the working directory the spec resolved to when the
+authored `execution.cwd` is omitted or relative. Either form resolves against the
+directory the document is applied from, so an export written elsewhere would
+otherwise move the schedule there. An absolute path is written as authored.
+
 Round-trip identity across export/re-apply rests on three helpers.
 `_effective_project` picks the project namespace a row is grouped under:
 the stored project column when set, else the qualified name's own prefix —

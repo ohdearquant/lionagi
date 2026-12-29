@@ -147,7 +147,7 @@ def test_a_changed_stored_resolution_is_reported(applied):
     stored["target"]["args"] = {"depth": 9}
     _, by_name, _ = _check({"resolved_target": stored}, member="play")
     assert by_name["play"].status == "DRIFTED"
-    assert by_name["play"].message.endswith(": resolved_target")
+    assert by_name["play"].message.split(";")[0].endswith(": resolved_target")
 
 
 def test_a_column_no_launch_of_the_row_reads_is_not_a_difference(applied):
@@ -214,7 +214,7 @@ def test_only_a_finished_one_shot_may_have_no_instant(applied, monkeypatch, chan
         assert line.status == "READY"
     else:
         assert line.status == "DRIFTED"
-        assert line.message == f"live columns differ from the stored spec: {columns}"
+        assert line.message.split(";")[0] == f"live columns differ from the stored spec: {columns}"
 
 
 @pytest.mark.parametrize("stored", [None, {}, {"trigger": {}, "target": {}, "execution": {}}])

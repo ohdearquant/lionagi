@@ -515,6 +515,12 @@ def build_managed_export_document(
         # export does not reproduce (a global one, or another document's project),
         # and written back as it was it would resolve differently on re-apply.
         execution["project"] = row.get("action_project") or None
+        # An omitted or relative cwd resolves against the directory the document is
+        # applied from, so the member carries the one the spec resolved to.
+        cwd = execution.get("cwd")
+        if not cwd or not Path(cwd).expanduser().is_absolute():
+            resolved = (row.get("resolved_target") or {}).get("execution") or {}
+            execution["cwd"] = resolved.get("cwd") or cwd
         authored["execution"] = execution
         # An older authored spec cannot record a stored empty play input.
         target = authored.get("target")

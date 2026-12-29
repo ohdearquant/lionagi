@@ -107,6 +107,26 @@ def test_collect_branch_usage_openai_convention():
     assert usage["total_cost_usd"] == pytest.approx(0.005)
 
 
+def test_collect_branch_usage_counts_both_calls_of_a_repaired_reply():
+    msg = MagicMock()
+    msg.metadata = {
+        "original_model_response": {
+            "usage": {"prompt_tokens": 40, "completion_tokens": 20},
+            "total_cost_usd": 0.005,
+        },
+        "model_response": {
+            "usage": {"prompt_tokens": 7, "completion_tokens": 3},
+            "total_cost_usd": 0.001,
+        },
+    }
+    branch = MagicMock()
+    branch.msgs.messages = [msg]
+    usage = _collect_branch_usage(branch)
+    assert usage["input_tokens"] == 47
+    assert usage["output_tokens"] == 23
+    assert usage["total_cost_usd"] == pytest.approx(0.006)
+
+
 def test_collect_branch_usage_preserves_explicit_zero_cost():
     """A provider that explicitly reports total_cost_usd=0.0 (a real, known-
     free call) must not be coerced into the "unknown" None sentinel -- `x or

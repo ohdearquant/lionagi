@@ -18,6 +18,7 @@ import pytest
 import pytest_asyncio
 
 import lionhub.orchestration.scheduler.settings as scheduler_settings
+from lionhub.orchestration.schedule.action_validation import MAX_SPEC_PROMPT_CHARS
 from lionhub.serve.daemon.services.schedules import _run_trigger_facts
 from lionhub.state.db import NO_CURSOR_CLAIM
 from tests._scheduler_claims import claim_holds, fire_with_claim, persisting_update_schedule
@@ -635,6 +636,35 @@ async def test_fire_build_argv_exception_records_failed_run():
     [invocation_failure] = [call for call in failed_calls if call.args[0] == "invocation"]
     assert invocation_failure.kwargs["evidence_refs"] == []
     assert not invocation_failure.kwargs.get("record_chain_decision")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "title", ["x" * (MAX_SPEC_PROMPT_CHARS + 1), "--"], ids=["too-long", "separator"]
+)
+async def test_a_refused_rendered_prompt_records_a_failed_run_and_moves_the_timer(title):
+    """A prompt refused once it is rendered spends its due instant like any other setup failure."""
+    from lionhub.orchestration.scheduler.engine import SchedulerEngine
+
+    svc = _make_svc()
+    engine = SchedulerEngine(svc=svc)
+    schedule = _minimal_schedule()
+    schedule.update(action_kind="agent", action_prompt="{{title}}")
+
+    with patch(
+        "lionhub.orchestration.scheduler.subprocess.spawn_and_wait",
+        new=AsyncMock(),
+    ) as mock_spawn:
+        await fire_with_claim(engine, schedule, "run-refused", trigger_context={"title": title})
+
+    mock_spawn.assert_not_awaited()
+    svc.create_failed_schedule_run_and_advance.assert_awaited_once()
+    call = svc.create_failed_schedule_run_and_advance.await_args
+    assert call.args[0]["status"] == "failed"
+    assert "prompt" in call.args[0]["error_detail"]
+    assert "last_fired_at" in call.kwargs["schedule_fields"]
+    # The invocation keeps the template, since nothing was sent.
+    assert svc.create_invocation.await_args.args[0]["prompt"] == "{{title}}"
 
 
 @pytest.mark.asyncio
