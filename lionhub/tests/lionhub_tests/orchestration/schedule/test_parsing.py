@@ -248,6 +248,31 @@ def test_warn_if_cron_far_out_silent_when_near(monkeypatch):
     assert not warnings
 
 
+@pytest.mark.parametrize(
+    ("zone", "far"),
+    [("America/New_York", False), ("UTC", True), ("Asia/Tokyo", True)],
+)
+def test_warn_if_cron_far_out_reads_the_cron_in_the_scheduler_zone(monkeypatch, zone, far):
+    """At 20:00 UTC on 17 October it is 16:00 in New York: a cron for 18:00 that day is two
+    hours off there, and a year off where 18:00 has passed. The warning names the zone."""
+    pytest.importorskip("croniter", reason="studio extra not installed")
+    from datetime import UTC, datetime
+
+    import lionhub.orchestration.schedule.parsing as sched_mod
+    from lionhub.orchestration.schedule import timing
+
+    warnings: list[str] = []
+    monkeypatch.setattr(sched_mod, "warn", warnings.append)
+    monkeypatch.setattr(sched_mod, "now_utc", lambda: datetime(2026, 10, 17, 20, tzinfo=UTC))
+    monkeypatch.setattr(timing, "SCHEDULER_TZ", zone)
+
+    sched_mod._warn_if_cron_far_out("0 18 17 10 *")
+
+    assert len(warnings) == int(far)
+    if far:
+        assert f"cron resolves in {zone}" in warnings[0]
+
+
 def test_warn_if_cron_far_out_no_croniter_is_noop(monkeypatch):
     """Missing the optional `studio` extra's croniter dep must never break create."""
     import builtins

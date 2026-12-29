@@ -985,9 +985,12 @@ async def test_forward_mcp_codex_forwards_extended_server_fields(tmp_path):
                 "enabled": True,
                 "required": False,
                 "env_vars": ["PATH"],
+            },
+            "remote": {
+                "url": "https://example.com/mcp",
                 "bearer_token_env_var": "KHIVE_TOKEN",
                 "env_http_headers": {"Authorization": "KHIVE_AUTH_ENV"},
-            }
+            },
         },
     )
 
@@ -1001,10 +1004,10 @@ async def test_forward_mcp_codex_forwards_extended_server_fields(tmp_path):
     assert overrides["mcp_servers.khive.enabled"] is True
     assert overrides["mcp_servers.khive.required"] is False
     assert overrides["mcp_servers.khive.env_vars"] == ["PATH"]
-    assert overrides["mcp_servers.khive.bearer_token_env_var"] == "KHIVE_TOKEN"
+    assert overrides["mcp_servers.remote.bearer_token_env_var"] == "KHIVE_TOKEN"
     # env_http_headers values are env-var *names* the codex process resolves
     # locally, not secret literals -- safe to stay on the `-c` override path.
-    assert overrides["mcp_servers.khive.env_http_headers"] == {"Authorization": "KHIVE_AUTH_ENV"}
+    assert overrides["mcp_servers.remote.env_http_headers"] == {"Authorization": "KHIVE_AUTH_ENV"}
 
 
 async def test_forward_mcp_codex_unsupported_field_raises(tmp_path):
@@ -1105,7 +1108,7 @@ async def test_forward_mcp_codex_http_headers_routed_to_profile_file_not_argv(
         tmp_path,
         {
             "khive": {
-                "command": "kkernel",
+                "url": "https://example.com/mcp",
                 "http_headers": {"Authorization": "Bearer top-secret-bearer-value"},
                 "env_http_headers": {"X-Other": "SOME_ENV_VAR_NAME"},
             }
