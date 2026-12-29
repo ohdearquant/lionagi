@@ -26,12 +26,8 @@ should require `lionagi<2`, so that the final 2.0.0 does not replace it.
 
 ## Prepare for 2.0
 
-2.0 is a beta. It is installed only when the version is named, best in an environment of
-its own, and [has its own docs](https://ohdearquant.github.io/lionagi/2.0/):
-
-```text
-pip install "lionagi>=2.0.0b1"
-```
+2.0 is in development on the `main` branch and has no release on PyPI yet. It
+[has its own docs](https://ohdearquant.github.io/lionagi/2.0/).
 
 1. **Run your tests on 1.6.0 with warnings shown.** `python -W default` shows them, and
    pytest does so by itself. Each use that 2.0.0 removes warns with the line of your
