@@ -621,17 +621,19 @@ async def run(
     observer is attached; see docs/internals/providers.md#run-lifecycle-signal-ordering.
     """
     warn_removed("operation-module", name="run", method="run")
-    if not param._is_sentinel(param.imodel):
-        branch.chat_model = param.imodel
-
-    if not branch.chat_model.is_cli:
-        provider = getattr(branch.chat_model.endpoint.config, "provider", "unknown")
+    given = not param._is_sentinel(param.imodel)
+    model = param.imodel if given else branch.chat_model
+    if not model.is_cli:
+        provider = getattr(model.endpoint.config, "provider", "unknown")
         raise ValueError(
             f"run operation only supports CLI endpoints, but got provider={provider!r}. "
             "Use one of the CLI endpoint prefixes: claude_code, codex, gemini-cli, pi. "
             "Did you mean 'gemini-cli/<model>' instead of 'gemini/<model>'? "
             "The 'gemini' prefix routes to the REST API, not the local Gemini CLI."
         )
+    if given:
+        # Only after the check: a caller that catches the refusal keeps the model it had.
+        branch.chat_model = model
 
     import time as _time  # noqa: PLC0415
 

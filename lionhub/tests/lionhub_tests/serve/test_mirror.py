@@ -899,22 +899,25 @@ async def test_attr_peeked_flag_not_set_on_backfill_failure(
 
 
 @pytest.mark.asyncio
-async def test_peek_head_skips_non_dict_head_line(temp_db_path: Path, tmp_path: Path) -> None:
-    # A valid-JSON-but-non-dict head line (e.g. `[]`) must not wedge the idle
-    # reconcile path: _peek_head must skip it like _read_new_events, so an
-    # already-mirrored, now-idle session still reconciles to completed instead of
-    # being left stuck at running by an AttributeError swallowed mid-pass.
+@pytest.mark.parametrize("head", [b"[]", b'{"sessionId": "\xe9"}'], ids=["non-dict", "not-utf-8"])
+async def test_peek_head_skips_unusable_head_line(
+    temp_db_path: Path, tmp_path: Path, head: bytes
+) -> None:
+    # A head line that is valid JSON but no dict (e.g. `[]`), or is not UTF-8, must
+    # not wedge the idle reconcile path: _peek_head must skip it like
+    # _read_new_events, so an already-mirrored, now-idle session still reconciles to
+    # completed instead of being left stuck at running by an error swallowed mid-pass.
     root = tmp_path / "projects"
     uid = "abababab-0000-0000-0000-0000000000cd"
     path = root / "-w-proj" / f"{uid}.jsonl"
     _write_session_file(path, uid, age_secs=7200)  # idle -> should become completed
     events = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
-    path.write_text("[]\n" + path.read_text())  # prepend a non-dict JSON head line
+    path.write_bytes(head + b"\n" + path.read_bytes())
     async with StateDB() as db:
         await mirror_session(db, session_uid=uid, events=events, tool_names={}, status="running")
         assert (await db.get_session(session_db_id(uid)))["status"] == "running"
         # Idle pass: file already fully read (offset at EOF) -> no streamed events,
-        # so _peek_head scans the head and hits the `[]` line.
+        # so _peek_head scans the head and hits the unusable line.
         states = {str(path): _FileState(session_uid="", offset=path.stat().st_size)}
         await _one_pass(db, root, states, since=None, live_window=300)
         row = await db.get_session(session_db_id(uid))

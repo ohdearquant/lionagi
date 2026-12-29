@@ -64,13 +64,13 @@ _LEGACY_TABLES = [
 # Lookups the parity check compares: every distinct model string built from the window keys,
 # times every distinct hint (none, the empty string, each catalog key, every alias a provider
 # declares, each key in upper case and padded with spaces, and an unknown name).
-_PARITY_COMPARISONS = 29400
+_PARITY_COMPARISONS = 29960
 
 # Number of entries in each provider's CONTEXT_WINDOWS table.
 _TABLE_SIZES = {
     "openai": 22,
-    "anthropic": 13,
-    "claude_code": 16,
+    "anthropic": 14,
+    "claude_code": 17,
     "codex": 8,
     "deepseek": 8,
     "nvidia_nim": 5,
@@ -89,6 +89,7 @@ _HINTED = [
     ("openai", "o4-mini", 200_000),
     ("anthropic", "claude-opus-4-7", 1_000_000),
     ("anthropic", "claude-3-opus", 200_000),
+    ("anthropic", "claude-opus-4-5-20251101", 200_000),
     ("claude_code", "fable", 1_000_000),
     ("claude_code", "haiku-4-5", 200_000),
     ("codex", "o4-mini", 200_000),
@@ -119,6 +120,9 @@ _HINTED = [
 _LONGEST_KEY = [
     # "sonnet-4-5" (200,000) beats the shorter "sonnet" (1,000,000).
     ("claude_code", "claude-sonnet-4-5", 200_000),
+    # "opus-4-5" (200,000) beats the shorter "opus" (1,000,000).
+    ("claude_code", "claude-opus-4-5", 200_000),
+    ("claude_code", "claude-opus-4-5-20251101", 200_000),
     # "sonar-pro" (200,000) beats the shorter "sonar" (128,000).
     ("perplexity", "sonar-pro-search", 200_000),
     # "gpt-5.4-mini" (1,000,000) beats "gpt-5.4" (1,048,576).
