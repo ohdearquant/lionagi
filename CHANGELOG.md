@@ -6,6 +6,89 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [1.6.1] - 2026-12-29
+
+### Changed
+
+- Writing JSON takes longer: about 4 µs instead of 0.2 µs for a chat message, and 79 ms instead of 1.6 ms for
+  100,000 floats.
+
+- With `allow_non_str_keys=True`, two keys with the same text, such as `1` and `"1"`, are written once, with
+  the last value. The key was written twice.
+
+### Deprecated
+
+- `Session.register_operation` and `Session.operation` warn of the names `actor`, `after`, `before`,
+  `before_model` and `model_befores`. `Branch` has them itself in 2.0.0, which refuses them.
+
+- `to_dict`, `to_json`, `from_dict` and `from_json` of the forms, such as `Instruct` and `Reason`, warn
+  and name the method of pydantic to call. An `Element` keeps them.
+
+- `TaskGroup.start`, `remaining_tokens`, `acquire_on_behalf_of` and `release_on_behalf_of` of
+  `CapacityLimiter`, and `PluginRegistry.active_provider_targets` warn that they leave.
+
+- An import of a name of `lionagi.libs.path_safety` or `lionagi.libs.validate.common_field_validators`
+  that leaves warns, and so does one of `MinimalDumper`, `NumericType`, `parse_assistant_response` or
+  `DEFAULT_SYSTEM`.
+
+- `OperationGraphBuilder.add_operation` warns of a `depends_on` id that is no operation of the builder.
+  It makes no edge for one, so the new operation waits for nothing. 2.0.0 refuses it.
+
+### Fixed
+
+- `Element.to_dict` and `Element.to_json` take an `include` or `exclude` that leaves `metadata` out.
+  They raised a `KeyError`.
+
+- A `datetime.time` with fewer than 100,000 microseconds was written as another time: `08:56:43.019922` became
+  `08:56:43.19922`.
+
+- A `response_format` dict that holds a path, a `Decimal` or a set is shown to the model as JSON. It was the
+  text Python prints.
+
+- `run()` refused a model that is no CLI model only after it had set it as the branch's chat model. The branch
+  now keeps the model it had.
+
+- Claude Opus 4.5 is budgeted at its window of 200,000 tokens. It was budgeted at 1,000,000.
+
+- `li mirror` skips a first line that is not UTF-8. The session of an idle transcript with such a line stayed
+  at `running`.
+
+- The usage totals of a run count both calls of a structured reply that needed a repair request. They counted
+  only the repair.
+
+- A scheduled prompt that is refused once its trigger values are filled in is recorded as a failed run and the
+  timer moves on. The schedule stayed due and was refused again on every tick.
+
+- `li schedule export` writes the working directory a schedule was declared to run in when its spec omits it or
+  gives a relative one. Applied from another directory, the document moved the schedule there.
+
+- `li kill` says that a cancellation could not be confirmed when its deadline passes. It said the cancellation
+  did not finish, and it may still land.
+
+- `li kill` and the Studio cancel also stop the commands a run started in sessions of their own. Such a command used to keep running after its run was reported stopped. Another lionagi run started from inside the stopped one is left to its own kill. (#6033)
+
+- The usage totals of a run count every repair request of a structured reply. They counted the reply and the last
+  repair, and no repair at all when none of them parsed or the turn was streamed.
+
+- `li kill` and the Studio cancel leave a command alone when the process that started it exits while the kill reads the process table. It can belong to another run, which has a kill of its own. (#6035)
+
+- A `DataLogger` at capacity dumps entries it keeps in memory again only after `capacity` more. With
+  `clear_after_dump=False` it wrote a new file at every entry, and it tried a failing dump again at every entry.
+
+- The warning `li schedule create` gives for a cron that next fires about a year away reads the cron in the scheduler's configured zone and names that zone. It read the cron in UTC, so a time later the same day could be reported as already passed. (#6038)
+
+- Forwarding MCP servers to a codex agent refuses a server whose name holds `.` or `=`, and a
+  server that sets a field of the other transport, such as `env` on a URL server. Codex wrote the
+  first into another entry and refused its whole config over the second.
+  ([#6039](https://github.com/ohdearquant/lionagi/pull/6039))
+
+### Security
+
+- `json_dumps`, `json_dumpb` and `json_lines_iter` write with Python's own `json`. `orjson.dumps` can overflow
+  the heap on nested arrays (PYSEC-2026-4406), and no release fixes it. The text is the same, so a hash of a
+  saved value stays the same. `orjson` writes only what you name it for: an option such as
+  `OPT_SERIALIZE_NUMPY`, or an `orjson.Fragment`.
+
 ## [1.6.0] - 2026-12-29
 
 ### Added
