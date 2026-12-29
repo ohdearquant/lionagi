@@ -194,6 +194,29 @@ def test_a_pid_started_at_another_time_has_no_commands(start_runner):
     assert kill_service._snapshot_descendants(runner.pid, created - 60.0) == []
 
 
+def test_a_pid_reused_during_the_listing_has_no_commands(start_runner, monkeypatch):
+    runner, command = start_runner()
+    _, created = process_create_time(runner.pid)
+    listing = psutil.Process.children
+    reused = []
+
+    def children(self, recursive):
+        found = listing(self, recursive=recursive)
+        assert [child.pid for child in found] == [command[0]]
+        reused.append(self.pid)
+        return found
+
+    monkeypatch.setattr(psutil.Process, "children", children)
+    monkeypatch.setattr(
+        kill_service,
+        "process_create_time",
+        lambda pid: ("found", created + 60.0) if pid in reused else process_create_time(pid),
+    )
+
+    assert kill_service._snapshot_descendants(runner.pid, created) == []
+    assert reused == [runner.pid]
+
+
 def test_a_run_that_was_not_stopped_keeps_its_commands(start_runner, monkeypatch):
     runner, command = start_runner()
     monkeypatch.setattr(
