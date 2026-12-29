@@ -6,6 +6,7 @@ reads and the validator the system runs; there is no second schema.
 
 from __future__ import annotations
 
+import enum
 import itertools
 import json
 import keyword
@@ -15,7 +16,7 @@ import typing
 import unicodedata
 from collections.abc import Callable, Iterable, Iterator
 
-from pydantic import AliasChoices, BaseModel
+from pydantic import AliasChoices, BaseModel, PydanticUserError, RootModel, TypeAdapter
 
 __all__ = (
     "Spec",
@@ -219,7 +220,13 @@ def _quoted(key: str | int) -> str:
 def _render_type(annotation: object) -> str:
     origin = typing.get_origin(annotation)
     args = typing.get_args(annotation)
+    if annotation is Ellipsis:
+        return "..."
+    if origin is typing.Annotated:  # what is said of an item inside a type has no place to be shown
+        return _render_type(args[0])
     if origin is None:
+        if isinstance(annotation, type) and issubclass(annotation, enum.Enum):
+            return " | ".join(repr(member.value) for member in annotation)
         # a class, a type variable, a NewType: by its name, never its repr (`~T`, `module.UserId`)
         return getattr(annotation, "__name__", None) or str(annotation)
     if origin is typing.Union or origin is types.UnionType:
@@ -232,19 +239,75 @@ def _render_type(annotation: object) -> str:
     return name
 
 
+# what a field's constraints are called on the metadata pydantic keeps, and how the model is told of each
+_BOUNDS = (
+    ("ge", ">= {}"),
+    ("gt", "> {}"),
+    ("le", "<= {}"),
+    ("lt", "< {}"),
+    ("multiple_of", "a multiple of {}"),
+    ("min_length", "at least {} long"),
+    ("max_length", "at most {} long"),
+    ("pattern", "matches {}"),
+)
+
+
+def _is_model(annotation: object) -> bool:
+    return isinstance(annotation, type) and issubclass(annotation, BaseModel)
+
+
+def _named(annotation: object) -> Iterator[object]:
+    """What an annotation holds that its name alone does not explain, in the order it names them: a
+    model, a dataclass, a TypedDict, a named tuple, an alias of another type."""
+    marks = ("__dataclass_fields__", "__required_keys__", "_fields", "__value__")
+    if _is_model(annotation) or any(hasattr(annotation, mark) for mark in marks):
+        yield annotation
+    for arg in typing.get_args(annotation):
+        yield from _named(arg)
+
+
+def _first_line(spec: object) -> str:
+    return next(iter((spec.__doc__ or "").strip().splitlines()), "").strip()
+
+
 def render_guidance(spec: Spec) -> str:
-    """What the model is told about one Spec: its name, its docstring's first line, its fields."""
-    doc = (spec.__doc__ or "").strip().splitlines()
-    head = f"{spec_name(spec)}"
-    if doc:
-        head += f": {doc[0].strip()}"
-    lines = [head]
+    """What the model is told about one Spec: its name, its docstring's first line, its fields, and once
+    each what they hold that a name alone does not explain, a model by its fields."""
+    doc = _first_line(spec)
+    lines = [f"{spec_name(spec)}{f': {doc}' if doc else ''}", *_render_fields(spec, "  ")]
+    held = [n for f in spec.model_fields.values() for n in _named(f.annotation)]
+    told: set[int] = set()
+    while held:
+        named = held.pop(0)
+        if id(named) in told:
+            continue
+        told.add(id(named))
+        name = _render_type(named)
+        if not _is_model(named):
+            try:
+                schema = TypeAdapter(named).json_schema()
+            except PydanticUserError:  # it has no JSON schema: its name is all there is to say
+                continue
+            lines.append(f"  {name} is what this JSON schema says: {json.dumps(schema)}")
+            continue
+        if issubclass(named, RootModel):  # read as the value itself, never as an object with `root`
+            lines.append(f"  {name} is {_render_type(named.model_fields['root'].annotation)}")
+        else:
+            doc = _first_line(named)
+            lines.append(f"  {name} is an object of:{f'  # {doc}' if doc else ''}")
+            lines += _render_fields(named, "    ")
+        held += [n for f in named.model_fields.values() for n in _named(f.annotation)]
+    return "\n".join(lines)
+
+
+def _render_fields(spec: Spec, indent: str) -> list[str]:
+    lines = []
     keys = field_keys(spec)
     for name, field in spec.model_fields.items():
         # a path is said as the nesting it reads, `report["summary"]`: a dotted key would read as one key
         first, *rest = keys[name]
         key = _said(str(first)) + "".join(f"[{_quoted(k)}]" for k in rest)
-        line = f"  {key}: {_render_type(field.annotation)}"
+        line = f"{indent}{key}: {_render_type(field.annotation)}"
         if not field.is_required():
             try:
                 default = field.get_default(call_default_factory=True)
@@ -254,10 +317,17 @@ def render_guidance(spec: Spec) -> str:
                 line += " = (computed)"
             else:
                 line += f" = {default!r}"
-        if field.description:
-            line += f"  # {field.description}"
+        said = [field.description] if field.description else []
+        said += [
+            text.format(bound)
+            for held in field.metadata
+            for key, text in _BOUNDS
+            if (bound := getattr(held, key, None)) is not None
+        ]
+        if said:
+            line += f"  # {'; '.join(said)}"
         lines.append(line)
-    return "\n".join(lines)
+    return lines
 
 
 class Operable:

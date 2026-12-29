@@ -1,9 +1,22 @@
 import asyncio
+import json
 import typing
-from typing import Generic, Literal, TypeVar
+from collections.abc import Callable
+from dataclasses import dataclass
+from enum import Enum
+from typing import Annotated, Generic, Literal, NamedTuple, TypeVar
 
 import pytest
-from pydantic import AliasChoices, AliasPath, BaseModel, ConfigDict, Field, create_model
+from pydantic import (
+    AliasChoices,
+    AliasPath,
+    BaseModel,
+    ConfigDict,
+    Field,
+    RootModel,
+    create_model,
+)
+from typing_extensions import TypedDict
 
 import lionagi.runtime.spec as spec_module
 from lionagi.runtime import Actor, Profile, RunRequest, Success
@@ -247,6 +260,132 @@ def test_a_default_computed_from_the_other_fields_is_shown_as_computed():
 )
 def test_a_field_type_is_rendered_the_way_it_is_written(annotation, text):
     assert rendered_type(annotation) == text
+
+
+class Part(BaseModel):
+    """One part, told where a spec holds it."""
+
+    sku: str = Field(alias="code")
+    count: int = Field(ge=1, description="how many")
+
+
+class Crate(BaseModel):
+    parts: list[Part]
+    spare: Part | None = None
+    inner: "dict[str, Crate]" = {}
+
+
+class Labels(RootModel[list[str]]):
+    pass
+
+
+class Size(Enum):
+    SMALL = "s"
+    LARGE = "l"
+
+
+def test_a_model_a_field_holds_is_told_with_its_fields_once_however_often_it_is_held():
+    """By the name its field gives it, under the keys validation reads: a model named and not described
+    leaves the reader to guess its fields. One that holds itself is told once too."""
+    assert render_guidance(Crate).splitlines() == [
+        "crate",
+        "  parts: list[Part]",
+        "  spare: Part | NoneType = None",
+        "  inner: dict[str, Crate] = {}",
+        "  Part is an object of:  # One part, told where a spec holds it.",
+        "    code: str",
+        "    count: int  # how many; >= 1",
+        "  Crate is an object of:",
+        "    parts: list[Part]",
+        "    spare: Part | NoneType = None",
+        "    inner: dict[str, Crate] = {}",
+    ]
+    given = {"parts": [{"code": "a", "count": 1}], "inner": {"x": {"parts": []}}}
+    assert Crate.model_validate(given).parts[0].sku == "a"
+
+
+def test_a_model_held_by_a_held_model_is_told_too():
+    spec = create_model("Yard", crates=(tuple[Crate, ...], ...))
+    told = render_guidance(spec).splitlines()
+    assert told[1] == "  crates: tuple[Crate, ...]"
+    assert [line.split(" is ")[0] for line in told if " is an object of:" in line] == [
+        "  Crate",
+        "  Part",
+    ]
+
+
+def test_a_root_model_a_field_holds_is_told_as_the_value_it_is_read_from():
+    spec = create_model("Tag", labels=(Labels, ...))
+    assert render_guidance(spec).splitlines() == [
+        "tag",
+        "  labels: Labels",
+        "  Labels is list[str]",
+    ]
+    assert spec.model_validate({"labels": ["a"]}).labels.root == ["a"]
+
+
+@dataclass
+class Point:
+    x: int
+    y: int = 0
+
+
+class Place(TypedDict):
+    street: str
+
+
+class Pair(NamedTuple):
+    left: int
+    right: int
+
+
+@pytest.mark.parametrize(
+    "held, given, key",
+    [(Point, {"x": 1}, "y"), (Place, {"street": "a"}, "street"), (Pair, [1, 2], "Left")],
+)
+def test_a_held_type_that_is_no_model_is_told_by_its_json_schema(held, given, key):
+    spec = create_model("Probe", value=(list[held], ...))
+    head, line, told = render_guidance(spec).splitlines()
+    assert line == f"  value: list[{held.__name__}]"
+    said, schema = told.split(" JSON schema says: ")
+    assert said == f"  {held.__name__} is what this"
+    assert key in json.dumps(json.loads(schema))
+    spec.model_validate({"value": [given]})
+
+
+def test_a_held_type_with_no_json_schema_is_left_at_its_name():
+    @dataclass
+    class Hook:
+        call: Callable[[], int]
+
+    spec = create_model("Probe", value=(Hook, ...))
+    assert render_guidance(spec) == "probe\n  value: Hook"
+
+
+def test_what_is_said_of_an_item_inside_a_type_leaves_the_type_as_it_is_written():
+    assert rendered_type(list[Annotated[int, Field(ge=1)]]) == "list[int]"
+
+
+def test_an_enum_is_told_by_the_values_validation_takes():
+    assert rendered_type(Size) == "'s' | 'l'"
+    assert create_model("Shirt", size=(Size, ...)).model_validate({"size": "s"}).size is Size.SMALL
+
+
+@pytest.mark.parametrize(
+    "annotation, field, text",
+    [
+        (int, Field(ge=1, le=5), "int  # >= 1; <= 5"),
+        (float, Field(gt=0, lt=1, description="a share"), "float  # a share; > 0; < 1"),
+        (int, Field(ge=0), "int  # >= 0"),
+        (int, Field(multiple_of=5), "int  # a multiple of 5"),
+        (str, Field(min_length=2, max_length=8), "str  # at least 2 long; at most 8 long"),
+        (list[int], Field(min_length=3), "list[int]  # at least 3 long"),
+        (str, Field(pattern="^[a-z]+$"), "str  # matches ^[a-z]+$"),
+    ],
+)
+def test_a_fields_bounds_are_told_after_its_description(annotation, field, text):
+    spec = create_model("Probe", value=(annotation, field))
+    assert render_guidance(spec) == f"probe\n  value: {text}"
 
 
 def test_an_unbound_type_variable_is_rendered_by_its_name():
