@@ -85,7 +85,7 @@ def test_a_step_of_a_gated_job_has_no_condition_but_these() -> None:
     # A step its condition leaves out, or whose failure is passed over, still lets its job succeed.
     jobs = _load("ci.yml")["jobs"]
     steps = [s for name in [*REQUIRED_JOBS, *CONDITIONAL_JOBS] for s in jobs[name]["steps"]]
-    assert {s.get("name"): s["if"] for s in steps if "if" in s} == {
+    expected = {
         "Check changed data files": "${{ github.event_name == 'pull_request' }}",
         # one of these two runs in every leg of the matrix, on every event
         "Run tests with coverage": (
@@ -101,6 +101,9 @@ def test_a_step_of_a_gated_job_has_no_condition_but_these() -> None:
             "matrix.python-version == '3.11' && github.event_name != 'pull_request'"
         ),
     }
+    # as pairs, so that a second step of the same name does not stand in for the first
+    found = [(str(s.get("name")), str(s["if"])) for s in steps if "if" in s]
+    assert sorted(found) == sorted(expected.items())
     assert [s.get("name") for s in steps if "continue-on-error" in s] == [
         "Retain pytest timing evidence"
     ]
