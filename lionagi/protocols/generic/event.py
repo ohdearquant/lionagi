@@ -3,23 +3,17 @@
 
 from __future__ import annotations
 
-import asyncio
 import contextlib
 from enum import Enum as _Enum
-from typing import Any, ClassVar
-
-from pydantic import Field, PrivateAttr, field_serializer
+from typing import Any
 
 from lionagi import ln
 from lionagi.ln import to_dict
 from lionagi.ln.types import Unset, UnsetType, not_sentinel
 
-from .element import Element
-
 __all__ = (
     "EventStatus",
     "Execution",
-    "Event",
 )
 
 
@@ -186,182 +180,3 @@ class Execution:
         else:
             # error is a string or other non-exception type
             self.error = exc
-
-
-class _EventQuery:
-    """Field handles for Event.q.{field} filter expressions."""
-
-    _PATHS: ClassVar[dict[str, str]] = {
-        "status": "execution.status",
-        "duration": "execution.duration",
-        "response": "execution.response",
-        "error": "execution.error",
-        "retryable": "execution.retryable",
-    }
-
-    def __getattr__(self, name: str) -> Any:
-        if name.startswith("__") and name.endswith("__"):
-            raise AttributeError(name)
-        from lionagi.ln.types import FieldRef
-
-        return FieldRef(self._PATHS.get(name, name))
-
-
-class Event(Element):
-    """Element with an execution lifecycle (status, duration, response, error)."""
-
-    execution: Execution = Field(default_factory=Execution)
-    streaming: bool = Field(False, exclude=True)
-
-    q: ClassVar[_EventQuery] = _EventQuery()
-
-    # Lazily-created asyncio.Event signalled on terminal status transitions.
-    _completion_event: asyncio.Event | None = PrivateAttr(default=None)
-
-    # Terminal statuses that signal completion.
-    _TERMINAL_STATUSES: ClassVar[frozenset] = frozenset(
-        {
-            EventStatus.COMPLETED,
-            EventStatus.FAILED,
-            EventStatus.CANCELLED,
-            EventStatus.ABORTED,
-            EventStatus.SKIPPED,
-        }
-    )
-
-    @property
-    def completion_event(self) -> asyncio.Event:
-        if self._completion_event is None:
-            self._completion_event = asyncio.Event()
-            if self.execution.status in self._TERMINAL_STATUSES:
-                self._completion_event.set()
-        return self._completion_event
-
-    @field_serializer("execution")
-    def _serialize_execution(self, val: Execution) -> dict:
-        return val.to_dict()
-
-    @property
-    def response(self) -> Any:
-        return self.execution.response
-
-    @response.setter
-    def response(self, val: Any) -> None:
-        self.execution.response = val
-
-    @property
-    def status(self) -> EventStatus:
-        return self.execution.status
-
-    @status.setter
-    def status(self, val: EventStatus | str) -> None:
-        if isinstance(val, str):
-            if val not in EventStatus.allowed():
-                raise ValueError(f"Invalid status: {val}")
-            val = EventStatus(val)
-        if isinstance(val, EventStatus):
-            self.execution.status = val
-            if val in self._TERMINAL_STATUSES and self._completion_event is not None:
-                self._completion_event.set()
-        else:
-            raise ValueError(f"Invalid status type: {type(val)}. Expected EventStatus or str.")
-
-    @property
-    def request(self) -> dict:
-        return {}
-
-    async def invoke(self) -> None:
-        """Execute the event. Exception -> FAILED (captured), BaseException -> CANCELLED (re-raised)."""
-        if self.execution.status != EventStatus.PENDING:
-            return
-
-        self.execution.status = EventStatus.PROCESSING
-        start = ln.now_utc().timestamp()
-
-        try:
-            result = await self._invoke()
-            self.execution.response = result
-            self.status = EventStatus.COMPLETED
-        except Exception as e:
-            self.status = EventStatus.FAILED
-            self.execution.add_error(e)
-        except BaseException as e:
-            self.execution.add_error(e)
-            self.status = EventStatus.CANCELLED
-            raise
-        finally:
-            self.execution.duration = ln.now_utc().timestamp() - start
-
-    async def _invoke(self) -> None:
-        raise NotImplementedError("Override _invoke() in subclass.")
-
-    async def stream(self):
-        """Streaming variant of invoke(). Same outcome contract.
-
-        A consumer that stops before the stream is exhausted should close it, with
-        ``aclose()`` or ``contextlib.aclosing``, so the teardown below runs at that
-        point rather than whenever the interpreter finalizes the abandoned generator.
-        """
-        if self.execution.status in self._TERMINAL_STATUSES:
-            return
-
-        self.execution.status = EventStatus.PROCESSING
-        start = ln.now_utc().timestamp()
-
-        try:
-            # aclosing, not a bare `async for`: a consumer that stops early closes this
-            # generator, and the inner one has to be closed with it so its teardown runs
-            # now rather than whenever the interpreter finalizes it.
-            async with contextlib.aclosing(self._stream()) as source:
-                async for chunk in source:
-                    yield chunk
-            self.status = EventStatus.COMPLETED
-        except Exception as e:
-            self.status = EventStatus.FAILED
-            self.execution.add_error(e)
-        except BaseException as e:
-            self.execution.add_error(e)
-            self.status = EventStatus.CANCELLED
-            raise
-        finally:
-            self.execution.duration = ln.now_utc().timestamp() - start
-
-    async def _stream(self):
-        raise NotImplementedError("Override _stream() in subclass.")
-        yield  # pragma: no cover -- makes this an async generator
-
-    @classmethod
-    def from_dict(cls, data: dict) -> Event:
-        raise NotImplementedError("Cannot recreate an event once it's done.")
-
-    def assert_completed(self) -> None:
-        if self.execution.status != EventStatus.COMPLETED:
-            exec_dict = self.execution.to_dict()
-            exec_dict.pop("response", None)
-            raise RuntimeError(f"Event did not complete successfully: {exec_dict}")
-
-    def as_fresh_event(self, copy_meta: bool = False) -> Event:
-        """Clone with fresh execution state, re-attaching exclude=True fields."""
-        skip = {"execution", "created_at", "id", "metadata"}
-        d_ = self.model_dump(exclude=skip)
-        for name, field_info in self.__class__.model_fields.items():
-            if name in skip:
-                continue
-            if field_info.exclude and name not in d_:
-                val = getattr(self, name, None)
-                if val is not None:
-                    try:
-                        d_[name] = ln.copy(val)
-                    except Exception:
-                        d_[name] = val
-        fresh = self.__class__(**d_)
-        if copy_meta:
-            try:
-                fresh.metadata = ln.copy(self.metadata)
-            except Exception:
-                fresh.metadata = self.metadata.copy()
-        fresh.metadata["original"] = {
-            "id": str(self.id),
-            "created_at": self.created_at,
-        }
-        return fresh

@@ -8,24 +8,7 @@ from uuid import UUID, uuid4
 import pytest
 
 from lionagi._errors import ItemNotFoundError
-from lionagi.protocols.generic.event import Event
 from lionagi.protocols.generic.progression import Progression
-
-
-class _OkEvent(Event):
-    async def _invoke(self):
-        return "ok"
-
-
-class _FailEvent(Event):
-    async def _invoke(self):
-        raise ValueError("intentional failure")
-
-
-class _SlowEvent(Event):
-    async def _invoke(self):
-        await asyncio.sleep(0.05)
-        return "slow-ok"
 
 
 class TestProgressionInit:

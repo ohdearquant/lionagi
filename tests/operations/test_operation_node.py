@@ -388,12 +388,12 @@ async def test_operation_invoke_cancellation():
     with pytest.raises(get_cancelled_exc_class()):
         await task
 
-    # Verify cancellation was handled by Event.invoke()'s BaseException handler
+    # Verify cancellation was handled by Operation.invoke()'s BaseException handler
     assert op.execution.status == EventStatus.CANCELLED
 
 
 def test_operation_inheritance():
-    """Test that Operation properly inherits from Node and Event."""
+    """An Operation is a Node that keeps the state of its execution."""
     op = Operation(operation="chat")
 
     # Test Node properties
@@ -404,11 +404,9 @@ def test_operation_inheritance():
 
     assert isinstance(op.id, UUID)
 
-    # Test Event properties
+    # its execution
     assert hasattr(op, "execution")
-    assert hasattr(op, "streaming")
     assert op.execution.status == EventStatus.PENDING
-    assert op.streaming is False
 
 
 def test_operation_serialization():

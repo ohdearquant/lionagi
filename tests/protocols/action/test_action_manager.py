@@ -1,8 +1,8 @@
 import pytest
 
 from lionagi import Branch
+from lionagi.conversation._calling import FunctionCalling
 from lionagi.operations.fields import ActionRequestModel
-from lionagi.protocols.action.function_calling import FunctionCalling
 from lionagi.protocols.action.tool import Tool
 from lionagi.protocols.generic.event import EventStatus
 from lionagi.protocols.messages.action_request import ActionRequest

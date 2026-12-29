@@ -12,7 +12,8 @@ import dataclasses
 import pytest
 
 from lionagi.operations.flow import FlowEvent
-from lionagi.protocols.generic.event import Event, EventStatus
+from lionagi.operations.node import Operation
+from lionagi.protocols.generic.event import EventStatus
 
 # 1. EventStatus vocabulary + transition invariants (ADR-0003)
 
@@ -36,11 +37,13 @@ def test_event_status_vocabulary_golden():
 
 
 def test_event_status_terminal_set_golden():
-    actual = frozenset(s.value for s in Event._TERMINAL_STATUSES)
+    actual = frozenset(s.value for s in Operation._TERMINAL_STATUSES)
     assert actual == EXPECTED_EVENT_STATUS_TERMINAL
 
 
-class _DummyEvent(Event):
+class _DummyEvent(Operation):
+    operation: str = "test"
+
     async def _invoke(self):
         # Observed from inside the running body: invoke() must have already
         # flipped PENDING -> PROCESSING before dispatching to _invoke().
@@ -48,7 +51,9 @@ class _DummyEvent(Event):
         return "ok"
 
 
-class _FailingEvent(Event):
+class _FailingEvent(Operation):
+    operation: str = "test"
+
     async def _invoke(self):
         raise RuntimeError("boom")
 
@@ -72,14 +77,16 @@ async def test_event_status_transition_pending_to_processing_to_failed():
 
 @pytest.mark.asyncio
 async def test_event_invoke_is_noop_once_non_pending():
-    """The transition rule enforced in Event.invoke() --
+    """The transition rule enforced in Operation.invoke() --
     `if self.execution.status != PENDING: return` -- means invoke() only
     runs _invoke() once. Pinning this so a refactor that drops the guard
     (e.g. allowing silent re-execution / re-emission of terminal signals)
     is caught here."""
     calls = []
 
-    class _CountingEvent(Event):
+    class _CountingEvent(Operation):
+        operation: str = "test"
+
         async def _invoke(self):
             calls.append(1)
             return "first"

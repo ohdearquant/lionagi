@@ -901,7 +901,7 @@ async def test_a_call_runs_the_tool_it_was_matched_to_when_another_is_registered
 
     matched = branch._action_manager.match_tool(asked)  # the one registered now
     branch.register_tools(look, update=True)
-    await matched.invoke()
+    await branch._action_manager.invoke(matched)
     assert matched.response == "new"
 
 
@@ -947,7 +947,7 @@ async def test_a_before_that_answers_what_it_does_not_know_refuses(answer):
     with pytest.raises(ActionGovernanceDeniedError, match=f"returned {type(answer).__name__}"):
         await branch.act({"function": "delete", "arguments": {"path": "a"}}, suppress_errors=False)
     assert files.gone == []
-    branch.actor.befores.clear()
+    branch = Branch(tools=[files.tool()])
     branch.before(lambda run, call, arguments: None)
     await branch.act({"function": "delete", "arguments": {"path": "a"}})
     assert files.gone == ["a"]

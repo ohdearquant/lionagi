@@ -1,14 +1,15 @@
 # Copyright (c) 2023-2025, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for Execution.retryable, add_error(), _serialize_exception_group(), and Event.assert_completed()."""
+"""Tests for Execution.retryable, add_error(), _serialize_exception_group()."""
 
 from __future__ import annotations
 
 import pytest
 
 from lionagi.ln.types import Unset
-from lionagi.protocols.generic.event import Event, EventStatus, Execution
+from lionagi.operations.node import Operation
+from lionagi.protocols.generic.event import EventStatus, Execution
 
 # 1. Execution.retryable field
 
@@ -226,70 +227,7 @@ class TestSerializeExceptionGroup:
         assert d["error"] == "plain string"
 
 
-# 4. Event.assert_completed()
-
-
-class TestEventAssertCompleted:
-    def test_no_op_when_completed(self):
-        event = Event()
-        event.execution.status = EventStatus.COMPLETED
-        # Should not raise
-        event.assert_completed()
-
-    def test_raises_when_pending(self):
-        event = Event()
-        assert event.status == EventStatus.PENDING
-        with pytest.raises(RuntimeError, match="did not complete successfully"):
-            event.assert_completed()
-
-    def test_raises_when_failed(self):
-        event = Event()
-        event.execution.status = EventStatus.FAILED
-        event.execution.error = "something went wrong"
-        with pytest.raises(RuntimeError, match="did not complete successfully"):
-            event.assert_completed()
-
-    def test_error_message_includes_execution_details(self):
-        event = Event()
-        event.execution.status = EventStatus.FAILED
-        event.execution.error = "timeout"
-        event.execution.duration = 30.0
-        with pytest.raises(RuntimeError) as exc_info:
-            event.assert_completed()
-        msg = str(exc_info.value)
-        assert "status" in msg
-        assert "failed" in msg
-        assert "timeout" in msg
-        assert "duration" in msg
-        # response should be excluded from the message
-        assert "response" not in msg
-
-    def test_raises_when_processing(self):
-        event = Event()
-        event.execution.status = EventStatus.PROCESSING
-        with pytest.raises(RuntimeError, match="did not complete successfully"):
-            event.assert_completed()
-
-    def test_raises_when_skipped(self):
-        event = Event()
-        event.execution.status = EventStatus.SKIPPED
-        with pytest.raises(RuntimeError, match="did not complete successfully"):
-            event.assert_completed()
-
-    def test_raises_when_cancelled(self):
-        event = Event()
-        event.execution.status = EventStatus.CANCELLED
-        with pytest.raises(RuntimeError, match="did not complete successfully"):
-            event.assert_completed()
-
-    def test_raises_when_aborted(self):
-        event = Event()
-        event.execution.status = EventStatus.ABORTED
-        with pytest.raises(RuntimeError, match="did not complete successfully"):
-            event.assert_completed()
-
-
-# 5. Backward compatibility
+# 4. Backward compatibility
 
 
 class TestBackwardCompatibility:
@@ -320,7 +258,7 @@ class TestBackwardCompatibility:
 
     def test_existing_event_serialization(self):
         """Event serialization still produces expected structure."""
-        event = Event()
+        event = Operation(operation="chat")
         event.execution.status = EventStatus.COMPLETED
         event.execution.response = {"key": "value"}
         event.execution.duration = 2.5
@@ -334,7 +272,7 @@ class TestBackwardCompatibility:
 
     def test_event_retryable_via_execution(self):
         """Event with retryable set propagates through serialization."""
-        event = Event()
+        event = Operation(operation="chat")
         event.execution.retryable = True
         serialized = event.model_dump()
         assert serialized["execution"]["retryable"] is True

@@ -3,8 +3,19 @@ from typing import Any
 
 import pytest
 
-from lionagi.protocols.action.function_calling import FunctionCalling, Tool
+from lionagi import Branch
+from lionagi.conversation._calling import FunctionCalling
+from lionagi.protocols.action.tool import Tool
 from lionagi.protocols.generic.event import EventStatus
+
+pytestmark = pytest.mark.usefixtures("plugin_home")
+
+
+async def _run(tool: Tool, arguments: dict) -> FunctionCalling:
+    """The record of the call, run by the tools of a new Branch holding the tool."""
+    tools = Branch()._action_manager
+    tools.register_tool(tool)
+    return await tools.invoke({"function": tool.function, "arguments": arguments})
 
 
 # Helper functions - not test cases
@@ -37,9 +48,7 @@ async def test_function_calling_init():
 @pytest.mark.asyncio
 async def test_function_calling_with_sync_function():
     tool = Tool(func_callable=helper_sync_func)
-    func_call = FunctionCalling(func_tool=tool, arguments={"x": 1, "y": "test"})
-
-    await func_call.invoke()
+    func_call = await _run(tool, {"x": 1, "y": "test"})
     assert func_call.status == EventStatus.COMPLETED
     assert func_call.execution.duration is not None
     assert func_call.execution.response == "1-test"
@@ -48,9 +57,7 @@ async def test_function_calling_with_sync_function():
 
 @pytest.mark.asyncio
 async def test_function_calling_with_async_function(async_tool):
-    func_call = FunctionCalling(func_tool=async_tool, arguments={"x": 1, "y": "test"})
-
-    await func_call.invoke()
+    func_call = await _run(async_tool, {"x": 1, "y": "test"})
     assert func_call.status == EventStatus.COMPLETED
     assert func_call.execution.duration is not None
     assert func_call.execution.response == "1-test"
@@ -59,13 +66,11 @@ async def test_function_calling_with_async_function(async_tool):
 
 @pytest.mark.asyncio
 async def test_function_calling_error_handling():
-    async def error_func(**kwargs):
+    async def error_func(x: int = 0):
         raise ValueError("Test error")
 
     tool = Tool(func_callable=error_func)
-    func_call = FunctionCalling(func_tool=tool, arguments={})
-
-    await func_call.invoke()  # total: tool failure captured as FAILED, not raised
+    func_call = await _run(tool, {})
     assert func_call.status == EventStatus.FAILED
     assert "Test error" in str(func_call.execution.error)
     assert func_call.execution.duration is not None
@@ -90,9 +95,7 @@ def test_function_calling_str_representation():
 @pytest.mark.asyncio
 async def test_function_calling_with_empty_arguments():
     tool = Tool(func_callable=helper_sync_func)
-    func_call = FunctionCalling(func_tool=tool, arguments={})
-
-    result = await func_call.invoke()
+    func_call = await _run(tool, {})
     assert func_call.response == "0-default"  # Should use default values
     assert func_call.status == EventStatus.COMPLETED
 
@@ -118,8 +121,7 @@ def non_strict_func(a: int, b: str = "default", c: bool = True) -> str:
 @pytest.mark.asyncio
 async def test_strict_mode_exact_arguments():
     tool = Tool(func_callable=strict_func, strict_func_call=True)
-    func_call = FunctionCalling(func_tool=tool, arguments={"a": 10, "b": "required"})
-    await func_call.invoke()
+    func_call = await _run(tool, {"a": 10, "b": "required"})
 
     assert func_call.status == EventStatus.COMPLETED
     assert func_call.response == "10-required"
@@ -152,8 +154,7 @@ async def test_strict_mode_extra_argument():
 async def test_non_strict_mode_minimum_required():
     tool = Tool(func_callable=non_strict_func, strict_func_call=False)
     # 'b' and 'c' are optional in the Python signature, so we only need 'a'.
-    func_call = FunctionCalling(func_tool=tool, arguments={"a": 42})
-    await func_call.invoke()
+    func_call = await _run(tool, {"a": 42})
 
     assert func_call.status == EventStatus.COMPLETED
     assert func_call.response == "42-default-True"
@@ -163,8 +164,7 @@ async def test_non_strict_mode_minimum_required():
 async def test_non_strict_mode_extra_arguments():
     tool = Tool(func_callable=non_strict_func, strict_func_call=False)
     # 'd' is extra, not in the function signature.
-    func_call = FunctionCalling(func_tool=tool, arguments={"a": 1, "b": "override"})
-    await func_call.invoke()
+    func_call = await _run(tool, {"a": 1, "b": "override"})
 
     assert func_call.status == EventStatus.COMPLETED
     # The function itself won't use 'd', but no error is raised.
@@ -178,38 +178,3 @@ async def test_non_strict_mode_missing_required_argument():
     with pytest.raises(ValueError) as exc_info:
         FunctionCalling(func_tool=tool, arguments={})
     assert "must match the function schema" in str(exc_info.value)
-
-
-##################################################
-#   Regression: is_coro_func-gated behavior      #
-##################################################
-
-
-@pytest.mark.asyncio
-async def test_sync_func_callable_returning_coroutine_is_not_awaited():
-    """Sync func_callable that returns a coroutine must NOT be awaited.
-
-    Old origin/main only awaited when is_coro_func(func_callable) is True.
-    A sync function that happens to return a coroutine object must hand that
-    coroutine back to the caller as-is, not resolve it.
-    """
-    import asyncio
-
-    async def _inner():
-        return 7
-
-    def sync_returns_coro(x: int = 0):
-        # Sync callable that constructs and returns a coroutine — intentionally.
-        return _inner()
-
-    tool = Tool(func_callable=sync_returns_coro)
-    func_call = FunctionCalling(func_tool=tool, arguments={"x": 1})
-    await func_call.invoke()
-
-    # The response must be the coroutine object itself, not the resolved value 7.
-    assert asyncio.iscoroutine(func_call.execution.response), (
-        "Expected response to be a coroutine object because sync callable; "
-        f"got {type(func_call.execution.response)!r} = {func_call.execution.response!r}"
-    )
-    # Clean up the unawaited coroutine to avoid ResourceWarning.
-    func_call.execution.response.close()

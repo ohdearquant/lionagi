@@ -200,7 +200,7 @@ This replaces that row: the warning names 2.0.0.
 |---|---|---|
 | every name of `lionagi.service` and its modules but `iModel` | `iModel`, or a `chat_model` that is a function from messages to a reply | when it is imported or read from its module |
 | `IModelKwargCaptor` and `MockClaudeCode` of `lionagi.testing.helpers`, and the pytest fixtures `mock_factory`, `mocked_branch`, `make_mocked_branch` and `mocked_error_branch` | `TestBranch`, `ScriptModel` and `scripted_env`, which stay | when the class is imported, or a test asks for the fixture |
-| `SessionObserver.persist_refusal`, the refusal of a 1.x state store | `SessionObserver.persist_dropped`, which stays and counts what was not written | when it is read |
+| `SessionObserver.persist_refusal`, the refusal of a 1.x state store | nothing: a run whose record cannot be written fails | when the observer it is read from is, as `Session.observer` |
 
 **Where the hub, Studio and `li` are said to stay in 1.x (D9, Messages).** At each old path of a module that moved to
 `lionhub`, the nine LNDL names of the root, the PostgreSQL adapter of a graph, `li studio`, and at the end of

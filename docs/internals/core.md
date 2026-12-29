@@ -218,23 +218,6 @@ nested-but-safe input cannot raise `RecursionError`, and it fails safe
 once traversal exceeds a bounded depth, since neither can be proven safe to
 cache.
 
-### FunctionCalling schema revalidation
-
-`FunctionCalling._invoke` re-validates arguments after any pre-stage rewrite
-(hook layer or preprocessor) so a rewrite can never bypass the tool's declared
-schema. Keys outside the schema (e.g. an audit marker a preprocessor adds) are
-not covered by that validation — pydantic's default `extra="ignore"` would
-otherwise drop them from `model_dump`, so they are carried through untouched
-rather than silently discarded.
-
-"Outside the schema" is judged against the model's declared input names
-(field names + aliases), not against the *serialized* validated dump: a
-declared field that is aliased and left unset (e.g. `Field(default=0,
-validation_alias="a_alias")`) is absent from `model_dump(exclude_unset=True)`
-even though it is a real, schema-covered field. Classifying it as "extra"
-would let a preprocessor set it by name and forward the raw, unvalidated
-value straight to the callable — a schema bypass.
-
 ### Pile row serialization
 
 `Pile.dump`/`adump` write JSONL and CSV without a pandas dependency, via
