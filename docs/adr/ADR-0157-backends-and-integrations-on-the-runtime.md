@@ -251,6 +251,59 @@ The alternative was a small program that speaks standard streams on one side and
 set in front of the server by each application. It would need every rule above, outside the package
 that tests them, and a second process holding the credential.
 
+## Amendment 9 (2026-12-29): a release of Claude Code is checked where it runs
+
+D6 refuses a release nobody has measured. Claude Code is released several times a week and updates
+itself, so the release a host has is seldom the one `MEASURED` names, and every call on it was refused.
+What the refusal guards against is a release that offers its model tools of the program's own under the
+flags that turn them off. The program can be asked that where it runs. On a release `MEASURED` does not
+name, the backend now does so before the first prompt.
+
+- **The check.** The program is started as an acting call starts it: the same fixed flags, switches and
+  environment, the model the caller named, and a turn's server that offers one tool, which does nothing.
+  It runs in an empty directory, is asked for one word, and is told to write down every request it sends
+  its model (`OTEL_LOG_RAW_API_BODIES`). The release goes on only when every request it wrote down can be
+  read, one of them offers the server's tool, and none offers another tool or names a server for the
+  provider to reach. Otherwise it is refused, and the error names what it offered.
+- **Its cost** is one short call on the login the backend runs on, with none of the caller's text in it.
+  The call lands on the backend's `calls` marked `release_check`, one that failed too.
+- **Its result** is kept a day for every process of the user, in a directory of the lionagi home that
+  only this user can write to. It ends after a day because a provider can offer an account another tool
+  with no new release. It stands for what the check was made with: the program's file, its release,
+  lionagi's version, the model, the arguments, the switches and the environment. When any of these
+  differs the check is made again.
+- **Processes that meet a release at once** make one check. The others wait for its result, a refusal
+  too, and are refused with that reason when it takes too long. A call that comes after a refusal makes
+  the check again, so what was refused can be put right. A check that could not be made, for want of a
+  login or an answer, is an error and leaves no result.
+- **The record holds the account's data.** It is written to a directory only this user can open and
+  removed as soon as the tools are read, when the check fails too; the next check removes one that a
+  killed process left. An error repeats nothing of it but the names of tools.
+
+The record is the program's own word about itself, as its answer is. What it has over an answer is that
+it is the request as the program sent it. So the check finds a release that came to offer more. It does
+not hold against a program that is built to deceive, which could write down one request and send another:
+against that only a sandbox round the program holds, and that is the application's to put there.
+
+What the record is worth was measured on 2026-12-29 on Claude Code 2.1.358, with Haiku, on the provider and on
+a stand-in for it on the same machine, which kept what it received. With the program's own tools off, the one
+request it wrote down offered one tool, the server's, and so did the list on its event stream and the request
+the stand-in received. With its own tools left on, the request it wrote down and the one the stand-in received
+named the same 22 tools. In both cases the two bodies differed in one key, `betas`, and the event stream
+differed from the record in one name at most: it lists as `Task` what the request calls `Agent`. On the
+provider, with a user's login and home, the program offered 25 tools, four that it did not offer the stand-in
+and all but one of those it did, so the release alone does not settle what is offered. The backend's own check
+cost 0.00009 USD, the next call made none, and no request was left behind.
+
+A release measured by use, as Amendment 4 says, stays in `MEASURED` and is started with no check; none has
+to be added for the backend to work. The `unmeasured` option, which let a release through with a note on
+each call, leaves `ClaudeCode` and `ClaudeCodeSession`. Codex keeps D6's refusal until a check of its own
+record is written.
+
+Three alternatives were left. Naming each release by hand is what D6 did, and it is always behind. A
+range of versions says nothing of what a release in it offers. The list of tools the program prints on
+its event stream is composed for the reader of the stream, and is not what was sent.
+
 ## Context
 
 The requirement this step answers: lionagi 2 has to reach the many backends and integrations its
@@ -392,7 +445,8 @@ tool channel, and the tools it is offered there are the runtime's handlers (ADR-
 backend's test asserts the arguments it starts its program with. Each program release a backend
 supports is measured once by asking the model, through the backend as built, for its tools, as lion1
 ADR-0009 S23 did, and by having it try to use the program's own (Amendment 4); a release not
-measured is refused before any prompt goes out, as lion1's Codex backend refuses one today. A program
+measured is refused before any prompt goes out, as lion1's Codex backend refuses one today, and one of
+Claude Code is checked where it runs instead (Amendment 9). A program
 that cannot run with its built-in tools off and MCP on is not offered. lion1 measured the Codex CLI's hooks and found its gate could not hold (lion1 ADR-0009
 S30) but did not measure its MCP tools; step 3c measures them before Codex is offered.
 
