@@ -278,7 +278,8 @@ def _named(annotation: object) -> Iterator[object]:
     """What an annotation holds that its name alone does not explain, in the order it names them: a
     model, a dataclass, a TypedDict, a named tuple, an alias of another type."""
     marks = ("__dataclass_fields__", "__required_keys__", "_fields", "__value__")
-    if _is_model(annotation) or any(hasattr(annotation, mark) for mark in marks):
+    bare = typing.get_origin(annotation) or annotation  # `Pair[int]` lacks the marks of `Pair`
+    if _is_model(annotation) or any(hasattr(bare, mark) for mark in marks):
         yield annotation
     args = typing.get_args(annotation)
     for arg in args[:1] if typing.get_origin(annotation) is typing.Annotated else args:

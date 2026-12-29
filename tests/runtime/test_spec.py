@@ -394,6 +394,25 @@ def test_a_held_type_that_is_no_model_is_told_by_its_json_schema(held, given, ke
     spec.model_validate({"value": [given]})
 
 
+@dataclass
+class Parcel(Generic[T]):
+    inside: T
+
+
+class Slot(TypedDict, Generic[T]):
+    inside: T
+
+
+@pytest.mark.parametrize("held", [Parcel, Slot])
+def test_a_held_generic_that_is_no_model_is_told_with_its_type_argument(held):
+    spec = create_model("Probe", value=(held[int], ...))
+    _, line, told = render_guidance(spec).splitlines()
+    assert line == f"  value: {held.__name__}[int]"
+    said, schema = told.split(" JSON schema says: ")
+    assert said == f"  {held.__name__}[int] is what this"
+    assert json.loads(schema)["properties"]["inside"]["type"] == "integer"
+
+
 def test_a_held_type_with_no_json_schema_is_left_at_its_name():
     @dataclass
     class Hook:
