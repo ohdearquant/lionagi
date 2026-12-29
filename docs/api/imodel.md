@@ -383,6 +383,14 @@ is not sent again: its refusal is raised. A non-streamed call (`branch.chat` on 
 never sent again: when the CLI refuses the restored id, the model drops it and the call raises
 the failure, so the next call sends the whole history.
 
+Branches may share one CLI model. The model holds one session at a time and knows which branch
+started it, and only that branch resumes it. A call from another branch sends that branch's whole
+history and starts a session, which the model holds from then on. A parse repair and
+`branch.interpret` are no part of the conversation: they start a session of their own and leave
+the one the model holds as it was. An id set on the model by hand, or restored with it, is resumed
+by the first branch that calls. Give each branch its own `model.copy()` to have every branch resume
+its own session at every turn.
+
 Only a CLI that continues a session itself (Claude Code and Gemini CLI) is sent the stored id.
 Codex and Pi start a new session for every request, so they are sent the whole conversation
 each time; the id each one reports is still kept as `provider_session_id` and is never sent

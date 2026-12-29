@@ -31,7 +31,7 @@ from lionagi.protocols.ids import to_uuid
 from ._api_telemetry import _record_response_usage, record_served_model
 from .accounts._usage_shape import _MessageUsage, _read_usage_count
 from .connections import AgenticEndpoint, APICalling, Endpoint, match_endpoint
-from .connections.agentic_endpoint import _UNHELD_SESSION_TEXT
+from .connections.agentic_endpoint import _UNHELD_SESSION_TEXT, _conversation, _in_conversation
 from .connections.endpoint import (
     _event_reports_call_failure,
     _names_credential_setting,
@@ -685,6 +685,7 @@ class iModel:  # noqa: N801
         Only an endpoint that continues natively resumes one: any other is sent the whole
         conversation, and the id it reported stays on the endpoint without being sent back. A
         call whose ``kwargs`` name a ``resume`` or a ``session_id`` resumes what the caller named.
+        A session another branch started on this model is that branch's, and is not resumed.
         """
         if (
             isinstance(self.endpoint, AgenticEndpoint)
@@ -692,7 +693,7 @@ class iModel:  # noqa: N801
             and "resume" not in kwargs
             and "session_id" not in kwargs
         ):
-            return self.endpoint.session_id or None
+            return self.endpoint._session_id_for(_conversation.get())
         return None
 
     def _continuation(self, kwargs: dict) -> str | None:
@@ -1198,7 +1199,8 @@ class iModel:  # noqa: N801
                 # and storing that would start the next call in a new provider
                 # session instead of continuing this one.
                 if agentic and isinstance(response, dict) and response.get("session_id"):
-                    self.endpoint.session_id = response["session_id"]
+                    with _in_conversation(getattr(completed_call, "_conversation", None)):
+                        self.endpoint.session_id = response["session_id"]
 
             return completed_call
         except (CredentialMissingError, InputTokenCapError, RequestExceedsTokenWindow):

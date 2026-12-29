@@ -223,11 +223,12 @@ async def parse(
         # fire its own USER_PROMPT_SUBMIT: the outer call this repair serves
         # (whatever public ingress that was) already fired at most once.
         from lionagi.service._prompt_cache import cache_intent
+        from lionagi.service.connections.agentic_endpoint import _in_conversation, _OneOff
 
         from .._turn_origin import TurnOrigin
 
         # The repair request shares the conversation and nothing continues from it.
-        with cache_intent("final"):
+        with cache_intent("final"), _in_conversation(_OneOff(branch.id)):
             _, res = await branch.chat(
                 instruction="reformat text into specified model or structure",
                 guidance=attempts.guidance(),

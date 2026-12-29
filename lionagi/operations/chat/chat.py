@@ -9,7 +9,7 @@ from lionagi._errors import ExecutionError
 from lionagi._removed import warn_removed
 from lionagi.protocols.generic import EventStatus
 from lionagi.protocols.messages import AssistantResponse, Instruction
-from lionagi.service.connections.agentic_endpoint import _turn_continuation
+from lionagi.service.connections.agentic_endpoint import _in_conversation, _turn_continuation
 
 from .._api_hooks import emit_api_post_call, emit_api_pre_call
 from .._turn_origin import consume_turn_origin
@@ -96,6 +96,7 @@ async def chat(
 
         with (
             _branch_routing_context(branch.id, imodel),
+            _in_conversation(branch.id),
             conversation_call(
                 branch.metadata,
                 imodel,

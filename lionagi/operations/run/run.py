@@ -39,6 +39,7 @@ from lionagi.service.accounts._usage_shape import CACHE_WRITE_LIFETIMES, cache_w
 from lionagi.service.connections import AgenticEndpoint
 from lionagi.service.connections.agentic_endpoint import (
     _UNHELD_SESSION_TEXT,
+    _in_conversation,
     _turn_continuation,
 )
 from lionagi.service.types.stream_chunk import StreamChunk
@@ -543,6 +544,12 @@ def _continues_natively(endpoint) -> bool:
     return not isinstance(endpoint, AgenticEndpoint) or endpoint.continues_natively
 
 
+def _held_by_another(branch) -> bool:
+    """Whether the session ``branch``'s model holds was started by another branch sharing the model."""
+    endpoint = branch.chat_model.endpoint
+    return isinstance(endpoint, AgenticEndpoint) and endpoint._session_id_for(branch.id) is None
+
+
 # Result-chunk metadata fields some CLI providers (codex) emit as a per-turn
 # delta rather than a running total; providers emitting one result chunk per
 # call sum correctly here too since there's nothing else to add.
@@ -709,7 +716,11 @@ async def run(
         if branch.chat_model.provider_session_id is not None and _continues_natively(
             branch.chat_model.endpoint
         ):
-            kw["resume"] = branch.chat_model.provider_session_id
+            if _held_by_another(branch):
+                # Named as None, so that the model does not put the other branch's session in.
+                kw.setdefault("resume", None)
+            else:
+                kw["resume"] = branch.chat_model.provider_session_id
 
         model = branch.chat_model
         endpoint = model.endpoint
@@ -873,7 +884,8 @@ async def run(
                     match chunk.type:
                         case "system":
                             if sid := chunk.metadata.get("session_id"):
-                                endpoint.session_id = sid
+                                with _in_conversation(branch.id):
+                                    endpoint.session_id = sid
 
                         case "thinking":
                             if chunk.content:
