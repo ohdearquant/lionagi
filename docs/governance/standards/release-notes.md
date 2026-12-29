@@ -14,6 +14,8 @@ A beta or release candidate, such as 2.0.0b1, is published with `--prerelease`, 
 
 `CHANGELOG.md` is the input, not the notes. The folded `## [<version>]` section lists every merged change in pull request order under Keep a Changelog headings. The notes are written from it for a person deciding whether and how to upgrade.
 
+Between releases the version may end in `.dev0`, as `2.0.0.dev0` does on the way to 2.0.0. The notes of that next release are then kept in `docs/releases/v2.0.0.md` with `**Date**: not released yet`, and the pull request that sets the final version writes the day.
+
 ## 2. Shape
 
 In this order:
@@ -45,8 +47,9 @@ In this order:
 
 `tests/docs/test_release_notes.py` runs in the documentation job on every pull request. It fails when:
 
-- the version in `pyproject.toml` has no `docs/releases/v<version>.md` (versions before 1.1.0 are exempt);
+- the version in `pyproject.toml`, without its `.dev0`, has no `docs/releases/v<version>.md` (versions before 1.1.0 are exempt);
 - a notes file does not open with its title, date and previous-version lines, or lacks `## Changelog`;
+- the notes of the version in development give a day, or any other notes give none;
 - a bullet under `## Upgrading` or `## Changelog` has no bold lead;
 - a bullet or paragraph under `## Changelog` links no pull request;
 - a bullet is continued on a second line.
