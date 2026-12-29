@@ -143,7 +143,8 @@ class Element(BaseModel):
     def _to_dict(self, **kw) -> dict:
         """kw for model_dump."""
         dict_ = self.model_dump(**kw)
-        dict_["metadata"].update({"lion_class": self.class_name(full=True)})
+        if "metadata" in dict_:  # `include` and `exclude` may leave it out
+            dict_["metadata"].update({"lion_class": self.class_name(full=True)})
         return {k: v for k, v in dict_.items() if not_sentinel(v)}
 
     def to_dict(

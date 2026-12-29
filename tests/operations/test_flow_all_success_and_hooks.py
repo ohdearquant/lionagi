@@ -43,7 +43,7 @@ async def test_all_success_skips_a_join_one_of_whose_dependencies_failed(reactiv
         "good": _op(log, "good"),
         "bad": _op(log, "bad", fail=True),
         "join": _op(log, "join"),
-        "after": _op(log, "after"),
+        "then": _op(log, "then"),
         "other": _op(log, "other"),
         "late": _op(log, "late"),
     }
@@ -53,7 +53,7 @@ async def test_all_success_skips_a_join_one_of_whose_dependencies_failed(reactiv
         good = builder.add_operation("good", node_id="good", depends_on=[])
         bad = builder.add_operation("bad", node_id="bad", depends_on=[])
         join = builder.add_operation("join", node_id="join", depends_on=[good, bad])
-        after = builder.add_operation("after", node_id="after", depends_on=[join])
+        after = builder.add_operation("then", node_id="then", depends_on=[join])
         other = builder.add_operation("other", node_id="other", depends_on=[good])
         # One dependency skipped, the other completed.
         late = builder.add_operation("late", node_id="late", depends_on=[join, good])

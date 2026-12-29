@@ -25,8 +25,8 @@ async def test_nothing_that_waits_for_a_cancelled_operation_or_its_place_starts(
         await asyncio.sleep(0)
         raise asyncio.CancelledError
 
-    async def after():
-        ran.append("after")
+    async def then():
+        ran.append("then")
 
     async def beside():
         ran.append("beside")
@@ -34,9 +34,9 @@ async def test_nothing_that_waits_for_a_cancelled_operation_or_its_place_starts(
         ran.append("beside, to its end")
 
     session = Session()
-    for operation in (gone, after, beside):
+    for operation in (gone, then, beside):
         session.register_operation(operation.__name__, operation)
-    nodes = [create_operation(name, parameters={}) for name in ("gone", "after", "beside")]
+    nodes = [create_operation(name, parameters={}) for name in ("gone", "then", "beside")]
     nodes[2].branch_id = session.new_branch().id  # so it waits for a place, not for the Branch
     graph = Graph()
     for node in nodes:

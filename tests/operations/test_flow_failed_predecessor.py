@@ -83,13 +83,13 @@ async def test_a_skip_names_every_failed_operation_it_traces_back_to(reactive):
         first=_op(executed, "first", fail=True),
         second=_op(executed, "second", fail=True),
         join=_op(executed, "join"),
-        after=_op(executed, "after"),
+        then=_op(executed, "then"),
     )
     builder = OperationGraphBuilder()
     first = builder.add_operation("first", node_id="first", depends_on=[])
     second = builder.add_operation("second", node_id="second", depends_on=[])
     join = builder.add_operation("join", node_id="join", depends_on=[first, second])
-    after = builder.add_operation("after", node_id="after", depends_on=[join])
+    after = builder.add_operation("then", node_id="then", depends_on=[join])
     graph = builder.get_graph()
 
     result = await flow(session, graph, reactive=reactive, verbose=False)

@@ -55,7 +55,6 @@ def test_an_operation_is_registered_once_by_its_name():
     async def look(topic):
         return f"saw {topic}"
 
-    @session.operation("clone")
     async def other(topic):
         return f"other {topic}"
 
@@ -72,14 +71,30 @@ def test_an_operation_is_registered_once_by_its_name():
     assert asyncio.run(ask("look", branch=branch.id, topic="it")) == "other it"
     assert asyncio.run(ask("look", topic="it")) == "other it"
     assert asyncio.run(branch.get_operation("look")("it")) == "other it"
-    # a method of the Branch goes before a function of that name
     assert branch.get_operation("communicate") == branch.communicate
-    assert branch.get_operation("clone") == branch.clone
     assert branch.get_operation("other") is None
     with pytest.raises(ValueError, match="Unknown operation: 'nothing'"):
         asyncio.run(ask("nothing"))
     session.remove_branch(branch)
     assert branch.get_operation("look") is None
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["communicate", "clone", "after", "before", "before_model", "chat_model", "name", "_messages"],
+)
+def test_an_operation_may_not_have_a_name_of_the_branch(name):
+    session = Session()
+
+    async def mine():
+        return "mine"
+
+    for update in (False, True):
+        with pytest.raises(ValueError, match=f"'{name}' would never run"):
+            session.register_operation(name, mine, update=update)
+        with pytest.raises(ValueError, match=f"'{name}' would never run"):
+            session.operation(name, update=update)(mine)
+    assert not session._operations
 
 
 # the Branches

@@ -79,7 +79,8 @@ Required checks, besides D6's:
 
 - Each name has a row in the guide, and 1.x warns of it before the final 2.0.0.
 - A plugin trusted before the change is trusted after it.
-- A flow that is cancelled, paused, or stopped by its deadline ends as before.
+- A flow that is cancelled, paused, or stopped by its deadline ends as before. (ADR-0159 Amendment 13: a flow has no deadline
+  of its own.)
 
 ## Context
 

@@ -64,13 +64,17 @@ class AsyncTestHelpers:
     @staticmethod
     async def wait_for_all(tasks: list[asyncio.Task], timeout: float = 10.0) -> list[Any]:
         """Await all *tasks* within *timeout* seconds. The first error is raised, and so is
-        ``TimeoutError`` on expiry; either cancels the tasks that are not done."""
+        ``TimeoutError`` on expiry; before either, the tasks that are not done are cancelled
+        and have ended."""
+        tasks = [asyncio.ensure_future(task) for task in tasks]
         try:
             async with asyncio.timeout(timeout):
                 return await asyncio.gather(*tasks)
-        finally:
+        except BaseException:
             for task in tasks:
-                task.cancel()  # does nothing to a task that is done
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            raise
 
     @staticmethod
     def assert_async_context_cleanup(func: Callable) -> Callable:

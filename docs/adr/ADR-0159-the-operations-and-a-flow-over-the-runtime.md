@@ -404,6 +404,24 @@ ADR-0145 D1 is void, because the hub is 1.x and a `Node` has no adapter to regis
 
 **The warning** is that of Amendment 10: the same 1.6.x warns of these names.
 
+## Amendment 13 (2026-12-28): no operation with a name of the Branch, and no deadline in a flow
+
+**What went wrong (D7).** `Session.register_operation` took any name. An operation is looked up on the Branch first, so a
+function registered as `clone` never ran: `Branch.clone` was called, and the operation failed with an error about that call,
+which does not name the cause. 2.0.0 adds `actor`, `after`, `before`, `before_model` and `model_befores` to `Branch`, and
+`after` is a likely name for a step: three tests of the flow itself had one.
+
+**What it does now.** `register_operation` and `operation` raise a `ValueError` for a name `Branch` has, whether it is a
+method, a property, a field or private, and `update=True` does not change that. D7's sentence that they keep their meaning
+holds for every other name.
+
+**The warning.** 1.x keeps what it does. It warns when a function is registered under one of those five names, which runs
+there and is refused here.
+
+**A flow has no deadline of its own (D7).** The executor could be told a time after which it started no operation and left the
+rest pending. Only the `li` command of 1.x told it one, through a private class, so nothing in 2.0.0 could reach that code.
+It leaves. `asyncio.timeout` around `flow` cancels the flow and what runs in it, and its row ends `cancelled`.
+
 ## Context
 
 ADR-0158 puts `Branch.chat` and `Session` on the runtime. It leaves nine names of `Branch` (`act`,
@@ -564,7 +582,7 @@ and tells it nothing. **Amended by Amendment 1:** a turn also has the `message` 
 ### D7: a flow is a run, and each operation in it is a step
 
 The executor of `operations/flow.py` is kept, with its conditions, gates, deferral, reactive nodes,
-events and result. What changes is where its work is recorded and which Branch an operation runs on.
+events and result (**Amendment 13:** the deferral leaves). What changes is where its work is recorded and which Branch an operation runs on.
 
 - `Session.flow` and `flow_stream` open a flow's row in the Session's store and close it with the flow's
   outcome. `Session(store=...)` names the store. One that is not given is private and in memory, and the
@@ -583,7 +601,8 @@ events and result. What changes is where its work is recorded and which Branch a
 - A flow is one admission on its Branch. An independent call on that Branch waits until the flow ends.
   The operations the flow runs there do not wait for the flow, and take turns among themselves.
 
-`Session.operation`, `register_operation` and `run_operation` keep their meaning. A registered function
+`Session.operation`, `register_operation` and `run_operation` keep their meaning (**Amendment 13:** a name `Branch` has is
+refused). A registered function
 runs in an operation's scope, so what it asks a model is on its run.
 
 ### D8: what a 1.x program loses, and the warning each loss owes
