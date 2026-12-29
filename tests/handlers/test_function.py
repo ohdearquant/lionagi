@@ -134,7 +134,7 @@ def test_an_annotated_field_carries_its_description_and_an_unannotated_one_takes
     spec = function_handler(tag).spec
     assert render_guidance(spec).splitlines() == [
         "tag: Tag a thing.",
-        "  label: str  # what the tag says",
+        "  label: str  # what the tag says; at most 8 long",
         "  payload: Any = None",
     ]
     assert spec(label="x", payload={"any": [1]}).payload == {"any": [1]}
