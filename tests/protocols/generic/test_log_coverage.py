@@ -140,6 +140,23 @@ class TestDataLoggerDump:
         assert record.levelno == logging.WARNING
         assert str(json_path) in record.getMessage()
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("way", ["dump", "adump"])
+    async def test_a_number_json_does_not_have_is_raised_and_no_log_is_removed(self, tmp_path, way):
+        dl = DataLogger(persist_dir=tmp_path, auto_save_on_exit=False)
+        dl.log(Log(content={"x": 1}))
+        dl.log(Log(content={"x": float("nan")}))
+        json_path = tmp_path / "out.json"
+
+        with pytest.raises(ValueError, match="non-finite"):
+            if way == "dump":
+                dl.dump(persist_path=json_path)
+            else:
+                await dl.adump(persist_path=json_path)
+
+        assert len(dl.logs) == 2
+        assert not json_path.exists()
+
     def test_dump_non_json_error_re_raises(self, tmp_path):
         from lionagi.protocols.generic.pile import Pile
 

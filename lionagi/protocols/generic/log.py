@@ -371,7 +371,7 @@ class DataLogger:
             if do_clear:
                 self.logs.clear()
         except Exception as e:
-            # A value JSON cannot hold is told, not raised. Nothing was written, so every log stays.
+            # A value of a type JSON does not have is told, not raised. Nothing was written, so every log stays.
             if "JSON serializable" in str(e):
                 logger.warning(f"No logs were written to {fp}, and all are kept: {e}")
             else:
