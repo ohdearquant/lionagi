@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import gc
 import pkgutil
 import sys
 from array import array
@@ -509,6 +510,23 @@ def test_a_cyclic_model_field_compares_unequal_under_the_base_equality(kind):
         _structural._dataclass_structural_key(first)
 
 
+@pytest.fixture
+def no_collection():
+    """No cyclic collection while a test stands at the recursion limit.
+
+    A collection there can finalize an earlier test's garbage with no stack left. The
+    error the finalizer raises is reported through ``sys.unraisablehook``, pytest's hook
+    runs out of stack too, and the test at the limit fails for it."""
+    was_enabled = gc.isenabled()
+    gc.disable()
+    try:
+        yield
+    finally:
+        if was_enabled:
+            gc.enable()
+
+
+@pytest.mark.usefixtures("no_collection")
 def test_a_value_nested_past_the_recursion_limit_falls_back_to_equality():
     """A value that nests past the recursion limit raises ``RecursionError`` while its
     content key is built; the keying falls back to the equality path, so two equal
@@ -821,6 +839,7 @@ def _nested(depth):
     return value
 
 
+@pytest.mark.usefixtures("no_collection")
 @pytest.mark.parametrize(
     "make",
     [lambda: memoryview(bytearray(b"ab")), lambda: _nested(sys.getrecursionlimit())],

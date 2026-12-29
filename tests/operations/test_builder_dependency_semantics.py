@@ -10,10 +10,12 @@ from __future__ import annotations
 
 import asyncio
 from collections import Counter
+from uuid import uuid4
 
 import pytest
 
 from lionagi import Session
+from lionagi._errors import OperationError
 from lionagi.operations.builder import ExpansionStrategy, OperationGraphBuilder
 
 
@@ -78,6 +80,36 @@ async def test_an_operation_waits_for_a_dependency_given_as_text():
     # `step_one` ends only once `free` has run, so they run at the same time and `step_two` waits by its edge.
     await asyncio.wait_for(session.flow(builder.get_graph()), timeout=10)
     assert done == ["free", "step_one", "step_two"]
+
+
+@pytest.mark.parametrize(
+    "unknown",
+    [
+        pytest.param(lambda _first: ["first"], id="a-node-id-name"),
+        pytest.param(lambda _first: [uuid4()], id="an-id-of-nothing"),
+        pytest.param(
+            lambda _first: [OperationGraphBuilder("other").add_operation("operate")],
+            id="another-builders-operation",
+        ),
+        pytest.param(lambda first: [first, "second"], id="one-known-one-not"),
+        pytest.param(lambda first: str(first), id="one-id-not-in-a-list"),
+    ],
+)
+def test_a_dependency_the_builder_does_not_know_is_refused(unknown):
+    """It used to make no edge, so the operation ran without waiting and nothing said so."""
+    builder = OperationGraphBuilder("unknown")
+    first = builder.add_operation("operate", node_id="first", instruction="one")
+
+    with pytest.raises(OperationError, match="depends_on names no operation of this builder"):
+        builder.add_operation("operate", depends_on=unknown(first), instruction="two")
+
+    assert list(builder.graph.internal_nodes) == [first]
+    assert not builder.graph.internal_edges
+    assert builder.last_operation_id == first
+    # The refused call left the heads alone, so the next operation still chains onto the first.
+    second = builder.add_operation("operate", instruction="two")
+    (edge,) = builder.graph.internal_edges.values()
+    assert (edge.head, edge.tail) == (first, second)
 
 
 def test_none_depends_on_still_chains_onto_current_heads():

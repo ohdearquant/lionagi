@@ -1,7 +1,8 @@
 # ADR-0023: Dependency-aware operation-graph execution kernel
 
 - **Status**: Accepted; Amendment 1 (2026-12-02) is Accepted (2026-12-02); Amendment 2
-  (2026-12-05) is Accepted (2026-12-05); Amendment 3 (2026-12-05) is Accepted (2026-12-05)
+  (2026-12-05) is Accepted (2026-12-05); Amendment 3 (2026-12-05) is Accepted (2026-12-05);
+  Amendment 4 (2026-12-29) is Accepted (2026-12-29)
 - **Kind**: Retrospective
 - **Area**: operations
 - **Date**: 2026-07-09
@@ -183,8 +184,8 @@ Exact node and builder semantics:
   list so the event has one terminal response.
 - `node_id` on builder methods is a human reference stored as
   `metadata["reference_id"]`; it does not replace the generated element UUID.
-- `add_operation()` adds `depends_on` edges only for dependency ids already known to that builder.
-  With `depends_on` omitted or `None`, it links every current head to the new node using a
+- `add_operation()` adds a `depends_on` edge from each dependency id, and refuses an id that
+  builder does not know (Amendment 4). With `depends_on` omitted or `None`, it links every current head to the new node using a
   `"sequential"` label; an explicit empty list adds no incoming edge at all. A supplied branch is
   normalized through `ID.get_id()`.
 - `inherit_context=True` with dependencies records one `primary_dependency`, always the first
@@ -672,6 +673,24 @@ the copy, which runs only when the primary already has a result, would be skippe
 A spawn emitted while its emitter is still running starts from the emitter's conversation so
 far, not its final state. Following the emitter's whole conversation would need the clone taken
 when the emitter completes, which is a separate decision.
+
+## Amendment 4 (2026-12-29): a dependency the builder does not know is refused
+
+**Status**: Accepted (2026-12-29).
+
+`OperationGraphBuilder.add_operation()` raises `OperationError` when `depends_on` holds an id that
+is no operation of that builder. The error names each such id, and it is raised before the graph
+changes: no node is added and the current heads stay. Before this amendment the id was left out
+without a word. The operation then ran without waiting for what it was told to wait for, and with
+no known id left it became an independent root.
+
+The ids that reach this case are mistakes: the `node_id` name of an operation in place of the id
+the method returned, one id given as text without a list around it, an operation of another
+builder. A caller that wants no dependency passes `[]`, whose meaning is unchanged. A dependency
+that is added later cannot be named in advance, as before; the operation is added after it.
+
+A warning in place of the error was rejected. The graph would still run in an order the caller did
+not ask for, and `expand_from_result()` already refuses an unknown source the same way.
 
 ## Consequences
 

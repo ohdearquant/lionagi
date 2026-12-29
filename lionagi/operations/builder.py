@@ -65,6 +65,9 @@ class OperationGraphBuilder:
         ordinary predecessors at execution time, so every worker waits for the
         one added before it.
 
+        An id that is no operation of this builder raises `OperationError`, and
+        the graph is left as it was. A `node_id` is a name, not such an id.
+
         `is_gate=True` opts this node into the flow executor's gate-reject
         contract — see `docs/internals/core.md` (`operations/flow.py`).
         """
@@ -72,6 +75,12 @@ class OperationGraphBuilder:
 
         if depends_on is not None:  # an id may be given as text
             depends_on = [ID.get_id(dep) if ID.is_id(dep) else dep for dep in depends_on]
+            unknown = [str(dep) for dep in depends_on if dep not in self._operations]
+            if unknown:
+                raise OperationError(
+                    f"depends_on names no operation of this builder: {', '.join(unknown)}. "
+                    "Give a list of the ids its methods returned"
+                )
 
         if inherit_context and depends_on:
             node.metadata["inherit_context"] = True
@@ -91,9 +100,8 @@ class OperationGraphBuilder:
 
         if depends_on is not None:
             for dep_id in depends_on:
-                if dep_id in self._operations:
-                    edge = Edge(head=dep_id, tail=node.id, label=["depends_on"])
-                    self.graph.add_edge(edge)
+                edge = Edge(head=dep_id, tail=node.id, label=["depends_on"])
+                self.graph.add_edge(edge)
         elif self._current_heads:
             for head_id in self._current_heads:
                 edge = Edge(head=head_id, tail=node.id, label=["sequential"])

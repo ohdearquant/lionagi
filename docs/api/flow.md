@@ -25,7 +25,7 @@ gives messages one at a time and cannot be one: call it in [your own operation](
 operations before it gave is in the `context` of its instruction.
 
 `depends_on` left out chains the operation after the one added before it. `depends_on=[]` says it depends on
-nothing, which is what lets several start together.
+nothing, which is what lets several start together. An id the builder does not know raises an error.
 
 ## Which Branch an operation runs on
 
