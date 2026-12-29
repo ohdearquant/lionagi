@@ -82,9 +82,10 @@ value shared, a list or dict copied, a Spec its stored fields. What a handler is
 as an argument or by `Context.get`, is a copy made the same way, so nothing a command does later
 changes what the entry holds. **Amended 2026-12-29:** this said a list or dict was copied and
 frozen, which was never built: a frozen one would refuse a handler the change to its own arguments.
-A value of a kind a capture shares (ADR-0152/C5) stays one object for all who hold it, and a host
-that reads `run.record` reads the entry itself. The handler's return and the request it received ride `meta` as provenance no
-pointer reaches (ADR-0152/C5).
+A value of a kind a capture shares (ADR-0152/C5) stays one object for all who hold it. The run itself
+gives no copy: `run.record` and `run.resolve`, which a host reads and a handler reaches as
+`Context.run`, give what the record holds, and whoever changes that changes the record. The handler's
+return and the request it received ride `meta` as provenance no pointer reaches (ADR-0152/C5).
 
 ### C2: The view is append-only; the fold is an event _(enforced: mechanical)_ ^c2
 

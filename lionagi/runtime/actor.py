@@ -109,6 +109,7 @@ __all__ = (
     "DEFAULT_HANDLERS",
     "Output",
     "Actor",
+    "captured",
 )
 
 # --- what a backend sees ---------------------------------------------------------------------
@@ -685,7 +686,8 @@ class Run:
 
 
 class Context:
-    """What a handler needs and the model does not see (ADR-0152/C3)."""
+    """What a handler needs and the model does not see (ADR-0152/C3). `get` gives a copy; `run` is the
+    run itself, so what is read through it is what the record holds, to read and not to change."""
 
     def __init__(self, run: Run, alias: str, handler: Handler):
         self.run = run
@@ -697,7 +699,7 @@ class Context:
 
     def get(self, name: str) -> Any:
         """What *name* resolves to, as a copy: the handler may change it, and the record stays."""
-        return _captured(self.run.resolve(name))
+        return captured(self.run.resolve(name))
 
     def emit(self, kind: str, **payload: Any) -> None:
         self.actor.bus.emit(kind, run=self.run.id, alias=self.alias, **payload)
@@ -1855,7 +1857,7 @@ class Actor:
             await asyncio.wait(prior)
         try:
             # copied: a field validation passes through would hand the handler the record's own value
-            args = _captured(await self._deref(run, la))
+            args = captured(await self._deref(run, la))
             request = handler.spec.model_validate(args)
         except KeyError as e:
             return Result(
@@ -1889,7 +1891,7 @@ class Actor:
             return admitted, None
         request = admitted
         try:
-            entered = _captured(
+            entered = captured(
                 request
             )  # the request as the handler entered, whatever it does to its own
             provenance["request"] = entered.model_dump()
@@ -1933,7 +1935,7 @@ class Actor:
         # command returns the record's own captures, held: taken as they are, the output holds what
         # its names resolve to (ADR-0154/C1), not a copy of it
         try:
-            result = result if handler is _OUT else _captured(result)
+            result = result if handler is _OUT else captured(result)
         except (
             Exception
         ) as e:  # a value too deep to copy, or a model holding itself: the command failed
@@ -1942,11 +1944,11 @@ class Actor:
         provenance["returned"] = dict(vars(result))
         for hook in [*self.shared[1], *self.afters]:
             try:
-                seen = hook(run, la, _captured(entered), _captured(result))
+                seen = hook(run, la, captured(entered), captured(result))
                 if inspect.isawaitable(seen):
                     seen = await seen
                 if isinstance(seen, Result):
-                    seen = _captured(seen)
+                    seen = captured(seen)
             except Exception as e:
                 _hook_failed(provenance, hook, e)
                 run.hook_errors.append((la.alias, f"{_hook_name(hook)}: {type(e).__name__}"))
@@ -1980,7 +1982,7 @@ class Actor:
         spec = type(request)
         for hook in [*self.shared[0], *self.befores] if befores is None else befores:
             try:
-                verdict = hook(run, la, _captured(request))
+                verdict = hook(run, la, captured(request))
                 if inspect.isawaitable(verdict):
                     verdict = await verdict
                 # a class is no receipt: a replacement is rebuilt from its fields by the Spec itself
@@ -2690,7 +2692,7 @@ class _Walk:
                         raise EvalError(past)
                 # what is emitted is a copy: a hook or `accept` that changes the output leaves the record
                 try:
-                    fields = _captured(fields)
+                    fields = captured(fields)
                 except (
                     Exception
                 ) as e:  # a model's copy raised, or a nesting past the interpreter's depth
@@ -3090,7 +3092,7 @@ def _deref(run: Run, key: str, value: Any) -> Any:
     return value
 
 
-def _captured(value: Any, memo: dict[int, Any] | None = None) -> Any:
+def captured(value: Any, memo: dict[int, Any] | None = None) -> Any:
     """A value as a capture holds it (ADR-0154/C1): a scalar shared, a list, dict, set or tuple copied,
     a Spec instance or a Result rebuilt on captured fields and extras; a value reached twice, or a list
     or dict holding itself, is copied once."""
@@ -3099,25 +3101,25 @@ def _captured(value: Any, memo: dict[int, Any] | None = None) -> Any:
         return memo[id(value)]
     if isinstance(value, dict):
         memo[id(value)] = out = {}
-        out.update((k, _captured(v, memo)) for k, v in value.items())
+        out.update((k, captured(v, memo)) for k, v in value.items())
         return out
     if isinstance(value, list):
         memo[id(value)] = out = []
-        out.extend(_captured(v, memo) for v in value)
+        out.extend(captured(v, memo) for v in value)
         return out
     if isinstance(value, tuple):
-        memo[id(value)] = out = tuple(_captured(v, memo) for v in value)
+        memo[id(value)] = out = tuple(captured(v, memo) for v in value)
         return out
     if isinstance(value, set):
-        memo[id(value)] = out = {_captured(v, memo) for v in value}
+        memo[id(value)] = out = {captured(v, memo) for v in value}
         return out
     if isinstance(value, BaseModel):
-        update = {k: _captured(getattr(value, k), memo) for k in type(value).model_fields}
-        update.update((k, _captured(v, memo)) for k, v in (value.model_extra or {}).items())
+        update = {k: captured(getattr(value, k), memo) for k in type(value).model_fields}
+        update.update((k, captured(v, memo)) for k, v in (value.model_extra or {}).items())
         memo[id(value)] = out = value.model_copy(update=update)
         return out
     if isinstance(value, Result):
-        memo[id(value)] = out = dataclasses.replace(value, value=_captured(value.value, memo))
+        memo[id(value)] = out = dataclasses.replace(value, value=captured(value.value, memo))
         return out
     return value
 

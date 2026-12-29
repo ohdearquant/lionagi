@@ -443,7 +443,7 @@ def _diamond(k: int, shape: str) -> tuple[Any, list]:
 
 @pytest.mark.parametrize("shape", ["tuple", "model"])
 def test_a_capture_copies_a_value_reached_twice_once(shape):
-    from lionagi.runtime.actor import _captured
+    from lionagi.runtime.actor import captured
 
     value, leaf = _diamond(20, shape)
     calls: list[int] = []
@@ -453,7 +453,7 @@ def test_a_capture_copies_a_value_reached_twice_once(shape):
             calls.append(k)
             super().__setitem__(k, v)
 
-    out = _captured(value, Counting())
+    out = captured(value, Counting())
     assert (
         len(calls) == {"tuple": 21, "model": 41}[shape]
     )  # each node once (a model and its tuple), not 2 ** 20
