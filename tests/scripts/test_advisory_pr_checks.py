@@ -9,7 +9,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
+ROOT = Path(__file__).resolve().parents[2]
+WORKFLOWS = ROOT / ".github" / "workflows"
 
 SWITCH = "vars.ADVISORY_PR_CHECKS != 'off' && !github.event.pull_request.draft"
 
@@ -48,6 +49,16 @@ def test_an_advisory_job_skips_drafts_and_obeys_the_switch(name: str) -> None:
 def test_only_the_advisory_workflows_read_a_repository_variable() -> None:
     readers = {p.name for p in WORKFLOWS.glob("*.y*ml") if re.search(r"\bvars\b", p.read_text())}
     assert readers == set(ADVISORY_JOBS)
+
+
+def test_nothing_ci_runs_names_a_variable_of_the_api() -> None:
+    # A script could read the switch through the REST API, and the test above would not see it.
+    api = re.compile(
+        r"actions/variables|\bgh\s+variable\b|(?:get|list)(?:Repo|Org|Environment)Variables?\b"
+    )
+    files = [p for d in (".github", "scripts") for p in (ROOT / d).rglob("*") if p.is_file()]
+    assert WORKFLOWS / "ci.yml" in files
+    assert [p.name for p in files if api.search(p.read_text(errors="replace"))] == []
 
 
 def test_the_required_workflow_runs_on_every_pull_request() -> None:
