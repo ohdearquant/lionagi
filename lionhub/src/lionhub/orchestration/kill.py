@@ -528,8 +528,9 @@ def _stopping_descendants(
     """End what a stopped process left running, yielding each pause for the caller to wait out.
 
     The caller owns the wait, so one that is cancelled in it sends no further signal. Each
-    process is signalled by pid, right after its start time is read again, so a pid that now
-    names another process is never signalled.
+    process is signalled by pid, right after its start time is read again: a pid that names
+    another process by then is left alone. As for every signal here, a pid reused between that
+    read and the signal is not caught.
     """
     remaining = _remaining_descendants(descendants)
     grace = min(max(0.0, grace_seconds), _DESCENDANT_GRACE_SECONDS)

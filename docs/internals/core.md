@@ -166,6 +166,12 @@ breaking field removal/rename; adding a field (with a default) is non-breaking.
   truthiness (`x or y` would silently drop an explicit `0.0`).
   `_collect_multi_branch_usage` deliberately excludes `duration_ms` — wall-clock
   across parallel legs isn't simply summable.
+- A structured reply that needed repair requests carries every billed call in its
+  metadata: `model_response` (the response in use), `original_model_response` (the
+  one a successful repair replaced) and `repair_model_responses` (the repairs that
+  did not parse, and every repair of a streamed turn). `_collect_branch_usage` adds
+  all of them. `Branch.parse()` called on its own has no reply to keep them on, so
+  its repairs are not in the totals.
 - `DispatchSignal` (ADR-0059): one stable envelope (`to_dict(mode="json")`)
   shared by every dispatch kind, so the transport template never churns per-kind.
 - `NodeEscalated.route` is `"higher_tier"` (retry), `"give_up"` (terminal), or

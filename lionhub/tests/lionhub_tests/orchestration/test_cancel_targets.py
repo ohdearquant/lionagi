@@ -16,6 +16,7 @@ from lionhub.orchestration import kill
 from lionhub.orchestration.kill import CancelPersistenceError, cancel_targets
 from lionhub.state.db import StateDB
 from lionhub.state.reasons import RunReasons
+from tests._kill_scope_test_support import no_descendants as no_descendants
 
 
 def _target(kind, entity_id, pid):

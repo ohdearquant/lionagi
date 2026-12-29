@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 import anyio
 from pydantic import JsonValue
 
+from lionagi._errors import InputTokenCapError
 from lionagi._provider_errors import (
     ProviderEmptyTurnError,
     ProviderError,
@@ -1105,11 +1106,13 @@ async def run_and_collect(
 
     all_texts: list[str] = []
     ins_msg = None
+    reply_msg = None
     try:
         async for msg in run(branch, instruction, run_param):
             if isinstance(msg, Instruction) and ins_msg is None:
                 ins_msg = msg
             if isinstance(msg, AssistantResponse):
+                reply_msg = msg
                 text = msg.response or ""
                 if text:
                     all_texts.append(text)
@@ -1132,10 +1135,17 @@ async def run_and_collect(
     if parse_param is None or parse_param.response_format is None:
         return full_text
 
-    from ..parse.parse import _try_propagate_structure
+    from ..parse.parse import _keep_repair_responses, _try_propagate_structure
     from ..parse.parse import parse as _parse
 
     ins_content = getattr(ins_msg, "content", None) if ins_msg is not None else None
     parse_param = _try_propagate_structure(ins_content, parse_param)
 
-    return await _parse(branch, full_text, parse_param)
+    repairs: list[Any] = []
+    try:
+        out = await _parse(branch, full_text, parse_param, repair_responses=repairs)
+    except (ValueError, InputTokenCapError):
+        await _keep_repair_responses(branch, reply_msg, repairs)
+        raise
+    await _keep_repair_responses(branch, reply_msg, repairs)
+    return out

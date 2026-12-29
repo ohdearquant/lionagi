@@ -25,6 +25,12 @@ def _guard_runner_probes_in_kill_tests(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_descendants(monkeypatch: pytest.MonkeyPatch) -> None:
+    """For tests that signal made-up pids: such a pid can belong to a real process here."""
+    monkeypatch.setattr("lionhub.orchestration.kill._snapshot_descendants", lambda pid: [])
+
+
+@pytest.fixture(autouse=True)
 def stable_boot_time(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep host-scoped process identity checks deterministic."""
     monkeypatch.setattr(psutil, "boot_time", lambda: 1_700_000_000.0)

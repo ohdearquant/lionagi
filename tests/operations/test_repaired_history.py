@@ -9,6 +9,7 @@ from lionagi._errors import InputTokenCapError
 from lionagi.operations.parse.parse import ExtractionError
 from lionagi.protocols.messages.assistant_response import AssistantResponse
 from lionagi.session.branch import Branch
+from lionagi.session.signal import _collect_branch_usage
 from lionagi.testing import LionAGIMockFactory
 
 
@@ -136,6 +137,61 @@ async def test_refused_repair_keeps_original_history(monkeypatch, refusal):
     message = next(item for item in branch.messages if isinstance(item, AssistantResponse))
     assert message.response == original
     assert "original_text" not in message.metadata
+
+
+def _reply(text: str, tokens: int) -> dict:
+    return {
+        "choices": [{"message": {"content": text}}],
+        "usage": {"prompt_tokens": tokens, "completion_tokens": 1},
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["repaired", "raise", "return_none", "return_value", "cap"])
+async def test_every_repair_call_is_counted_and_stored(mode, monkeypatch):
+    """Each repair request is billed, the ones whose answer did not parse included."""
+    texts = ["unstructured", "still not", "nor this", "nor that", "never"]
+    if mode == "repaired":
+        texts[3:] = ['{"answer":"finally"}']
+    elif mode == "cap":
+        texts[3:] = []
+    responses = [_reply(text, 10**i) for i, text in enumerate(texts)]
+    branch = LionAGIMockFactory.create_mocked_branch(responses=responses)
+    writes = []
+
+    async def capture(message):
+        writes.append(message.to_dict(mode="db")["node_metadata"])
+
+    branch._persist_message_update = capture
+    kwargs = dict(
+        instruction="Question",
+        response_format=Answer,
+        invoke_actions=False,
+        handle_validation="return_value" if mode in ("repaired", "cap") else mode,
+    )
+    if mode == "cap":
+        chat, sent = Branch.chat, []
+
+        async def capped(self, *args, **kw):
+            sent.append(1)
+            if len(sent) > 2:
+                raise InputTokenCapError("refused", details={"estimate": 9, "cap": 1})
+            return await chat(self, *args, **kw)
+
+        monkeypatch.setattr(Branch, "chat", capped)
+    if mode in ("raise", "cap"):
+        with pytest.raises(ExtractionError if mode == "raise" else InputTokenCapError):
+            await branch.operate(**kwargs)
+    else:
+        await branch.operate(**kwargs)
+
+    usage = _collect_branch_usage(branch)
+    assert branch.chat_model.invoke.await_count == len(responses)
+    assert usage["input_tokens"] == sum(10**i for i in range(len(responses)))
+    assert usage["output_tokens"] == len(responses)
+    (stored,) = writes
+    kept = responses[1:-1] if mode == "repaired" else responses[1:]
+    assert stored["repair_model_responses"] == kept
 
 
 @pytest.mark.asyncio

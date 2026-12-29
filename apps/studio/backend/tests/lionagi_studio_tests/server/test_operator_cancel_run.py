@@ -28,6 +28,7 @@ from lionagi_studio.operator.cancel_run import (
 )
 from lionagi_studio.operator.coordinator import OperatorCoordinator
 from lionagi_studio.operator.store import OperatorStore
+from tests._kill_scope_test_support import no_descendants as no_descendants
 from tests._state_path_fixtures import temp_db_path_without_url as temp_db_path_without_url
 
 
