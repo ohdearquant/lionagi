@@ -214,7 +214,7 @@ def build_dag_graph(
 
 | Construction case | Shipped edge semantics |
 |-------------------|------------------------|
-| `OperationGraphBuilder.add_operation(..., depends_on=[...])` with a non-empty list | Add `depends_on` edges only for ids already present in `_operations`. Unknown ids are silently ignored. |
+| `OperationGraphBuilder.add_operation(..., depends_on=[...])` with a non-empty list | Add a `depends_on` edge from each id. An id that is not in `_operations` raises `OperationError` before the graph changes (ADR-0023 Amendment 4). |
 | `OperationGraphBuilder.add_operation(..., depends_on=[])` | Add no incoming edge at all, whatever the current heads are: the node is an independent root of its own fan. |
 | `OperationGraphBuilder.add_operation(..., depends_on=None)`, the default, with current heads | Add `sequential` edges from every current head. |
 | `build_fanout_graph()` worker | Add a worker node with no worker-to-worker edge. |
