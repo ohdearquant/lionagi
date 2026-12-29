@@ -163,7 +163,7 @@ async def test_guard_deadline_is_reported_and_leaves_the_session_running(
         output = capsys.readouterr()
         text = output.out + output.err + caplog.text
         assert rc == 1
-        assert "session cancellation did not finish before the deadline" in text
+        assert "session cancellation could not be confirmed before the deadline" in text
         after = await db.get_session(sid)
         assert after["status"] == "running"
         assert not await db.fetch_all(

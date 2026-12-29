@@ -1113,7 +1113,7 @@ async def kill_one(
         if entity_type != "session":
             raise database_error
         error = (
-            "session cancellation did not finish before the deadline"
+            "session cancellation could not be confirmed before the deadline"
             if isinstance(database_error, TimeoutError)
             else f"guarded cancellation unavailable: {database_error}"
         )
@@ -1511,7 +1511,7 @@ async def _try_recorded_worker_cleanup(
                 },
             )
         except TimeoutError:
-            log_error(f"session {sid[:12]} cancellation did not finish before the deadline")
+            log_error(f"session {sid[:12]} cancellation could not be confirmed before the deadline")
             return 1
         except Exception as exc:
             warn(f"  session {sid[:12]}: cancellation could not be confirmed ({exc})")
