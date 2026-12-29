@@ -116,37 +116,29 @@ class TestDataLoggerDump:
         with pytest.raises(ValueError, match="Unsupported file extension"):
             dl.dump(persist_path=xml_path)
 
-    def test_dump_json_serialization_error_clears_without_raise(self, tmp_path):
-        from lionagi.protocols.generic.pile import Pile
-
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("way", ["dump", "adump"])
+    @pytest.mark.parametrize("clear", [None, True, False])
+    async def test_a_log_json_cannot_hold_is_told_and_no_log_is_removed(
+        self, tmp_path, caplog, way, clear
+    ):
         dl = DataLogger(persist_dir=tmp_path, auto_save_on_exit=False)
         dl.log(Log(content={"x": 1}))
+        dl.log(Log(content={"x": object()}))
+        before = list(dl.logs)
         json_path = tmp_path / "out.json"
 
-        with patch.object(
-            Pile,
-            "dump",
-            side_effect=TypeError("Object is not JSON serializable"),
-        ):
-            dl.dump(persist_path=json_path)
+        if way == "dump":
+            dl.dump(clear=clear, persist_path=json_path)
+        else:
+            await dl.adump(clear=clear, persist_path=json_path)
 
-        assert len(dl.logs) == 0
-
-    def test_dump_json_serialization_error_no_clear_when_false(self, tmp_path):
-        from lionagi.protocols.generic.pile import Pile
-
-        dl = DataLogger(persist_dir=tmp_path, auto_save_on_exit=False)
-        dl.log(Log(content={"x": 1}))
-        json_path = tmp_path / "out.json"
-
-        with patch.object(
-            Pile,
-            "dump",
-            side_effect=TypeError("Object is not JSON serializable"),
-        ):
-            dl.dump(persist_path=json_path, clear=False)
-
-        assert len(dl.logs) == 1
+        assert list(dl.logs) == before
+        assert len(dl.logs.progression) == 2
+        assert not json_path.exists()
+        (record,) = caplog.records
+        assert record.levelno == logging.WARNING
+        assert str(json_path) in record.getMessage()
 
     def test_dump_non_json_error_re_raises(self, tmp_path):
         from lionagi.protocols.generic.pile import Pile

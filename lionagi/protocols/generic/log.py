@@ -371,11 +371,9 @@ class DataLogger:
             if do_clear:
                 self.logs.clear()
         except Exception as e:
-            # JSON serialization errors on complex objects are swallowed, not raised
+            # A value JSON cannot hold is told, not raised. Nothing was written, so every log stays.
             if "JSON serializable" in str(e):
-                logger.debug(f"Could not serialize logs to JSON: {e}")
-                if clear is not False:
-                    self.logs.clear()
+                logger.warning(f"No logs were written to {fp}, and all are kept: {e}")
             else:
                 logger.error(f"Failed to dump logs: {e}")
                 raise
@@ -396,8 +394,7 @@ class DataLogger:
             suffix = fp.suffix.lower()
             if suffix not in (".csv", ".json", ".jsonl"):
                 raise ValueError(f"Unsupported file extension: {suffix}")
-            snapshot_ids = set(self.logs.collections.keys())
-            records = self.logs._ordered_records()
+            snapshot = [self.logs.collections[uid] for uid in self.logs.progression]
 
         do_clear = self._config.clear_after_dump if clear is None else clear
         obj_key = "csv" if suffix == ".csv" else "json"
@@ -408,11 +405,12 @@ class DataLogger:
                 f.write(text)
 
         try:
+            records = [log_.to_dict(mode="json") for log_ in snapshot]
             await run_sync(_write)
             logger.info(f"Dumped logs to {fp}")
         except Exception as e:
             if "JSON serializable" in str(e):
-                logger.debug(f"Could not serialize logs to JSON: {e}")
+                logger.warning(f"No logs were written to {fp}, and all are kept: {e}")
             else:
                 logger.error(f"Failed to dump logs: {e}")
                 raise
@@ -420,8 +418,9 @@ class DataLogger:
 
         if do_clear:
             async with self.logs:
-                self.logs.progression.exclude(list(snapshot_ids))
-                for uid in snapshot_ids:
+                written_ids = [log_.id for log_ in snapshot]
+                self.logs.progression.exclude(written_ids)
+                for uid in written_ids:
                     self.logs.collections.pop(uid, None)
 
     def _create_path(self) -> Path:
