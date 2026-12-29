@@ -81,6 +81,31 @@ def test_a_required_job_has_no_condition_of_its_own() -> None:
         )
 
 
+def test_a_step_of_a_gated_job_has_no_condition_but_these() -> None:
+    # A step its condition leaves out, or whose failure is passed over, still lets its job succeed.
+    jobs = _load("ci.yml")["jobs"]
+    steps = [s for name in [*REQUIRED_JOBS, *CONDITIONAL_JOBS] for s in jobs[name]["steps"]]
+    assert {s.get("name"): s["if"] for s in steps if "if" in s} == {
+        "Check changed data files": "${{ github.event_name == 'pull_request' }}",
+        # one of these two runs in every leg of the matrix, on every event
+        "Run tests with coverage": (
+            "matrix.python-version == '3.11' && github.event_name != 'pull_request'"
+        ),
+        "Run tests": "matrix.python-version != '3.11' || github.event_name == 'pull_request'",
+        # reports about the tests, never a check
+        "Collect flake failure telemetry": "failure()",
+        "Upload flake failure telemetry": "failure()",
+        "Worker peak-RSS report": "always()",
+        "Retain pytest timing evidence": "always()",
+        "Upload coverage reports to Codecov": (
+            "matrix.python-version == '3.11' && github.event_name != 'pull_request'"
+        ),
+    }
+    assert [s.get("name") for s in steps if "continue-on-error" in s] == [
+        "Retain pytest timing evidence"
+    ]
+
+
 def test_a_conditional_job_runs_when_its_own_paths_change() -> None:
     changes = _load("ci.yml")["jobs"]["changes"]
     step = next(step for step in changes["steps"] if step.get("id") == "filter")
