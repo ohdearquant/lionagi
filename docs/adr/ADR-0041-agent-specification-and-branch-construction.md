@@ -8,11 +8,79 @@
   (2026-12-06) Accepted; Amendment 16 (2026-12-07) Accepted; Amendment 17 (2026-12-10) Accepted,
   Amendment 18 (2026-12-12) Proposed and the private-copy amendment (2026-12-12) Accepted;
   Amendment 19 (2026-12-23) Accepted; Amendment 20 (2026-12-24) Accepted; Amendment 21 (2026-12-25)
-  Accepted
+  Accepted; Amendment 22 (2026-12-27) Accepted
 - **Kind**: Retrospective
 - **Area**: agent-roles
 - **Date**: 2026-07-09
 - **Relations**: supersedes v0-0078, v0-0100
+
+## Amendment 22 (2026-12-27) — a gemini-cli run without file or command access
+
+**Status: Accepted.**
+
+A gemini-cli agent that is only asked to judge a text it is handed still has every built-in tool, and
+in print mode it reads any file of the disk the macOS sandbox does not deny, with nobody to ask. The
+CLI has no switch that starts it without tools. It takes settings on its command line
+(`--settings`), with a permission mode and a list of deny rules.
+
+Measured on 2026-12-28 with agy 1.6.1 in print mode, with `toolPermission` `strict` and a deny rule for
+`read_file`, `write_file`, `command`, `read_url`, `execute_url` and `mcp`. Each tool was asked for once
+with these settings and once without them, in a new folder that was read afterwards:
+
+| Tool asked for | Result with the settings |
+| --- | --- |
+| `read_file`, `write_file`, `run_command` | refused by the deny rule |
+| `edit_file` | refused by the `write_file` rule |
+| `run_workflow` | refused by the `command` rule |
+| `invoke_subagent`, `swarm` | started; the read, the edit and the command asked for inside were each refused |
+| `schedule` | the timer was set and fired; the command it asked for was refused |
+| `manage_task` | not measured: it only acts on tasks that already exist |
+| `search_web` | ran, in a run of 2026-12-27; not asked for again |
+
+No file was read or changed and no command ran. So the deny rules hold, and `strict` alone does not stop
+a tool that no rule names.
+
+Asked for the names of its tools, the CLI lists fifteen: the ten above, and `ask_question`, `update_steps`,
+`define_subagent`, `manage_subagents` and `send_message`, which were not asked for one by one. Asked to
+list a folder, to find a file by name and to search text, it answers that it has no such tool, with the
+settings and without them. Three limits of the measurement:
+
+- The list is that of agy 1.6.1, as the model gives it. The settings deny by name, so a file tool that a
+  later version adds under a new name is open until a rule names it. A new version is measured again
+  before the reference names it.
+- agy 1.6.1 has no URL tool, and no MCP server was set up. The URL and MCP rules were not seen to act.
+- Without the settings, the direct calls of `run_command` and `run_workflow` did not complete either: the
+  test's own sandbox stopped the first and print mode the second. Their refusal rests on agy's message,
+  which names the deny rule. The command rule has its control in the swarm: without the settings the worker
+  called `run_command` a second time with the argument that leaves agy's own sandbox out, and the command
+  ran; with the settings the worker's command was refused.
+
+Decision:
+
+- **The key and the flag.** `no_access: true` in an agent profile's frontmatter, or `--no-access` on
+  `li agent`, which `agent.submit` takes as `no_access`. Left out or `false`, it is off. The key
+  reads like `read_only` (Amendment 15): any other value warns and reads as set, and a frontmatter
+  that names it and cannot be parsed refuses the profile.
+- **What it does.** The CLI is started with exactly those settings. The agent and its subagents have
+  no file or command access. Rules for URL and MCP tools are set as well, and the reference says that
+  the MCP rule is not to be relied on until it has been seen to act.
+- **What stays open.** Web search, subagents, swarm and timers. A subagent, a swarm worker and
+  what a timer starts are bounded by the same deny rules. Text from a web search can reach the agent, and what the agent
+  searches for leaves the machine. The name says no access and not no tools, and the flag's help and
+  the reference state what still answers.
+- **It refuses rather than weakens.** A run on any other model is refused, and so is one that
+  approves every tool (`yolo` or `bypass`), from the line or the profile, before the run directory
+  exists. A flow, fan-out, play and engine stage refuse the profile, as they do for `read_only`.
+- **A resumed run keeps it.** The setting is saved with the branch's model.
+- **The record.** `run.json` holds `"no_access": true`.
+
+Required checks:
+
+- The command holds the settings once, and a control without the key holds none.
+- Every refusal above, each before the run directory exists or the agent is built.
+- One run through the flag on the installed CLI that asks for a file, a command, a URL and an MCP
+  tool, and records each refusal. The first two are measured above, with agy started by hand with the
+  settings the flag passes. The URL and MCP rules are configured and not shown to hold.
 
 ## Amendment 21 (2026-12-25) — a scheduled command names the credentials it needs
 

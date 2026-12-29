@@ -321,7 +321,7 @@ def role_profile_injection(role: str) -> Any:
 
 def _refuse_unloaded_stage_profile(role: str, failure: Exception | None) -> None:
     """Refuse a stage whose role's profile did not load when the profile's file names
-    ``deny_read``, ``read_roots`` or ``read_only``, or cannot be read; return otherwise,
+    ``deny_read``, ``read_roots``, ``read_only`` or ``no_access``, or cannot be read; return otherwise,
     leaving the stage on its other settings. ``failure`` is the load error, or None when no
     profile was found."""
     from lionhub.orchestration.spawn import _profile_files_naming_deny_read  # noqa: PLC0415
@@ -334,8 +334,8 @@ def _refuse_unloaded_stage_profile(role: str, failure: Exception | None) -> None
     raise ConfigurationError(
         f"agent profile {role!r} did not load{why}, and " + "; ".join(named) + ": an engine "
         "stage whose profile does not load runs on its other settings, so the profile's "
-        "deny_read, read_roots or read_only could not be shown to hold. Fix the profile so it "
-        "loads, or remove deny_read, read_roots and read_only from it."
+        "deny_read, read_roots, read_only or no_access could not be shown to hold. Fix the "
+        "profile so it loads, or remove those keys from it."
     )
 
 
@@ -398,6 +398,12 @@ def _refuse_stage_deny_read(role: str) -> None:
             "stage takes only the model and effort from its role's profile, so nothing keeps "
             "the stage's child from writing its working directory. Run the profile with "
             "`li agent`, or remove read_only from it."
+        )
+    if getattr(profile, "no_access", False):
+        raise ConfigurationError(
+            f"agent profile {role!r} sets no_access, which this run cannot hold: an engine stage "
+            "takes only the model and effort from its role's profile. Run the profile with "
+            "`li agent`, or remove no_access from it."
         )
 
 

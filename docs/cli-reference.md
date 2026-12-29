@@ -211,6 +211,7 @@ startup exit 78.
 | `--completion-file PATH` | profile's `completion_marker.file` | A file under the working directory that holds the `--completion-marker` text until the task is done (see below). The path holds no control, format or surrogate character and no line or paragraph separator. |
 | `--completion-marker TEXT` | profile's `completion_marker.text` | One line of at most 200 characters, holding no control, format or surrogate character and no line or paragraph separator. |
 | `--max-continuations N` | profile's `completion_marker.max_continuations`, else `1` | `0` to `5`; `0` checks the marker without continuing. Refused without a completion file. |
+| `--no-access` | profile's `no_access`, else off | gemini-cli only. Denies the agent, its subagents and swarm workers every file and command tool; a timer it sets is held to the same rules. It is not "no tools": web search, subagents, swarm and timers still answer, so text from the web can reach the agent. Checked with `agy` 1.6.1, which has no URL tool. The rules name tools, so a tool that a later version adds is open until a rule names it. The rule for MCP tools is set and has not been seen to act, so do not rely on it when `agy` has an MCP server set up. Refused on any other model, and together with `yolo` or `bypass` |
 | `--workload light\|heavy` | profile's `workload`, else `heavy` | How the leg counts against the machine-wide agent caps and how a CLI worker is confined; see [Agent caps and workload](#agent-caps-and-workload). |
 
 `-r` and `-c` are mutually exclusive. `--context-from` is rejected together with `-r` / `-c` (resume already carries the source context). Common flags apply.
@@ -1761,6 +1762,7 @@ All frontmatter fields are optional; matching CLI flags override them at invocat
 | `tools` | Claude Code only. List of the built-in tools the agent has at all, for example `[Read, Grep, Glob]`; it becomes `--tools`. Each entry is a non-empty string and the list must name at least one tool: an empty list is refused rather than read as "no tools" or "no restriction". The one other value is the word `none`, written with no list around it (`tools: none`): the agent has no built-in tool at all (`--tools ""`) and works only through the MCP servers it is handed, so a role that also names its servers with `--mcp-config` reads, writes and runs commands nowhere but through them. A list that names `none` as a tool is refused. Leave the field out to keep every built-in tool |
 | `allowed_tools` | Claude Code only. List of tools (or tool patterns such as `Bash(git status:*)`) the agent may use without asking; it becomes `--allowedTools`. Each entry is a non-empty string |
 | `disallowed_tools` | Claude Code only. List of tools the agent may not use; it becomes `--disallowedTools`. Each entry is a non-empty string. A `light` workload adds `Edit`, `Write` and `NotebookEdit` to this list |
+| `no_access` | gemini-cli only. `true` denies the agent and its subagents every file and command tool; web search, subagents, swarm and timers still answer, and MCP tools are not shown to be denied (see `--no-access`). Refused on any other model, with `yolo` or `bypass`, and in a flow, fan-out, play or engine. `--no-access` sets it for one run. A value other than `true` or `false` warns and reads as `true` |
 | `timeout` | Default hard timeout in seconds. `--timeout` (or the `timeout` a caller passes) wins over it. The run records the deadline it is held to as `deadline` in its `run.json`, with `seconds` and `origin` (`explicit` or `profile`), plus `legs` (the first attempt's share and the continuation's) when `resume_on_timeout` splits it, which `job.status` returns under `run`; a run past it ends as `timed_out` |
 | `idle_timeout` | Seconds of silence from an answering worker before the run counts as stalled; defaults to `LIONAGI_WORKER_IDLE_TIMEOUT` (`600`). `--idle-timeout` overrides it |
 | `workload` | `light` or `heavy` (default). Sets how the role's CLI workers count against the agent caps and how they are confined; see [Agent caps and workload](#agent-caps-and-workload). Any other value reads as `heavy` with a warning. `--workload` overrides it, and orchestration workers take their own profile's value. A flow graph node at `light` also confines its worker light; one at `heavy` changes only how the worker counts against the caps |
@@ -1822,9 +1824,9 @@ A value other than `true` or `false` warns and contains: an empty one, `null`, `
 1.1 words `off`, `no`, `yes` and `on` included.
 
 An unreadable leading frontmatter block that names `model` or `effort` anywhere causes refusal,
-as does one that names `tools`, `deny_read`, `read_roots` or `read_only`. This keeps the worker
-from running on default model and effort, or with reads or writes its profile limits, after
-losing those declarations.
+as does one that names `tools`, `deny_read`, `read_roots`, `read_only` or `no_access`. This keeps
+the worker from running on default model and effort, or with reads, writes or tools its profile
+limits, after losing those declarations.
 
 An unreadable profile that can continue warns that every setting in its frontmatter is ignored.
 It contains when the block names `contain_user_settings` anywhere. A block with no closing
@@ -1834,7 +1836,7 @@ neither warns nor contains, even when a comment names the flag.
 A byte-order mark or another invisible format character ahead of the frontmatter does not hide
 it. Any other character on the delimiter's line hides the block and every setting in it. A line
 in the hidden block setting `model` or `effort` as a key causes refusal, as does a line setting
-`tools`, `deny_read`, `read_roots` or `read_only`. A profile that can continue warns when its hidden block reads as
+`tools`, `deny_read`, `read_roots`, `read_only` or `no_access`. A profile that can continue warns when its hidden block reads as
 settings, names the flag, or does not read and ends at a closing `---`. Such a block contains
 when it sets the flag, whatever value it gives, or names it
 anywhere while reading as a list or a line of text or not reading at all, as a frontmatter that

@@ -26,6 +26,7 @@ import shutil
 import subprocess
 import sys
 import warnings
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -64,6 +65,7 @@ __all__ = (
     "profile_read_roots_refusal",
     "profile_read_only_refusal",
     "read_roots_refusal",
+    "hold_no_access",
     "refuse_unheld_read_only",
     "refuse_unheld_read_roots",
     "resolve_child_sandbox",
@@ -1110,6 +1112,19 @@ def _declared_read_only(profile: str | None) -> bool:
         return False
 
 
+def _declared_no_access(profile: str | None) -> bool:
+    """Whether the agent profile named ``profile`` sets ``no_access``, loaded the way a launch
+    loads it; False for ``None`` and for a name no profile file declares."""
+    if not profile:
+        return False
+    from lionhub.orchestration.spawn import AgentProfileNotFoundError, load_agent_profile
+
+    try:
+        return load_agent_profile(profile).no_access
+    except AgentProfileNotFoundError:
+        return False
+
+
 def _declared_read_roots(profile: str | None) -> tuple[str, ...] | None:
     """The ``read_roots`` the agent profile named ``profile`` declares, loaded the way a launch
     loads it; None for ``None``, for a name no profile file declares, and for a profile that
@@ -1336,6 +1351,33 @@ def refuse_unheld_read_only(profile: str | None, provider: str, *, is_cli: bool)
             "profile on gemini-cli on a host with /usr/bin/sandbox-exec, or remove read_only "
             "from it."
         )
+
+
+def hold_no_access(models: Iterable[Any], asked_by: str) -> None:
+    """Hand ``no_access`` to every model, refusing the run when one cannot hold it.
+
+    Only the Antigravity CLI takes deny rules that cover all its file and command tools
+    (ADR-0041 Amendment 22). ``asked_by`` names what set it, for the refusal.
+
+    Raises:
+        ConfigurationError: a model runs elsewhere, or is set to approve every tool.
+    """
+    from lionhub.agent.factory import _canonical_provider
+
+    for model in models:
+        config = model.endpoint.config
+        provider = _canonical_provider(config.provider)
+        if not (model.is_cli and provider == "gemini_code"):
+            raise ConfigurationError(
+                f"{asked_by} sets no_access, which only the Antigravity CLI (gemini-cli) holds, "
+                f"and this run's model is on {provider or 'an unknown provider'}"
+            )
+        if config.kwargs.get("yolo"):
+            raise ConfigurationError(
+                f"{asked_by} sets no_access, and this run approves every tool (yolo or bypass); "
+                "set one of the two"
+            )
+        config.kwargs["no_access"] = True
 
 
 def _global_settings() -> dict:

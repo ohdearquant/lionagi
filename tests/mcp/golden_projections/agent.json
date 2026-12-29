@@ -127,6 +127,12 @@
         "type": "string",
         "x-flag": "--mcp-config"
       },
+      "no_access": {
+        "default": false,
+        "description": "Deny the agent and its subagents every file and command tool (gemini-cli only); rules for URL and MCP tools are set as well. It is not 'no tools': web search, subagents, swarm and timers still answer, so text from the web can reach the agent. Refused on any other model and with yolo or bypass, from the line or the profile. Defaults to the profile's 'no_access'.",
+        "type": "boolean",
+        "x-flag": "--no-access"
+      },
       "no_mcp_config": {
         "default": false,
         "description": "Hand the leg no MCP servers, and say so deliberately instead of arriving there by an empty search.",
