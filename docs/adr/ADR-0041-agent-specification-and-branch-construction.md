@@ -38,8 +38,16 @@ with these settings and once without them, in a new folder that was read afterwa
 | `search_web` | ran, in a run of 2026-12-27; not asked for again |
 
 No file was read or changed and no command ran. So the deny rules hold, and `strict` alone does not stop
-a tool that no rule names. Two limits of the measurement:
+a tool that no rule names.
 
+Asked for the names of its tools, the CLI lists fifteen: the ten above, and `ask_question`, `update_steps`,
+`define_subagent`, `manage_subagents` and `send_message`, which were not asked for one by one. Asked to
+list a folder, to find a file by name and to search text, it answers that it has no such tool, with the
+settings and without them. Three limits of the measurement:
+
+- The list is that of agy 1.6.1, as the model gives it. The settings deny by name, so a file tool that a
+  later version adds under a new name is open until a rule names it. A new version is measured again
+  before the reference names it.
 - agy 1.6.1 has no URL tool, and no MCP server was set up. The URL and MCP rules were not seen to act.
 - Without the settings, `run_command` and `run_workflow` did not complete either, for reasons of the test's
   own sandbox and of print mode. Their refusal rests on agy's message, which names the deny rule.
