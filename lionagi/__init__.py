@@ -23,8 +23,6 @@ if TYPE_CHECKING:
         ProviderReport,
     )
     from .protocols.generic.element import Element
-    from .protocols.generic.pile import Pile
-    from .protocols.generic.progression import Progression
     from .protocols.graph.edge import Edge
     from .protocols.graph.graph import Graph
     from .protocols.graph.node import Node
@@ -43,8 +41,6 @@ _LAZY_MAP: dict[str, tuple[str, str | None]] = {
     "load_mcp_tools": ("conversation", "load_mcp_tools"),
     "MCPSecurityConfig": ("protocols.action.mcp_config", "MCPSecurityConfig"),
     "Element": ("protocols.generic.element", "Element"),
-    "Pile": ("protocols.generic.pile", "Pile"),
-    "Progression": ("protocols.generic.progression", "Progression"),
     "Node": ("protocols.graph.node", "Node"),
     "Edge": ("protocols.graph.edge", "Edge"),
     "Graph": ("protocols.graph.graph", "Graph"),
@@ -96,8 +92,6 @@ __all__ = (
     "Operable",
     "Operation",
     "Params",
-    "Pile",
-    "Progression",
     "ProviderReport",
     "Session",
     "Spec",

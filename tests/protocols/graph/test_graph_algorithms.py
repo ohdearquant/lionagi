@@ -3,7 +3,6 @@
 import pytest
 
 from lionagi._errors import RelationError
-from lionagi.protocols.generic.pile import Pile
 from lionagi.protocols.graph.edge import EdgeCondition
 from lionagi.protocols.graph.graph import Edge, Graph
 from lionagi.protocols.graph.node import Node
@@ -119,7 +118,7 @@ class TestGetTails:
 
         tails = graph.get_tails()
         assert len(tails) == 1
-        assert node.id in tails
+        assert node.id in {n.id for n in tails}
 
     def test_single_node_is_both_head_and_tail(self):
         graph = Graph()
@@ -136,21 +135,21 @@ class TestGetTails:
         graph, nodes, _ = linear_chain
         tails = graph.get_tails()
         assert len(tails) == 1
-        assert nodes[-1].id in tails
+        assert nodes[-1].id in {n.id for n in tails}
 
     def test_diamond_dag_only_leaf_is_tail(self, diamond_dag):
         graph, nodes, _ = diamond_dag
         # Only D (index 3) should be a tail
         tails = graph.get_tails()
         assert len(tails) == 1
-        assert nodes[3].id in tails
+        assert nodes[3].id in {n.id for n in tails}
 
     def test_branching_dag_single_tail(self, branching_dag):
         graph, nodes, _ = branching_dag
         # Only F (index 5) is a tail
         tails = graph.get_tails()
         assert len(tails) == 1
-        assert nodes[5].id in tails
+        assert nodes[5].id in {n.id for n in tails}
 
     def test_cyclic_graph_no_tails(self, cyclic_graph):
         graph, _, _ = cyclic_graph
@@ -173,10 +172,10 @@ class TestGetTails:
         assert b.id in tail_ids
         assert c.id in tail_ids
 
-    def test_tails_returns_pile(self, linear_chain):
+    def test_tails_returns_a_tuple(self, linear_chain):
         graph, _, _ = linear_chain
         tails = graph.get_tails()
-        assert isinstance(tails, Pile)
+        assert isinstance(tails, tuple)
 
     def test_disconnected_components_tails(self):
         """Each disconnected component contributes its own tail."""

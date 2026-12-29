@@ -3,7 +3,6 @@ from pydantic import BaseModel
 
 from lionagi import Branch
 from lionagi.conversation._messages import _instruction_of
-from lionagi.protocols.generic.progression import Progression
 from lionagi.protocols.messages import ActionRequest
 from lionagi.protocols.messages.base import MessageRole
 
@@ -30,7 +29,7 @@ async def test_clone_maps_delivery_and_clipped_original_links_across_two_clones(
         metadata={"clipped_from": str(original.id)},
     )
     source.msgs.add(copy)
-    source.metadata["current_progression"] = Progression(order=[source.system.id, copy.id])
+    source.metadata["current_progression"] = [source.system.id, copy.id]
     source.metadata["context_delivered"] = [str(request.id), str(original.id)]
     before = source.to_dict()
     previous = source

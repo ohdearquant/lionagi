@@ -101,7 +101,9 @@ ON_RELEASE_1X = (
     "lionagi/operations/chat/",
     "lionagi/operations/run/",
     "lionagi/protocols/generic/flow.py",
+    "lionagi/protocols/generic/pile.py",
     "lionagi/protocols/generic/processor.py",
+    "lionagi/protocols/generic/progression.py",
     "lionagi/protocols/action/manager.py",
     "lionagi/protocols/action/tool_hooks.py",
     "lionagi/protocols/messages/manager.py",
@@ -117,6 +119,7 @@ ON_RELEASE_1X = (
     "lionagi/session/signal.py",
     "lionhub/",
     "tests/packaging/test_studio_backend_boundary.py",
+    "tests/protocols/generic/test_progression_edge_cases.py",
     "tests/test_moved_modules.py",
 )
 
@@ -339,6 +342,7 @@ SYMBOLS_ON_RELEASE_1X = frozenset(
         "lionagi/session/session.py::Session.asplit",
         "lionagi/session/session.py::Session.hooks",
         "lionagi/session/session.py::Session.include_branches._take_in_branch",
+        "tests/protocols/test_observable_protocol.py::TestPileAdmissionIsStructural.test_duck_typed_item_with_uuid_id_is_admitted",
     }
 )
 

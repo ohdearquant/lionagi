@@ -3,7 +3,9 @@
 
 import threading
 from collections import deque
+from collections.abc import Iterable, Mapping
 from typing import Any, Generic, Literal, TypeVar
+from uuid import UUID
 
 from pydantic import (
     Field,
@@ -14,13 +16,12 @@ from pydantic import (
 )
 from typing_extensions import Self
 
-from lionagi._errors import ItemExistsError, RelationError
+from lionagi._errors import RelationError
 from lionagi.ln._utils import quick_factory
 from lionagi.ln._utils import synchronized as _graph_synchronized
 
 from .._concepts import Relational
 from ..generic.element import ID, Element
-from ..generic.pile import Pile
 from .edge import Edge
 from .node import Node
 
@@ -31,22 +32,69 @@ _MATPLIB_AVAILABLE = None
 __all__ = ("Graph",)
 
 
+def _read_items(value: Any, kind: type[Element]) -> dict[UUID, Any]:
+    """Nodes or edges by id, in order, from what a graph was given or saved with: a dict by id, the items or
+    their dicts in order, or the saved form `{"collections": [...], "progression": {"order": [...]}}`, which
+    lionagi 1.x wrote too."""
+    order = None
+    if isinstance(value, Mapping):
+        if "collections" not in value and "progression" not in value and "order" not in value:
+            items = list(value.values())
+        else:
+            items = list(value.get("collections") or ())
+            order = value.get("order")
+            if order is None and isinstance(progression := value.get("progression"), Mapping):
+                order = progression.get("order")
+    elif value is None:
+        items = []
+    elif isinstance(value, str | bytes) or not isinstance(value, Iterable):
+        raise TypeError(f"{kind.__name__}s, or their saved form, not {type(value).__name__}")
+    else:
+        items = list(value)
+    made = []
+    for item in items:
+        if isinstance(item, Mapping):
+            item = kind.from_dict(dict(item))
+        if not isinstance(item, kind):
+            raise TypeError(f"a graph holds {kind.__name__}s, not {type(item).__name__}")
+        made.append(item)
+    by_id = {item.id: item for item in made}
+    if len(by_id) != len(made):
+        raise ValueError(f"two saved {kind.__name__}s have one id")
+    if order is not None:
+        ids = [ID.get_id(uid) for uid in order]
+        if len(set(ids)) != len(ids) or set(ids) != set(by_id):
+            raise ValueError(f"the saved order does not name the saved {kind.__name__}s, each once")
+        by_id = {uid: by_id[uid] for uid in ids}
+    return by_id
+
+
+def _saved(items: dict[UUID, Any]) -> dict[str, Any]:
+    return {
+        "collections": [item.to_dict() for item in items.values()],
+        "progression": {"order": [str(uid) for uid in items]},
+    }
+
+
 class Graph(Element, Relational, Generic[T]):
-    """Directed graph of Nodes and Edges with adjacency mapping."""
+    """Directed graph of Nodes and Edges with adjacency mapping.
+
+    `internal_nodes` and `internal_edges` are dicts by id, in the order they were added: a loop over one
+    gives ids, and `.values()` gives the nodes or edges."""
 
     _lock: threading.RLock = PrivateAttr(default_factory=quick_factory(threading.RLock))
     _predecessor_cache: dict = PrivateAttr(default={})
     _successor_cache: dict = PrivateAttr(default={})
 
-    internal_nodes: Pile[T] = Field(
-        default_factory=lambda: Pile(item_type={Node}, strict_type=False),
+    internal_nodes: dict[UUID, Any] = Field(
+        default_factory=dict,
         title="Internal Nodes",
-        description="A collection of nodes in the graph.",
+        description="The nodes of the graph by id, in the order they were added.",
     )
-    internal_edges: Pile[Edge] = Field(
-        default_factory=lambda: Pile(item_type={Edge}, strict_type=False),
+    internal_edges: dict[UUID, Any] = Field(
+        default_factory=dict,
         title="Internal Edges",
-        description="A collection of edges in the graph.",
+        description="The edges of the graph by id, in the order they were added.",
     )
     node_edge_mapping: dict = Field(default_factory=dict, exclude=True)
 
@@ -55,32 +103,28 @@ class Graph(Element, Relational, Generic[T]):
         self.node_edge_mapping = {}
         self._predecessor_cache = {}
         self._successor_cache = {}
-        if self.internal_nodes:
-            for node in self.internal_nodes:
-                if node.id not in self.node_edge_mapping:
-                    self.node_edge_mapping[node.id] = {"in": {}, "out": {}}
-
-        if self.internal_edges:
-            for edge in self.internal_edges:
-                self.node_edge_mapping[edge.head]["out"][edge.id] = edge.tail
-                self.node_edge_mapping[edge.tail]["in"][edge.id] = edge.head
+        for node_id in self.internal_nodes:
+            self.node_edge_mapping[node_id] = {"in": {}, "out": {}}
+        for edge in self.internal_edges.values():
+            if edge.head not in self.internal_nodes or edge.tail not in self.internal_nodes:
+                raise ValueError(f"edge {edge.id} joins a node the graph does not hold")
+            self.node_edge_mapping[edge.head]["out"][edge.id] = edge.tail
+            self.node_edge_mapping[edge.tail]["in"][edge.id] = edge.head
         return self
 
     @field_serializer("internal_nodes", "internal_edges")
-    def _serialize_nodes_edges(self, value: Pile):
-        return value.to_dict()
+    def _serialize_nodes_edges(self, value: dict[UUID, Any]) -> dict[str, Any]:
+        return _saved(value)
 
-    @field_validator("internal_nodes", "internal_edges", mode="before")
-    def _deserialize_nodes_edges(cls, value: Any):
-        if isinstance(value, Pile):
-            return value
-        if isinstance(value, dict):
-            value = dict(value)
-            metadata = dict(value.get("metadata") or {})
-            metadata.pop("lion_class", None)
-            value["metadata"] = metadata
-            return Pile.from_dict(value)
-        return value
+    @field_validator("internal_nodes", mode="before")
+    @classmethod
+    def _deserialize_nodes(cls, value: Any) -> dict[UUID, Any]:
+        return _read_items(value, Node)
+
+    @field_validator("internal_edges", mode="before")
+    @classmethod
+    def _deserialize_edges(cls, value: Any) -> dict[UUID, Any]:
+        return _read_items(value, Edge)
 
     @_graph_synchronized
     def _invalidate_adjacency(self, *node_ids: Any) -> None:
@@ -103,11 +147,10 @@ class Graph(Element, Relational, Generic[T]):
         if not isinstance(node, Node):
             raise RelationError("Failed to add node: Invalid node type: not a <Node> entity.")
         _id = ID.get_id(node)
-        try:
-            self.internal_nodes.insert(len(self.internal_nodes), node)
-            self.node_edge_mapping[_id] = {"in": {}, "out": {}}
-        except ItemExistsError as e:
-            raise RelationError(f"Error adding node: {e}") from e
+        if _id in self.internal_nodes:
+            raise RelationError(f"Error adding node: item {_id} already exists")
+        self.internal_nodes[_id] = node
+        self.node_edge_mapping[_id] = {"in": {}, "out": {}}
 
     @_graph_synchronized
     def add_edge(self, edge: Edge, /) -> None:
@@ -117,13 +160,12 @@ class Graph(Element, Relational, Generic[T]):
             raise RelationError(
                 "Failed to add edge: Either edge head or tail node does not exist in the graph."
             )
-        try:
-            self.internal_edges.insert(len(self.internal_edges), edge)
-            self.node_edge_mapping[edge.head]["out"][edge.id] = edge.tail
-            self.node_edge_mapping[edge.tail]["in"][edge.id] = edge.head
-            self._invalidate_adjacency(edge.head, edge.tail)
-        except ItemExistsError as e:
-            raise RelationError(f"Error adding node: {e}") from e
+        if edge.id in self.internal_edges:
+            raise RelationError(f"Error adding edge: item {edge.id} already exists")
+        self.internal_edges[edge.id] = edge
+        self.node_edge_mapping[edge.head]["out"][edge.id] = edge.tail
+        self.node_edge_mapping[edge.tail]["in"][edge.id] = edge.head
+        self._invalidate_adjacency(edge.head, edge.tail)
 
     @_graph_synchronized
     def remove_node(self, node: ID[Node].Ref, /) -> None:
@@ -165,7 +207,7 @@ class Graph(Element, Relational, Generic[T]):
         node: Any,
         /,
         direction: Literal["both", "in", "out"] = "both",
-    ) -> list[Edge]:
+    ) -> tuple[Edge, ...]:
         if direction not in {"both", "in", "out"}:
             raise ValueError("The direction should be 'both', 'in', or 'out'.")
 
@@ -182,28 +224,28 @@ class Graph(Element, Relational, Generic[T]):
             for edge_id in self.node_edge_mapping[_id]["out"]:
                 result.append(self.internal_edges[edge_id])
 
-        return Pile(result, item_type={Edge}, strict_type=False)
+        return tuple(result)
 
-    def get_heads(self) -> Pile[Node]:
+    def get_heads(self) -> tuple[Node, ...]:
         result = []
         for node_id in self.node_edge_mapping.keys():
             if self.node_edge_mapping[node_id]["in"] == {}:
                 result.append(self.internal_nodes[node_id])
-        return Pile(result, item_type={Node}, strict_type=False)
+        return tuple(result)
 
-    def get_predecessors(self, node: Node, /) -> Pile[Node]:
+    def get_predecessors(self, node: Node, /) -> tuple[Node, ...]:
         edges = self.find_node_edge(node, direction="in")
         result = []
         for edge in edges:
             result.append(self.internal_nodes[edge.head])
-        return Pile(result, item_type={Node}, strict_type=False)
+        return tuple(result)
 
-    def get_successors(self, node: Node, /) -> Pile[Node]:
+    def get_successors(self, node: Node, /) -> tuple[Node, ...]:
         edges = self.find_node_edge(node, direction="out")
         result = []
         for edge in edges:
             result.append(self.internal_nodes[edge.tail])
-        return Pile(result, item_type={Node}, strict_type=False)
+        return tuple(result)
 
     def predecessor_ids(self, node: Any, /) -> tuple[Any, ...]:
         """This node's predecessor node ids, insertion-ordered, as a plain tuple."""
@@ -221,8 +263,8 @@ class Graph(Element, Relational, Generic[T]):
 
     def get_predecessors_cached(self, node: Any, /) -> tuple[Node, ...]:
         """Plain-tuple predecessor lookup, memoized until a mutator invalidates it.
-        Semantically identical to get_predecessors() but avoids Pile-construction
-        cost on repeat reads, and returns a tuple (not a list) so no caller's
+        Semantically identical to get_predecessors() but skips the edge walk on
+        repeat reads, and returns a tuple (not a list) so no caller's
         in-place edit can corrupt what other concurrent readers see. See
         docs/internals/core.md#graph-adjacency-cache for the cache/lock contract."""
         _id = ID.get_id(node)
@@ -281,12 +323,12 @@ class Graph(Element, Relational, Generic[T]):
         from networkx import DiGraph  # type: ignore
 
         g = DiGraph(**kwargs)
-        for node in self.internal_nodes:
+        for node in self.internal_nodes.values():
             node_info = node.to_dict()
             node_info.pop("id")
             g.add_node(str(node.id), **node_info)
 
-        for _edge in self.internal_edges:
+        for _edge in self.internal_edges.values():
             edge_info = _edge.to_dict()
             edge_info.pop("id")
             source_node_id = edge_info.pop("head")
@@ -337,7 +379,7 @@ class Graph(Element, Relational, Generic[T]):
         plt.show()
 
     def is_acyclic(self) -> bool:
-        node_ids = list(self.internal_nodes.progression)
+        node_ids = list(self.internal_nodes)
         check_deque = deque(node_ids)
 
         check_dict = {nid: 0 for nid in node_ids}
@@ -362,12 +404,12 @@ class Graph(Element, Relational, Generic[T]):
                 return False
         return True
 
-    def get_tails(self) -> Pile[Node]:
+    def get_tails(self) -> tuple[Node, ...]:
         result = []
         for node_id in self.node_edge_mapping:
             if self.node_edge_mapping[node_id]["out"] == {}:
                 result.append(self.internal_nodes[node_id])
-        return Pile(result, item_type={Node}, strict_type=False)
+        return tuple(result)
 
     def topological_sort(self) -> list[Node]:
         in_degree = {}
@@ -449,7 +491,7 @@ class Graph(Element, Relational, Generic[T]):
         if new_id in self.internal_nodes:
             raise RelationError(f"Replacement node {new_id} already in graph")
 
-        self.internal_nodes.insert(len(self.internal_nodes), new_node)
+        self.internal_nodes[new_id] = new_node
         self.node_edge_mapping[new_id] = {"in": {}, "out": {}}
 
         mapping = self.node_edge_mapping[old_id]
@@ -482,7 +524,7 @@ class Graph(Element, Relational, Generic[T]):
         if new_id in self.internal_nodes:
             raise RelationError(f"Node {new_id} already in graph")
 
-        self.internal_nodes.insert(len(self.internal_nodes), new_node)
+        self.internal_nodes[new_id] = new_node
         self.node_edge_mapping[new_id] = {"in": {}, "out": {}}
 
         out_edges = list(self.node_edge_mapping[anchor_id]["out"].items())
@@ -501,7 +543,7 @@ class Graph(Element, Relational, Generic[T]):
                 label=old_edge.label,
                 **extra_properties,
             )
-            self.internal_edges.insert(len(self.internal_edges), replacement)
+            self.internal_edges[replacement.id] = replacement
             self.node_edge_mapping[new_id]["out"][replacement.id] = tail_id
             self.node_edge_mapping[tail_id]["in"][replacement.id] = new_id
 
@@ -513,7 +555,7 @@ class Graph(Element, Relational, Generic[T]):
             new_edges.append(replacement)
 
         link = Edge(head=anchor_id, tail=new_id)
-        self.internal_edges.insert(len(self.internal_edges), link)
+        self.internal_edges[link.id] = link
         self.node_edge_mapping[anchor_id]["out"][link.id] = new_id
         self.node_edge_mapping[new_id]["in"][link.id] = anchor_id
 
@@ -522,7 +564,12 @@ class Graph(Element, Relational, Generic[T]):
         return new_edges
 
     def __contains__(self, item: object) -> bool:
-        return item in self.internal_nodes or item in self.internal_edges
+        """Whether a node or an edge of this graph is `item`, its id or the text of its id."""
+        try:
+            _id = ID.get_id(item)
+        except ValueError:
+            return False
+        return _id in self.internal_nodes or _id in self.internal_edges
 
 
 # File: lionagi/protocols/graph/graph.py

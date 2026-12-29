@@ -98,7 +98,7 @@ class TestOperationGraphBuilderDependencies:
         )
 
         # Verify edge was created
-        edges = list(builder.graph.internal_edges)
+        edges = list(builder.graph.internal_edges.values())
         assert len(edges) == 1
         assert edges[0].head == op1_id
         assert edges[0].tail == op2_id
@@ -113,7 +113,7 @@ class TestOperationGraphBuilderDependencies:
         op2_id = builder.add_operation(operation="chat", instruction="Second")
 
         # Should auto-link from op1 to op2
-        edges = list(builder.graph.internal_edges)
+        edges = list(builder.graph.internal_edges.values())
         assert len(edges) == 1
         assert edges[0].head == op1_id
         assert edges[0].tail == op2_id
@@ -171,7 +171,7 @@ class TestOperationGraphBuilderExpansion:
             assert node.metadata["expansion_index"] == i
 
         # Verify edges from source to expanded nodes
-        edges = list(builder.graph.internal_edges)
+        edges = list(builder.graph.internal_edges.values())
         assert len(edges) == 3
         for edge in edges:
             assert edge.head == source_id
@@ -311,7 +311,9 @@ class TestOperationGraphBuilderAggregation:
 
         # Verify edges
         edges = [
-            e for e in builder.graph.internal_edges if e.tail == agg_id and "aggregate" in e.label
+            e
+            for e in builder.graph.internal_edges.values()
+            if e.tail == agg_id and "aggregate" in e.label
         ]
         assert len(edges) == 3
 
@@ -419,7 +421,7 @@ class TestOperationGraphBuilderConditionalBranching:
         assert false_node.parameters["branch"] == "false"
 
         # Verify edges
-        edges = list(builder.graph.internal_edges)
+        edges = list(builder.graph.internal_edges.values())
         # Should have: start->check, check->true, check->false
         assert len(edges) >= 3
 
@@ -461,7 +463,7 @@ class TestOperationGraphBuilderConditionalBranching:
         )
 
         # Find edges with specific labels
-        edges = list(builder.graph.internal_edges)
+        edges = list(builder.graph.internal_edges.values())
 
         to_condition = [e for e in edges if "to_condition" in e.label]
         assert len(to_condition) == 1

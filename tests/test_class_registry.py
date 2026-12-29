@@ -228,8 +228,6 @@ class TestGetClassShortNameFallback:
             "Node",
             "Graph",
             "Edge",
-            "Pile",
-            "Progression",
             "Message",
             "Instruction",
             "System",
@@ -263,7 +261,7 @@ class TestGetClassShortNameFallback:
         assert result is Instruction
 
     def test_short_name_for_non_node_element_subclass(self):
-        """Event/Flow/Log/Pile/Progression/Edge/Graph are Element subclasses
+        """Log/Edge/Graph are Element subclasses
         that are NOT Node subclasses, so they never self-register into
         LION_CLASS_REGISTRY. Short-name resolution must still work via the
         built-in-module attribute lookup."""
@@ -686,17 +684,16 @@ class TestLegacyShortNameMessageRoundTrip:
         assert restored.content == "plain node"
 
 
-# Message Pile round-trip with mixed full/short lion_class entries.
+# Saved messages with mixed full and short lion_class entries.
 #
-# Branch/session state persists its message history as a Pile of messages;
-# Pile.from_dict / _validate_collections deserializes each item via
-# Element.from_dict. This exercises the whole stack (Pile -> Element.from_dict
-# -> get_class) the way a real Branch snapshot load would.
+# Each saved message loads through Element.from_dict, and a saved history may
+# mix the fully qualified and the short lion_class forms. This exercises the
+# stack (Element.from_dict -> get_class) the way a real Branch snapshot load does.
 
 
-class TestMessagePileRoundTrip:
-    def test_pile_round_trip_with_mixed_lion_class_forms(self):
-        from lionagi.protocols.generic.pile import Pile
+class TestSavedMessagesRoundTrip:
+    def test_messages_round_trip_with_mixed_lion_class_forms(self):
+        from lionagi.protocols.generic.element import Element
         from lionagi.protocols.messages.instruction import Instruction
         from lionagi.protocols.messages.system import System
 
@@ -705,17 +702,17 @@ class TestMessagePileRoundTrip:
             content={"instruction": "hello"}, sender="user", recipient="assistant"
         )
 
-        pile = Pile(collections=[system_msg, instruction_msg])
-        serialized = pile.to_dict()
+        saved = [message.to_dict() for message in (system_msg, instruction_msg)]
 
-        # Rewrite one entry to the legacy short-name form to prove the pile
+        # Rewrite one entry to the legacy short-name form to prove loading
         # tolerates a mix of fully-qualified and short lion_class values.
-        for item in serialized["collections"]:
+        for item in saved:
             if item["metadata"]["lion_class"] == System.class_name(full=True):
                 item["metadata"]["lion_class"] = "System"
+        assert saved[0]["metadata"]["lion_class"] == "System"
 
-        restored = Pile.from_dict(serialized)
-        types_by_id = {v.id: type(v) for v in restored.collections.values()}
+        restored = [Element.from_dict(item) for item in saved]
+        types_by_id = {v.id: type(v) for v in restored}
         assert types_by_id[system_msg.id] is System
         assert types_by_id[instruction_msg.id] is Instruction
 
@@ -739,15 +736,15 @@ def test_the_class_of_a_1x_branch_or_session_is_found(saved_as, name):
     assert get_class(saved_as) is getattr(lionagi, name)
 
 
-def test_a_pile_that_holds_a_1x_branch_loads():
-    from lionagi import Branch, Pile
+def test_a_branch_saved_under_its_1x_module_loads():
+    from lionagi import Branch
+    from lionagi.protocols.generic.element import Element
 
     branch = Branch(system="be brief", name="kept")
-    saved = Pile(collections=[branch]).to_dict()
-    (item,) = saved["collections"]
-    item["metadata"]["lion_class"] = "lionagi.session.branch.Branch"
+    saved = branch.to_dict()
+    saved["metadata"]["lion_class"] = "lionagi.session.branch.Branch"
 
-    (loaded,) = Pile.from_dict(saved)
+    loaded = Element.from_dict(saved)
 
     assert type(loaded) is Branch
     assert (loaded.id, loaded.name) == (branch.id, "kept")

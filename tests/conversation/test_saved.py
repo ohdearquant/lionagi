@@ -17,7 +17,7 @@ from lionagi.config import settings
 from lionagi.conversation._messages import _instruction_of
 from lionagi.conversation.branch import Branch
 from lionagi.conversation.model import iModel
-from lionagi.protocols.generic import Element, Log, Progression
+from lionagi.protocols.generic import Element, Log
 from lionagi.protocols.messages import ActionRequest, ActionResponse, System
 
 from ._programs import New, held
@@ -44,7 +44,7 @@ async def talked(branch):
     )
     msgs.add(short)
     branch.metadata |= {
-        "current_progression": Progression(order=[branch.system.id, short.id]),
+        "current_progression": [branch.system.id, short.id],
         "context_delivered": [str(asked.id), str(whole.id), "no message of it"],
         "context_read_results": {str(whole.id): [["a", 1]]},
     }
@@ -131,7 +131,7 @@ async def test_a_saved_branch_comes_back(mode):
         user="someone", name="first", system="Be brief.", chat_model=model, tools=[read_file]
     )
     await talked(branch)
-    branch.logs.include(Log(content={"a": 1}))
+    branch._log_manager.log(Log(content={"a": 1}))
     data = branch.to_dict(mode=mode)
     if mode != "python":
         data = json.loads(json.dumps(data))
@@ -171,7 +171,7 @@ def test_any_element_reader_reads_a_branch():
 
 def test_what_is_written_can_be_chosen():
     branch = Branch(chat_model="openai/m", parse_model="openai/other", log_config={"capacity": 7})
-    branch.logs.include(Log(content={}))
+    branch._log_manager.log(Log(content={}))
     data = branch.to_dict(include_logs=False, include_log_config=True)
     assert "logs" not in data and data["log_config"]["capacity"] == 7
     back = Branch.from_dict(data)
@@ -253,9 +253,12 @@ def test_what_does_not_fit_is_refused_without_its_value(wrong, said):
 def test_a_stored_view_names_only_what_is_stored():
     branch = Branch(system="Be brief.")
     said = branch.msgs.add(_instruction_of(instruction="one", sender="user", recipient=branch.id))
-    branch.metadata["current_progression"] = Progression(order=[said.id])
+    branch.metadata["current_progression"] = [said.id]
     data = branch.to_dict(mode="json")
-    data["metadata"]["current_progression"]["order"].append(str(uuid.uuid4()))
+    data["metadata"]["current_progression"].append(str(uuid.uuid4()))
+    assert [*Branch.from_dict(data).progression] == [branch.system.id, said.id]
+    # lionagi 1.x saved the view as the dict of a Progression, its order inside.
+    data["metadata"]["current_progression"] = {"order": [str(said.id), str(uuid.uuid4())]}
     assert [*Branch.from_dict(data).progression] == [branch.system.id, said.id]
 
 

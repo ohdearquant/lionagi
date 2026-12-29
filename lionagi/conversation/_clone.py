@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from lionagi.ln import copy
-from lionagi.protocols.generic import ID, Progression
+from lionagi.protocols.generic import ID
 
 from .branch import Branch
 
@@ -65,7 +65,7 @@ def cloned(branch: Branch, sender: Any = None) -> Branch:
                 if str(uid) in ids
             }
     if (view := held.get("current_progression")) is not None:
-        made.metadata["current_progression"] = Progression(
-            order=[ids[str(uid)] for uid in view if str(uid) in ids]
-        )
+        made.metadata["current_progression"] = [
+            ID.get_id(ids[str(uid)]) for uid in view if str(uid) in ids
+        ]
     return made
