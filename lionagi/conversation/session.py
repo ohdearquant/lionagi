@@ -1,18 +1,26 @@
-"""`Session`, the Branches of one piece of work and what passes between them (ADR-0158 D8)."""
+"""`Session`, the Branches of one piece of work and what they share (ADR-0158 D8)."""
 
 from __future__ import annotations
 
-import asyncio
 import contextlib
 from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable, Mapping
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
-from pydantic import JsonValue, PrivateAttr, field_serializer
+from pydantic import (
+    JsonValue,
+    PrivateAttr,
+    SerializationInfo,
+    SerializerFunctionWrapHandler,
+    TypeAdapter,
+    field_serializer,
+    model_serializer,
+)
 
 from lionagi._errors import ItemNotFoundError
 from lionagi.ln import is_coro_func
 from lionagi.ln._utils import quick_factory
+from lionagi.ln.concurrency import Lock
 from lionagi.protocols._concepts import Relational
 from lionagi.protocols.generic import ID
 from lionagi.protocols.graph.node import Node
@@ -44,6 +52,7 @@ if TYPE_CHECKING:
 __all__ = ("Session",)
 
 _1X = "lionagi.session.session.Session"  # the class a Session saved by lionagi 1.x names
+_ANY = TypeAdapter(Any)
 
 
 def _read_branches(value: Any) -> list[Branch]:
@@ -99,7 +108,7 @@ class Session(Node, Relational):
 
     _branches: dict[UUID, Branch] = PrivateAttr({})
     # held while the Branches change, by a task that must not see them half changed
-    _lock: asyncio.Lock = PrivateAttr(default_factory=quick_factory(asyncio.Lock))
+    _lock: Lock = PrivateAttr(default_factory=quick_factory(Lock))
     _shared: tuple[list[BeforeFn], list[AfterFn], list[BeforeModelFn]] = PrivateAttr()
     _bus: Bus | None = PrivateAttr(None)
     _memory: MemoryStore | None = PrivateAttr(None)
@@ -474,23 +483,33 @@ class Session(Node, Relational):
 
     # --- saving -------------------------------------------------------------------------------
 
-    def to_dict(
-        self,
-        mode: Literal["python", "json", "db"] = "python",
-        db_meta_key: str | None = None,
-        **kw: Any,
+    @model_serializer(mode="wrap")
+    def _write(
+        self, handler: SerializerFunctionWrapHandler, info: SerializationInfo
     ) -> dict[str, Any]:
-        """The Session as data, each Branch as `Branch.to_dict` writes it, in their order."""
-        data = super().to_dict(mode=mode, db_meta_key=db_meta_key, **kw)
-        data["branches"] = {
-            "collections": [branch.to_dict(mode=mode) for branch in self.branches],
-            "progression": {"order": [str(branch.id) for branch in self.branches]},
-        }
+        """The fields, and each Branch as `Branch.to_dict` writes it, in their order: in `to_dict`, `to_json` and
+        `model_dump` alike."""
+        data = handler(self)
+
+        def chosen(value: Any) -> dict[str, Any]:
+            """What pydantic leaves of it by `include` and `exclude`, which may name parts of a Branch."""
+            return _ANY.dump_python(
+                {"branches": value}, mode=info.mode, include=info.include, exclude=info.exclude
+            )
+
+        if chosen(None):
+            mode = "json" if info.mode == "json" else "python"
+            data |= chosen(
+                {
+                    "collections": [branch.to_dict(mode=mode) for branch in self.branches],
+                    "progression": {"order": [str(branch.id) for branch in self.branches]},
+                }
+            )
         return data
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> Session:
-        """The Session `to_dict` wrote, by this version or by lionagi 1.x.
+        """The Session `to_dict`, `to_json` or `model_dump` wrote, by this version or by lionagi 1.x.
 
         Each Branch is read as `Branch.from_dict` reads it. The hooks, the events, the memory, the
         store and the registered operations are not stored.
