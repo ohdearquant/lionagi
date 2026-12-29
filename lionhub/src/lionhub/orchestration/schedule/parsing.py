@@ -443,25 +443,29 @@ def _parse_chain_action(
 
 def _warn_if_cron_far_out(cron_expr: str) -> None:
     """Best-effort heads-up when a cron expression's next fire is far out
-    (e.g. a date-pinned one-shot created after this year's moment already passed)."""
+    (e.g. a date-pinned one-shot created after this year's moment already passed).
+
+    The expression is read in the scheduler's configured zone, as the scheduler reads a
+    new schedule: in another zone, a time later today could read as already passed."""
     try:
         from croniter import croniter
     except ImportError:
         return
-    import time as _time
+    from .timing import resolve_schedule_timezone
 
+    zone = resolve_schedule_timezone({})
     now = now_utc()
     try:
-        next_fire = croniter(cron_expr, start_time=now).get_next(float)
+        next_fire = croniter(cron_expr, start_time=now.astimezone(zone.tzinfo)).get_next(float)
     except Exception:
         return
-    days_out = (next_fire - _time.time()) / 86400
+    days_out = (next_fire - now.timestamp()) / 86400
     if days_out > 360:
         warn(
             f"cron {cron_expr!r} next fires in about {days_out:.0f} days. "
             "If you meant a one-shot for a specific date this year, the "
             "schedule may have been created after that date's moment has "
-            "already passed (cron resolves in UTC) and silently waits a "
+            f"already passed (cron resolves in {zone.name}) and silently waits a "
             "full year. Consider --max-runs / --once plus a nearer date."
         )
 
