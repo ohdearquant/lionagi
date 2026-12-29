@@ -113,7 +113,7 @@ __all__ = (
     "captured",
 )
 
-logger = logging.getLogger(__name__)
+_logger = logging.getLogger(__name__)
 
 # --- what a backend sees ---------------------------------------------------------------------
 
@@ -1171,7 +1171,7 @@ class Actor:
                     budget = run.bounds["cost_budget"]
                     if budget is not None and not warned:
                         warned = True
-                        logger.warning(
+                        _logger.warning(
                             "run %s: %s did not say what a call cost, so the cost_budget of %g "
                             "does not count it",
                             run.id,
