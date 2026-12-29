@@ -18,6 +18,7 @@ from tests._cli_logging_test_support import _restore_cli_logging as _restore_cli
 from tests._kill_linux_boot_drift_test_support import (
     _imported_run_manifest as _imported_run_manifest,
 )
+from tests._kill_scope_test_support import no_descendants as no_descendants
 from tests._state_seed import seed_progression_session
 
 

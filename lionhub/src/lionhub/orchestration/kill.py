@@ -13,9 +13,10 @@ import json
 import os
 import signal
 import time
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, replace
+from dataclasses import field as dataclass_field
 from pathlib import Path
 from typing import Any, Literal
 
@@ -361,6 +362,8 @@ class _TerminationTarget:
     expected_session_id: str | None = None
     expected_create_time: float | None = None
     group: _RecordedGroupWitness | None = None
+    #: What the target had started when it was signalled: pid and start time of each.
+    descendants: list[tuple[int, float]] = dataclass_field(default_factory=list, compare=False)
 
 
 @dataclass(frozen=True)
@@ -459,14 +462,110 @@ def _process_exited(pid: int) -> bool:
     return not _pid_alive(pid) or _pid_is_zombie(pid)
 
 
+#: Longest wait for a left-over child process to exit, after SIGTERM and again after SIGKILL.
+_DESCENDANT_GRACE_SECONDS = 2.0
+
+#: Packages whose processes are runs of their own.
+_RUN_PACKAGES = ("lionagi", "lionhub")
+
+#: Outcomes that say the signalled process has ended.
+_ENDED_SIGNALS = frozenset({"already_dead", "sigterm", "sigkill"})
+
+
+def _snapshot_descendants(pid: int) -> list[tuple[int, float]]:
+    """The processes *pid* has started, directly or not, each with its start time.
+
+    A command a run started can lead a session of its own. A signal to the run or to its
+    process group does not reach it, and once the run has exited nothing links the two, so
+    this is read before the first signal.
+
+    Left out: another lionagi process and everything below it, since that run has a record and
+    a kill of its own; a process that cannot be read, with everything below it; and this process
+    with its ancestors, since a run can be stopped by a command it started itself.
+    """
+    try:
+        children = psutil.Process(pid).children(recursive=True)
+    except (psutil.NoSuchProcess, psutil.AccessDenied):
+        return []
+    own: set[int] = set()
+    ancestor = os.getpid()
+    with contextlib.suppress(psutil.NoSuchProcess, psutil.AccessDenied):
+        while ancestor not in own:
+            own.add(ancestor)
+            ancestor = psutil.Process(ancestor).ppid()
+    found: list[tuple[int, float]] = []
+    skipped: set[int] = set()
+    # A parent is always listed before its children.
+    for child in children:
+        try:
+            cmdline = child.cmdline()
+            if child.ppid() in skipped or any(
+                _cmdline_is_lionagi(cmdline, package) for package in _RUN_PACKAGES
+            ):
+                skipped.add(child.pid)
+            elif child.pid not in own:
+                found.append((child.pid, raw_create_time(child)))
+        except psutil.NoSuchProcess:
+            continue
+        except psutil.AccessDenied:
+            skipped.add(child.pid)
+    return found
+
+
+def _remaining_descendants(descendants: Sequence[tuple[int, float]]) -> list[tuple[int, float]]:
+    remaining = []
+    for pid, created in descendants:
+        state, observed = process_create_time(pid)
+        # An unreadable process may still be there. A different start time is another process.
+        if state == "unknown" or (state == "found" and observed == created):
+            remaining.append((pid, created))
+    return remaining
+
+
+def _stopping_descendants(
+    descendants: Sequence[tuple[int, float]], *, grace_seconds: float
+) -> Iterator[float]:
+    """End what a stopped process left running, yielding each pause for the caller to wait out.
+
+    The caller owns the wait, so one that is cancelled in it sends no further signal. Each
+    process is signalled by pid, right after its start time is read again: a pid that names
+    another process by then is left alone. As for every signal here, a pid reused between that
+    read and the signal is not caught.
+    """
+    remaining = _remaining_descendants(descendants)
+    grace = min(max(0.0, grace_seconds), _DESCENDANT_GRACE_SECONDS)
+    for sig, wait in ((signal.SIGTERM, grace), (signal.SIGKILL, _DESCENDANT_GRACE_SECONDS)):
+        if not remaining:
+            break
+        for pid, created in remaining:
+            if process_create_time(pid) == ("found", created):
+                with contextlib.suppress(ProcessLookupError, PermissionError):
+                    os.kill(pid, sig)
+        deadline = time.monotonic() + wait
+        interval = 0.05
+        while remaining := _remaining_descendants(remaining):
+            left = deadline - time.monotonic()
+            if left <= 0:
+                break
+            yield min(left, interval)
+            interval = min(interval * 2, 0.5)
+    if remaining:
+        warn(
+            f"  {len(remaining)} process(es) started by the stopped run could not be stopped: "
+            f"pid {', '.join(str(pid) for pid, _ in remaining)}"
+        )
+
+
 def _begin_termination(target: _TerminationTarget, signals: list[int]) -> str | None:
     if target.group is not None:
+        target.descendants.extend(_snapshot_descendants(target.pid))
         return _signal_command_group(target.group, signal.SIGTERM, signals)
     if _process_exited(target.pid):
         return "already_dead"
     refused = _termination_identity(target, after_term=False)
     if refused is not None:
         return refused
+    target.descendants.extend(_snapshot_descendants(target.pid))
     try:
         os.kill(target.pid, signal.SIGTERM)
     except ProcessLookupError:
@@ -526,10 +625,22 @@ def _finish_terminations(
             break
         time.sleep(min(remaining, interval))
         interval = min(interval * 2, 0.5)
-    return [
+    outcomes = [
         _finish_termination(target, signals) if index in survivors else "sigterm"
         for index, (target, signals) in enumerate(targets)
     ]
+    # A process that is still running keeps what it started.
+    for pause in _stopping_descendants(
+        [
+            descendant
+            for (target, _), outcome in zip(targets, outcomes, strict=True)
+            if outcome in _ENDED_SIGNALS
+            for descendant in target.descendants
+        ],
+        grace_seconds=grace_seconds,
+    ):
+        time.sleep(pause)
+    return outcomes
 
 
 def _terminate_pid(
@@ -1377,6 +1488,7 @@ class _WorkerCleanup:
     signalled: str | None = None
     empty: bool = False
     settled: bool = False
+    descendants: list[tuple[int, float]] = dataclass_field(default_factory=list)
 
 
 def _same_cleanup_session(row: dict[str, Any], session: dict[str, Any]) -> bool:
@@ -1607,6 +1719,7 @@ async def _try_recorded_worker_cleanup(
 
     for worker in workers:
         if worker.witness is not None:
+            worker.descendants = await asyncio.to_thread(_snapshot_descendants, worker.identity.pid)
             await signal_one(worker, signal.SIGTERM)
             if changed or guard_failed:
                 break
@@ -1669,6 +1782,19 @@ async def _try_recorded_worker_cleanup(
         for _worker in workers:
             warn(f"worker group for session {sid[:12]} could not be confirmed stopped")
         return 1
+
+    # The session is as it was when its workers were signalled. A worker's command that leads
+    # a session of its own is outside the group that was just confirmed empty.
+    for pause in _stopping_descendants(
+        [
+            descendant
+            for worker in workers
+            if worker.signalled and worker.empty
+            for descendant in worker.descendants
+        ],
+        grace_seconds=grace_seconds,
+    ):
+        await sleep(pause)
 
     if not running and any(w.refusal and not w.empty for w in workers):
         log_error(f"session {sid[:12]} is already in terminal state: {status!r} — nothing to kill")

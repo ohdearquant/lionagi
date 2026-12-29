@@ -58,6 +58,47 @@ async def test_interruption_during_grace_propagates_without_kill_or_settlement(m
 
 
 @pytest.mark.asyncio
+async def test_interruption_while_a_workers_commands_end_sends_no_further_signal(monkeypatch):
+    """The commands a worker left in sessions of their own get SIGTERM, then a wait. A cleanup
+    cancelled in that wait must not go on to SIGKILL behind the caller's back."""
+    import lionhub.orchestration.kill as module
+
+    db = _CleanupDB()
+    sent = _stub_recorded_groups(monkeypatch, module)
+    command = (76599, 12.0)
+    monkeypatch.setattr(module, "_snapshot_descendants", lambda pid: [command])
+    monkeypatch.setattr(module, "process_create_time", lambda pid: ("found", 12.0))
+    monkeypatch.setattr(
+        module,
+        "_recorded_worker_group_matches",
+        lambda witness: "missing" if (witness.identity.pgid, signal.SIGTERM) in sent else "matches",
+    )
+    monkeypatch.setattr(module, "_recorded_worker_group_state", lambda identity: "empty")
+    monkeypatch.setattr(module, "_DESCENDANT_GRACE_SECONDS", 0.2)
+    signalled = []
+    waiting = asyncio.Event()
+
+    async def wait(delay):
+        if signalled:
+            waiting.set()
+        await _real_sleep(delay)
+
+    monkeypatch.setattr(module, "sleep", wait)
+    with monkeypatch.context() as patched:
+        patched.setattr(module.os, "kill", lambda pid, sig: signalled.append((pid, sig)))
+        cleanup = asyncio.create_task(
+            module._try_recorded_worker_cleanup(db, db.session, user_reason="", grace_seconds=0.2)
+        )
+        await asyncio.wait_for(waiting.wait(), timeout=10)
+        cleanup.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await cleanup
+        # Longer than the grace period after which an uninterrupted cleanup sends SIGKILL.
+        await _real_sleep(0.5)
+    assert set(signalled) == {(76599, signal.SIGTERM)}
+
+
+@pytest.mark.asyncio
 async def test_resume_race_cancellation_conflict_never_signals_workers(monkeypatch):
     import lionhub.orchestration.kill as kill_service
     import lionhub.orchestration.kill as module

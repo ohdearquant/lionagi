@@ -39,6 +39,7 @@ from tests._cli_logging_test_support import _restore_cli_logging as _restore_cli
 from tests._kill_scope_test_support import (
     _guard_runner_probes_in_kill_tests as _guard_runner_probes_in_kill_tests,
 )
+from tests._kill_scope_test_support import no_descendants as no_descendants
 from tests._kill_scope_test_support import stable_boot_time as stable_boot_time
 from tests._kill_test_support import _await as _await
 from tests._kill_test_support import _is_zombie as _is_zombie

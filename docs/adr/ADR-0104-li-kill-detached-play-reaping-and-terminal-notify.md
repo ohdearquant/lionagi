@@ -1,6 +1,6 @@
 # ADR-0104: `li kill` reaping of detached-play workers and terminal-notify on kill
 
-- **Status**: Accepted (2026-07-15), amended 2026-07-27, 2026-10-11, 2026-10-20 and 2026-10-27 — see Amendments 1 to 4
+- **Status**: Accepted (2026-07-15), amended 2026-07-27, 2026-10-11, 2026-10-20, 2026-10-27 and 2026-12-29 — see Amendments 1 to 4 and 6
 - **Proposed amendment**: Amendment 5, part 1 (2026-10-29) and part 2 (2026-11-29)
 - **Kind**: Aspirational (records the target state)
 - **Implementation-status**: partial — D3/D5 (terminal-notify on kill) are on main;
@@ -539,6 +539,39 @@ behavior until each adopts this object in its own change.
 
 Part 1's limits stand. Hostile same-tick PID reuse is outside scope. So is a cloned or restored
 virtual machine, which can carry the same boot ID.
+
+## Amendment 6 (2026-12-29) — a kill also stops what the run started
+
+**Status:** Accepted.
+
+An agent CLI can run a tool command in a session of its own. `li kill` signalled the recorded
+process, or the recorded group, and such a command is in neither: it kept running after the run was
+reported stopped, with no parent left to link it to the run.
+
+### Decisions
+
+1. **Read before the first signal.** After the target's identity is confirmed and before it is
+   signalled, `li kill` reads the target's descendants from the process table, each with its start
+   time. The same is done for a recorded worker group under Amendment 4, from its leader.
+2. **Stop after the target has ended.** When the target has ended, each descendant still alive
+   under the start time that was read gets SIGTERM, then SIGKILL after the grace period or two
+   seconds, whichever is shorter. Its start time is read again before each signal. When the target
+   was not stopped, or its session changed during a cleanup, its descendants are not signalled.
+   A cleanup under Amendment 4 that is cancelled in that wait sends no further signal.
+3. **Another run is left alone.** A descendant that is a lionagi process, and everything below it,
+   is not signalled. A submitted job or a nested `li` has a record and a kill of its own.
+   `--recursive` keeps its meaning.
+4. **The kill does not end itself.** The process doing the kill and its ancestors are left out,
+   since a run can be stopped by a command it started.
+5. **What is left is said.** A descendant that is still there after SIGKILL is named in a warning.
+   The exit status, the recorded outcome and Amendment 4's settlement do not depend on it.
+
+### Limits
+
+A process started after the read, or one whose parent had already exited when it was read, is not
+found. A process whose command line cannot be read is left alone with everything below it. A
+launcher that passes signals on to the run it started, as `uv run` does, ends that run with it.
+The gap between reading a start time and sending the signal is the one Amendment 4 accepts.
 
 ## Depth contract
 

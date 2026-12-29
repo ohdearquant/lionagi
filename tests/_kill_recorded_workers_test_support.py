@@ -90,5 +90,7 @@ def _stub_recorded_groups(monkeypatch, module):
     )
     monkeypatch.setattr(kill_service, "_recorded_worker_group_matches", lambda witness: "matches")
     monkeypatch.setattr(kill_service, "_recorded_worker_group_state", lambda identity: "empty")
+    # The groups are made up, and their pids can belong to real processes on this machine.
+    monkeypatch.setattr(kill_service, "_snapshot_descendants", lambda pid: [])
     monkeypatch.setattr(os, "killpg", lambda pgid, sig: sent.append((pgid, sig)))
     return sent
