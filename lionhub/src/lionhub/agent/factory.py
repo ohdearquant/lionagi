@@ -1781,6 +1781,27 @@ def apply_forwarded_mcp_servers(
                 "the codex CLI's `-c mcp_servers.<name>.<field>` passthrough "
                 f"does not support. Supported fields: {sorted(_CODEX_MCP_SERVER_FIELDS)!r}."
             )
+        if "." in server_name or "=" in server_name:
+            # Codex ends a `-c` key at the first `=`, splits it at every `.` and reads no
+            # quoting in it (codex-rs/utils/cli/src/config_override.rs and
+            # codex-rs/config/src/overrides.rs, read at 0.162.1).
+            raise ConfigurationError(
+                f"Cannot forward MCP server {server_name!r} to codex: its settings travel as "
+                "`-c mcp_servers.<name>.<field>=<value>`, and a `.` or `=` in the name would "
+                "write them into another entry. Rename the server."
+            )
+        transport = "command" if server_cfg.get("command") is not None else "url"
+        misplaced = sorted(
+            field
+            for field in _CODEX_FIELDS_REFUSED_BESIDE[transport]
+            if server_cfg.get(field) is not None
+        )
+        if misplaced:
+            raise ConfigurationError(
+                f"Cannot forward MCP server {server_name!r} to codex: it sets `{transport}`, and "
+                f"codex refuses its whole config when such a server also sets {misplaced!r}, so "
+                "no server would start. Remove the field(s) from the server config."
+            )
         forwarded_names.append(server_name)
         for field_key in _CODEX_MCP_SERVER_FIELDS:
             value = server_cfg.get(field_key)
@@ -2134,6 +2155,13 @@ _CODEX_MCP_SERVER_FIELDS = frozenset(
         "env_http_headers",
     }
 )
+
+# The forwarded fields codex refuses beside each transport, set to anything, empty included
+# (`TryFrom<RawMcpServerConfig>` in codex-rs/config/src/mcp_types.rs, read at 0.162.1).
+_CODEX_FIELDS_REFUSED_BESIDE: dict[str, frozenset[str]] = {
+    "command": frozenset({"url", "bearer_token_env_var", "http_headers", "env_http_headers"}),
+    "url": frozenset({"args", "env", "env_vars", "cwd"}),
+}
 
 # Fields whose values may themselves be secrets (API keys, tokens, a static
 # `Authorization: Bearer ...` header) rather than names/paths/flags -- routed

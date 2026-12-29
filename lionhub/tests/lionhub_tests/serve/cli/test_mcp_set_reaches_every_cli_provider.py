@@ -621,6 +621,82 @@ def test_secret_fields_are_refused_beside_a_profile_override(codex_home, key):
     assert len(codex_home.profile_files()) == 1
 
 
+@pytest.mark.parametrize("name", ["a.b", ".a", "a=b"])
+def test_a_server_name_an_override_key_cannot_carry_is_refused(codex_home, name):
+    """Codex ends a `-c` key at the first `=` and splits it at every `.`. The request is
+    refused with no profile written; the controls are names codex reads whole."""
+    codex_home.write_config({})
+    kwargs: dict = {}
+
+    with pytest.raises(ConfigurationError, match="Rename the server") as refused:
+        apply_forwarded_mcp_servers(
+            kwargs, {name: SECRET_SERVERS["khive"]}, provider="codex", exclusive=False
+        )
+
+    assert repr(name) in str(refused.value)
+    assert SECRET not in str(refused.value)
+    assert "config_overrides" not in kwargs
+    assert codex_home.profile_files() == []
+    for carried in ("a-b_1", "plugin:docs", "@scope/docs"):
+        plain: dict = {}
+        assert apply_forwarded_mcp_servers(plain, {carried: SERVERS["khive"]}, provider="codex")
+        assert f"mcp_servers.{carried}.command" in plain["config_overrides"]
+
+
+@pytest.mark.parametrize(
+    ("transport", "field", "value"),
+    [
+        ("url", "env", {"API_KEY": SECRET}),
+        ("url", "env", {}),
+        ("url", "args", []),
+        ("url", "env_vars", ["API_KEY"]),
+        ("url", "cwd", "/srv"),
+        ("command", "url", "https://example.invalid/mcp"),
+        ("command", "bearer_token_env_var", "API_KEY"),
+        ("command", "http_headers", {"Authorization": SECRET}),
+        ("command", "env_http_headers", {"Authorization": "API_KEY"}),
+    ],
+)
+def test_a_field_codex_refuses_for_the_transport_is_refused(codex_home, transport, field, value):
+    """One such field makes codex refuse its whole config, so no server would start. The
+    controls are the same server without the field, and with the field unset."""
+    codex_home.write_config({})
+    server = {"url": {"url": "https://example.invalid/mcp"}, "command": {"command": "docs-mcp"}}[
+        transport
+    ]
+    kwargs: dict = {}
+
+    with pytest.raises(ConfigurationError, match="refuses its whole config") as refused:
+        apply_forwarded_mcp_servers(kwargs, {"docs": {**server, field: value}}, provider="codex")
+
+    assert repr([field]) in str(refused.value)
+    assert SECRET not in str(refused.value)
+    assert "config_overrides" not in kwargs
+    assert codex_home.profile_files() == []
+    for accepted in (server, {**server, field: None}):
+        assert apply_forwarded_mcp_servers({}, {"docs": accepted}, provider="codex")
+
+
+def test_the_fields_of_a_transport_still_reach_codex(codex_home):
+    """`http_headers` is a URL server's field and `env` a command server's: both are carried."""
+    codex_home.write_config({})
+    kwargs: dict = {}
+    servers = {
+        "remote": {"url": "https://example.invalid/mcp", "http_headers": {"X-Key": SECRET}},
+        "local": {"command": "docs-mcp", "args": ["serve"], "env": {"API_KEY": SECRET}},
+    }
+
+    assert apply_forwarded_mcp_servers(kwargs, servers, provider="codex")
+
+    assert kwargs["config_overrides"] == {
+        "mcp_servers.remote.url": "https://example.invalid/mcp",
+        "mcp_servers.local.command": "docs-mcp",
+        "mcp_servers.local.args": ["serve"],
+    }
+    (profile,) = codex_home.profile_files()
+    assert profile.read_text().count(SECRET) == 2
+
+
 @pytest.mark.asyncio
 async def test_an_allowlist_naming_no_server_codex_declares_disables_declared_servers(
     codex_home, codex_launch, tmp_path

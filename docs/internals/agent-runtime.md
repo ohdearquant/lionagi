@@ -184,6 +184,15 @@ and one implementation.
   `env` or `http_headers` on one is refused with `ConfigurationError` rather
   than started without them. So is one whose config overrides select a
   profile (`profile`), since the run would then name two.
+- Two more server entries are refused for codex before anything is written, since
+  codex 0.162.1 could not use them. One is a server whose name holds a `.` or
+  a `=`: codex ends a `-c` key at the first `=` and splits it at every `.`
+  without reading quotes, so the settings would land in another entry. The other is a field that does not belong to the
+  entry's transport: `args`, `env`, `env_vars` or `cwd` on a URL server, and
+  `url`, `bearer_token_env_var`, `http_headers` or `env_http_headers` beside a
+  `command`. Codex refuses its whole config over one of these, an empty value
+  included, so no server would start. The error names the server and the fields,
+  never a value.
 - Same-name rule (codex). Codex builds its config by merging layers key by key:
   a `-c mcp_servers.<name>.<field>` override writes only its own key, and a
   profile file is a layer that merges as well. A config file that already
