@@ -1941,6 +1941,14 @@ def test_a_program_that_cannot_start_or_prints_no_result_lands_the_failure_on_ca
         (_cli(tmp_path, "nulled", '{"result": null}', 0), "claude's result is no text"),
         (_cli(tmp_path, "zeroed", '{"result": 0}', 0), "claude's result is no text"),
         (_cli(tmp_path, "falsed", '{"result": false}', 0), "claude's result is no text"),
+        (
+            _cli(tmp_path, "unlisted", '{"result": "ok", "earlier_results": "one"}', 0),
+            "claude's earlier results are no texts",
+        ),
+        (
+            _cli(tmp_path, "mixed", '{"result": "ok", "earlier_results": ["one", 2]}', 0),
+            "claude's earlier results are no texts",
+        ),
     )
     for cli, why in cases:
         for backend, view in (
@@ -1950,6 +1958,26 @@ def test_a_program_that_cannot_start_or_prints_no_result_lands_the_failure_on_ca
             with pytest.raises(ClaudeCodeError, match=why):
                 asyncio.run(backend(view))
             assert len(backend.calls) == 1 and why in backend.calls[0]["error"], backend.calls
+
+
+def test_what_earlier_turns_of_a_call_answered_comes_before_its_last_text(tmp_path):
+    """A call whose program took another turn by itself prints the last turn's text as its result and
+    the texts before it apart: the reply is all of them in order, and `calls` keeps none."""
+    printed = {"type": "result", "total_cost_usd": 0.5, "result": "three"}
+    for name, earlier, said in (
+        ("two", {"earlier_results": ["one", "two"]}, "one\n\ntwo\n\nthree"),
+        ("blank", {"earlier_results": ["one"], "result": ""}, "one"),
+        ("none", {"earlier_results": []}, "three"),
+        ("absent", {}, "three"),
+    ):
+        cli = _cli(tmp_path, name, json.dumps({**printed, **earlier}), 0)
+        for backend, view in (
+            (ClaudeCode(cli=cli), [IN0]),
+            (ClaudeCodeSession(cli=cli), [SYSTEM, IN0, SYS1]),
+        ):
+            assert asyncio.run(backend(view)) == said
+            assert backend.calls[0]["total_cost_usd"] == 0.5
+            assert not {"result", "earlier_results"} & set(backend.calls[0])
 
 
 def test_figures_that_are_no_numbers_are_read_as_unknown_and_the_call_stands(tmp_path):
