@@ -88,6 +88,9 @@ class CapacityLimiter:
 
     @property
     def remaining_tokens(self) -> float:
+        from lionagi._removed import warn_method
+
+        warn_method("CapacityLimiter.remaining_tokens")
         return self._lim.available_tokens
 
     @property
@@ -109,9 +112,15 @@ class CapacityLimiter:
         return self._lim.available_tokens
 
     async def acquire_on_behalf_of(self, borrower: object) -> None:
+        from lionagi._removed import warn_method
+
+        warn_method("CapacityLimiter.acquire_on_behalf_of")
         await self._lim.acquire_on_behalf_of(borrower)
 
     def release_on_behalf_of(self, borrower: object) -> None:
+        from lionagi._removed import warn_method
+
+        warn_method("CapacityLimiter.release_on_behalf_of")
         self._lim.release_on_behalf_of(borrower)
 
     async def __aenter__(self) -> CapacityLimiter:

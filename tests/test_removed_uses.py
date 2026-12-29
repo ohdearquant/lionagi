@@ -39,10 +39,14 @@ from lionagi._removed import LEFT, MANAGER_METHODS, REMOVED, unwarned
 from lionagi.adapters import AdapterError, JsonAdapter
 from lionagi.config import AppSettings, settings
 from lionagi.hooks import HookBus, HookPoint
+from lionagi.libs.schema.function_to_schema import FunctionSchema
+from lionagi.ln.concurrency import CapacityLimiter, create_task_group
 from lionagi.ln.types import Operable, Spec
+from lionagi.operations.fields import Instruct, Reason
 from lionagi.operations.node import Operation
 from lionagi.operations.operate.operative import Operative
 from lionagi.operations.operate.step import Step
+from lionagi.plugins.registry import PluginRegistry
 from lionagi.protocols.action.manager import ActionManager
 from lionagi.protocols.action.tool import Tool
 from lionagi.protocols.generic.element import Element
@@ -782,6 +786,25 @@ def the_registry_of_operations():
     from lionagi.operations.manager import OperationManager  # noqa: F401 # said
 
 
+async def a_step(**kwargs):
+    return "done"
+
+
+@use("operation-name", name="after")
+def an_operation_with_a_name_the_branch_gains():
+    Session(default_branch=a_branch()).register_operation("after", a_step)  # said
+
+
+@use("operation-name", name="actor")
+def an_operation_decorated_with_a_name_the_branch_gains():
+    Session(default_branch=a_branch()).operation("actor")(a_step)  # said
+
+
+@kept
+def an_operation_with_a_name_of_its_own():
+    Session(default_branch=a_branch()).register_operation("a_step", a_step)
+
+
 @use("root-name", name="HookRegistry")
 def a_name_of_the_root():
     lionagi.HookRegistry  # said
@@ -1317,6 +1340,31 @@ def a_check_written_with_a_field():
     Spec(int, name="n").q > 3  # noqa: B015 # said
 
 
+@use("form-method", name="Reason.to_dict", instead="model_dump")
+def a_form_as_a_dict():
+    Reason(title="t").to_dict()  # said
+
+
+@use("form-method", name="Instruct.to_json", instead="model_dump_json")
+def a_form_as_json():
+    Instruct(instruction="i").to_json()  # said
+
+
+@use("form-method", name="Instruct.from_dict", instead="model_validate")
+def a_form_from_a_dict():
+    Instruct.from_dict({"instruction": "i"})  # said
+
+
+@use("form-method", name="Instruct.from_json", instead="model_validate_json")
+def a_form_from_json():
+    Instruct.from_json('{"instruction": "i"}')  # said
+
+
+@kept
+def a_schema_of_a_function_as_a_dict():
+    FunctionSchema(name="f").to_dict()
+
+
 @use("capabilities", name="grant_capabilities")
 def granting():
     a_branch().grant_capabilities(Operable((Spec(int, name="n"),)))  # said
@@ -1553,6 +1601,33 @@ TOLD = [
         "write a function that takes the value and returns True or False",
     ),
     ("lionagi.libs.nested", "deep_merge", "lionagi 1.x keeps it"),
+    (
+        "lionagi.libs.path_safety",
+        "safe_join",
+        "use contain_and_resolve of lionagi.libs.path_safety, which raises ValueError for a path outside the root",
+    ),
+    (
+        "lionagi.libs.path_safety",
+        "resolve_workspace_path",
+        "use contain_and_resolve of lionagi.libs.path_safety, and refuse a symlink and a file such as .env yourself",
+    ),
+    (
+        "lionagi.libs.validate.common_field_validators",
+        "validate_str_str_dict",
+        "declare a pydantic field of that type",
+    ),
+    ("lionagi.libs.schema.minimal_yaml", "MinimalDumper", "use a dumper of PyYAML"),
+    (
+        "lionagi.libs.validate.to_num",
+        "NumericType",
+        "write a typing.TypeVar of your own",
+    ),
+    (
+        "lionagi.protocols.messages.assistant_response",
+        "parse_assistant_response",
+        "a Branch reads the answer of a model itself in 2.0.0",
+    ),
+    ("lionagi.protocols.messages.manager", "DEFAULT_SYSTEM", "lionagi 1.x keeps it"),
     ("lionagi.libs.credential_fields", "is_secret_field_name", "lionagi 1.x keeps it"),
     (
         "lionagi.settings",
@@ -1560,6 +1635,34 @@ TOLD = [
         "2.0.0 reads the user's settings.toml, and no settings file of a project directory",
     ),
 ]
+
+
+# Modules without `__all__`, whose names the guide lists too.
+_UNLISTED = {
+    "lionagi.libs.path_safety": {"contain_and_resolve", "has_traversal", "validate_bare_name"},
+    "lionagi.libs.validate.common_field_validators": {
+        "validate_boolean_field",
+        "validate_callable",
+        "validate_model_to_type",
+        "validate_nullable_jsonvalue_field",
+        "validate_nullable_string_field",
+    },
+}
+
+
+@pytest.mark.parametrize("module", _UNLISTED)
+def test_each_name_of_an_unlisted_module_is_said_unless_it_stays(module):
+    held = vars(importlib.import_module(module))
+    names = {
+        name
+        for name, value in held.items()
+        if not name.startswith("_")
+        and (name.isupper() or getattr(value, "__module__", None) == module)
+    }
+    assert _UNLISTED[module] < names
+    for name in sorted(names):
+        said = heard(lambda n=name: exec(f"from {module} import {n}", {"__name__": "program"}))
+        assert len(said) == (name not in _UNLISTED[module]), name
 
 
 @pytest.mark.parametrize(("module", "name", "instead"), TOLD)
@@ -1735,6 +1838,21 @@ def an_operation():
     return operation
 
 
+async def starting_a_task():
+    async def ready(*, task_status):
+        task_status.started()
+
+    async with create_task_group() as group:
+        await group.start(ready)
+
+
+async def releasing_for_another():
+    limiter = CapacityLimiter(2)
+    with unwarned():
+        await limiter.acquire_on_behalf_of("one")
+    limiter.release_on_behalf_of("one")
+
+
 METHODS_THAT_LEAVE = {
     "Session.hooks": (lambda s, b: s.hooks, REGISTER),
     "Session.observer": (lambda s, b: s.observer, STORE),
@@ -1771,6 +1889,26 @@ METHODS_THAT_LEAVE = {
         "compare its status with EventStatus.COMPLETED",
     ),
     "Event.as_fresh_event": (lambda s, b: an_operation().as_fresh_event(), "lionagi 1.x keeps it"),
+    "TaskGroup.start": (
+        lambda s, b: starting_a_task(),
+        "call start_soon with an asyncio.Event that the function sets, and wait for the event",
+    ),
+    "CapacityLimiter.remaining_tokens": (
+        lambda s, b: CapacityLimiter(2).remaining_tokens,
+        "read available_tokens",
+    ),
+    "CapacityLimiter.acquire_on_behalf_of": (
+        lambda s, b: CapacityLimiter(2).acquire_on_behalf_of("one"),
+        "call acquire; in 2.0.0 any task may release",
+    ),
+    "CapacityLimiter.release_on_behalf_of": (
+        lambda s, b: releasing_for_another(),
+        "call release; in 2.0.0 any task may release",
+    ),
+    "PluginRegistry.active_provider_targets": (
+        lambda s, b: PluginRegistry.active_provider_targets(),
+        "lionagi 1.x keeps it",
+    ),
 }
 
 
