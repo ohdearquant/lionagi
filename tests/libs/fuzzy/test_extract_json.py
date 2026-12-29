@@ -36,8 +36,9 @@ def test_extract_json_markdown_multiple():
 
 def test_extract_json_no_json_found():
     """Test when no JSON is found"""
-    result = extract_json("no json here")
-    assert result == []
+    assert extract_json("no json here") == []
+    assert extract_json("") == []
+    assert extract_json("```python\nprint('hello')\n```") == []
 
 
 def test_extract_json_invalid_direct():
@@ -57,6 +58,8 @@ def test_extract_json_fuzzy_parse_markdown():
     input_str = "```json\n{'key': 'value'}\n```"
     result = extract_json(input_str, fuzzy_parse=True)
     assert result == {"key": "value"}
+    unclosed = '```json\n{"items": [1, 2, 3\n```'
+    assert extract_json(unclosed, fuzzy_parse=True) == {"items": [1, 2, 3]}
 
 
 def test_extract_json_invalid_markdown_block():
