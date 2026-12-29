@@ -17,6 +17,7 @@ import dataclasses
 import functools
 import inspect
 import json
+import logging
 import math
 import re
 import time
@@ -111,6 +112,8 @@ __all__ = (
     "Actor",
     "captured",
 )
+
+logger = logging.getLogger(__name__)
 
 # --- what a backend sees ---------------------------------------------------------------------
 
@@ -1071,7 +1074,7 @@ class Actor:
         if request.prepare is None:
             self._replay(run, Prepared(history=request.history, inputs=request.inputs))
         await self._open(run)  # live from here: a history that does not replay leaves no run behind
-        call = None
+        call, warned = None, False
         try:
             if request.prepare is not None:
                 prepared = request.prepare(run)
@@ -1164,7 +1167,18 @@ class Actor:
                         text
                     )  # a Reply's count and cost are read; the record keeps a plain str
                 figure = None if cost is None else reported_cost(cost)
-                if figure is not None:
+                if figure is None:
+                    budget = run.bounds["cost_budget"]
+                    if budget is not None and not warned:
+                        warned = True
+                        logger.warning(
+                            "run %s: %s did not say what a call cost, so the cost_budget of %g "
+                            "does not count it",
+                            run.id,
+                            _model(backend),
+                            budget,
+                        )
+                else:
                     run.unpriced -= 1
                     run.cost += (
                         figure  # a malformed figure is NaN: the run reads as spent from then on

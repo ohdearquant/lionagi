@@ -214,9 +214,11 @@ refuse, and the caller receives the value it judged.
   a call cost hands it back on its `Reply`, every billed attempt in it, and the run sums it. The
   Anthropic backend has it from its price table, OpenRouter and Claude Code from what the provider
   reports. Any other hands back None, and `cost_budget` reads nothing spent for that call, so it does
-  not hold a run whose model reports no cost
-  (`test_a_run_ends_once_its_calls_have_cost_its_budget`,
-  `test_a_reply_says_what_its_call_cost_and_none_when_the_provider_did_not`). A call that fails hands
+  not hold a run whose model reports no cost. Only the reply shows that, so the run starts, and the
+  first such reply under a `cost_budget` is logged as a warning, once in a run
+  (`test_a_run_ends_once_its_calls_have_cost_its_budget` for each of the three,
+  `test_a_reply_says_what_its_call_cost_and_none_when_the_provider_did_not`,
+  `test_a_cost_budget_says_once_that_a_call_nobody_priced_is_not_counted`). A call that fails hands
   back no `Reply`: what it was billed is on the backend's `calls` and not in the run's sum. A
   malformed cost reads as spent (S7).
 - **S5**: A grant of time landing after the deadline raises the bound for what follows the turn. A

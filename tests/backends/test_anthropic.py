@@ -11,7 +11,7 @@ import pytest
 from lionagi.backends import Anthropic, AnthropicError, _transport, credentials
 from lionagi.backends import anthropic as mod
 from lionagi.backends.credentials import Key, Keychain
-from lionagi.runtime import Message
+from lionagi.runtime import Actor, Exhausted, Message, Profile, RunRequest
 
 
 @pytest.fixture(autouse=True)
@@ -214,6 +214,15 @@ def test_cost_is_the_dated_table_at_the_requests_tier_and_unknown_for_a_model_it
     )
     assert c["total_cost_usd"] is None and c["cost_complete"] is False and c["tier"] is None
     assert mod.priced("claude-sonnet-5-5") and not mod.priced("claude-next-9")
+
+
+def test_a_run_ends_once_its_calls_have_cost_its_budget(monkeypatch):
+    turn = _ok("still thinking", usage=_usage(inp=1000, out=500))  # 0.00035
+    monkeypatch.setattr(mod, "_post", _answers(turn, turn, turn))
+    request = RunRequest(inputs=("go",), max_turns=5, cost_budget=0.0005)
+    backend = Anthropic(model="claude-haiku-5-5")
+    run = asyncio.run(Actor("a").run(Profile("p"), request, backend))
+    assert run.outcome == Exhausted(2, "cost") and run.cost == pytest.approx(0.0007)
 
 
 def test_a_429_waits_its_retry_after_and_a_5xx_backs_off_but_a_401_is_not_retried(monkeypatch):
