@@ -2925,7 +2925,8 @@ async def _settle(
     """Wait for the turn's commands, under the run's deadline unless `by_deadline` is False: one still
     running when it passes is cancelled, and a grant of time while it waits moves it, as it moves a
     walk's. A cancelled command has settled itself as a RESULT; any other way out of a command task
-    is the runtime's own defect and is raised, never dropped. Each task is seen through once: what a
+    is the runtime's own defect and is raised, never dropped, and a turn does not wait for its other
+    commands first: the reap of the run it aborts cancels them. Each task is seen through once: what a
     settle did not wait for (a command `OUT{}` did not name) is seen through by the reap. The tasks its
     own deadline cancelled are returned, with the time budget that deadline came from. A walk hands in
     the `_Limit` it settles under, so its writes can ask whether that deadline fired, and its own list
@@ -2933,7 +2934,8 @@ async def _settle(
     One launched before the deadline is waited for and cut as the rest are; one launched after it is
     refused where it starts."""
     cut: list[asyncio.Task] = []
-    budget = None
+    budget = defect = None
+    until = asyncio.FIRST_EXCEPTION if by_deadline else asyncio.ALL_COMPLETED
     if tasks:
         if limit is None:
             limit = _Limit(run) if by_deadline else asyncio.timeout_at(None)
@@ -2944,7 +2946,9 @@ async def _settle(
                 try:
                     # only tasks still running are waited on, so each pass yields to the loop
                     while waited := [task for task in tasks if not task.done()]:
-                        await asyncio.wait(waited)
+                        if by_deadline and (defect := _defect(tasks)) is not None:
+                            break
+                        await asyncio.wait(waited, return_when=until)
                 finally:
                     run.timeouts.discard(limit)
         except TimeoutError:  # only this limit raises it: the wait itself never does
@@ -2953,6 +2957,9 @@ async def _settle(
                 if not task.done():
                     task.cancel()
                     cut.append(task)
+        if defect is not None:  # the tasks still running are left to the reap of the aborted run
+            run.tasks.difference_update([task for task in tasks if task.done()])
+            raise defect
         seen = 0
         while seen < len(
             tasks
@@ -2964,6 +2971,12 @@ async def _settle(
             if isinstance(r, BaseException) and not isinstance(r, asyncio.CancelledError):
                 raise r
     return cut, budget
+
+
+def _defect(tasks: list[asyncio.Task]) -> BaseException | None:
+    """What the first of the ended tasks to end by an error raised; a cancelled one has settled itself."""
+    ended = (task for task in tasks if task.done() and not task.cancelled())
+    return next((e for task in ended if (e := task.exception()) is not None), None)
 
 
 def _left(run: Run) -> float | None:

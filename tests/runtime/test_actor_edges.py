@@ -513,6 +513,43 @@ def test_a_command_task_ending_in_neither_a_result_nor_a_cancel_aborts_the_run(s
     assert actor.runs == {} and "run.completed" not in [e.kind for e in actor.bus.log]
 
 
+@pytest.mark.parametrize(
+    ("profile", "turn"),
+    [
+        (Profile("p"), "<lact h1>halter()</lact><lact c1>cut(target='c')</lact>"),
+        (Profile("p"), "<lact c1>cut(target='c')</lact><lact h1>halter()</lact>"),
+        (Profile("p", language="program"), "```\nh1 = halter()\nc1 = cut(target='c')\n```"),
+    ],
+    ids=["tags", "tags-defect-last", "program"],
+)
+def test_a_defect_ends_the_run_without_waiting_for_the_turns_other_commands(store, profile, turn):
+    actor = Actor("edge-halt-beside", store=store)
+    live = []
+
+    async def main():
+        entered = asyncio.Event()
+
+        @actor.handler(Halter, effect="pure")
+        async def halter(req: Halter, ctx):
+            await entered.wait()
+            raise Halt("while another command runs")
+
+        @actor.handler(Cut, effect="pure")
+        async def cut(req: Cut, ctx):
+            live.append(ctx.run)
+            entered.set()
+            await asyncio.Event().wait()
+
+        request = RunRequest(inputs=("go",), max_turns=1)
+        with pytest.raises(Halt, match="while another command runs"):
+            await asyncio.wait_for(actor.run(profile, request, scripted(turn)), 5)
+
+    asyncio.run(main())
+    (run,) = live
+    assert run.record.get("c1").content.reason == "cancelled" and run.pending == {}
+    assert run.outcome is None and run.ending == "cancelled" and actor.runs == {}
+
+
 def test_an_answer_carrying_models_in_a_list_reaches_the_asker_as_plain_data(store):
     peer, asker, tasks = (
         Actor("edge-plain-peer", store=store),

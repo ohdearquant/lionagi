@@ -92,7 +92,6 @@ async def test_an_operation_waits_for_a_dependency_given_as_text():
             id="another-builders-operation",
         ),
         pytest.param(lambda first: [first, "second"], id="one-known-one-not"),
-        pytest.param(lambda first: str(first), id="one-id-not-in-a-list"),
     ],
 )
 def test_a_dependency_the_builder_does_not_know_is_refused(unknown):
@@ -110,6 +109,16 @@ def test_a_dependency_the_builder_does_not_know_is_refused(unknown):
     second = builder.add_operation("operate", instruction="two")
     (edge,) = builder.graph.internal_edges.values()
     assert (edge.head, edge.tail) == (first, second)
+
+
+@pytest.mark.parametrize("form", [lambda first: first, str], ids=["as-returned", "as-text"])
+def test_one_dependency_given_without_a_list_is_refused_as_that(form):
+    builder = OperationGraphBuilder("bare")
+    first = builder.add_operation("operate", instruction="one")
+
+    with pytest.raises(OperationError, match=rf"takes a list of ids, not one id: .*{first}"):
+        builder.add_operation("operate", depends_on=form(first), instruction="two")
+    assert list(builder.graph.internal_nodes) == [first]
 
 
 def test_none_depends_on_still_chains_onto_current_heads():
