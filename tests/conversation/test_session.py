@@ -258,12 +258,13 @@ def test_the_branches_are_a_tuple_and_one_is_found_by_get_branch():
         assert not hasattr(session, gone), gone
 
 
-def test_a_saved_order_that_does_not_name_each_branch_once_is_refused():
+@pytest.mark.parametrize("kept", [(0, 0), (0,), ()], ids=["twice", "one left out", "empty"])
+def test_a_saved_order_that_does_not_name_each_branch_once_is_refused(kept):
     session = Session()
     session.new_branch()
     data = session.to_dict(mode="json")
     order = data["branches"]["progression"]["order"]
-    data["branches"]["progression"]["order"] = [order[0], order[0]]
+    data["branches"]["progression"]["order"] = [order[i] for i in kept]
     with pytest.raises(ValueError, match="each once"):
         Session.from_dict(data)
 

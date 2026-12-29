@@ -57,7 +57,7 @@ def _read_branches(value: Any) -> list[Branch]:
         order = value.get("order")
         if order is None and isinstance(progression := value.get("progression"), Mapping):
             order = progression.get("order")
-        if order:
+        if order is not None:
             by_id = {b.id: b for b in items}
             ids = [ID.get_id(uid) for uid in order]
             if len(set(ids)) != len(ids) or set(ids) != set(by_id):
