@@ -55,8 +55,11 @@ this repository.
   are validated by anything but the class.
 
 A Spec's name is `__spec_name__` when the class sets one, else the snake_case of the class name.
-`render_guidance` prints the name, the docstring's first line, and each field with its type, default
-and description; that text is the whole of what the model is told about the Spec. At dispatch the
+`render_guidance` prints the name, the docstring's first line, and each field with its type, default,
+description and bounds. A model a field holds, at any depth, is printed after them the same way, once:
+told by its name alone, its fields would be the reader's guess. A held type that is no model (a
+dataclass, a TypedDict, a named tuple, an alias) is printed as its JSON schema, and one that has none by
+its name. That text is the whole of what the model is told about the Spec. At dispatch the
 same class validates the arguments with `model_validate`, and a validation error is the refusal text
 the model reads next turn.
 

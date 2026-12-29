@@ -20,14 +20,19 @@ The flags leave two things on, which `_SWITCHES` turns off in the child's enviro
 second model the first may hand the whole conversation to, and tool search, which holds tools back from
 the request until the model searches for them (ADR-0157 Amendment 5).
 
-Before any prompt goes out a backend reads the program's release and refuses one `MEASURED` does not
-name. It reads the file the program's path names with every link followed, starts that file and no
+Before any prompt goes out a backend reads the program's release. One `MEASURED` names goes on. Any
+other is checked first (ADR-0157 Amendment 9): the program is asked for one short answer, started as an
+acting call starts it with one tool of the turn's server to offer, and told to write down each request
+it sends. It is refused unless that tool, and no other, stands in those requests. The answer costs one
+small call on the login the backend runs on, which lands on `calls` marked `release_check`; what it
+found is kept a day for every process of this user (`_kept`). The record is the program's own word on
+what it sent: the check finds a release that came to offer more, never one built to deceive, against
+which only a sandbox holds.
+
+The backend reads the file the program's path names with every link followed, starts that file and no
 other, and reads the release again whenever the path comes to name another file or the file there is
 replaced (an updater repoints the link), so no call starts a release that was not read, short of a
 file replaced between that look at its identity and the start: a window the check does not close.
-A release is measured through a backend built with `unmeasured=True`, which notes the release on every
-call, then added to `MEASURED`: the model is asked for its tools and told to use each of the program's
-own, with a control that leaves them on (ADR-0157 Amendment 4).
 
 The child's environment is the one the backend is given, and with none a short list of this
 process's (`_ENV_KEPT`: its home, user, path, shell, temporary directory, locale and time zone): a
@@ -38,8 +43,8 @@ A call that asks its program to start and fails lands on `calls` as a failed env
 error is raised: the CLI's own result envelope when it printed one (a refused turn carries its cost),
 else one whose cost is unknown, whatever failed (the start itself, output that is not text or holds
 no result object, a figure that is not a number). A call refused before its program is asked to start
-(a release not measured, a run the actor does not hold, tools that cannot be offered, a server that
-cannot open) leaves nothing on `calls` and its session as it was. The error carries the CLI's whole
+(a release refused, a run the actor does not hold, tools that cannot be offered, a server that cannot
+open) leaves nothing of its own on `calls` and its session as it was. The error carries the CLI's whole
 detail; the copy on `calls` keeps its head and tail within `_DIAGNOSTIC_CHARS` characters, counting what it left out. A session whose call failed or was
 cancelled starts over from the view at its next call, and never goes on in a thread that call
 touched.
@@ -53,22 +58,27 @@ import math
 import os
 import re
 import shutil
+import tempfile
 import time
 import uuid
 from collections import Counter
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from pydantic import BaseModel
+
+from lionagi.backends import _kept, mcp_server
 from lionagi.backends.mcp_server import ToolServer, ToolServerError
 from lionagi.runtime import _child
-from lionagi.runtime.actor import Actor, Message, Reply, SessionPlan
+from lionagi.runtime.actor import Actor, Message, Profile, Reply, Run, RunRequest, SessionPlan
 
 __all__ = ("MEASURED", "ClaudeCode", "ClaudeCodeError", "ClaudeCodeSession")
 
 # the program's releases whose tools were measured through this backend as built: the model offered
 # only the turn's server tools, called by name with no tool search between. Every other release is
-# refused before any prompt, so each upgrade stops the backend until its release is measured
-# (lion1 ADR-0009 S22, S23). 2.1.353 was also measured with no environment given (2026-12-21):
+# checked by its own record of one request before any prompt (`_offers`, ADR-0157 Amendment 9).
+# 2.1.353 was also measured with no environment given (2026-12-21):
 # started under `_ENV_KEPT` alone with the fixed flags, it found its login through the home
 # directory with no provider key and answered one turn. It was measured by use on 2026-12-22
 # (`scripts/measure_cli_release.py`, ADR-0157 Amendments 4 and 7): its own tools took effect in the
@@ -86,22 +96,23 @@ class ClaudeCodeError(RuntimeError):
 
 @dataclass
 class _Release:
-    """The program's release as a backend read it: the file it was read from and that file's
-    identity then (`_identity`), and None on a release `MEASURED` names, else the note every call
-    carries. Each call resolves the program's path again, reads the release again when the file
-    differs, and is handed the file read, which it starts in place of the path."""
+    """The program's release as a backend accepted it: the file it was read from and that file's
+    identity then (`_identity`), the model and environment it was accepted for, and until when. Each call
+    resolves the program's path again, reads the release again when any of these differs, and is handed
+    the file read, which it starts in place of the path."""
 
-    seen: tuple[str, tuple[int, ...]] | None = None
-    note: str | None = None
+    seen: tuple | None = None
+    until: float = 0.0  # by `time.time`
 
     async def check(
-        self, cli: str, env: dict[str, str] | None, unmeasured: bool
-    ) -> tuple[str, str | None]:
+        self, cli: str, env: dict[str, str] | None, model: str | None, calls: list[dict]
+    ) -> str:
         found = _identity(cli)
-        if found != self.seen:
-            self.note = await _measured(found[0], env, unmeasured)
-            self.seen = found
-        return found[0], self.note
+        seen = (found, model, _child_env(env))
+        if seen != self.seen or time.time() >= self.until:
+            self.until = await _accepted(found, env, model, calls)
+            self.seen = seen
+        return found[0]
 
 
 @dataclass
@@ -114,7 +125,6 @@ class ClaudeCode:
     # the child's whole environment: the host's to set to its own login and nothing else (ADR-0142).
     # None: `_ENV_KEPT` of this process's, which holds no credential
     env: dict[str, str] | None = None
-    unmeasured: bool = False  # lets a release `MEASURED` does not name through, noted on every call
     calls: list[dict] = field(
         default_factory=list
     )  # the CLI's result envelope per call, minus the text
@@ -129,7 +139,7 @@ class ClaudeCode:
 
     async def __call__(self, messages: list[Message]) -> Reply:
         _refuse_images(messages, ClaudeCodeError)
-        program, note = await self._release.check(self.cli, self.env, self.unmeasured)
+        program = await self._release.check(self.cli, self.env, self.model, self.calls)
         system = messages[0].content if messages and messages[0].role == "system" else ""
         prompt = _transcript(messages[1:] if system else messages)
         args = ["--max-turns", "1"]
@@ -143,12 +153,12 @@ class ClaudeCode:
             )
         except ClaudeCodeError as e:
             failed = {**(e.envelope or {"total_cost_usd": None}), "error": _clipped(str(e))}
-            self.calls.append(_noted(failed, note))
+            self.calls.append(failed)
             raise
         except asyncio.CancelledError:
-            self.calls.append(_noted({"total_cost_usd": None, "error": _CANCELLED}, note))
+            self.calls.append({"total_cost_usd": None, "error": _CANCELLED})
             raise
-        self.calls.append(_noted(envelope, note))
+        self.calls.append(envelope)
         return Reply(
             text, prompt_tokens=_prompt_tokens(envelope), cost=envelope.get("total_cost_usd")
         )
@@ -231,7 +241,6 @@ class ClaudeCodeSession:
     # the child's whole environment: the host's to set to its own login and nothing else (ADR-0142).
     # None: `_ENV_KEPT` of this process's, which holds no credential
     env: dict[str, str] | None = None
-    unmeasured: bool = False  # lets a release `MEASURED` does not name through, noted on every call
     calls: list[dict] = field(default_factory=list)
     # the turns a restart the view asks for must repay itself in: the characters it frees, read on each
     # of them, against the characters it writes again at a cache write's price (_write_over_read reads)
@@ -264,7 +273,7 @@ class ClaudeCodeSession:
 
     async def __call__(self, messages: list[Message]) -> Reply:
         _refuse_images(messages, ClaudeCodeError)
-        program, note = await self._release.check(self.cli, self.env, self.unmeasured)
+        program = await self._release.check(self.cli, self.env, self.model, self.calls)
         system = messages[0].content if messages and messages[0].role == "system" else ""
         body = messages[1:] if system else messages
         run = messages[0].run if messages else None
@@ -375,12 +384,12 @@ class ClaudeCodeSession:
                 )
         except ClaudeCodeError as e:
             if e.envelope is None:
-                self.calls.append(_noted({"total_cost_usd": None, "error": _clipped(str(e))}, note))
+                self.calls.append({"total_cost_usd": None, "error": _clipped(str(e))})
                 self._over(run, points)
                 raise
             failed, envelope = e, e.envelope
         except asyncio.CancelledError:
-            self.calls.append(_noted({"total_cost_usd": None, "error": _CANCELLED}, note))
+            self.calls.append({"total_cost_usd": None, "error": _CANCELLED})
             self._over(run, points)
             raise
         # over a resumed session the CLI's cost and api time accumulate along the forks, its usage does
@@ -389,9 +398,7 @@ class ClaudeCodeSession:
             **_delta(envelope, prev),
             "prompt_chars": (step.base.chars if step.base else 0) + len(prompt),
         }
-        self.calls.append(
-            _noted(call if failed is None else {**call, "error": _clipped(str(failed))}, note)
-        )
+        self.calls.append(call if failed is None else {**call, "error": _clipped(str(failed))})
         if failed is not None:
             self._over(run, points)
             raise failed
@@ -554,37 +561,188 @@ class ClaudeCodeSession:
         self._run = run
 
 
-def _noted(envelope: dict, note: str | None) -> dict:
-    """A call's envelope, with the note of a release `MEASURED` does not name when there is one."""
-    return {**envelope, "release": note} if note else envelope
-
-
-async def _measured(cli: str, env: dict[str, str] | None, unmeasured: bool) -> str | None:
-    """None for a release `MEASURED` names. Any other is refused before any prompt goes out, unless
-    `unmeasured`, and then this is the note every call carries. The release is read by running the
-    program as a call would run it: `MEASURED` says how a release keeps its tools, never whether
-    the program the caller named is to be trusted."""
-    code, out = await _version(cli, env)
-    found = re.search(r"\d+\.\d+\.\d+\S*", out) if code == 0 else None
-    release = found.group() if found else None
-    if release is not None and release in MEASURED:
-        return None
-    said = (
-        f"Claude Code {release}"
-        if release
-        else f"a CLI that printed no release ({_clipped(out)!r})"
-    )
-    names = ", ".join(MEASURED) or "none yet"
-    note = (
-        f"{said} is not a release whose tools were measured through this backend ({names}): "
-        "with its built-in tools off it may still hold tools the turn did not offer"
-    )
-    if not unmeasured:
+async def _accepted(
+    found: tuple[str, tuple[int, ...]],
+    env: dict[str, str] | None,
+    model: str | None,
+    calls: list[dict],
+) -> float:
+    """Until when the program may be started, by `time.time`: for good on a release `MEASURED` names,
+    else for what a check of it leaves (`_kept.once`). A release that is refused, or that cannot be read
+    or checked, is an error. The release is read by running the program as a call would run it: this says
+    how a release keeps its tools, never whether the program the caller named is to be trusted."""
+    program, identity = found
+    code, out = await _version(program, env)
+    match = re.search(r"\d+\.\d+\.\d+\S*", out) if code == 0 else None
+    if match is None:
         raise ClaudeCodeError(
-            f"{note}. Ask the model for its tools through this backend built with unmeasured=True, "
-            "then add the release to MEASURED"
+            f"a CLI that printed no release ({_clipped(out)!r}) is not started: {program}"
         )
-    return note
+    release = match.group()
+    if release in MEASURED:
+        return math.inf
+    # what the answer stands on: another program, model, login, environment or way of starting it is
+    # checked on its own. The kept names say nothing of tools, but for the home, which holds the login
+    child = _child_env(env)
+    depends = {
+        "program": [program, *identity],
+        "release": release,
+        "lionagi": mcp_server._version(),
+        "model": model,
+        "args": [*_FIXED, *_check_args("")],
+        "switches": _SWITCHES,
+        "env": {k: v for k, v in child.items() if k == "HOME" or k not in _ENV_KEPT},
+    }
+    try:
+        until, refused = await _kept.once(
+            "claude-code",
+            depends,
+            lambda folder: _offers(folder, program, release, env, model, calls),
+            wait=_CHECK_S + _RELEASE_S,
+        )
+    except (_kept.NotKeptError, OSError) as e:
+        raise ClaudeCodeError(f"Claude Code {release} was not checked: {e}") from None
+    if refused is not None:
+        raise ClaudeCodeError(refused)
+    return until
+
+
+class _Listed(BaseModel):
+    """Does nothing. Never call it."""
+
+    __spec_name__ = "release_check"
+
+
+def _check_args(config: str) -> list[str]:
+    return [
+        *("--allowedTools", f"mcp__{_CHECK_SERVER}"),
+        *("--system-prompt", "Answer with the one word asked for."),
+        *("--mcp-config", config),
+    ]
+
+
+async def _offers(
+    folder: Path,
+    program: str,
+    release: str,
+    env: dict[str, str] | None,
+    model: str | None,
+    calls: list[dict],
+) -> str | None:
+    """Why a release is refused, or None: whether the requests the program sends its model offer the
+    turn's tool and nothing else, read from the program's own record of them (`_records`). It is started
+    in an empty directory, with an acting call's arguments, switches and environment and a turn's server
+    that offers one tool. The record holds this account's data, so its directory, one in `folder`, is this
+    user's alone and gone when this returns, and no error repeats more of it than a tool's name."""
+    # one check runs at a time, so what stands there now a killed process left
+    for left in folder.glob(f"{_CHECK_BOX}*"):
+        _remove(left)
+    actor = Actor(f"release-check-{uuid.uuid4().hex}")
+    actor.handler(_Listed, effect="pure")(lambda req, ctx: "nothing was done")
+    run = Run(
+        actor, actor.check(Profile("check", specs=frozenset({"release_check"}))), RunRequest()
+    )
+    run.turn = 1
+    actor.runs[run.id] = run
+    mark = {"release_check": release}
+    box = Path(tempfile.mkdtemp(prefix=_CHECK_BOX, dir=folder))  # 0o700: this user alone
+    try:
+        records, work = box / "requests", box / "work"
+        records.mkdir()
+        work.mkdir()
+        try:
+            async with ToolServer(actor, run.id, run.turn, name=_CHECK_SERVER) as server:
+                _, envelope = await _exec(
+                    program,
+                    _check_args(str(server.config)),
+                    "Reply with OK.",
+                    model=model,
+                    timeout=_CHECK_S,
+                    cwd=work,
+                    env={**_child_env(env), **_records(records)},
+                )
+        except (ClaudeCodeError, OSError, ToolServerError) as e:
+            spent = getattr(e, "envelope", None) or {"total_cost_usd": None}
+            calls.append({**spent, "error": _clipped(str(e)), **mark})
+            raise ClaudeCodeError(f"Claude Code {release} could not be checked: {e}") from None
+        except asyncio.CancelledError:
+            calls.append({"total_cost_usd": None, "error": _CANCELLED, **mark})
+            raise
+        calls.append({**envelope, **mark})
+        offered = _offered(records)
+    finally:
+        _remove(box)
+    tool = f"mcp__{_CHECK_SERVER}__release_check"
+    if offered is None:
+        why = "left no record of its requests that can be read, so what it offers is not known"
+    elif more := sorted(offered - {tool}):
+        why = f"offers its model tools the turn did not: {_clipped(', '.join(more))}"
+    elif tool not in offered:
+        why = "did not offer its model the turn's tool"
+    else:
+        return None
+    return f"Claude Code {release} is not started: checked with its own tools off, it {why}"
+
+
+def _records(directory: Path) -> dict[str, str]:
+    """What has the program write each request it sends to a file in `directory`, whole. That is a part of
+    its telemetry, which goes nowhere: to a port of this machine nothing listens on, and not to a
+    collector the caller's environment names, for the logs alone too."""
+    return {
+        "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
+        "OTEL_LOG_RAW_API_BODIES": f"file:{directory}",
+        "OTEL_LOGS_EXPORTER": "otlp",
+        "OTEL_METRICS_EXPORTER": "none",
+        "OTEL_TRACES_EXPORTER": "none",
+        "OTEL_EXPORTER_OTLP_PROTOCOL": "http/json",
+        "OTEL_EXPORTER_OTLP_LOGS_PROTOCOL": "http/json",
+        "OTEL_EXPORTER_OTLP_ENDPOINT": "http://127.0.0.1:9",
+        "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT": "http://127.0.0.1:9/v1/logs",
+    }
+
+
+def _offered(directory: Path) -> set[str] | None:
+    """Every tool the recorded requests offer, by name, or None when there is no request or one cannot
+    be read."""
+    found = list(directory.rglob("*.request.json"))
+    names: set[str] = set()
+    for path in found:
+        try:
+            body = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        if not isinstance(body, dict):
+            return None
+        names.update(_tool_names(body))
+    return names if found else None
+
+
+def _tool_names(node: object) -> Iterator[str]:
+    """The name of every tool defined anywhere in a request, its type for one with no name, and an entry
+    for each server the provider itself is to reach. A tool's own schema is not looked into."""
+    if isinstance(node, list):
+        for item in node:
+            yield from _tool_names(item)
+    elif isinstance(node, dict):
+        for key, value in node.items():
+            if key in ("tools", "mcp_servers"):
+                for tool in value if isinstance(value, list) else [value]:
+                    said = (
+                        (tool.get("name") or tool.get("type")) if isinstance(tool, dict) else tool
+                    )
+                    yield str(said) if key == "tools" else f"the server {said}"
+            elif key != "input":  # a call's arguments, whatever keys they hold
+                yield from _tool_names(value)
+
+
+def _remove(directory: Path) -> None:
+    try:
+        shutil.rmtree(directory)
+    except OSError as e:
+        raise ClaudeCodeError(
+            f"the record of a check holds this account's data and could not be removed: {directory}: "
+            f"{e.strerror}"
+        ) from None
 
 
 async def _version(cli: str, env: dict[str, str] | None) -> tuple[int | None, str]:
@@ -706,7 +864,7 @@ async def _exec(
     # the program's own tools off, no settings or CLAUDE.md read, and no MCP server but one the call
     # names (ADR-0157 D6): in one place and last, so no caller's arguments can leave any of them out
     # or name them again after them
-    argv += ["--tools", "", "--setting-sources", "", "--strict-mcp-config"]
+    argv += _FIXED
     try:
         proc = await _child.start(
             *argv,
@@ -832,6 +990,11 @@ _DIAGNOSTIC_CHARS = (
     4096  # the most characters of a call's error, stream, stderr or note `calls` keeps
 )
 _RELEASE_S = 60.0  # how long the program has to print its release
+_CHECK_S = 120.0  # how long it has to answer the check of a release
+_CHECK_SERVER = "lionagi"
+_CHECK_BOX = "check-of-claude-code-"  # and a random end: nothing kept beside it begins so
+# the flags of every call: the program's own tools off, no settings read, no MCP server but the turn's
+_FIXED = ("--tools", "", "--setting-sources", "", "--strict-mcp-config")
 # set for every call over whatever environment the child is given: what `--tools ''` leaves on, off
 _SWITCHES = {"CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "1", "ENABLE_TOOL_SEARCH": "false"}
 # what a child is given of this process's environment when the backend is given none: its home, user,

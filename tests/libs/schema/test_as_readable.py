@@ -124,9 +124,8 @@ class TestAsReadable:
         data = [{"id": 1, "name": "Item 1"}, {"id": 2, "name": "Item 2"}]
         result = as_readable(data, format_curly=False)
 
-        # Should contain both items
-        assert "Item 1" in result
-        assert "Item 2" in result
+        # One JSON object per item, with a blank line between
+        assert [json.loads(item) for item in result.strip().split("\n\n")] == data
 
     def test_markdown_wrapper_json(self):
         data = {"key": "value"}
@@ -189,16 +188,7 @@ class TestAsReadable:
         assert parsed == {}
 
     def test_empty_list(self):
-        data = []
-        result = as_readable(data, format_curly=False)
-
-        # Empty list might produce empty string, handle gracefully
-        if result.strip():
-            parsed = json.loads(result)
-            assert parsed == []
-        else:
-            # Empty output is acceptable for empty list
-            assert result == "" or result.strip() == ""
+        assert as_readable([], format_curly=False) == ""
 
     def test_string_input(self):
         data = "simple string"
@@ -223,10 +213,7 @@ class TestAsReadable:
         assert "true" in result.lower()
 
     def test_none_input(self):
-        data = None
-        result = as_readable(data, format_curly=False)
-
-        assert isinstance(result, str)
+        assert as_readable(None, format_curly=False) == "{}"
 
     def test_complex_real_world_data(self):
         data = {

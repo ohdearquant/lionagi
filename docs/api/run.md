@@ -30,7 +30,8 @@ the limits below are not read.
 | `time_budget` | after that many seconds |
 | `cost_budget` | once its turns have cost that much, as far as the provider says what they cost |
 
-They are read between turns, and the model's `timeout` bounds each turn.
+They are read between turns, and the model's `timeout` bounds each turn. A model that does not say what a call cost,
+Codex or one on your own machine, is not held by `cost_budget`: the run logs a warning the first time.
 
 It also ends after three turns in a row with neither a call nor an answer, and when the conversation is over the
 model's `max_input_tokens`. A run that ends without an answer raises, and the error says which limit it was:

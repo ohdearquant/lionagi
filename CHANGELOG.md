@@ -6,10 +6,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
-## [2.0.0b1] - 2027-01-01
-
-The first beta of 2.0.0, the core library alone on a new runtime. `pip install lionagi` installs 1.x until 2.0.0 is
-final. The entries say what differs from 1.6.0.
+2.0.0, the core library alone on a new runtime. `pip install lionagi` installs 1.x until 2.0.0 is final. The entries
+say what differs from 1.6.0.
 
 ### Added
 
@@ -232,7 +230,7 @@ final. The entries say what differs from 1.6.0.
 
 - `from lionagi.ln import concurrency` ended in a `RecursionError` unless that module had been imported before.
 
-## [1.6.0] - 2027-01-01
+## [1.6.0] - 2026-12-29
 
 ### Added
 

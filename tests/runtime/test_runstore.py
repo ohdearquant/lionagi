@@ -11,6 +11,7 @@ import sqlite3
 import subprocess
 import sys
 from contextlib import asynccontextmanager, closing
+from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -18,6 +19,7 @@ import pytest
 
 from lionagi.runtime import (
     Actor,
+    Exhausted,
     Kind,
     MemoryStore,
     Profile,
@@ -46,12 +48,12 @@ def store(request, tmp_path):
         yield s
 
 
-def a_run(store, **req):
+def a_run(store, costs=(0.001, 0.001), **req):
     actor = Actor("clerk", store=store)
-    turns = scripted(*TURNS)
+    turns, each = scripted(*TURNS), iter(costs)
 
     async def billed(messages):
-        return Reply(await turns(messages), prompt_tokens=11, cost=0.001)
+        return Reply(await turns(messages), prompt_tokens=11, cost=next(each))
 
     req = RunRequest(inputs=("read the file",), emits=(Done,), max_turns=3, **req)
     return asyncio.run(actor.run(Profile("clerk"), req, billed))
@@ -167,6 +169,40 @@ def test_history_of_a_run_not_held_or_a_chain_that_loops_is_refused(store):
     assert e.value.kind == "invalid"
 
 
+@pytest.mark.parametrize(
+    ("costs", "kept"),
+    [
+        ((None, None), None),
+        ((0.0, None), None),
+        ((0.25, None), 0.25),
+        ((None, 0.25), 0.25),
+        ((0.0, 0.0), 0.0),
+    ],
+)
+def test_a_runs_row_keeps_the_cost_that_is_known_and_no_zero_for_a_call_nobody_priced(
+    store, costs, kept
+):
+    run = a_run(store, costs)
+    assert isinstance(run.outcome, Success)
+    assert asyncio.run(store.result(run.id))["cost"] == kept
+    # the calls' rows say which gave none
+    assert [c["cost"] for c in asyncio.run(store.calls(run.id))] == list(costs)
+
+
+def test_a_run_that_made_no_call_cost_nothing(store):
+    run = a_run(store, (), cost_budget=0)
+    assert run.outcome == Exhausted(0, "cost")
+    assert asyncio.run(store.calls(run.id)) == []
+    assert asyncio.run(store.result(run.id))["cost"] == 0.0
+
+
+def test_a_malformed_cost_reaches_no_row_and_the_run_still_closes(store):
+    run = a_run(store, (0.25, Decimal("0.25")))
+    row = asyncio.run(store.result(run.id))
+    assert (row["outcome"], row["cost"]) == ("success", None)
+    assert [c["cost"] for c in asyncio.run(store.calls(run.id))] == [0.25, None]
+
+
 def fake_run(run_id: str, *texts: str, profile: str = "clerk"):
     """The parts of a run a store reads, with a record of `texts` as inputs."""
     record = Record(run_id)
@@ -187,6 +223,7 @@ def fake_run(run_id: str, *texts: str, profile: str = "clerk"):
         ending=None,
         error=None,
         cost=0.0,
+        unpriced=0,
         turn=0,
     )
 

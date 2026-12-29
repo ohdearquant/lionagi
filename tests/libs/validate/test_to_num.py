@@ -36,6 +36,63 @@ def test_to_num_converts_bool_with_requested_type(value, num_type, expected):
     assert isinstance(result, num_type)
 
 
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("+42", 42.0),
+        (".5", 0.5),
+        ("5.", 5.0),
+        ("1.23E-4", 1.23e-4),
+        ("-1.23e4", -1.23e4),
+        ("25.5%", 0.255),
+        ("-1/2", -0.5),
+        ("\t3.14\n", 3.14),
+        ("   50%   ", 0.5),
+        ("9" * 20, float("9" * 20)),
+        ("-infinity", float("-inf")),
+    ],
+)
+def test_to_num_reads_one_number(text, expected):
+    assert to_num(text) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize(
+    "text, count, expected",
+    [
+        ("1 2 3", 3, [1.0, 2.0, 3.0]),
+        ("1,2,3", 3, [1.0, 2.0, 3.0]),
+        ("1;2;3", 3, [1.0, 2.0, 3.0]),
+        ("1 2 3 4 5", 3, [1.0, 2.0, 3.0]),
+        ("50% 1/2 .75", 3, [0.5, 0.5, 0.75]),
+        ("1+2j 3-4j 5+0j", 3, [1 + 2j, 3 - 4j, 5 + 0j]),
+        ("Starting with 100, adding 50%, equals 150", 3, [100.0, 0.5, 150.0]),
+        (
+            "int: 42, float: 3.14, scientific: 1e3, percent: 50%, fraction: 1/2",
+            5,
+            [42.0, 3.14, 1000.0, 0.5, 0.5],
+        ),
+    ],
+)
+def test_to_num_reads_the_numbers_of_a_text(text, count, expected):
+    assert to_num(text, num_count=count) == pytest.approx(expected)
+
+
+def test_to_num_applies_type_precision_and_bounds_together():
+    assert to_num(
+        "3.14159 2.71828", num_type=float, precision=3, upper_bound=4, lower_bound=2, num_count=2
+    ) == [3.142, 2.718]
+    assert to_num("3.14", num_type=int) == 3
+    assert to_num("3", num_type=complex) == 3 + 0j
+
+
+@pytest.mark.parametrize(
+    "text, message", [("", "No valid numbers found"), ("1/0", "Division by zero")]
+)
+def test_to_num_refuses_a_text_without_a_usable_number(text, message):
+    with pytest.raises(ValueError, match=message):
+        to_num(text)
+
+
 class TestToNumDirectNumeric:
     def test_int_input(self):
         assert to_num(42) == 42.0

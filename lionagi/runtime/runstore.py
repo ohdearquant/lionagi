@@ -472,11 +472,13 @@ class _TableStore:
         """What is left to write, then the outcome. Closing again with the same outcome is the same write."""
         await self.flush(run)
         ended = type(run.outcome).__name__.lower() if run.outcome is not None else run.ending
+        # what is known of the cost, and never a zero for calls nobody priced; a cost the run read as
+        # spent (NaN) has no figure
+        priced = math.isfinite(run.cost) and (run.cost > 0 or not run.unpriced)
         closing = {
             "outcome": ended or "stopped",
             "error": run.error,
-            # a cost the run read as spent (NaN) has no figure
-            "cost": run.cost if math.isfinite(run.cost) else None,
+            "cost": run.cost if priced else None,
             "turns": run.turn,
             "output": row_json(run.output) if run.output is not None else None,
         }

@@ -5,14 +5,14 @@
 lionagi needs Python 3.11 or later.
 
 ```bash
-pip install "lionagi>=2.0.0b1"
+pip install "lionagi @ git+https://github.com/ohdearquant/lionagi@main"
 ```
 
-2.0 is a beta, so it is installed only when the version is named. `pip install lionagi` installs 1.x, which has
-[its own docs](https://ohdearquant.github.io/lionagi/).
+2.0 is in development and has no release yet, so it is installed from its source, which needs `git`.
+`pip install lionagi` installs 1.x, which has [its own docs](https://ohdearquant.github.io/lionagi/).
 
 The extras `rich`, `pandas`, `graph` and `xml` add printing in color, data frames, drawings of a graph and XML, and
-`mcp-http` adds MCP servers at an address. `pip install "lionagi[all]>=2.0.0b1"` installs them all.
+`mcp-http` adds MCP servers at an address. Write `lionagi[all] @` in the line above to install them all.
 
 ## Give it a key
 

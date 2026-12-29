@@ -25,6 +25,10 @@
       "layer": "adapter",
       "owner": "backends"
     },
+    "lionagi.backends._kept": {
+      "layer": "adapter",
+      "owner": "backends"
+    },
     "lionagi.backends._mcp_bridge": {
       "layer": "adapter",
       "owner": "backends"

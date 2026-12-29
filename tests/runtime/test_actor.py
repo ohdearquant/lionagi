@@ -2388,6 +2388,29 @@ def test_accept_is_not_asked_about_a_rewrite_the_outputs_refuse(store):
     assert isinstance(run.outcome, Refused) and "validation error" in run.outcome.why
 
 
+def test_a_cost_budget_says_once_that_a_call_nobody_priced_is_not_counted(caplog):
+    from lionagi.runtime.actor import Reply as Said
+
+    def run_with(*costs, **bounds):
+        caplog.clear()
+        left = iter(costs)
+
+        async def backend(messages: list[Message]) -> str:
+            return Said("still thinking", cost=next(left))
+
+        request = RunRequest(inputs=("go",), max_turns=len(costs), **bounds)
+        run = asyncio.run(_echo_actor("b-unpriced").run(Profile("p"), request, backend))
+        assert run.outcome == Exhausted(len(costs), "turns")
+        return run, [r.getMessage() for r in caplog.records if r.name == "lionagi.runtime.actor"]
+
+    run, said = run_with(None, 0.25, None, cost_budget=1.0)
+    assert len(said) == 1 and run.cost == 0.25
+    assert run.id in said[0]
+    assert "did not say what a call cost, so the cost_budget of 1 does not count it" in said[0]
+    assert run_with(0.25, 0.0, cost_budget=1.0)[1] == []
+    assert run_with(None, None)[1] == []  # no budget to hold it to
+
+
 class _Lying(float):  # holds a negative figure and says it is zero or more
     def __ge__(self, other):
         return True

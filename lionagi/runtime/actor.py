@@ -17,6 +17,7 @@ import dataclasses
 import functools
 import inspect
 import json
+import logging
 import math
 import re
 import time
@@ -111,6 +112,8 @@ __all__ = (
     "Actor",
     "captured",
 )
+
+_logger = logging.getLogger(__name__)
 
 # --- what a backend sees ---------------------------------------------------------------------
 
@@ -538,6 +541,7 @@ class Run:
             asyncio.Lock()
         )  # `run.more` asks, answered one at a time in the order they came
         self.cost = 0.0  # what the backend's replies reported, summed
+        self.unpriced = 0  # the calls no reply gave a cost for
         self.context_figure = 0  # the `context:` figure the last notification told
         self.started = time.monotonic()
         self.turn = 0
@@ -1070,7 +1074,7 @@ class Actor:
         if request.prepare is None:
             self._replay(run, Prepared(history=request.history, inputs=request.inputs))
         await self._open(run)  # live from here: a history that does not replay leaves no run behind
-        call = None
+        call, warned = None, False
         try:
             if request.prepare is not None:
                 prepared = request.prepare(run)
@@ -1125,6 +1129,7 @@ class Actor:
                 call = run.last_call = opening.result()
                 if cancelled is not None:  # raised once the call has its name, so it is closed
                     raise cancelled
+                run.unpriced += 1  # until its reply says what it cost
                 text = backend(messages)
                 if inspect.isawaitable(text):
                     run.call = asyncio.ensure_future(text)
@@ -1162,7 +1167,19 @@ class Actor:
                         text
                     )  # a Reply's count and cost are read; the record keeps a plain str
                 figure = None if cost is None else reported_cost(cost)
-                if figure is not None:
+                if figure is None:
+                    budget = run.bounds["cost_budget"]
+                    if budget is not None and not warned:
+                        warned = True
+                        _logger.warning(
+                            "run %s: %s did not say what a call cost, so the cost_budget of %g "
+                            "does not count it",
+                            run.id,
+                            _model(backend),
+                            budget,
+                        )
+                else:
+                    run.unpriced -= 1
                     run.cost += (
                         figure  # a malformed figure is NaN: the run reads as spent from then on
                     )
