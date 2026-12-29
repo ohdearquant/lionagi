@@ -15,8 +15,6 @@ from lionagi.ln._utils import quick_factory
 from lionagi.protocols._concepts import Observable
 from lionagi.protocols.generic import element
 from lionagi.protocols.generic.element import ID, Element, _is_observable, validate_order
-from lionagi.protocols.generic.pile import Pile
-from lionagi.protocols.generic.progression import Progression
 from lionagi.protocols.graph.graph import Graph
 from lionagi.protocols.messages import Message
 
@@ -38,7 +36,7 @@ class OwnUUID(UUID):
     pass
 
 
-@pytest.mark.parametrize("cls", [Progression, Pile, Graph, Message, Branch, Session])
+@pytest.mark.parametrize("cls", [Graph, Message, Branch, Session])
 def test_no_private_attribute_has_a_factory_pydantic_must_inspect(cls):
     factories = {
         name: private.default_factory
@@ -62,8 +60,6 @@ def test_a_quick_factory_calls_its_factory_each_time_and_takes_no_argument():
 @pytest.mark.parametrize(
     ("cls", "names"),
     [
-        (Progression, ["_members"]),
-        (Pile, ["_lock", "_async_lock"]),
         (Graph, ["_lock", "_predecessor_cache", "_successor_cache"]),
         (Message, ["_render_cache"]),
         (Branch, ["_operations", "_last_context_report", "_earlier", "_lent"]),
@@ -80,7 +76,7 @@ def test_no_two_instances_share_a_private_container_or_lock(cls, names):
 
 @pytest.mark.parametrize(
     ("cls", "name"),
-    [(Pile, "_lock"), (Graph, "_lock")],
+    [(Graph, "_lock")],
 )
 def test_one_thread_may_take_the_lock_twice(cls, name):
     lock = getattr(cls(), name)
@@ -93,8 +89,6 @@ def test_one_thread_may_take_the_lock_twice(cls, name):
     "value",
     [
         Element(),
-        Pile(),
-        Progression(),
         Duck(),
         NamedText("a name"),
         KeyedMapping(a=1),

@@ -20,7 +20,7 @@ What is rewritten, per format:
 ``element-json`` (``.json``) and ``element-jsonl`` (``.jsonl``, one document per line)
     The output of ``Element.to_dict`` / ``to_json`` at any nesting: the ``lion_class`` of every
     ``metadata`` object, or ``node_metadata`` as ``to_dict(mode="db")`` names it, and the
-    ``item_type`` class list of a serialized ``Pile`` (an object with such a ``lion_class``,
+    ``item_type`` class list of a ``Pile`` that lionagi 1.x serialized (an object with such a ``lion_class``,
     ``collections`` and ``item_type``). Every other value, message text and ids included, is
     left as it is.
 

@@ -35,16 +35,13 @@ class TestCrossSessionInclude:
         assert owned._owning_session_id == session_a.id
 
     def test_session_constructor_rejects_owned_branch(self):
-        from lionagi.protocols.generic.pile import Pile
-
         session_a = Session()
         shared = Branch(name="shared")
         session_a.include_branches(shared)
 
         fresh = Branch(name="fresh")
-        pile = Pile(collections=[fresh, shared], item_type={Branch}, strict_type=False)
         with pytest.raises(ValueError, match="already owned by session"):
-            Session(branches=pile)
+            Session(branches=[fresh, shared])
 
         # the fresh sibling stays claimable after the failed construction
         assert fresh._owning_session_id is None

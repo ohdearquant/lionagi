@@ -3,7 +3,7 @@
 
 """Locks, semaphores, capacity limiters and events for tasks.
 
-``asyncio``'s own lock and semaphore stay with the first event loop that had to wait on them. A `Pile` outlives an
+``asyncio``'s own lock and semaphore stay with the first event loop that had to wait on them. A `DataLogger` outlives an
 ``asyncio.run``, so these keep no loop: only a waiting task belongs to one.
 """
 

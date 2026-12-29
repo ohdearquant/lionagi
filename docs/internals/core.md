@@ -155,30 +155,14 @@ declare the same tool name (ADR-0088 D6) — a hard error, not a miss.
 
 ## protocols/ (additional entries)
 
-### Pile concurrency contract
+### Collections are Python's own types
 
-`Pile` has a two-lock concurrency contract. The sync API (`@synchronized`
-methods, subscripting, iteration snapshots) is thread-safe under `_lock`. The
-async API (`a`-prefixed `@async_synchronized` methods) is task-safe under
-`_async_lock` AND excludes sync callers in other threads: the async wrapper
-holds both locks (async lock first, then a non-blocking spin on the threading
-lock) for the duration of the call. Iteration (`__iter__` / `__aiter__`)
-captures a point-in-time snapshot of the *order* under the lock; item lookup
-stays live, so removing a not-yet-visited item raises `KeyError` at that step
-(fail-loud) instead of silently yielding a stale object. `keys` / `values` /
-`items` return fully materialized snapshots. A `Pile` is iterable but is NOT
-itself an iterator, matching `list` and `dict` — traversal position lives in
-the object `iter(pile)` returns, so concurrent readers each get their own
-cursor and a copied `Pile` never inherits a partially consumed one.
-
-The exclusion boundary is CROSS-THREAD, not cross-task. On the event loop's
-own thread, a sync call made by a different task while an async operation is
-mid-await re-enters the RLock (thread-owned) and proceeds — same-thread
-callers are cooperative by design; enforcing task-level exclusion for sync
-calls on the loop thread would deadlock the loop. Async-side critical regions
-(`async with pile`, `adump`, `__aiter__`) all use the
-ordered both-lock protocol, so they exclude sync callers running in other
-threads.
+A graph keeps its nodes and its edges in dicts by id, a DataLogger keeps its
+logs in a dict by id and gives them as a tuple, and a Branch and a Session give
+tuples (ADR-0162, Amendment 2). A loop over a dict that is changed meanwhile
+raises the dict's own `RuntimeError`, so no item is passed over without a
+word. The DataLogger guards its pending logs with a threading lock, and `alog`
+waits on an asyncio lock.
 
 ### Message render-cache safety
 
@@ -213,57 +197,15 @@ nested-but-safe input cannot raise `RecursionError`, and it fails safe
 once traversal exceeds a bounded depth, since neither can be proven safe to
 cache.
 
-### Pile row serialization
+### DataLogger row serialization
 
-`Pile.dump`/`adump` write JSONL and CSV without a pandas dependency, via
-`_serialize_records` in `generic/pile.py`. JSONL is one compact JSON object
-per line, newline-terminated so `mode="a"` appends valid JSONL (matching the
-old `DataFrame.to_json(orient="records", lines=True)` output). CSV writes a
-header of every key seen across all rows, in first-appearance order; rows
-missing a key render that cell empty, as pandas did. Row values come from
-`to_dict(mode="json")` — lionagi's canonical JSON encoding (ISO datetimes,
-shortest round-trippable floats) — which is value-equal and round-trippable
-via `Element.from_dict`, but not byte-identical to the old pandas output for
-datetime and high-precision-float fields (pandas rendered epoch-ms datetimes
-and double-precision floats). `parquet` stays on the pandas `to_df` path
-since it needs a columnar engine; `_serialize_records` doesn't support it.
-
-### Progression membership sync
-
-`Progression.order` is a public, directly-mutable deque — tests, third-party
-callers, and `Pile` internals all mutate it in place (`p.order.append(x)`,
-`p.order[0] = x`, `p.order.popleft()`), not just through `Progression`'s own
-methods. `Progression` keeps an O(1) membership set (`_members`) in sync with
-that deque so `__contains__` doesn't have to scan.
-
-A naive staleness check comparing `len(order)` across calls misses any
-length-preserving external write — `order[0] = x`, or a `popleft()` paired
-with an `append()` — because the length is unchanged even though the
-contents are not. `generic/progression.py` solves this two ways:
-
-- `order` is always wrapped in a `_MembersDeque`, a `deque` subclass that
-  updates the bound `_members` set eagerly inside every mutating method
-  (`append`, `insert`, `__setitem__`, `__delitem__`, `extend`, ...), using a
-  duplicate-aware discard rule: an id is only dropped from the set once no
-  occurrence of it remains in the deque. `__imul__` with `n <= 0` clears the
-  set (every element is dropped); `n >= 1` only duplicates existing ids, so
-  the set of unique members is unchanged and needs no update. `rotate` and
-  `reverse` permute existing entries without changing which ids are present,
-  so neither touches the set.
-- `Progression._ensure_synced()` (called before any read of, or incremental
-  update to, `_members`/`_order_len`) additionally detects wholesale
-  replacement of `order` — `p.order = deque(...)`, or a plain-deque copy
-  produced by pydantic re-validation — and a wrapper that is bound to a
-  *different* `Progression` instance's `_members` set. Ownership is checked
-  by identity (`order._members_ref is self._members`), not just type and
-  length, so a foreign or unbound wrapper of matching length can't silently
-  pass as synced. Either case triggers `_rebuild_members()`, which rebuilds
-  `_members` from scratch and rebinds the wrapper.
-
-Public behavior — membership correctness after *any* direct `order`
-mutation, not just length-changing ones — must not be narrowed to a
-length-only check; that was tried and is exactly the case this design
-covers.
+`DataLogger.dump`/`adump` write JSONL and CSV without a pandas dependency, via
+`_serialize_records` in `generic/log.py`. JSONL is one compact JSON object
+per line, newline-terminated. CSV writes a header of every key seen across all
+rows, in first-appearance order; rows missing a key render that cell empty.
+Row values come from `to_dict(mode="json")`, lionagi's canonical JSON encoding
+(ISO datetimes, shortest round-trippable floats), which is value-equal and
+round-trippable via `Element.from_dict`.
 
 ### Graph adjacency cache
 

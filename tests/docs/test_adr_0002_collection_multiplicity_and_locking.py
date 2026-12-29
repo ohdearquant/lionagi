@@ -178,7 +178,7 @@ def test_the_four_named_callers_do_not_await_under_the_lock():
             r"def ainclude_branches",
             r"async with self\._lock:",
         ),
-        ("lionagi/protocols/generic/log.py", r"def alog\b", r"async with self\.logs:"),
+        ("lionagi/protocols/generic/log.py", r"def alog\b", r"async with self\._async_lock:"),
     ):
         body = _method_body(path, method, header)
         assert not re.search(r"\bawait\b", body), (

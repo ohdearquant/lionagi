@@ -45,7 +45,7 @@ class Sendable(ABC):  # noqa: B024
 
 @runtime_checkable
 class Observable(Protocol):
-    """A thing with durable identity that a Pile can hold and observe.
+    """A thing with durable identity, held by its id in a graph, a Session or a store.
 
     Admission is structural, not nominal: any object exposing ``id`` satisfies
     ``isinstance(obj, Observable)``, whether or not it inherits this class.

@@ -17,7 +17,6 @@ from lionagi._class_registry import LION_CLASS_REGISTRY, get_class
 from lionagi._errors import ValidationError
 from lionagi.ln import _utils
 from lionagi.protocols.generic.element import Element
-from lionagi.protocols.generic.pile import Pile
 
 _MODULE = "lion_class_loading_probe"
 
@@ -252,32 +251,6 @@ def test_a_module_attribute_that_is_not_a_type_is_refused_and_not_called(monkeyp
     assert calls == []
 
 
-def _dumped_pile(item_type: list[str]) -> dict:
-    data = Pile().to_dict(mode="python")
-    data["item_type"] = item_type
-    return data
-
-
-def test_a_pile_item_type_outside_the_prefixes_is_not_imported(probe_module):
-    with pytest.raises(ValidationError) as raised:
-        Element.from_dict(_dumped_pile([f"{_MODULE}.Thing"]))
-    assert "Unable to find class" in str(raised.value.__cause__)
-    assert "register_type_prefix" in str(raised.value)
-    assert not probe_module.exists()
-    assert _MODULE not in sys.modules
-
-
-def test_a_pile_item_type_already_imported_still_resolves():
-    restored = Element.from_dict(_dumped_pile([LocalElement.class_name(full=True)]))
-    assert type(restored) is Pile
-    assert restored.item_type == {LocalElement}
-
-
-def test_a_pile_item_type_without_a_module_is_refused():
-    with pytest.raises(ValidationError, match="names no module"):
-        Element.from_dict(_dumped_pile(["Instruction"]))
-
-
 _OUTSIDE = "lion_class_outside_zz"
 
 
@@ -327,9 +300,6 @@ def test_a_name_does_not_resolve_to_a_type_a_built_in_module_imports(short):
     for name in (short, f"lionagi.no_such_mod_zz.{short}"):
         with pytest.raises(ValueError, match="Unable to find class"):
             get_class(name)
-    with pytest.raises(ValidationError, match="no class of that name loads") as raised:
-        Element.from_dict(_dumped_pile([f"lionagi.no_such_mod_zz.{short}"]))
-    assert "register_type_prefix" not in str(raised.value)
 
 
 class _SlottedProxy:
@@ -368,26 +338,6 @@ def test_a_name_ending_in_a_dot_imports_nothing_under_an_allowed_prefix(probe_mo
         get_class(f"{_MODULE}.")
     assert not probe_module.exists()
     assert _MODULE not in sys.modules
-
-
-@pytest.mark.parametrize(
-    "item_type",
-    [
-        [Element, "lionagi.protocols.generic.element.Element"],
-        ["lionagi.protocols.generic.element.Element", "lionagi.no_such_mod_zz.Element"],
-    ],
-    ids=["type-and-name", "two-names"],
-)
-def test_one_item_type_given_twice_is_refused_after_resolution(item_type):
-    with pytest.raises(ValidationError, match="duplicated item types"):
-        Pile(item_type=item_type)
-
-
-def test_distinct_item_types_given_by_type_and_name_are_kept():
-    from lionagi.protocols.graph.node import Node
-
-    pile = Pile(item_type=[Element, "lionagi.protocols.graph.node.Node"])
-    assert pile.item_type == {Element, Node}
 
 
 def test_a_registered_class_falls_back_by_the_module_it_is_defined_in(monkeypatch):
@@ -437,70 +387,6 @@ def test_a_class_whose_module_cannot_be_read_does_not_fall_back(monkeypatch):
         get_class("UnlistedModuleZz")
 
 
-def test_a_union_item_type_counts_as_each_of_its_members():
-    from lionagi.protocols.graph.node import Node
-
-    assert Pile(item_type=[Element | Node]).item_type == {Element, Node}
-    with pytest.raises(ValidationError, match="duplicated item types"):
-        Pile(item_type=[Element, Element | Node])
-
-
-def test_a_union_nested_in_a_union_counts_as_each_of_its_members():
-    from lionagi.protocols.generic.log import Log
-    from lionagi.protocols.graph.node import Node
-
-    nested = Annotated[Node | Log, "meta"] | LocalElement
-    assert Pile(item_type=[nested]).item_type == {Node, Log, LocalElement}
-    with pytest.raises(ValidationError, match="duplicated item types"):
-        Pile(item_type=[Node, nested])
-    pile = Pile(collections=[LocalElement()], item_type=[nested], strict_type=True)
-    assert len(pile) == 1
-
-
-@pytest.mark.parametrize(
-    "item_type",
-    [
-        Union[ForwardRef("lionagi.protocols.graph.node.Node"), LocalElement],
-        Union[LocalElement, Literal["x"]],
-        LocalElement | list[Element],
-        list[Element],
-        LocalElement | None,
-        Optional[LocalElement],
-        Any,
-    ],
-    ids=["forward-refs", "literal", "generic-member", "generic", "none", "optional", "any"],
-)
-def test_an_item_type_that_is_not_a_class_is_refused(item_type):
-    with pytest.raises(ValidationError, match="item_type cannot hold ") as exc:
-        Pile(item_type=[item_type])
-    assert exc.value.details.get("expected") == "A type."
-
-
-def test_a_bare_item_type_name_is_refused_with_the_dotted_form_to_use():
-    with pytest.raises(
-        ValidationError, match="names no module: pass the class itself or its dotted"
-    ):
-        Pile(item_type=["Element"])
-
-
-@pytest.mark.parametrize(
-    "item_type", ["lionagi.protocols.generic.element.Element", "lionagi.protocols.graph.node.Node"]
-)
-def test_a_single_dotted_name_as_item_type_is_resolved(item_type):
-    assert Pile(item_type=item_type).item_type == {get_class(item_type)}
-
-
-def test_a_single_bare_name_as_item_type_is_refused():
-    with pytest.raises(ValidationError, match="names no module"):
-        Pile(item_type="Element")
-
-
-def test_a_single_name_as_item_type_outside_the_prefixes_is_refused(probe_module):
-    with pytest.raises(ValidationError, match="register_type_prefix"):
-        Pile(item_type=f"{_MODULE}.Thing")
-    assert not probe_module.exists()
-
-
 @pytest.mark.parametrize(
     ("name", "says"),
     [
@@ -521,32 +407,6 @@ def test_the_not_found_remedy_fits_the_shape_of_the_name(name, says, probe_modul
     assert not probe_module.exists()
 
 
-def test_a_class_whose_repr_raises_is_an_item_type():
-    assert Pile(item_type=[RaisingReprClass]).item_type == {RaisingReprClass}
-
-
-def test_a_member_whose_repr_raises_is_refused_by_its_type_name():
-    with pytest.raises(ValidationError, match="item_type cannot hold <RaisingRepr object>"):
-        Pile(item_type=[RaisingRepr()])
-
-
-def test_a_member_type_name_is_cut_in_the_details():
-    member = type("L" * 5000, (), {})()
-    with pytest.raises(ValidationError) as exc:
-        Pile(item_type=[member])
-    assert exc.value.details["type"].startswith("L" * _class_registry._SHOWN)
-    assert len(exc.value.details["type"]) < _class_registry._SHOWN + 40
-
-
-@pytest.mark.parametrize("name", ["Foo", "nosuch.Foo"])
-def test_an_item_type_string_whose_repr_raises_is_refused_by_its_text(name):
-    with pytest.raises(ValidationError) as exc:
-        Pile(item_type=[RaisingReprStr(name)])
-    assert f"'{name}'" in exc.value.message
-    assert type(exc.value.details["value"]) is str
-    assert exc.value.to_dict(include_cause=True)
-
-
 @pytest.mark.parametrize("name", ["Nope", "nosuch.Foo", f"{__name__}.NotAnElement"])
 def test_a_lion_class_string_whose_repr_raises_is_quoted_by_its_text(name):
     with pytest.raises(ValueError) as exc:
@@ -559,12 +419,6 @@ def test_a_lion_class_type_name_is_cut_in_the_message():
     with pytest.raises(ValueError, match="must be a string") as exc:
         Element.from_dict(_dumped(member))
     assert len(str(exc.value)) < _class_registry._SHOWN + 80
-
-
-def test_typing_any_as_an_item_type_is_refused_by_name():
-    # A class from Python 3.11 on, which isinstance() refuses, so it could admit nothing.
-    with pytest.raises(ValidationError, match=r"item_type cannot hold typing\.Any"):
-        Pile(item_type=Any)
 
 
 def test_a_name_under_a_subpackage_prefix_imports_the_packages_above_it(tmp_path, monkeypatch):
@@ -633,13 +487,6 @@ def test_a_long_name_is_cut_short_in_each_error():
         Element.from_dict(_dumped(long_name))
     assert len(str(raised.value)) < 1000
     assert "more characters]" in str(raised.value)
-    for item_type in (long_name, "x" * 5000, [Literal["x" * 5000]]):
-        with pytest.raises(ValidationError) as refused:
-            Pile(item_type=item_type)
-        assert len(str(refused.value)) < 1000
-        assert len(str(refused.value.to_dict())) < 1000
-    # A member that is not a string is shown by its cut repr and keeps its own type name.
-    assert refused.value.details["type"] != "str"
 
 
 def test_a_long_name_of_a_type_outside_the_element_hierarchy_is_cut_short(monkeypatch):
@@ -658,8 +505,6 @@ def test_a_name_of_many_parts_is_refused_in_one_pass_over_it():
     started = time.perf_counter()
     with pytest.raises(ValueError, match="cannot be loaded"):
         Element.from_dict(_dumped(many))
-    with pytest.raises(ValidationError):
-        Pile(item_type=many)
     assert time.perf_counter() - started < 1
 
 

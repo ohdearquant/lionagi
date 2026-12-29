@@ -3,18 +3,24 @@
 
 from __future__ import annotations
 
+import csv
+import io
+import json
 import logging
 import re
+import threading
 import weakref
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 from pydantic import BaseModel, Field, PrivateAttr, field_validator
 
 from lionagi.ln import create_path, to_dict
+from lionagi.ln.concurrency import Lock as ConcurrencyLock
 
-from .element import Element
-from .pile import Pile, _serialize_records
+from .element import ID, Element
 
 __all__ = (
     "DataLoggerConfig",
@@ -191,12 +197,89 @@ class Log(Element):
         return cls(content=content)
 
 
-class _PendingLogs:
-    """Automatic-save state independent of its logger."""
+def _serialize_records(records: list[dict], obj_key: str) -> str:
+    """Serialize row dicts to a JSONL or CSV string, stdlib-only (no pandas).
 
-    def __init__(self, logs: Pile, config: DataLoggerConfig) -> None:
+    Values come from ``to_dict(mode="json")``; text is value-equal and
+    round-trippable via ``Element.from_dict`` but not byte-identical to
+    pandas for datetime/high-precision-float fields.
+    """
+    if obj_key == "json":
+        return "".join(
+            json.dumps(r, ensure_ascii=False, separators=(",", ":")) + "\n" for r in records
+        )
+    if obj_key == "csv":
+        fieldnames: list[str] = []
+        seen: set[str] = set()
+        for r in records:
+            for key in r:
+                if key not in seen:
+                    seen.add(key)
+                    fieldnames.append(key)
+        buf = io.StringIO()
+        writer = csv.DictWriter(buf, fieldnames=fieldnames, lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(records)
+        return buf.getvalue()
+    raise ValueError(f"Unsupported obj_key: {obj_key}. Supported keys are 'json' and 'csv'.")
+
+
+def _read_logs(value: Any) -> dict[UUID, Log]:
+    """The logs by id, in order, from what a logger was given or saved with: Logs or their dicts in order,
+    or the saved form `{"collections": [...], "progression": {"order": [...]}}`, which lionagi 1.x wrote too."""
+    order = None
+    if value is None:
+        items: list = []
+    elif isinstance(value, Mapping):
+        items = list(value.get("collections") or ())
+        order = value.get("order")
+        if order is None and isinstance(progression := value.get("progression"), Mapping):
+            order = progression.get("order")
+    elif isinstance(value, Log):
+        items = [value]
+    elif isinstance(value, str | bytes) or not isinstance(value, Iterable):
+        raise TypeError(f"Logs, or their saved form, not {type(value).__name__}")
+    else:
+        items = list(value)
+    made: list[Log] = []
+    for item in items:
+        if isinstance(item, Mapping):
+            item = dict(item)
+            if "node_metadata" in item:  # as `to_dict(mode="db")` writes it
+                item["metadata"] = item.pop("node_metadata")
+            item = Log.from_dict(item)
+        if not isinstance(item, Log):
+            raise TypeError(f"a logger holds Logs, not {type(item).__name__}")
+        made.append(item)
+    by_id = {log_.id: log_ for log_ in made}
+    if len(by_id) != len(made):
+        raise ValueError("two saved Logs have one id")
+    if order is not None:
+        ids = [ID.get_id(uid) for uid in order]
+        if len(set(ids)) != len(ids) or set(ids) != set(by_id):
+            raise ValueError("the saved order does not name the saved Logs, each once")
+        by_id = {uid: by_id[uid] for uid in ids}
+    return by_id
+
+
+class _PendingLogs:
+    """Automatic-save state independent of its logger: the logs by id, in the order they came, and the
+    lock every change to them takes."""
+
+    def __init__(self, logs: dict[UUID, Log], config: DataLoggerConfig) -> None:
         self.logs = logs
         self.config = config
+        self.lock = threading.RLock()
+
+    def records(self) -> list[dict]:
+        return [log_.to_dict(mode="json") for log_ in self.logs.values()]
+
+    def drop(self, written: dict[UUID, Log]) -> None:
+        """Removes the logs that were written, unless one was replaced meanwhile."""
+        with self.lock:
+            for uid, entry in written.items():
+                if self.logs.get(uid) is entry:
+                    del self.logs[uid]
 
 
 def _path_for_config(config: DataLoggerConfig) -> Path:
@@ -219,19 +302,18 @@ def _path_for_config(config: DataLoggerConfig) -> Path:
 
 def _flush_pending(state: _PendingLogs) -> None:
     """Save a snapshot without clearing entries if serialization or writing fails."""
-    pile = state.logs
     config = state.config
     if config.persist_dir is None:
         return
     count = 0
     path: str | Path = config.persist_dir
     try:
-        with pile._lock:
-            count = len(pile.progression)
+        with state.lock:
+            count = len(state.logs)
             if not count:
                 return
-            entries = {uid: pile.collections[uid] for uid in pile.progression}
-            records = pile._ordered_records()
+            entries = dict(state.logs)
+            records = state.records()
 
         path = _path_for_config(config)
         suffix = path.suffix.lower()
@@ -243,13 +325,7 @@ def _flush_pending(state: _PendingLogs) -> None:
                 raise OSError("Incomplete log write")
 
         if config.clear_after_dump:
-            with pile._lock:
-                written_ids = [
-                    uid for uid, entry in entries.items() if pile.collections.get(uid) is entry
-                ]
-                pile.progression.exclude(written_ids)
-                for uid in written_ids:
-                    pile.collections.pop(uid, None)
+            state.drop(entries)
     except Exception:
         logger.warning("Failed to save %d pending log entries to %s", count, path)
 
@@ -276,23 +352,40 @@ class DataLogger:
         if _config is None:
             _config = DataLoggerConfig(**kwargs)
 
-        if isinstance(logs, dict):
-            pile = Pile.from_dict(logs)
-        else:
-            pile = Pile(collections=logs, item_type=Log, strict_type=True)
-        self._pending = _PendingLogs(pile, _config)
+        self._pending = _PendingLogs(_read_logs(logs), _config)
+        self._async_lock = ConcurrencyLock()
 
         if _config.auto_save_on_exit and _config.persist_dir is not None:
             # Payloads that refer back to this logger may still retain it until exit.
             weakref.finalize(self, _flush_pending, self._pending)
 
     @property
-    def logs(self) -> Pile:
-        return self._pending.logs
+    def logs(self) -> tuple[Log, ...]:
+        """The logs in the order they came."""
+        return tuple(self._pending.logs.values())
 
     @logs.setter
-    def logs(self, value: Pile) -> None:
-        self._pending.logs = value
+    def logs(self, value: Any) -> None:
+        read = _read_logs(value)
+        with self._pending.lock:
+            self._pending.logs = read
+
+    def __len__(self) -> int:
+        return len(self._pending.logs)
+
+    def clear(self) -> None:
+        """Removes every log."""
+        with self._pending.lock:
+            self._pending.logs.clear()
+
+    def to_dict(self, mode: str = "python") -> dict[str, Any]:
+        """The logs as data, in the saved form `DataLogger(logs=...)` reads back."""
+        with self._pending.lock:
+            logs = list(self._pending.logs.values())
+        return {
+            "collections": [log_.to_dict(mode=mode) for log_ in logs],
+            "progression": {"order": [str(log_.id) for log_ in logs]},
+        }
 
     @property
     def _config(self) -> DataLoggerConfig:
@@ -307,19 +400,21 @@ class DataLogger:
         log_ = Log.create(log_) if not isinstance(log_, Log) else log_
         log_ = self._redact(log_)
         capacity = self._config.capacity
-        if capacity and len(self.logs) >= capacity:
+        pending = self._pending
+        if capacity and len(pending.logs) >= capacity:
             if self._config.persist_dir is None:
                 # No directory to dump to: keep the newest entries in memory.
-                with self.logs._lock:
-                    overflow = len(self.logs) - capacity + 1
-                    if overflow > 0:
-                        self.logs.exclude(list(self.logs.progression)[:overflow])
+                with pending.lock:
+                    overflow = len(pending.logs) - capacity + 1
+                    for uid in list(pending.logs)[: max(overflow, 0)]:
+                        del pending.logs[uid]
             else:
                 try:
                     self.dump(clear=self._config.clear_after_dump)
                 except Exception as e:
                     logger.error(f"Failed to auto-dump logs: {e}")
-        self.logs.include(log_)
+        with pending.lock:
+            pending.logs[log_.id] = log_
 
     def _redact(self, log_: Log) -> Log:
         """Swap binary payloads for placeholders on the way into the store.
@@ -339,7 +434,7 @@ class DataLogger:
 
     async def alog(self, log_: Any) -> None:
         """Async variant of log(); auto-dumps to file if capacity is reached."""
-        async with self.logs:
+        async with self._async_lock:
             self.log(log_)
 
     def dump(
@@ -348,30 +443,33 @@ class DataLogger:
         persist_path: str | Path | None = None,
     ) -> None:
         """Write logs to CSV or JSON; clears afterward if configured."""
-        if not self.logs:
+        pending = self._pending
+        if not pending.logs:
             logger.debug("No logs to dump.")
             return
 
         fp = Path(persist_path or self._create_path())
         suffix = fp.suffix.lower()
         try:
-            if suffix == ".csv":
-                self.logs.dump(fp, "csv")
-            elif suffix in (".json", ".jsonl"):
-                self.logs.dump(fp, "json")
-            else:
+            if suffix not in (".csv", ".json", ".jsonl"):
                 raise ValueError(f"Unsupported file extension: {suffix}")
+            with pending.lock:
+                written = dict(pending.logs)
+                records = pending.records()
+            text = _serialize_records(records, "csv" if suffix == ".csv" else "json")
+            with open(fp, "w", encoding="utf-8", newline="") as f:
+                f.write(text)
 
             logger.info(f"Dumped logs to {fp}")
             do_clear = self._config.clear_after_dump if clear is None else clear
             if do_clear:
-                self.logs.clear()
+                pending.drop(written)
         except Exception as e:
             # JSON serialization errors on complex objects are swallowed, not raised
             if "JSON serializable" in str(e):
                 logger.debug(f"Could not serialize logs to JSON: {e}")
                 if clear is not False:
-                    self.logs.clear()
+                    self.clear()
             else:
                 logger.error(f"Failed to dump logs: {e}")
                 raise
@@ -384,16 +482,18 @@ class DataLogger:
         """Async dump: snapshot under lock, write outside lock, clear only on success."""
         from lionagi.ln.concurrency import run_sync
 
-        async with self.logs:
-            if not self.logs:
+        pending = self._pending
+        async with self._async_lock:
+            if not pending.logs:
                 logger.debug("No logs to dump.")
                 return
             fp = Path(persist_path or self._create_path())
             suffix = fp.suffix.lower()
             if suffix not in (".csv", ".json", ".jsonl"):
                 raise ValueError(f"Unsupported file extension: {suffix}")
-            snapshot_ids = set(self.logs.collections.keys())
-            records = self.logs._ordered_records()
+            with pending.lock:
+                written = dict(pending.logs)
+                records = pending.records()
 
         do_clear = self._config.clear_after_dump if clear is None else clear
         obj_key = "csv" if suffix == ".csv" else "json"
@@ -415,10 +515,8 @@ class DataLogger:
             return
 
         if do_clear:
-            async with self.logs:
-                self.logs.progression.exclude(list(snapshot_ids))
-                for uid in snapshot_ids:
-                    self.logs.collections.pop(uid, None)
+            async with self._async_lock:
+                pending.drop(written)
 
     def _create_path(self) -> Path:
         """Build an output file path from the logger config."""

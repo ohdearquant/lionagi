@@ -1,6 +1,5 @@
 import pytest
 
-from lionagi.protocols.generic.pile import Pile
 from lionagi.protocols.graph.graph import Edge, Graph
 
 from .helpers import create_test_node
@@ -68,7 +67,7 @@ class TestGraphTraversal:
         graph, nodes, _ = traversal_graph
         heads = graph.get_heads()
         assert len(heads) == 1
-        assert nodes[0].id in heads
+        assert nodes[0].id in {n.id for n in heads}
 
     def test_get_predecessors(self, traversal_graph):
         graph, nodes, _ = traversal_graph
@@ -233,5 +232,5 @@ class TestGraphTraversalEdgeCases:
         # Should find both edges
         edges = graph.find_node_edge(node1, direction="out")
         assert len(edges) == 2
-        assert isinstance(edges, Pile)
+        assert isinstance(edges, tuple)
         assert all(edge.head == node1.id and edge.tail == node2.id for edge in edges)

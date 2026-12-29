@@ -18,7 +18,6 @@ from pathlib import Path
 import pytest
 
 from lionagi.protocols.generic.log import DataLogger, DataLoggerConfig, Log
-from lionagi.protocols.generic.pile import Pile
 
 
 def _records(directory: Path) -> list[dict]:
@@ -43,15 +42,15 @@ def _release_legacy_atexit(ref) -> None:
         atexit.unregister(logger.save_at_exit)
 
 
-def test_abandoned_logger_and_pile_collect_and_pending_record_is_saved(tmp_path):
+def test_abandoned_logger_and_its_store_collect_and_pending_record_is_saved(tmp_path):
     logger = DataLogger(persist_dir=tmp_path, auto_save_on_exit=True)
     _log(logger, "pending")
-    logger_ref, pile_ref = weakref.ref(logger), weakref.ref(logger.logs)
+    logger_ref, store_ref = weakref.ref(logger), weakref.ref(logger._pending)
     del logger
     try:
         gc.collect()
         assert logger_ref() is None
-        assert pile_ref() is None
+        assert store_ref() is None
         assert [item["content"]["event"] for item in _records(tmp_path)] == ["pending"]
     finally:
         _release_legacy_atexit(logger_ref)
@@ -131,7 +130,7 @@ def test_automatic_failure_warns_once_with_count_and_path_and_keeps_live_records
         assert len(logger.logs) == 2
         assert [entry.content["event"] for entry in logger.logs] == ["one", "two"]
     finally:
-        logger.logs.clear()
+        logger.clear()
         atexit.unregister(logger.save_at_exit)
 
 
@@ -169,7 +168,7 @@ def test_automatic_partial_write_or_close_failure_retains_snapshot(
         assert warnings[0].levelno == logging.WARNING
     finally:
         monkeypatch.setattr(builtins, "open", real_open)
-        logger.logs.clear()
+        logger.clear()
 
 
 def test_entry_added_during_automatic_write_is_not_cleared(tmp_path, monkeypatch):
@@ -204,19 +203,19 @@ def test_entry_added_during_automatic_write_is_not_cleared(tmp_path, monkeypatch
         assert [entry.content["event"] for entry in logger.logs] == ["during"]
     finally:
         monkeypatch.setattr(builtins, "open", real_open)
-        logger.logs.clear()
+        logger.clear()
 
 
 def test_reassigned_logs_are_the_pending_records_saved_on_collection(tmp_path):
     logger = DataLogger(persist_dir=tmp_path, auto_save_on_exit=True)
     _log(logger, "old")
-    logger.logs = Pile(collections=[Log(content={"event": "replacement"})], item_type=Log)
-    logger_ref, pile_ref = weakref.ref(logger), weakref.ref(logger.logs)
+    logger.logs = [Log(content={"event": "replacement"})]
+    logger_ref, store_ref = weakref.ref(logger), weakref.ref(logger._pending)
     del logger
     try:
         gc.collect()
         assert logger_ref() is None
-        assert pile_ref() is None
+        assert store_ref() is None
         assert [item["content"]["event"] for item in _records(tmp_path)] == ["replacement"]
     finally:
         _release_legacy_atexit(logger_ref)
@@ -268,7 +267,7 @@ def test_automatic_serialization_failure_retains_record_without_leaking_payload(
         assert next(iter(logger.logs)).content["private"] is value
         assert _records(tmp_path) == []
     finally:
-        logger.logs.clear()
+        logger.clear()
 
 
 @pytest.mark.parametrize("clear", [True, False])

@@ -8,7 +8,7 @@ from pydantic import BaseModel, JsonValue
 
 from lionagi.ln import AlcallParams, is_pydantic_model_class
 from lionagi.ln.types import Spec
-from lionagi.protocols.generic import Progression
+from lionagi.protocols.generic import ID
 from lionagi.protocols.messages import Instruction, SenderRecipient
 
 from .._defaults import STANDARD_REMOVED_KWARGS, make_parse_param
@@ -51,7 +51,7 @@ def prepare_operate_kw(
     context: JsonValue = None,
     sender: SenderRecipient = None,
     recipient: SenderRecipient = None,
-    progression: Progression | None = None,
+    progression: ID.IDSeq | None = None,
     chat_model: "iModel | None" = None,
     invoke_actions: bool = True,
     tool_schemas: list[dict] | None = None,
