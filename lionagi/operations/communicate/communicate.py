@@ -112,14 +112,16 @@ async def communicate(
         return res.response
 
     if parse_param and chat_param.response_format:
+        from lionagi._errors import InputTokenCapError
         from lionagi.protocols.messages.assistant_response import AssistantResponse
         from lionagi.service._output_limit import read_output_limit_stop
 
-        from ..parse.parse import _try_propagate_structure, parse
+        from ..parse.parse import _keep_repair_responses, _try_propagate_structure, parse
 
         ins_content = getattr(ins, "content", None)
         parse_param = _try_propagate_structure(ins_content, parse_param)
 
+        repairs: list[Any] = []
         try:
             out, res2 = await parse(
                 branch,
@@ -128,12 +130,16 @@ async def communicate(
                 return_res_message=True,
                 stopped_at_output_limit=res.metadata.get("stopped_at_output_limit", False)
                 or read_output_limit_stop(res.model_response)[0],
+                repair_responses=repairs,
             )
             if res2 and isinstance(res2, AssistantResponse):
                 res.metadata["original_text"] = res.response
                 res.metadata["original_model_response"] = res.model_response
                 # model_response is read-only property - update metadata instead
                 res.metadata["model_response"] = res2.model_response
+                if repairs[:-1]:
+                    # The last repair is the response just set; the earlier ones did not parse.
+                    res.metadata["repair_model_responses"] = repairs[:-1]
                 res.content.assistant_response = res2.response
                 if "reply_evidence" in res2.metadata:
                     res.metadata["reply_evidence"] = res2.metadata["reply_evidence"]
@@ -141,8 +147,14 @@ async def communicate(
                     res.metadata.pop("reply_evidence", None)
                 if branch._persist_message_update is not None:
                     await branch._persist_message_update(res)
+            else:
+                await _keep_repair_responses(branch, res, repairs)
             return out
+        except InputTokenCapError:
+            await _keep_repair_responses(branch, res, repairs)
+            raise
         except ValueError as e:
+            await _keep_repair_responses(branch, res, repairs)
             raise ValueError(
                 f"Failed to parse model response into {chat_param.response_format}: {e}"
             ) from e

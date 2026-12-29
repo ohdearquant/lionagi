@@ -378,7 +378,7 @@ def _sum_model_usage(model_usage: dict[str, Any]) -> tuple[int, int, int, int, b
 
 
 def _collect_branch_usage(branch: Any) -> dict[str, Any]:
-    """Sum provider-reported usage across all AssistantResponse messages on branch, counting both calls of a reply that was repaired. total_cost_usd stays None (unknown) until a message actually reports a cost — never coerced to 0.0 (free)."""
+    """Sum provider-reported usage across all AssistantResponse messages on branch, counting every call of a reply that was repaired. total_cost_usd stays None (unknown) until a message actually reports a cost — never coerced to 0.0 (free)."""
     input_tokens = 0
     output_tokens = 0
     cached_tokens = 0
@@ -407,10 +407,11 @@ def _collect_branch_usage(branch: Any) -> dict[str, Any]:
     responses = []
     for msg in messages:
         metadata = msg.metadata if hasattr(msg, "metadata") else {}
-        # A structured reply that needed a repair request holds two billed calls: the
-        # repair's response, and the response it replaced beside it.
+        # A structured reply that needed repair requests holds every billed call: the
+        # response in use, the one it replaced, and those of the repairs that did not parse.
         responses.append(metadata.get("model_response"))
         responses.append(metadata.get("original_model_response"))
+        responses.extend(metadata.get("repair_model_responses") or ())
 
     for mr in responses:
         if not isinstance(mr, dict):
