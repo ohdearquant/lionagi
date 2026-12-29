@@ -1,7 +1,12 @@
 # Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
-"""JSON serialization utilities built on orjson with configurable type handling and NDJSON streaming."""
+"""Writing JSON with the standard library's ``json``, with configurable type handling and NDJSON streaming.
+
+The text is what ``orjson`` writes, whose ``dumps`` carries an advisory with no fixed release. ``orjson`` itself is
+asked only for what a caller names it for: an option this module does not write, such as ``OPT_SERIALIZE_NUMPY``,
+and a value that holds an ``orjson.Fragment``.
+"""
 
 from __future__ import annotations
 
@@ -10,11 +15,12 @@ import dataclasses
 import datetime as dt
 import decimal
 import inspect
+import json
 import math
 import re
 import sys
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from enum import Enum
+from enum import Enum, EnumType
 from functools import lru_cache
 from pathlib import Path
 from textwrap import shorten
@@ -34,7 +40,7 @@ __all__ = [
     "raise_if_non_finite",
 ]
 
-# Types orjson serializes natively; routed through default() only when passthrough is requested.
+# Types written without asking default(), the first three unless passthrough_datetime is set.
 _NATIVE = (dt.datetime, dt.date, dt.time, UUID)
 _SERIALIZATION_METHODS = ("model_dump", "to_dict", "dict")
 # Same methods, different priority: the projection prefers an owner's own
@@ -129,7 +135,7 @@ def get_orjson_default(
         order_ = base_order.copy()
 
     if not passthrough_datetime:
-        # Avoid checks for types already on the orjson native fast path.
+        # default() is never asked about these.
         order_ = [t for t in order_ if t not in _NATIVE]
 
     order_tuple = tuple(order_)
@@ -242,7 +248,7 @@ def _project_json_value(
     active: set[int],
     path: str,
 ) -> Any:
-    """Invoke each owner adapter once before handing native leaves to orjson."""
+    """Invoke each owner adapter once before the leaves are written."""
     if isinstance(obj, float) and not math.isfinite(obj):
         _raise_non_finite(path)
     if isinstance(obj, Enum):
@@ -343,7 +349,7 @@ def _enter_json_projection(obj: Any, active: set[int]) -> int:
 
 
 def _to_json_value(obj: Any) -> Any:
-    """Return a JSON-compatible value: serialized by orjson, read back by ``json_loads``."""
+    """Return a JSON-compatible value: written as JSON and read back by ``json_loads``."""
     from .types import DataClass, Params, Spec
 
     projected = _project_json_value(
@@ -394,9 +400,10 @@ def make_options(
 
 # non-finite float detection
 
-# orjson writes inf, -inf and nan as `null`, indistinguishable from a genuine
-# null on read. Detection below walks the object the way orjson does, so it
-# sees every native form (not just what default() sees). See
+# inf, -inf and nan are written as `null`, indistinguishable from a genuine
+# null on read. json_dumpb finds them while it writes. The walk below is for
+# raise_if_non_finite and for what orjson writes: it goes the way orjson does, so
+# it sees every native form (not just what default() sees). See
 # docs/internals/agent-runtime.md#non-finite-float-detection for the full
 # coverage argument and the two forms no walk can decide (Fragment, future
 # orjson-native types).
@@ -519,14 +526,18 @@ def _locate_stdlib_non_finite(
     return _locate_stdlib_non_finite(converted, default, path)
 
 
+def _non_finite_error(path: str) -> ValueError:
+    return ValueError(
+        f"cannot serialize non-finite float at {path}: JSON has no "
+        "representation for inf, -inf or nan, and writing it records "
+        "something no reader can recover -- a null indistinguishable from a "
+        "real one, or the tokens NaN and Infinity that strict parsers reject"
+    )
+
+
 def _raise_non_finite(found: str | None) -> None:
     if found is not None:
-        raise ValueError(
-            f"cannot serialize non-finite float at {found}: JSON has no "
-            "representation for inf, -inf or nan, and writing it records "
-            "something no reader can recover -- a null indistinguishable from a "
-            "real one, or the tokens NaN and Infinity that strict parsers reject"
-        )
+        raise _non_finite_error(found)
 
 
 def raise_if_non_finite(
@@ -553,20 +564,283 @@ def raise_if_non_finite(
     _raise_non_finite(found)
 
 
-def _dumpb(
-    obj: Any, default: Callable[[Any], Any], opt: int, check_non_finite: bool = False
-) -> bytes:
-    """orjson.dumps, optionally rejecting payloads whose non-finite floats become null.
+# writing
 
-    check_non_finite is off by default: it costs a full Python traversal
-    (~20x the dump itself). See docs/internals/agent-runtime.md#non-finite-float-detection
-    for the measurement and why a null-prescan doesn't help.
+# json writes a number from 1e-9 up to 1e-4 as ``1e-07``, and this module as ``1e-7``. A string is matched
+# first, so a number inside one is left alone.
+_EXPONENTS = re.compile(r'"(?:[^"\\]|\\.)*"|-?[0-9.]+e-0[0-9]')
+# How deep arrays and objects may nest, and how many times in a row ``default`` may be asked.
+_MAX_DEPTH = 254
+_INT_MIN = -(2**63)
+_UINT_MAX = 2**64 - 1
+
+
+def _float_text(value: float) -> str:
+    """The shortest text of a finite float: ``0.00001``, ``1e-7``, ``1e+16``."""
+    text = float.__repr__(value)
+    digits, _, exponent = text.partition("e")
+    if not exponent.startswith("-0"):
+        return text
+    if exponent == "-05":
+        sign = "-" if digits[0] == "-" else ""
+        return f"{sign}0.0000{digits.lstrip('-').replace('.', '')}"
+    return f"{digits}e-{exponent[2:]}"
+
+
+def _rewrite_exponent(match: re.Match[str]) -> str:
+    token = match.group()
+    return token if token[0] == '"' else _float_text(float(token))
+
+
+class _NonFiniteError(Exception):
+    """A float JSON cannot write. Each container it passes through puts its own step before the path."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.path = ""
+
+
+class _FragmentError(Exception):
+    """An ``orjson.Fragment`` was found, which only orjson can write."""
+
+
+class _Plain:
+    """Turns a value into text, numbers, lists and dicts that ``json`` writes without asking back.
+
+    What it does natively, before ``default`` is asked: ``datetime``, ``date``, ``time`` and ``UUID`` as text, an
+    ``Enum`` member by its value, a dataclass by its fields without those that start with ``_``. A subclass of
+    ``tuple`` or ``float`` goes to ``default``. An integer outside 64 bits is refused: ``json_loads`` would
+    read it back as a float.
     """
+
+    __slots__ = (
+        "check_non_finite",
+        "default",
+        "exponent",
+        "naive_utc",
+        "non_str_keys",
+        "passthrough_dataclass",
+        "passthrough_datetime",
+        "utc_z",
+    )
+
+    def __init__(
+        self,
+        default: Callable[[Any], Any],
+        *,
+        naive_utc: bool = False,
+        utc_z: bool = False,
+        passthrough_datetime: bool = False,
+        passthrough_dataclass: bool = False,
+        non_str_keys: bool = False,
+        check_non_finite: bool = False,
+    ) -> None:
+        self.default = default
+        self.naive_utc = naive_utc
+        self.utc_z = utc_z
+        self.passthrough_datetime = passthrough_datetime
+        self.passthrough_dataclass = passthrough_dataclass
+        self.non_str_keys = non_str_keys
+        self.check_non_finite = check_non_finite
+        # Whether a number was seen whose text json writes in another way.
+        self.exponent = False
+
+    def value(self, obj: Any, depth: int = 0, asked: int = 0) -> Any:
+        cls = type(obj)
+        if cls is str or cls is bool or obj is None:
+            return obj
+        if cls is int:
+            return self._int(obj)
+        if cls is float:
+            return self._float(obj)
+        if cls is dict:
+            return self._dict(obj, depth)
+        if cls is list or cls is tuple:
+            return self._list(obj, depth)
+        if cls in _NATIVE and (cls is UUID or not self.passthrough_datetime):
+            return self._text(obj)
+        if isinstance(cls, EnumType):
+            return self.value(obj.value, depth, asked)
+        if isinstance(obj, str):
+            return str.__str__(obj)
+        if isinstance(obj, int):
+            return self._int(int(obj))
+        if isinstance(obj, list):
+            return self._list(obj, depth)
+        if isinstance(obj, dict):
+            return self._dict(obj, depth)
+        if not self.passthrough_dataclass and hasattr(cls, "__dataclass_fields__"):
+            return self._dict(
+                {
+                    f.name: getattr(obj, f.name)
+                    for f in dataclasses.fields(obj)
+                    if not f.name.startswith("_")
+                },
+                depth,
+            )
+        if isinstance(obj, orjson.Fragment):
+            raise _FragmentError
+        if asked >= _MAX_DEPTH:
+            raise TypeError("default serializer exceeds recursion limit")
+        try:
+            converted = self.default(obj)
+        except Exception as exc:
+            raise TypeError(f"Type is not JSON serializable: {cls.__name__}") from exc
+        return self.value(converted, depth, asked + 1)
+
+    def _int(self, obj: int) -> int:
+        if _INT_MIN <= obj <= _UINT_MAX:
+            return obj
+        raise TypeError("Integer exceeds 64-bit range")
+
+    def _float(self, obj: float) -> float | None:
+        if not math.isfinite(obj):
+            if self.check_non_finite:
+                raise _NonFiniteError
+            return None
+        if 1e-10 < abs(obj) < 1e-4:
+            self.exponent = True
+        return obj
+
+    def _text(self, obj: dt.datetime | dt.date | dt.time | UUID) -> str:
+        cls = type(obj)
+        if cls is UUID or cls is dt.date:
+            return str(obj)
+        if cls is dt.time:
+            if obj.tzinfo is not None:
+                raise TypeError("datetime.time must not have tzinfo set")
+            return obj.isoformat()
+        text = obj.isoformat()
+        if obj.tzinfo is None:
+            if not self.naive_utc:
+                return text
+            text += "+00:00"
+        return text[:-6] + "Z" if self.utc_z and text.endswith("+00:00") else text
+
+    def _list(self, obj: list | tuple, depth: int) -> list:
+        depth = self._deeper(depth)
+        out = []
+        for item in obj:
+            try:
+                out.append(self.value(item, depth))
+            except _NonFiniteError as exc:
+                exc.path = f"[{len(out)}]{exc.path}"
+                raise
+        return out
+
+    def _dict(self, obj: dict, depth: int) -> dict[str, Any]:
+        depth = self._deeper(depth)
+        out: dict[str, Any] = {}
+        for key, item in obj.items():
+            name = key if type(key) is str else self._key(key)
+            try:
+                out[name] = self.value(item, depth)
+            except _NonFiniteError as exc:
+                exc.path = f".{key}{exc.path}"
+                raise
+        return out
+
+    def _deeper(self, depth: int) -> int:
+        if depth >= _MAX_DEPTH:
+            raise TypeError("Recursion limit reached")
+        return depth + 1
+
+    def _key(self, key: Any) -> str:
+        if not self.non_str_keys:
+            raise TypeError("Dict key must be str")
+        cls = type(key)
+        if key is None:
+            return "null"
+        if cls is bool:
+            return "true" if key else "false"
+        if cls is int:
+            return str(self._int(key))
+        if cls is float:
+            if math.isfinite(key):
+                return _float_text(key)
+            if self.check_non_finite:
+                error = _NonFiniteError()
+                error.path = ".<key>"
+                raise error
+            return "null"
+        if cls in _NATIVE:
+            return self._text(key)
+        if isinstance(cls, EnumType):
+            value = key.value
+            return value if type(value) is str else self._key(value)
+        if isinstance(key, str):
+            return str.__str__(key)
+        if isinstance(key, int):
+            return str(self._int(int(key)))
+        raise TypeError(f"Dict key has no JSON text: {cls.__name__}")
+
+
+@lru_cache(maxsize=4)
+def _encoder(pretty: bool, sort_keys: bool) -> json.JSONEncoder:
+    return json.JSONEncoder(
+        ensure_ascii=False,
+        check_circular=False,
+        allow_nan=False,
+        sort_keys=sort_keys,
+        indent=2 if pretty else None,
+        separators=(",", ": ") if pretty else (",", ":"),
+    )
+
+
+# The options _dumpb writes itself.
+_WRITTEN_OPTIONS = (
+    orjson.OPT_APPEND_NEWLINE
+    | orjson.OPT_INDENT_2
+    | orjson.OPT_NAIVE_UTC
+    | orjson.OPT_NON_STR_KEYS
+    | orjson.OPT_PASSTHROUGH_DATACLASS
+    | orjson.OPT_PASSTHROUGH_DATETIME
+    | orjson.OPT_SORT_KEYS
+    | orjson.OPT_UTC_Z
+)
+
+
+def _orjson_dumpb(
+    obj: Any, default: Callable[[Any], Any], opt: int, check_non_finite: bool
+) -> bytes:
+    """``orjson.dumps``, for a caller that asked for what only orjson writes."""
     out = orjson.dumps(obj, default=default, option=opt)
     # A null-free result is provably clean, so the traversal is skipped.
     if check_non_finite and b"null" in out:
         _raise_non_finite(_locate_non_finite(obj, default, opt))
     return out
+
+
+def _dumpb(
+    obj: Any, default: Callable[[Any], Any], opt: int, check_non_finite: bool = False
+) -> bytes:
+    """Write *obj* as UTF-8 JSON, optionally refusing a float that would become null."""
+    if opt & ~_WRITTEN_OPTIONS:
+        return _orjson_dumpb(obj, default, opt, check_non_finite)
+    plain = _Plain(
+        default,
+        naive_utc=bool(opt & orjson.OPT_NAIVE_UTC),
+        utc_z=bool(opt & orjson.OPT_UTC_Z),
+        passthrough_datetime=bool(opt & orjson.OPT_PASSTHROUGH_DATETIME),
+        passthrough_dataclass=bool(opt & orjson.OPT_PASSTHROUGH_DATACLASS),
+        non_str_keys=bool(opt & orjson.OPT_NON_STR_KEYS),
+        check_non_finite=check_non_finite,
+    )
+    try:
+        value = plain.value(obj)
+    except _NonFiniteError as exc:
+        raise _non_finite_error(f"${exc.path}") from None
+    except _FragmentError:
+        return _orjson_dumpb(obj, default, opt, check_non_finite)
+    text = _encoder(bool(opt & orjson.OPT_INDENT_2), bool(opt & orjson.OPT_SORT_KEYS)).encode(value)
+    if plain.exponent:
+        text = _EXPONENTS.sub(_rewrite_exponent, text)
+    if opt & orjson.OPT_APPEND_NEWLINE:
+        text += "\n"
+    try:
+        return text.encode("utf-8")
+    except UnicodeEncodeError:
+        raise TypeError("str is not valid UTF-8: surrogates not allowed") from None
 
 
 # dump helpers
@@ -591,12 +865,15 @@ def json_dumpb(
     default: Callable[[Any], Any] | None = None,
     options: int | None = None,
 ) -> bytes:
-    """Serialize to bytes via orjson (fast path); safe_fallback=True for logging only.
+    """Serialize to UTF-8 bytes; safe_fallback=True for logging only.
+
+    ``options`` are orjson's. One this module does not write, such as ``OPT_SERIALIZE_NUMPY``, and a value that
+    holds an ``orjson.Fragment``, are handed to orjson.
 
     Pass check_non_finite=True to raise ValueError instead of silently
     writing inf/-inf/nan as `null` — prefer it wherever the result is
     persisted or handed to another system. See
-    docs/internals/agent-runtime.md#non-finite-float-detection for cost and coverage.
+    docs/internals/agent-runtime.md#non-finite-float-detection for what it covers.
     """
     if default is None:
         default = _cached_default(
@@ -695,10 +972,10 @@ def json_lines_iter(
     default: Callable[[Any], Any] | None = None,
     options: int | None = None,
 ) -> Iterable[bytes]:
-    """Stream iterable as NDJSON bytes (one orjson-serialized object per line, always newline-terminated).
+    """Stream iterable as NDJSON bytes (one object per line, always newline-terminated).
 
     check_non_finite=True raises ValueError on the first line holding an inf, -inf or
-    nan rather than writing it as `null`; see json_dumpb for what that costs and covers.
+    nan rather than writing it as `null`; see json_dumpb for what that covers.
     """
     if default is None:
         default = _cached_default(
