@@ -17,6 +17,7 @@ import unicodedata
 from collections.abc import Callable, Iterable, Iterator
 
 from pydantic import AliasChoices, BaseModel, PydanticUserError, RootModel, TypeAdapter
+from pydantic.fields import FieldInfo
 
 __all__ = (
     "Spec",
@@ -222,8 +223,13 @@ def _render_type(annotation: object) -> str:
     args = typing.get_args(annotation)
     if annotation is Ellipsis:
         return "..."
-    if origin is typing.Annotated:  # what is said of an item inside a type has no place to be shown
-        return _render_type(args[0])
+    if (
+        origin is typing.Annotated
+    ):  # an item inside a type: what holds for it is said beside its type
+        fields = [mark for mark in args[1:] if isinstance(mark, FieldInfo)]
+        described = next((f.description for f in fields if f.description), None)
+        said = _remarks(described, [*args[1:], *(mark for f in fields for mark in f.metadata)])
+        return f"{_render_type(args[0])} ({said})" if said else _render_type(args[0])
     if origin is None:
         if isinstance(annotation, type) and issubclass(annotation, enum.Enum):
             return " | ".join(repr(member.value) for member in annotation)
@@ -252,6 +258,18 @@ _BOUNDS = (
 )
 
 
+def _remarks(description: str | None, metadata: Iterable[object]) -> str:
+    """What is said of a value beside its type: its description, then its bounds."""
+    said = [description] if description else []
+    said += [
+        text.format(bound)
+        for held in metadata
+        for key, text in _BOUNDS
+        if (bound := getattr(held, key, None)) is not None
+    ]
+    return "; ".join(said)
+
+
 def _is_model(annotation: object) -> bool:
     return isinstance(annotation, type) and issubclass(annotation, BaseModel)
 
@@ -262,7 +280,8 @@ def _named(annotation: object) -> Iterator[object]:
     marks = ("__dataclass_fields__", "__required_keys__", "_fields", "__value__")
     if _is_model(annotation) or any(hasattr(annotation, mark) for mark in marks):
         yield annotation
-    for arg in typing.get_args(annotation):
+    args = typing.get_args(annotation)
+    for arg in args[:1] if typing.get_origin(annotation) is typing.Annotated else args:
         yield from _named(arg)
 
 
@@ -277,8 +296,7 @@ def render_guidance(spec: Spec) -> str:
     lines = [f"{spec_name(spec)}{f': {doc}' if doc else ''}", *_render_fields(spec, "  ")]
     held = [n for f in spec.model_fields.values() for n in _named(f.annotation)]
     told: set[int] = set()
-    while held:
-        named = held.pop(0)
+    for named in held:  # it grows as models are told, by what they hold in turn
         if id(named) in told:
             continue
         told.add(id(named))
@@ -291,7 +309,11 @@ def render_guidance(spec: Spec) -> str:
             lines.append(f"  {name} is what this JSON schema says: {json.dumps(schema)}")
             continue
         if issubclass(named, RootModel):  # read as the value itself, never as an object with `root`
-            lines.append(f"  {name} is {_render_type(named.model_fields['root'].annotation)}")
+            root = named.model_fields["root"]
+            beside = _first_line(named), _remarks(root.description, root.metadata)
+            said = "; ".join(filter(None, beside))
+            told_as = f"{_render_type(root.annotation)}{f'  # {said}' if said else ''}"
+            lines.append(f"  {name} is {told_as}")
         else:
             doc = _first_line(named)
             lines.append(f"  {name} is an object of:{f'  # {doc}' if doc else ''}")
@@ -317,15 +339,8 @@ def _render_fields(spec: Spec, indent: str) -> list[str]:
                 line += " = (computed)"
             else:
                 line += f" = {default!r}"
-        said = [field.description] if field.description else []
-        said += [
-            text.format(bound)
-            for held in field.metadata
-            for key, text in _BOUNDS
-            if (bound := getattr(held, key, None)) is not None
-        ]
-        if said:
-            line += f"  # {'; '.join(said)}"
+        if said := _remarks(field.description, field.metadata):
+            line += f"  # {said}"
         lines.append(line)
     return lines
 

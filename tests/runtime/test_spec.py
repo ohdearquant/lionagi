@@ -13,7 +13,11 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    PositiveInt,
     RootModel,
+    SecretStr,
+    StringConstraints,
+    ValidationError,
     create_model,
 )
 from typing_extensions import TypedDict
@@ -324,6 +328,43 @@ def test_a_root_model_a_field_holds_is_told_as_the_value_it_is_read_from():
     assert spec.model_validate({"labels": ["a"]}).labels.root == ["a"]
 
 
+class Score(RootModel[int]):
+    """How sure the reader is."""
+
+    root: int = Field(gt=0, le=5, description="5 is certain")
+
+
+def test_a_root_model_is_told_with_what_is_said_of_its_value():
+    spec = create_model("Review", score=(Score, ...))
+    assert render_guidance(spec).splitlines()[2:] == [
+        "  Score is int  # How sure the reader is.; 5 is certain; > 0; <= 5"
+    ]
+    with pytest.raises(ValidationError):
+        spec.model_validate({"score": 0})
+
+
+class Login(BaseModel):
+    key: SecretStr = SecretStr("hunter2")
+
+
+@dataclass
+class Token:
+    key: SecretStr = SecretStr("hunter2")
+
+
+def test_a_default_that_is_a_secret_is_told_as_stars_at_any_depth():
+    spec = create_model(
+        "Connect",
+        key=(SecretStr, SecretStr("hunter2")),
+        login=(Login, Login()),
+        token=(Token, ...),
+    )
+    told = render_guidance(spec)
+    assert "hunter2" not in told
+    assert told.count("'**********'") == 3  # the field, the default object, the object's own field
+    assert '"default": "**********"' in told
+
+
 @dataclass
 class Point:
     x: int
@@ -362,8 +403,30 @@ def test_a_held_type_with_no_json_schema_is_left_at_its_name():
     assert render_guidance(spec) == "probe\n  value: Hook"
 
 
-def test_what_is_said_of_an_item_inside_a_type_leaves_the_type_as_it_is_written():
-    assert rendered_type(list[Annotated[int, Field(ge=1)]]) == "list[int]"
+@pytest.mark.parametrize(
+    "annotation, text, wrong",
+    [
+        (list[Annotated[int, Field(ge=1)]], "list[int (>= 1)]", [0]),
+        (list[PositiveInt], "list[int (> 0)]", [0]),
+        (
+            list[Annotated[str, StringConstraints(min_length=1)]],
+            "list[str (at least 1 long)]",
+            [""],
+        ),
+        (
+            dict[str, Annotated[str, Field(max_length=2, description="a code")]],
+            "dict[str, str (a code; at most 2 long)]",
+            {"a": "abc"},
+        ),
+        (Annotated[int, Field(gt=0)] | None, "int (> 0) | NoneType", 0),
+        (list[Annotated[str, "a remark of the author"]], "list[str]", [1]),
+    ],
+)
+def test_an_item_inside_a_type_is_told_with_what_holds_for_it(annotation, text, wrong):
+    """What the model is not told of, it is refused for."""
+    assert rendered_type(annotation) == text
+    with pytest.raises(ValidationError):
+        create_model("Probe", value=(annotation, ...)).model_validate({"value": wrong})
 
 
 def test_an_enum_is_told_by_the_values_validation_takes():
