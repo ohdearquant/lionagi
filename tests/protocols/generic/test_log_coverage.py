@@ -99,6 +99,41 @@ class TestDataLoggerLogCapacity:
             ("lionagi.protocols.generic.log", logging.ERROR, "Failed to auto-dump logs: disk full")
         ]
 
+    def test_kept_entries_are_dumped_again_only_after_capacity_more(self, tmp_path):
+        dl = DataLogger(persist_dir=tmp_path, capacity=3, clear_after_dump=False)
+        for event in range(10):
+            dl.log(Log(content={"event": event}))
+
+        sizes = sorted(len(path.read_text().splitlines()) for path in tmp_path.iterdir())
+        assert sizes == [3, 6, 9]
+        assert [log.content["event"] for log in dl.logs] == list(range(10))
+
+    def test_a_failing_dump_is_tried_again_only_after_capacity_more(self, tmp_path):
+        dl = DataLogger(persist_dir=tmp_path, capacity=3)
+        with patch.object(dl, "dump", side_effect=RuntimeError("disk full")) as dump:
+            for event in range(8):
+                dl.log(Log(content={"event": event}))
+        assert dump.call_count == 2
+        assert list(tmp_path.iterdir()) == []
+
+        # The disk has room again: the next dump writes every entry that was kept.
+        for event in range(8, 10):
+            dl.log(Log(content={"event": event}))
+        (path,) = tmp_path.iterdir()
+        assert len(path.read_text().splitlines()) == 9
+        assert [log.content["event"] for log in dl.logs] == [9]
+
+    def test_entries_removed_by_hand_no_longer_delay_the_next_dump(self, tmp_path):
+        dl = DataLogger(persist_dir=tmp_path, capacity=3, clear_after_dump=False)
+        for event in range(4):
+            dl.log(Log(content={"event": event}))
+        dl.logs.clear()
+        for event in range(4, 8):
+            dl.log(Log(content={"event": event}))
+
+        sizes = [len(path.read_text().splitlines()) for path in tmp_path.iterdir()]
+        assert sizes == [3, 3]
+
 
 # DataLogger.dump — various paths
 
