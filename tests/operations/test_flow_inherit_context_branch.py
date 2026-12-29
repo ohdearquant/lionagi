@@ -30,7 +30,7 @@ async def _answer(**_kw) -> str:
 def _session_with(*branches: Branch) -> Session:
     session = Session(default_branch=branches[0])
     for branch in branches[1:]:
-        session.branches.include(branch)
+        session.include_branches(branch)
     session.register_operation("answer", _answer)
     return session
 

@@ -20,7 +20,7 @@ def test_there_are_programs_to_run():
 @pytest.mark.parametrize("name", PROGRAMS)
 def test_an_example_runs(name, tmp_path):
     env = {
-        **os.environ,
+        **{k: v for k, v in os.environ.items() if not k.endswith("_API_KEY")},
         "PYTHONPATH": str(ROOT),
         "PYTHONWARNINGS": "error::DeprecationWarning:__main__",
     }
@@ -40,6 +40,8 @@ def test_the_hook_of_the_example_keeps_one_file(capsys, monkeypatch):
     monkeypatch.syspath_prepend(str(ROOT / "examples"))
     import without_a_model
 
+    # a copy, since the run deletes from it and the module stays imported
+    monkeypatch.setattr(without_a_model, "FILES", dict(without_a_model.FILES))
     asyncio.run(without_a_model.main())
     out = capsys.readouterr().out
     assert "deleted notes.txt" in out and "refused: the plan stays" in out

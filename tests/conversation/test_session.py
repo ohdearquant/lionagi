@@ -1,4 +1,4 @@
-"""The Branches of a Session, what passes between them and what is kept of them (ADR-0158 D8)."""
+"""The Branches of a Session and what is kept of them (ADR-0158 D8, ADR-0162 D5)."""
 
 import asyncio
 import json
@@ -11,11 +11,9 @@ from lionagi._errors import ItemNotFoundError
 from lionagi.conversation._messages import _instruction_of
 from lionagi.conversation.branch import Branch
 from lionagi.conversation.session import Session
-from lionagi.protocols.generic import Pile
 from lionagi.protocols.graph.node import Node
 from lionagi.protocols.memory import InMemoryStore
 from lionagi.protocols.messages import RoledMessage
-from lionagi.session.exchange import Exchange
 
 from ._programs import New, of_1x, user
 
@@ -38,6 +36,15 @@ def test_every_name_of_the_1x_session_is_here_or_known_to_be_missing():
     added = {"store", "before", "after", "befores", "afters", "on", "bus"}
     added |= {"before_model", "model_befores"}
     gone = {"observer", "observe", "route", "emit", "gate", "clear_gate", "authorize", "hooks"}
+    gone |= {
+        "exchange",
+        "send",
+        "receive",
+        "pop_message",
+        "collect",
+        "sync",
+        "register_participant",
+    }
     assert (old - new, new - old) == (gone, added)
 
 
@@ -83,7 +90,7 @@ def test_a_session_begins_with_a_branch_that_has_what_the_session_has():
     (branch,) = session.branches
     assert session.default_branch is branch and session.name == "Session"
     assert branch.user == session.id and branch._owning_session_id == session.id
-    assert branch.memory is session.memory and session.exchange.has(branch.id)
+    assert branch.memory is session.memory
 
 
 def test_the_branches_given_are_the_ones_it_has():
@@ -93,18 +100,16 @@ def test_the_branches_given_are_the_ones_it_has():
     assert {one.user, two.user} == {session.id}
 
     three = Branch(name="three")
-    pile = Pile(collections=[Branch(name="four")])
-    session = Session(branches=pile, default_branch=three)
+    session = Session(branches=(Branch(name="four"),), default_branch=three)
     assert names(session.branches) == ["four", "three"] and session.default_branch is three
     assert names(Session(branches=[], default_branch=Branch(name="alone")).branches) == ["alone"]
     assert len(Session(branches=[]).branches) == 1
 
 
-def test_an_exchange_and_a_memory_may_be_given():
-    memory, exchange = InMemoryStore(), Exchange()
-    session = Session(memory=memory, exchange=exchange)
+def test_a_memory_may_be_given():
+    memory = InMemoryStore()
+    session = Session(memory=memory)
     assert session.memory is memory and session.default_branch.memory is memory
-    assert session.exchange is exchange and exchange.has(session.default_branch.id)
 
 
 def test_a_branch_keeps_the_memory_it_came_with():
@@ -143,7 +148,7 @@ def test_only_a_branch_is_taken_in():
 async def test_including_and_splitting_wait_for_who_holds_the_branches():
     session = Session()
     branch = Branch()
-    async with session.branches:
+    async with session._lock:
         waiting = [
             asyncio.create_task(session.ainclude_branches(branch)),
             asyncio.create_task(session.asplit(session.default_branch.id)),
@@ -158,7 +163,7 @@ async def test_including_and_splitting_wait_for_who_holds_the_branches():
 def test_a_new_branch_is_made_as_asked():
     session = Session()
     first = session.default_branch
-    messages = Pile(collections=list(Branch(system="Be brief.").messages))
+    messages = list(Branch(system="Be brief.").messages)
 
     def read_file(path: str) -> str:
         """Read a file."""
@@ -199,7 +204,7 @@ def test_a_branch_that_leaves_takes_its_own():
     say(first, "one")
     session.remove_branch(first)
     assert first.user is None and first._owning_session_id is None
-    assert not session.exchange.has(first.id) and session.default_branch is second
+    assert first not in session.branches and session.default_branch is second
     say(first, "two")
     assert len(first.messages) == 2
     with pytest.raises(ItemNotFoundError, match="does not exist"):
@@ -228,29 +233,39 @@ async def test_a_split_is_a_clone_in_the_session():
     assert len(session.branches) == 3
 
 
-# messages between them
+# finding them
 
 
-async def test_messages_go_from_one_branch_to_another():
+def test_the_branches_are_a_tuple_and_one_is_found_by_get_branch():
     session = Session()
-    one, two, three = (
-        b.id for b in (session.default_branch, *(session.new_branch() for _ in "ab"))
-    )
-    session.send(one, two, "to two", "a channel")
-    session.send(three, None, "to all")
-    assert session.receive(two) == []
-    assert await session.collect(one) == 1
-    assert [(m.content, m.channel) for m in session.receive(two)] == [("to two", "a channel")]
-    assert await session.sync() == 1
-    assert [m.content for m in session.receive(two, three)] == ["to all"]
-    assert session.pop_message(two, one).content == "to two"
-    assert session.pop_message(two, one) is None and len(session.receive(two)) == 1
+    first, second = session.default_branch, session.new_branch(name="two")
+    assert session.branches == (first, second)
+    assert session.get_branch(second.id) is second and session.get_branch("two") is second
+    assert session.get_branch(str(second.id)) is second
+    with pytest.raises(ItemNotFoundError):
+        session.get_branch(uuid4())
+    with pytest.raises(TypeError):
+        session.branches[second.id]
+    for gone in (
+        "send",
+        "receive",
+        "pop_message",
+        "collect",
+        "sync",
+        "register_participant",
+        "exchange",
+    ):
+        assert not hasattr(session, gone), gone
 
-    outside = uuid4()
-    session.register_participant(outside)
-    session.send(one, outside, "out")
-    await session.sync()
-    assert [m.content for m in session.receive(outside)] == ["out"]
+
+def test_a_saved_order_that_does_not_name_each_branch_once_is_refused():
+    session = Session()
+    session.new_branch()
+    data = session.to_dict(mode="json")
+    order = data["branches"]["progression"]["order"]
+    data["branches"]["progression"]["order"] = [order[0], order[0]]
+    with pytest.raises(ValueError, match="each once"):
+        Session.from_dict(data)
 
 
 async def test_a_branch_of_a_session_chats():
@@ -274,7 +289,8 @@ def test_the_messages_of_the_branches_come_together_each_once():
     assert [m.id for m in session.concat_messages()] == [ids[0], ids[2], ids[1]]
     assert [m.id for m in session.concat_messages([two.id, one])] == [ids[1], ids[0], ids[2]]
     assert [m.id for m in session.concat_messages([one])] == [ids[0], ids[2]]
-    assert session.concat_messages().item_type == {RoledMessage}
+    assert isinstance(session.concat_messages(), tuple)
+    assert all(isinstance(m, RoledMessage) for m in session.concat_messages())
     assert len(session.concat_messages([])) == len(session.to_df([])) == 0  # none is not all
     assert len(session.to_df()) == 3 and len(session.to_df([one.id])) == 2
     with pytest.raises(ValueError, match="Branch does not exist"):
@@ -286,18 +302,22 @@ def test_the_messages_of_the_branches_come_together_each_once():
 
 @pytest.mark.parametrize("mode", ["python", "json", "db"])
 def test_a_session_is_read_back(mode):
-    session = Session(name="work", user="someone", metadata={"note": "kept"})
-    second = session.new_branch(name="second", as_default_branch=True)
-    session.new_branch(name="third")
+    third, second = Branch(name="third"), Branch(name="second")
+    session = Session(
+        name="work",
+        user="someone",
+        metadata={"note": "kept"},
+        branches=[third, second, Branch()],
+        default_branch=second,
+    )
     say(second, "one")
-    session.branches.progression.order.reverse()
     data = json.loads(json.dumps(session.to_dict(mode=mode), default=str))
     read = Session.from_dict(data)
     assert (read.id, read.name, read.user) == (session.id, "work", "someone")
-    assert read.metadata == {"note": "kept"} and read.branches.id == session.branches.id
+    assert read.metadata == {"note": "kept"}
     assert names(read.branches) == ["third", "second", None]
     assert [b.id for b in read.branches] == [b.id for b in session.branches]
-    assert read.branches.item_type == {Branch}
+    assert isinstance(read.branches, tuple)
     assert type(read.default_branch) is Branch and read.default_branch.id == second.id
     assert read.default_branch is read.branches[1] and len(second.messages) == 1
     assert [m.id for m in read.default_branch.messages] == [m.id for m in second.messages]

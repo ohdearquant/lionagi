@@ -1,14 +1,10 @@
 {
   "package_exports": {
     "lionagi/session/__init__.py": [
-      "from .exchange import Exchange",
-      "__all__ = (\"Exchange\",)"
+      "__all__ = ()"
     ],
     "lionagi/session/control.py": [
       "__all__ = (\"LoopDirective\", \"LoopControl\", \"LoopBreak\")"
-    ],
-    "lionagi/session/exchange.py": [
-      "__all__ = (\"OUTBOX\", \"Exchange\")"
     ]
   },
   "public_definitions": {
@@ -16,9 +12,6 @@
       "LoopBreak",
       "LoopControl",
       "LoopDirective"
-    ],
-    "lionagi/session/exchange.py": [
-      "Exchange"
     ]
   }
 }

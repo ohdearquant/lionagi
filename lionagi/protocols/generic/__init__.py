@@ -3,7 +3,6 @@
 
 from .element import ID, Element
 from .event import EventStatus, Execution
-from .flow import Flow
 from .log import DataLogger, DataLoggerConfig, Log
 from .pile import Pile
 from .progression import Progression
@@ -12,7 +11,6 @@ __all__ = (
     "Element",
     "ID",
     "Execution",
-    "Flow",
     "Log",
     "DataLogger",
     "DataLoggerConfig",

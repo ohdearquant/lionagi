@@ -195,6 +195,27 @@ async def test_arguments_the_function_does_not_take_are_refused_before_it_runs(a
     assert (entry.content.ok, entry.content.reason) == (False, "invalid")
 
 
+class Sum(BaseModel):
+    a: int
+
+
+@pytest.mark.parametrize("options", [None, Sum])
+async def test_arguments_changed_after_the_call_was_made_are_checked_when_it_runs(options):
+    ran = []
+
+    def add(a: int) -> int:
+        """Adds."""
+        ran.append(a)
+        return a
+
+    b, _ = a_branch(Tool(func_callable=add, request_options=options))
+    call = b._action_manager.match_tool(asks("add", a=1))
+    call.arguments["a"] = "one"
+    done = await b._action_manager.invoke(call)
+    assert "a: Input should be a valid integer" in str(done.execution.error)
+    assert ran == [] and done.status.value == "failed"
+
+
 class Point(BaseModel):
     """Where it is."""
 

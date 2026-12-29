@@ -156,7 +156,7 @@ async def test_no_overlap_completed_skipped():
 
     session = Session()
     branch = Branch(user="test", name="test")
-    session.branches.include(branch)
+    session.include_branches(branch)
     session.default_branch = branch
 
     result = await flow(session, graph, verbose=False)
@@ -193,7 +193,7 @@ async def test_cascading_skip():
 
     session = Session()
     branch = Branch(user="test", name="test")
-    session.branches.include(branch)
+    session.include_branches(branch)
     session.default_branch = branch
 
     result = await flow(session, graph, verbose=False)
@@ -252,7 +252,7 @@ async def test_validation_catches_invalid_conditions():
 
     session = Session()
     branch = Branch(user="test", name="test")
-    session.branches.include(branch)
+    session.include_branches(branch)
     session.default_branch = branch
 
     # Should raise TypeError during validation

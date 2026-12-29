@@ -176,9 +176,8 @@ def test_the_four_named_callers_do_not_await_under_the_lock():
         (
             "lionagi/conversation/session.py",
             r"def ainclude_branches",
-            r"async with self\.branches:",
+            r"async with self\._lock:",
         ),
-        ("lionagi/session/exchange.py", r"def collect\b", r"async with self\.flows:"),
         ("lionagi/protocols/generic/log.py", r"def alog\b", r"async with self\.logs:"),
     ):
         body = _method_body(path, method, header)
@@ -190,9 +189,9 @@ def test_the_four_named_callers_do_not_await_under_the_lock():
 def test_the_holder_that_waits_under_the_lock_is_named():
     """The site that awaits under a collection lock stays cited."""
     session = _method_body(
-        "lionagi/conversation/session.py", r"def asplit\b", r"async with self\.branches:"
+        "lionagi/conversation/session.py", r"def asplit\b", r"async with self\._lock:"
     )
-    assert "await self.branches[branch].aclone" in session
+    assert "await self.get_branch(branch).aclone" in session
 
 
 def test_every_named_view_carries_its_multiplicity_class():

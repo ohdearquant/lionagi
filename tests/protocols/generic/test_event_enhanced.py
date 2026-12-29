@@ -257,7 +257,7 @@ class TestBackwardCompatibility:
         assert keys == {"status", "duration", "response", "error", "retryable"}
 
     def test_existing_event_serialization(self):
-        """Event serialization still produces expected structure."""
+        """Serializing an Execution still produces expected structure."""
         event = Operation(operation="chat")
         event.execution.status = EventStatus.COMPLETED
         event.execution.response = {"key": "value"}
@@ -271,7 +271,7 @@ class TestBackwardCompatibility:
         assert "retryable" in exec_data
 
     def test_event_retryable_via_execution(self):
-        """Event with retryable set propagates through serialization."""
+        """An Execution with retryable set keeps it when serialized."""
         event = Operation(operation="chat")
         event.execution.retryable = True
         serialized = event.model_dump()

@@ -389,7 +389,7 @@ class TestSessionFlowAsyncEdgeCases:
             await asyncio.sleep(30)
 
         branch = Branch(user="test_user", chat_model=slow)
-        session.branches.include(branch)
+        session.include_branches(branch)
         session.default_branch = branch
 
         graph, ops = make_simple_graph(3)
@@ -411,7 +411,7 @@ class TestSessionFlowAsyncEdgeCases:
             await asyncio.sleep(10)  # longer than the timeout, so the timeout fires
 
         branch = Branch(user="test_user", chat_model=very_slow)
-        session.branches.include(branch)
+        session.include_branches(branch)
         session.default_branch = branch
 
         graph, ops = make_simple_graph(2)

@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable, Mapping
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 from uuid import UUID
 
-from pydantic import Field, JsonValue, PrivateAttr, field_serializer
+from pydantic import JsonValue, PrivateAttr, field_serializer
 
 from lionagi._errors import ItemNotFoundError
 from lionagi.ln import is_coro_func
+from lionagi.ln._utils import quick_factory
 from lionagi.protocols._concepts import Relational
-from lionagi.protocols.generic import ID, Pile, Progression
+from lionagi.protocols.generic import ID
 from lionagi.protocols.graph.node import Node
 from lionagi.protocols.messages import RoledMessage, SenderRecipient, System
 
@@ -31,14 +33,11 @@ if TYPE_CHECKING:
     from lionagi.operations.node import Operation
     from lionagi.protocols.action.lion_tool import LionTool
     from lionagi.protocols.action.tool import FuncTool
-    from lionagi.protocols.generic import Flow
     from lionagi.protocols.graph.graph import Graph
     from lionagi.protocols.memory import MemoryStore
-    from lionagi.protocols.messages import Message
     from lionagi.runtime.actor import AfterFn, BeforeFn
     from lionagi.runtime.bus import Bus, Event, Handler
     from lionagi.runtime.runstore import RunStore
-    from lionagi.session.exchange import Exchange
 
     from ._chat import BeforeModelFn
 
@@ -47,8 +46,27 @@ __all__ = ("Session",)
 _1X = "lionagi.session.session.Session"  # the class a Session saved by lionagi 1.x names
 
 
-def _pile(branches: Iterable[Branch] = ()) -> Pile[Branch]:
-    return Pile(collections=list(branches), item_type={Branch}, strict_type=False)
+def _read_branches(value: Any) -> list[Branch]:
+    """The Branches a Session was saved with: Branches or their dicts in order, or the saved form
+    `{"collections": [...], "progression": {"order": [...]}}`, which lionagi 1.x wrote too."""
+    if isinstance(value, Mapping):
+        items = [
+            b if isinstance(b, Branch) else Branch.from_dict(b)
+            for b in value.get("collections") or ()
+        ]
+        order = value.get("order")
+        if order is None and isinstance(progression := value.get("progression"), Mapping):
+            order = progression.get("order")
+        if order:
+            by_id = {b.id: b for b in items}
+            ids = [ID.get_id(uid) for uid in order]
+            if len(set(ids)) != len(ids) or set(ids) != set(by_id):
+                raise ValueError("the saved order does not name the saved Branches, each once")
+            items = [by_id[uid] for uid in ids]
+        return items
+    if isinstance(value, str | bytes) or not isinstance(value, Iterable):
+        raise TypeError(f"Branches, or their saved form, not {type(value).__name__}")
+    return [b if isinstance(b, Branch) else Branch.from_dict(b) for b in value]
 
 
 def _settle(branch: Branch) -> None:
@@ -66,20 +84,22 @@ class Session(Node, Relational):
     """Branches that work together, one of them the default.
 
     Every Branch in a Session has the Session's hooks, `before`, `after` and `before_model`, is heard on its
-    `bus`, and has its memory and its store of runs unless the Branch came with its own. Messages go between
-    them by `send`, `sync` and `receive`, which no model sees. A Branch is in one Session at a time.
+    `bus`, and has its memory and its store of runs unless the Branch came with its own. A Branch is in one
+    Session at a time; one Branch's answer reaches another as the `context` of its next call, or as an edge of
+    a flow.
 
     `branches` are the ones to begin with, and `default_branch` the one an operation uses when none is named:
     the first of them when it is left out, and a new one when there is none. `store` keeps the record of every
     flow, and of what the Branches do in it and beside it, in memory when none is given.
     """
 
-    branches: Pile[Branch] = Field(default_factory=_pile)
     default_branch: Branch | None = None
     name: str = "Session"
     user: SenderRecipient | None = None
 
-    _exchange: Exchange = PrivateAttr()
+    _branches: dict[UUID, Branch] = PrivateAttr({})
+    # held while the Branches change, by a task that must not see them half changed
+    _lock: asyncio.Lock = PrivateAttr(default_factory=quick_factory(asyncio.Lock))
     _shared: tuple[list[BeforeFn], list[AfterFn], list[BeforeModelFn]] = PrivateAttr()
     _bus: Bus | None = PrivateAttr(None)
     _memory: MemoryStore | None = PrivateAttr(None)
@@ -89,34 +109,27 @@ class Session(Node, Relational):
     def __init__(
         self,
         *,
-        branches: Pile[Branch] | Iterable[Branch] | None = None,
+        branches: Iterable[Branch] | None = None,
         default_branch: Branch | None = None,
-        exchange: Exchange | None = None,
         memory: MemoryStore | None = None,
         store: RunStore | None = None,
         **kwargs: Any,
     ) -> None:
-        if branches is not None:
-            kwargs["branches"] = branches if isinstance(branches, Pile) else _pile(branches)
+        held = [] if branches is None else _read_branches(branches)
         super().__init__(**kwargs)
-        if exchange is None:
-            from lionagi.session.exchange import Exchange
-
-            exchange = Exchange()
-        self._exchange = exchange
         self._shared = ([], [], [])
         self._memory = memory
         self._store = run_store(store)
-        held = list(self.branches)
         if default_branch is None:
             default_branch = held[0] if held else Branch()
         self.include_branches([*held, default_branch])
         self.default_branch = default_branch
 
     @property
-    def exchange(self) -> Exchange:
-        """What carries the messages between the Branches."""
-        return self._exchange
+    def branches(self) -> tuple[Branch, ...]:
+        """The Branches, in the order they joined. `get_branch` finds one by its id or its name, and
+        `include_branches`, `new_branch` and `remove_branch` change them."""
+        return tuple(self._branches.values())
 
     @property
     def memory(self) -> MemoryStore:
@@ -175,8 +188,7 @@ class Session(Node, Relational):
                     "remove_branch() on the owning session first to reparent it."
                 )
         for branch in given:
-            if branch not in self.branches:
-                self.branches.include(branch)
+            self._branches.setdefault(branch.id, branch)
             branch._owning_session_id = self.id
             branch.user = self.id
             branch._shared = self._shared
@@ -186,14 +198,12 @@ class Session(Node, Relational):
             branch._store_from = lambda: self.store
             _settle(branch)
             branch._operations = self._operations
-            if not self.exchange.has(branch.id):
-                self.exchange.register(branch.id)
             if self.default_branch is None:
                 self.default_branch = branch
 
     async def ainclude_branches(self, branches: Branch | Iterable[Branch]) -> None:
         """`include_branches`, while no other task changes the Branches."""
-        async with self.branches:
+        async with self._lock:
             self.include_branches(branches)
 
     def new_branch(
@@ -203,7 +213,7 @@ class Session(Node, Relational):
         system_datetime: bool | str | None = None,
         user: SenderRecipient | None = None,
         name: str | None = None,
-        messages: Pile[RoledMessage] | None = None,
+        messages: Iterable[RoledMessage] | None = None,
         tools: FuncTool | LionTool | list[FuncTool | LionTool] | None = None,
         as_default_branch: bool = False,
         **kwargs: Any,
@@ -226,8 +236,9 @@ class Session(Node, Relational):
 
     def get_branch(self, branch: ID.Ref | str, default: Any = ..., /) -> Branch:
         """The Branch of that id or, when there is none, the first of that name."""
-        with contextlib.suppress(ItemNotFoundError, ValueError):
-            return self.branches[ID.get_id(branch)]
+        with contextlib.suppress(ValueError):
+            if (held := self._branches.get(ID.get_id(branch))) is not None:
+                return held
         if isinstance(branch, str):
             for held in self.branches:
                 if held.name == branch:
@@ -240,11 +251,9 @@ class Session(Node, Relational):
         """Lets a Branch go, with its messages, its logs, its memory and the store its runs are in, and without
         the Session's hooks. It may join another Session."""
         uid = ID.get_id(branch)
-        if uid not in self.branches:
+        if uid not in self._branches:
             raise ItemNotFoundError(f"Branch {uid} does not exist.")
-        gone = self.branches[uid]
-        self.branches.exclude(gone)
-        self.exchange.unregister(gone.id)
+        gone = self._branches.pop(uid)
         gone._owning_session_id = None
         gone._shared = ([], [], [])
         gone._store_from = gone._heard_by = None
@@ -253,23 +262,23 @@ class Session(Node, Relational):
         if gone.user == self.id:
             gone.user = None
         if self.default_branch is gone:
-            self.default_branch = self.branches[0] if self.branches else None
+            self.default_branch = next(iter(self._branches.values()), None)
 
     def split(self, branch: ID.Ref) -> Branch:
         """A clone of the Branch, in this Session."""
-        clone = self.branches[branch].clone(sender=self.id)
+        clone = self.get_branch(branch).clone(sender=self.id)
         self.include_branches(clone)
         return clone
 
     async def asplit(self, branch: ID.Ref) -> Branch:
         """`split`, while no other task changes the Branches or the messages."""
-        async with self.branches:
-            clone = await self.branches[branch].aclone(sender=self.id)
+        async with self._lock:
+            clone = await self.get_branch(branch).aclone(sender=self.id)
             self.include_branches(clone)
             return clone
 
     def change_default_branch(self, branch: ID.Ref) -> None:
-        self.default_branch = self.branches[branch]
+        self.default_branch = self.get_branch(branch)
 
     # --- operations by name, and flows of them ------------------------------------------------
 
@@ -304,7 +313,7 @@ class Session(Node, Relational):
 
     def _named_or_default(self, branch: Branch | ID.Ref | None) -> Branch:
         branch = branch or self.default_branch
-        return self.branches[branch] if isinstance(branch, str | UUID) else branch
+        return self.get_branch(branch) if isinstance(branch, str | UUID) else branch
 
     async def flow(
         self,
@@ -408,34 +417,6 @@ class Session(Node, Relational):
 
         return streaming(self, branch, executor)
 
-    # --- messages between them ----------------------------------------------------------------
-
-    def register_participant(self, entity_id: UUID) -> Flow[Message, Progression]:
-        """Gives something that is no Branch a mailbox here."""
-        return self.exchange.register(entity_id)
-
-    def send(
-        self, sender: UUID, recipient: UUID | None, content: Any, channel: str | None = None
-    ) -> Message:
-        """Puts a message in the sender's outbox, for `recipient` or, when that is None, for everyone."""
-        return self.exchange.send(sender, recipient, content, channel)
-
-    def receive(self, owner_id: UUID, sender: UUID | None = None) -> list[Message]:
-        """The delivered messages, from `sender` or from all, left where they are."""
-        return self.exchange.receive(owner_id, sender)
-
-    def pop_message(self, owner_id: UUID, sender: UUID) -> Message | None:
-        """Takes the oldest delivered message from `sender` out of the mailbox."""
-        return self.exchange.pop_message(owner_id, sender)
-
-    async def collect(self, owner_id: UUID) -> int:
-        """Delivers what one participant sent. Answers how many messages that was."""
-        return await self.exchange.collect(owner_id)
-
-    async def sync(self) -> int:
-        """Delivers what everyone sent. Answers how many messages that was."""
-        return await self.exchange.sync()
-
     # --- hooks and events ---------------------------------------------------------------------
 
     def before(self, fn: BeforeFn) -> BeforeFn:
@@ -468,39 +449,60 @@ class Session(Node, Relational):
 
     # --- all the messages ---------------------------------------------------------------------
 
-    def concat_messages(self, branches: Iterable[ID.Ref] | None = None) -> Pile[RoledMessage]:
+    def concat_messages(self, branches: Iterable[ID.Ref] | None = None) -> tuple[RoledMessage, ...]:
         """The messages of `branches`, or of all of them when none are given, Branch after Branch and each
         message once."""
-        chosen = list(self.branches if branches is None else branches)
-        if any(branch not in self.branches for branch in chosen):
-            raise ValueError("Branch does not exist.")
-        found = {m.id: m for branch in chosen for m in self.branches[branch].messages}
-        return Pile(collections=list(found.values()), item_type={RoledMessage}, strict_type=False)
+        chosen = self.branches if branches is None else [self._held(b) for b in branches]
+        found = {m.id: m for branch in chosen for m in branch.messages}
+        return tuple(found.values())
+
+    def _held(self, branch: ID.Ref) -> Branch:
+        with contextlib.suppress(ValueError):
+            if (held := self._branches.get(ID.get_id(branch))) is not None:
+                return held
+        raise ValueError("Branch does not exist.")
 
     def to_df(self, branches: Iterable[ID.Ref] | None = None) -> DataFrame:
         """`concat_messages` as a table."""
+        import pandas as pd
+
         from lionagi.protocols.messages.base import MESSAGE_FIELDS
 
-        return self.concat_messages(branches).to_df(columns=MESSAGE_FIELDS)
+        held = [m.to_dict() for m in self.concat_messages(branches)]
+        frame = pd.DataFrame(held)
+        return frame[list(MESSAGE_FIELDS)] if held else frame.reindex(columns=list(MESSAGE_FIELDS))
 
     # --- saving -------------------------------------------------------------------------------
+
+    def to_dict(
+        self,
+        mode: Literal["python", "json", "db"] = "python",
+        db_meta_key: str | None = None,
+        **kw: Any,
+    ) -> dict[str, Any]:
+        """The Session as data, each Branch as `Branch.to_dict` writes it, in their order."""
+        data = super().to_dict(mode=mode, db_meta_key=db_meta_key, **kw)
+        data["branches"] = {
+            "collections": [branch.to_dict(mode=mode) for branch in self.branches],
+            "progression": {"order": [str(branch.id) for branch in self.branches]},
+        }
+        return data
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> Session:
         """The Session `to_dict` wrote, by this version or by lionagi 1.x.
 
         Each Branch is read as `Branch.from_dict` reads it. The hooks, the events, the memory, the
-        store, the registered operations and the messages between Branches are not stored.
+        store and the registered operations are not stored.
         """
         known = stored(cls, data, _1X)
-        if isinstance(held := known.get("branches"), Mapping):
-            branches = [Branch.from_dict(one) for one in held.get("collections") or ()]
-            known["branches"] = Pile.from_dict(
-                {**held, "collections": branches, "item_type": {Branch}}
-            )
-            if (default := known.get("default_branch")) is not None:
-                known["default_branch"] = next((b for b in branches if str(b.id) == default), None)
-        return made(cls, known)
+        if (held := known.get("branches")) is not None:
+            known["branches"] = branches = _read_branches(held)
+            if isinstance(default := known.get("default_branch"), str | UUID):
+                known["default_branch"] = next(
+                    (b for b in branches if b.id == ID.get_id(default)), None
+                )
+        return made(cls, known, "branches")
 
     @field_serializer("user")
     def _write_user(self, user: Any) -> str | None:

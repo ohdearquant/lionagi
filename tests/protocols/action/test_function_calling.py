@@ -18,6 +18,11 @@ async def _run(tool: Tool, arguments: dict) -> FunctionCalling:
     return await tools.invoke({"function": tool.function, "arguments": arguments})
 
 
+def _took(call: FunctionCalling) -> bool:
+    """Whether the record says how long the call took. Unset, which it is made with, is not None either."""
+    return isinstance(call.execution.duration, float) and call.execution.duration >= 0
+
+
 # Helper functions - not test cases
 async def helper_async_func(x: int = 0, y: str = "default") -> str:
     await asyncio.sleep(0.1)
@@ -50,7 +55,7 @@ async def test_function_calling_with_sync_function():
     tool = Tool(func_callable=helper_sync_func)
     func_call = await _run(tool, {"x": 1, "y": "test"})
     assert func_call.status == EventStatus.COMPLETED
-    assert func_call.execution.duration is not None
+    assert _took(func_call)
     assert func_call.execution.response == "1-test"
     assert func_call.execution.error is None
 
@@ -59,7 +64,7 @@ async def test_function_calling_with_sync_function():
 async def test_function_calling_with_async_function(async_tool):
     func_call = await _run(async_tool, {"x": 1, "y": "test"})
     assert func_call.status == EventStatus.COMPLETED
-    assert func_call.execution.duration is not None
+    assert _took(func_call)
     assert func_call.execution.response == "1-test"
     assert func_call.execution.error is None
 
@@ -73,7 +78,28 @@ async def test_function_calling_error_handling():
     func_call = await _run(tool, {})
     assert func_call.status == EventStatus.FAILED
     assert "Test error" in str(func_call.execution.error)
-    assert func_call.execution.duration is not None
+    assert _took(func_call)
+
+
+@pytest.mark.asyncio
+async def test_the_record_of_a_cancelled_call_says_so():
+    started = asyncio.Event()
+
+    async def waits():
+        started.set()
+        await asyncio.Event().wait()
+
+    tools = Branch()._action_manager
+    tools.register_tool(Tool(func_callable=waits))
+    call = tools.match_tool({"function": "waits", "arguments": {}})
+    task = asyncio.create_task(tools.invoke(call))
+    await started.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert call.status == EventStatus.CANCELLED
+    assert isinstance(call.execution.error, asyncio.CancelledError)
+    assert _took(call)
 
 
 def test_function_calling_str_representation():

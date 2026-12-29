@@ -36,22 +36,10 @@ assert len(answers) == 2
 
 `split` clones a Branch into the Session. A graph of operations is run by [`flow`](flow.md).
 
-## Messages between Branches
+## Passing an answer on
 
-`send` puts a message in the sender's outbox, `sync` delivers what everyone sent, and `receive` reads it. No model
-sees them unless your program shows them:
-
-```python
-from lionagi import Session
-
-session = Session()
-a, b = session.new_branch(name="a"), session.new_branch(name="b")
-session.send(a.id, b.id, {"done": True})
-assert await session.sync() == 1
-assert [m.content for m in session.receive(b.id)] == [{"done": True}]
-```
-
-With `None` as the recipient the message is for everyone.
+One Branch's answer reaches another as the `context` of its next call, as the writer above is given what the critic
+found, or as an edge of a [`flow`](flow.md).
 
 ## Hooks and events
 
