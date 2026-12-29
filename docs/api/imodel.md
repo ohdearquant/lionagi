@@ -388,8 +388,9 @@ started it, and only that branch resumes it. A call from another branch sends th
 history and starts a session, which the model holds from then on. A parse repair and
 `branch.interpret` are no part of the conversation: they start a session of their own and leave
 the one the model holds as it was. An id set on the model by hand, or restored with it, is resumed
-by the first branch that calls. Give each branch its own `model.copy()` to have every branch resume
-its own session at every turn.
+by the first branch that calls. A call that names a session itself, with `resume=`, resumes that one
+whichever branch started it. Give each branch its own `model.copy()` to have every branch resume its
+own session at every turn.
 
 Only a CLI that continues a session itself (Claude Code and Gemini CLI) is sent the stored id.
 Codex and Pi start a new session for every request, so they are sent the whole conversation

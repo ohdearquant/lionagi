@@ -104,8 +104,8 @@ async def test_branches_calling_a_shared_cli_model_at_once_keep_their_sessions_a
     one, two = Branch(chat_model=model), Branch(chat_model=model)
     cli.wait = asyncio.Event()
     calls = [
-        asyncio.create_task(_say(one, "chat", "one")),
-        asyncio.create_task(_say(two, "chat", "two")),
+        asyncio.create_task(_say(one, "chat", "the first branch's question")),
+        asyncio.create_task(_say(two, "chat", "the second branch's question")),
     ]
     while len(cli.resumed) < 2:
         await asyncio.sleep(0)
@@ -115,7 +115,8 @@ async def test_branches_calling_a_shared_cli_model_at_once_keep_their_sessions_a
 
     # the model holds the session of whichever call ended last, and only its branch continues it
     held = model.endpoint.session_id
-    last, other = (one, two) if (held == "session-1") == ("one" in cli.prompts[0]) else (two, one)
+    asked = cli.prompts[["session-1", "session-2"].index(held)]
+    last, other = (one, two) if "the first branch's question" in asked else (two, one)
     await _say(last, "chat", "again")
     await _say(other, "chat", "again")
     assert cli.resumed[2:] == [held, None]
@@ -171,6 +172,9 @@ async def test_a_session_the_caller_names_is_resumed_whoever_the_model_belongs_t
     one, two = Branch(chat_model=model), Branch(chat_model=model)
     await _say(one, "chat", "one")
     await two.chat_and_record("two", resume="named-by-the-caller")
+    # the model holds this branch's own session now, and the one named is resumed all the same
     async for _ in two.run("two again", resume="named-again"):
         pass
-    assert cli.resumed[1] == "named-by-the-caller"
+    async for _ in one.run("one again", resume="named-by-the-other"):
+        pass
+    assert cli.resumed[1:] == ["named-by-the-caller", "named-again", "named-by-the-other"]

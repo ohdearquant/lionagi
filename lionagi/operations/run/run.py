@@ -713,14 +713,16 @@ async def run(
 
         yield ins
 
-        if branch.chat_model.provider_session_id is not None and _continues_natively(
-            branch.chat_model.endpoint
+        held = branch.chat_model.provider_session_id
+        if (
+            held is not None
+            and _continues_natively(branch.chat_model.endpoint)
+            # a session the caller named is the one to resume
+            and "resume" not in kw
+            and "session_id" not in kw
         ):
-            if _held_by_another(branch):
-                # Named as None, so that the model does not put the other branch's session in.
-                kw.setdefault("resume", None)
-            else:
-                kw["resume"] = branch.chat_model.provider_session_id
+            # Named as None, so that the model does not put the other branch's session in.
+            kw["resume"] = None if _held_by_another(branch) else held
 
         model = branch.chat_model
         endpoint = model.endpoint
