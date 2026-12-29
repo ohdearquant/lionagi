@@ -354,6 +354,7 @@ class DataLogger:
 
         self._pending = _PendingLogs(_read_logs(logs), _config)
         self._async_lock = ConcurrencyLock()
+        self._left_by_dump = 0
 
         if _config.auto_save_on_exit and _config.persist_dir is not None:
             # Payloads that refer back to this logger may still retain it until exit.
@@ -400,11 +401,17 @@ class DataLogger:
         self._pending.config = value
 
     def log(self, log_: Any) -> None:
-        """Add a log entry; at capacity, dumps to file or drops the oldest entries."""
+        """Add a log entry; at capacity, dumps to file or drops the oldest entries.
+
+        Entries a dump leaves in memory, because ``clear_after_dump`` is off or
+        the dump failed, do not count towards the next one: it comes after
+        ``capacity`` more entries.
+        """
         log_ = Log.create(log_) if not isinstance(log_, Log) else log_
         log_ = self._redact(log_)
         capacity = self._config.capacity
         pending = self._pending
+        self._left_by_dump = min(self._left_by_dump, len(pending.logs))
         if capacity and len(pending.logs) >= capacity:
             if self._config.persist_dir is None:
                 # No directory to dump to: keep the newest entries in memory.
@@ -412,11 +419,12 @@ class DataLogger:
                     overflow = len(pending.logs) - capacity + 1
                     for uid in list(pending.logs)[: max(overflow, 0)]:
                         del pending.logs[uid]
-            else:
+            elif len(pending.logs) - self._left_by_dump >= capacity:
                 try:
                     self.dump(clear=self._config.clear_after_dump)
                 except Exception as e:
                     logger.error(f"Failed to auto-dump logs: {e}")
+                self._left_by_dump = len(pending.logs)
         with pending.lock:
             pending.logs[log_.id] = log_
 
