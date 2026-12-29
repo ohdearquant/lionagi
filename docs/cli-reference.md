@@ -456,6 +456,45 @@ would no longer be handed with the reason, and what would stop it. `PROVIDER` is
 starts no agent and prints no value. While the mode is `inherit`, the first agent launch the list would
 change logs one line that names this command.
 
+### Signing in to the Antigravity CLI on macOS
+
+On macOS a `gemini-cli` agent runs in a sandbox that never opens the login keychain. The Antigravity CLI
+(`agy`) keeps its sign-in in the keychain when it can reach it, and an agent cannot read it there. Signed in
+once with the keychain out of reach, `agy` keeps the sign-in in a file instead, and the agent can use it.
+
+**Decide first whether you accept what that costs.** The agent can read the file, and so can every command it
+runs. A `gemini-cli` agent always has network access, so a command it was tricked into running could send the
+sign-in elsewhere. lionagi does not hide the file from those commands: `agy` runs them in the sandbox it reads the
+file in. Do this only with an account you would hand to the agent, and not for agents that work on
+code or text you do not trust. Otherwise leave the sign-in in the keychain and run `agy` yourself, outside
+lionagi.
+
+To go ahead, save this as `agy-nokeychain.sb`:
+
+```text
+(version 1)
+(allow default)
+(deny mach-lookup
+  (global-name "com.apple.SecurityServer")
+  (global-name-prefix "com.apple.securityd")
+  (global-name "com.apple.secd"))
+```
+
+Then sign in under it. The command prints an address; open it, sign in, and paste the code back:
+
+```bash
+AGY_CLI_DISABLE_AUTO_UPDATE=true /usr/bin/sandbox-exec -f agy-nokeychain.sb agy login --no-browser
+```
+
+- **Run `agy` yourself under the same profile.** Started without it, `agy` can move the sign-in back to the
+  keychain, and agents fail to sign in again.
+- **Sign in with the `agy` that lionagi starts.** That is the first one on the `PATH` of the process that
+  starts the agent, then `~/.local/bin`, `/usr/local/bin` and `/opt/homebrew/bin`. A daemon or an MCP server
+  can have a shorter `PATH` than your terminal.
+
+This was checked with `agy` 1.6.1, through the refresh of the sign-in an hour later. Another version may
+keep its sign-in elsewhere.
+
 ## `li team`
 
 Persistent inbox messaging. Teams are stored at `~/.lionagi/teams/{team_id}.json` under `fcntl.flock`.

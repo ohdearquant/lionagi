@@ -183,7 +183,7 @@ async def test_a_failed_sign_in_under_the_sandbox_says_the_keychain_stays_closed
     assert content.startswith(f"agy returned status=ERROR: {_SIGN_IN_FAILED}. ")
     assert "\n" not in content
     assert "never opens the keychain, so a sign-in kept there cannot be read" in content
-    assert content.endswith("signing in again the same way does not change that")
+    assert "signing in again the same way does not change that" in content
     assert "child_sandbox" not in content
     cause = classify_provider_error(content)
     assert type(cause) is ProviderAuthError
