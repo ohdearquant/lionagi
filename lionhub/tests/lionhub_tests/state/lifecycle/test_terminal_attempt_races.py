@@ -98,7 +98,7 @@ async def test_ack_cancellation_is_uncertain_or_propagated_and_reserved(
     calls = []
     original_ack = kernel.ack_delivery
     secret = "private-ack-exception-sentinel"
-    caplog.set_level("INFO", logger=kernel.__name__)
+    caplog.set_level("INFO", logger=kernel.logger.name)
 
     async def blocked_ack(db, transition_id, consumer):
         entered.set()
