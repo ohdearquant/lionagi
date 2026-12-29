@@ -12,7 +12,7 @@ credential provider the request carries no Authorization header.
 Unlike the CLI shapes, this one sends the view as separate messages with their roles, so the
 provider's prefix cache can hit on everything that did not change since the last turn. Usage and
 cost come back on the response (`usage.cost` when `usage: {include: true}` is asked for), so the
-bench reads them off the envelope like the CLI's.
+bench reads them off the envelope like the CLI's, and the reply hands the cost to the run.
 
 The key comes from the backend's credential provider, asked once per call, by default
 `OPENROUTER_API_KEY` in the environment (lionagi ADR-0157 D5). It is never logged.
@@ -418,7 +418,11 @@ class ChatCompletions:
             prompt = (data.get("usage") or {}).get("prompt_tokens")
             self._input_scale = _calibrated(self._input_scale, counted, prompt)
             reply = Reply(
-                normalize(text), prompt_tokens=prompt, refused=refused, limited=finish == "length"
+                normalize(text),
+                prompt_tokens=prompt,
+                cost=envelope["total_cost_usd"],
+                refused=refused,
+                limited=finish == "length",
             )
         except CancelledError:
             if posting:

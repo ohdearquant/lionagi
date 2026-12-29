@@ -2,7 +2,7 @@
 
 - **Status**: Proposed
 - **Kind**: Retrospective
-- **Implementation-status**: partial; lion1 recorded it as operating (every bound resolves once at run start and is checked at the turn's start, time and cost again before each handler; the context check and its job error, run.more, extend, the profile's defaults, out as a command and accept as its last hook are under tests; the notification does not name idle turns, cost or refusals, and no backend hands back a cost yet, S4)
+- **Implementation-status**: partial; lion1 recorded it as operating (every bound resolves once at run start and is checked at the turn's start, time and cost again before each handler; the context check and its job error, run.more, extend, the profile's defaults, out as a command and accept as its last hook are under tests; the notification does not name idle turns, cost or refusals, S4)
 - **Area**: orchestration
 - **Date**: 2026-09-23
 - **Relations**: migrated whole from lion1's record 0003 by [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) Amendment 1 A7; depends on [ADR-0148](ADR-0148-the-actor-and-its-privileges.md), [ADR-0149](ADR-0149-the-run.md)
@@ -208,10 +208,19 @@ refuse, and the caller receives the value it judged.
   `test_a_deadline_on_the_last_turn_ends_the_run_by_time_not_by_turns` pin it.
 - **S4**: D1-D3 landed with their tests: bound resolution and every check (C1, C2), extension
   requests and grants (C3), and output dispatch through hooks (C4). Still owed with C3: the
-  notification naming idle turns, cost and refusals with their remainders. `Reply` carries a cost
-  and the run sums it, but no backend hands one back yet, so `cost_budget` reads nothing spent; a
-  malformed cost reads as spent (S7). `RunRequest` takes every field by name, so a new bound never
-  shifts another (`test_a_run_request_takes_its_fields_by_name_only`).
+  notification naming idle turns, cost and refusals with their remainders. `RunRequest` takes every
+  field by name, so a new bound never shifts another
+  (`test_a_run_request_takes_its_fields_by_name_only`). Amended 2026-12-29: a backend that knows what
+  a call cost hands it back on its `Reply`, every billed attempt in it, and the run sums it. The
+  Anthropic backend has it from its price table, OpenRouter and Claude Code from what the provider
+  reports. Any other hands back None, and `cost_budget` reads nothing spent for that call, so it does
+  not hold a run whose model reports no cost. Only the reply shows that, so the run starts, and the
+  first such reply under a `cost_budget` is logged as a warning, once in a run
+  (`test_a_run_ends_once_its_calls_have_cost_its_budget` for each of the three,
+  `test_a_reply_says_what_its_call_cost_and_none_when_the_provider_did_not`,
+  `test_a_cost_budget_says_once_that_a_call_nobody_priced_is_not_counted`). A call that fails hands
+  back no `Reply`: what it was billed is on the backend's `calls` and not in the run's sum. A
+  malformed cost reads as spent (S7).
 - **S5**: A grant of time landing after the deadline raises the bound for what follows the turn. A
   pending command, held by the turn's wait or left out by `OUT{}`, is refused if its handler has not
   started. Behind a synchronous grant that held the loop past the deadline, it would otherwise find
@@ -235,3 +244,9 @@ refuse, and the caller receives the value it judged.
   an answer it did not know approved the output, and an `Output` it returned replaced what it judged
   without being held to the run's outputs (D4). ADR-0152/S10 is the same rule for a before hook
   (`test_accept_approves_with_none_or_true_and_any_other_answer_refuses`).
+- **S9**: Amended 2026-12-29. A run's row keeps the cost that is known: the sum of what its calls
+  handed back, and None when that sum is zero and a call gave none. Zero is kept only when every call
+  was priced at zero or there was no call. A sum may leave out a call nobody priced; the calls' rows
+  say which. Before, a run whose calls nobody priced closed with a cost of zero, which reads as free
+  (`test_a_runs_row_keeps_the_cost_that_is_known_and_no_zero_for_a_call_nobody_priced`,
+  `test_a_run_that_made_no_call_cost_nothing`).

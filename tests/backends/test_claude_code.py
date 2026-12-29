@@ -18,7 +18,7 @@ from pydantic import BaseModel
 
 from lionagi.backends import claude_code
 from lionagi.backends.claude_code import ClaudeCode, ClaudeCodeError, ClaudeCodeSession
-from lionagi.runtime import Actor, Kind, Message, Profile, Run, RunRequest, _child
+from lionagi.runtime import Actor, Exhausted, Kind, Message, Profile, Run, RunRequest, _child
 
 RELEASE = "9.9.9"
 _VERSION = claude_code._version  # the real read of the program's release, for the cases about it
@@ -361,6 +361,21 @@ def test_an_inputless_run_after_another_on_one_backend_is_planned_as_its_own_ses
         "context: ~0 / 10000 tokens" in prompt
     )  # its own view's figure, not the other run's count
     assert s.calls[0]["usage"]["input_tokens"] > 10_000 > s.calls[1]["usage"]["input_tokens"]
+
+
+@pytest.mark.parametrize(("kind", "cost"), [(ClaudeCode, 0.4), (ClaudeCodeSession, 0.3)])
+def test_a_run_ends_once_its_calls_have_cost_its_budget(monkeypatch, kind, cost):
+    totals = iter(
+        [0.1, 0.3, 0.6]
+    )  # a session tells its whole cost so far, a call by itself its own
+
+    async def fake(cli, args, prompt, *, model, timeout, cwd=None, env=None, persist=False):
+        return "still thinking", {"usage": {"input_tokens": 10}, "total_cost_usd": next(totals)}
+
+    monkeypatch.setattr(claude_code, "_exec", fake)
+    request = RunRequest(inputs=("go",), max_turns=5, cost_budget=0.25)
+    run = asyncio.run(Actor("a").run(Profile("p"), request, kind(cli="/bin/claude")))
+    assert run.outcome == Exhausted(2, "cost") and run.cost == pytest.approx(cost)
 
 
 def test_two_runs_with_the_same_first_input_get_their_own_sessions(monkeypatch):
