@@ -29,7 +29,6 @@ Results
 
 Scenarios (initial set)
 
-- gather_100_yield: 100 tasks, each yields once (sleep 0)
 - cancel_propagation_500: 500 tasks; one fails quickly to trigger cancellation
 - taskgroup_start_1000_noop: start 1000 short-lived tasks
 

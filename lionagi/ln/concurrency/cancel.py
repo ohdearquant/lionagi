@@ -22,7 +22,7 @@ class CancelScope:
 
     The cancellation is the task's own (``asyncio.Task.cancel``), once: code inside that catches it and goes on
     is not cancelled again. The scope ends it on the way out, unless something else cancelled the task as well.
-    ``deadline`` is a time of the event loop's clock, as ``current_time()`` gives it.
+    ``deadline`` is a time of the event loop's clock, as ``asyncio.get_running_loop().time()`` gives it.
     """
 
     __slots__ = (

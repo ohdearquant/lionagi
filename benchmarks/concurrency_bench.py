@@ -15,9 +15,8 @@ from typing import Any
 
 from benchmarks._compat import cpu_probe, dep_version, lionagi_provenance, soft_import
 
-_sym = soft_import("lionagi.ln.concurrency", ["create_task_group", "gather"])
+_sym = soft_import("lionagi.ln.concurrency", ["create_task_group"])
 create_task_group = _sym["create_task_group"]
-gather = _sym["gather"]
 
 
 @dataclass
@@ -55,18 +54,6 @@ async def _bench_repeat(name: str, repeat: int, fn: Callable[[], Coroutine[Any, 
 
 
 # Scenario implementations
-def scenario_gather_100_yield() -> Callable[[], Coroutine[Any, Any, Any]]:
-    async def _run():
-        async def work(i: int):
-            # Yield once to exercise scheduling without adding long sleeps
-            await asyncio.sleep(0)
-            return i
-
-        await gather(*(work(i) for i in range(100)))
-
-    return _run
-
-
 def scenario_cancel_propagation_500() -> Callable[[], Coroutine[Any, Any, Any]]:
     async def _run():
         async def bad():
@@ -105,7 +92,6 @@ def scenario_taskgroup_start_1000_noop() -> Callable[[], Coroutine[Any, Any, Any
 _SCENARIO_SPECS: list[
     tuple[str, Callable[[], Callable[[], Coroutine[Any, Any, Any]]], tuple[str, ...]]
 ] = [
-    ("gather_100_yield", scenario_gather_100_yield, ("gather",)),
     ("cancel_propagation_500", scenario_cancel_propagation_500, ("create_task_group",)),
     ("taskgroup_start_1000_noop", scenario_taskgroup_start_1000_noop, ("create_task_group",)),
 ]
