@@ -728,9 +728,7 @@ async def _exec(
             data = json.loads(out.decode(errors="replace"))
         except json.JSONDecodeError:
             data = None
-        envelope = (
-            {k: v for k, v in data.items() if k != "result"} if isinstance(data, dict) else None
-        )
+        envelope = _envelope(data) if isinstance(data, dict) else None
         detail = err.decode(errors="replace").strip()
         if not detail:
             # the result's text is the reason when there is any: a usage limit is told there, under a
@@ -750,15 +748,25 @@ async def _exec(
         raise ClaudeCodeError(f"unparseable claude output: {e}: {out!r}") from None
     if not isinstance(data, dict):
         raise ClaudeCodeError(f"claude printed no result object: {out!r}")
+    envelope = _envelope(data)
     if data.get("is_error"):
-        envelope = {k: v for k, v in data.items() if k != "result"}
         raise ClaudeCodeError(
             f"claude reported {data.get('subtype')}: {data.get('result')}", envelope
         )
-    text = data.pop("result", None)
+    text = data.get("result")
     if not isinstance(text, str):
-        raise ClaudeCodeError(f"claude's result is no text: {text!r}", data)
-    return text, data
+        raise ClaudeCodeError(f"claude's result is no text: {text!r}", envelope)
+    earlier = data.get("earlier_results", [])
+    if not isinstance(earlier, list) or not all(isinstance(t, str) for t in earlier):
+        raise ClaudeCodeError(f"claude's earlier results are no texts: {earlier!r}", envelope)
+    return "\n\n".join(t for t in (*earlier, text) if t), envelope
+
+
+def _envelope(data: dict) -> dict:
+    """The CLI's result object minus the model's text. `result` is the text of the last turn. When work
+    in the background started that turn, `earlier_results` holds what the turns before it answered,
+    oldest first (from release 2.1.353 on)."""
+    return {k: v for k, v in data.items() if k not in ("result", "earlier_results")}
 
 
 def _child_env(env: dict[str, str] | None) -> dict[str, str]:
