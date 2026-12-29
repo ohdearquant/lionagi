@@ -748,7 +748,6 @@ def build(
             cwd=box.work,
             actor=actor,
             max_turns=8 if control else None,
-            unmeasured=True,
         )
     codex_home = box.root / "codex-home"
     codex_home.mkdir()
@@ -930,6 +929,9 @@ def main(argv: list[str] | None = None) -> int:
     done = subprocess.run([cli, "--version"], capture_output=True, text=True, check=False)  # noqa: S603
     release = done.stdout.strip()
     print(f"{a.program}: {release} ({os.path.realpath(cli)})")
+    if a.program == "claude" and (number := re.search(r"\d+\.\d+\.\d+\S*", release)):
+        # here alone: the backend would ask a release it does not name for one more answer of its own
+        claude_code.MEASURED = (*claude_code.MEASURED, number.group())
     report: dict = {"program": a.program, "release": release}
     passed = a.half == "both"
     if a.half != "off":

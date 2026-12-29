@@ -990,52 +990,35 @@ def test_every_call_starts_the_program_with_its_tools_off_its_settings_unread_an
     assert session["prompt"] == "[in0] go\n\n<system turn=1/4>"
 
 
-def test_a_release_not_measured_is_refused_before_any_prompt_goes_out(tmp_path, monkeypatch):
-    """A release `MEASURED` does not name, a program that prints no release, and one whose release
-    read fails are each refused before any prompt, in both shapes, with nothing on `calls`; with no
-    release measured at all every release is refused."""
+@pytest.mark.parametrize(
+    "release, script",
+    [("no release here", RECORDS), ("", "import sys; sys.exit(3)")],
+    ids=["prints-none", "fails"],
+)
+def test_a_program_that_prints_no_release_is_refused_before_any_prompt_goes_out(
+    tmp_path, monkeypatch, release, script
+):
     monkeypatch.setattr(claude_code, "_version", _VERSION)
-    cases = (
-        (
-            "1.0.0 (Claude Code)",
-            RECORDS,
-            r"Claude Code 1\.0\.0 is not a release whose tools were measured",
-        ),
-        ("no release here", RECORDS, "a CLI that printed no release"),
-        ("", "import sys; sys.exit(3)", "a CLI that printed no release"),
-    )
-    for n, (release, script, why) in enumerate(cases):
-        cli = _program(tmp_path / str(n), release, script)
-        for backend, view in (
-            (ClaudeCode(cli=cli), [IN0]),
-            (ClaudeCodeSession(cli=cli), [SYSTEM, IN0, SYS1]),
-        ):
-            with pytest.raises(ClaudeCodeError, match=why) as refused:
-                asyncio.run(backend(view))
-            assert "unmeasured=True" in str(refused.value) and backend.calls == []
-        assert _argvs(tmp_path / str(n)) == []  # no prompt went out
-    monkeypatch.setattr(claude_code, "MEASURED", ())
-    with pytest.raises(ClaudeCodeError, match=r"\(none yet\)"):
-        asyncio.run(ClaudeCode(cli=_program(tmp_path / "none"))([IN0]))
+    cli = _program(tmp_path, release, script)
+    for backend, view in (
+        (ClaudeCode(cli=cli), [IN0]),
+        (ClaudeCodeSession(cli=cli), [SYSTEM, IN0, SYS1]),
+    ):
+        with pytest.raises(ClaudeCodeError, match="a CLI that printed no release"):
+            asyncio.run(backend(view))
+        assert backend.calls == []
+    assert _argvs(tmp_path) == []
 
 
-def test_a_backend_built_unmeasured_goes_through_and_notes_the_release_on_every_call(
+def test_a_release_measured_by_hand_is_read_once_and_asked_nothing_of_its_own(
     tmp_path, monkeypatch
 ):
-    """The measuring path: built with `unmeasured`, a backend on a release `MEASURED` does not name
-    calls the program, and every call's envelope says the release is unmeasured. The release is read
-    once per backend. On a measured release no envelope carries the note."""
     monkeypatch.setattr(claude_code, "_version", _VERSION)
-    new = tmp_path / "new"
-    s = ClaudeCodeSession(cli=_program(new, "1.0.0 (Claude Code)"), unmeasured=True)
+    s = ClaudeCodeSession(cli=_program(tmp_path))
     asyncio.run(s([SYSTEM, IN0, SYS1]))
     asyncio.run(s([SYSTEM, IN0, M2, R3, SYS4]))
-    assert len(_argvs(new)) == 2 and len(list(new.glob("version-*"))) == 1
-    assert all("Claude Code 1.0.0 is not a release" in c["release"] for c in s.calls)
-    known = tmp_path / "known"
-    chat = ClaudeCode(cli=_program(known), unmeasured=True)
-    asyncio.run(chat([IN0]))
-    assert "release" not in chat.calls[0] and len(_argvs(known)) == 1
+    assert len(_argvs(tmp_path)) == len(s.calls) == 2
+    assert len(list(tmp_path.glob("version-*"))) == 1
 
 
 def test_a_release_read_that_hangs_is_stopped_and_refused(tmp_path, monkeypatch):
@@ -1827,7 +1810,8 @@ def test_each_call_reads_the_release_of_the_file_its_path_names_now_and_starts_t
 ):
     """The program's path is a link: each call follows it, reads the release again only when the
     file it names is another one or was replaced, and starts the file whose release it read. A link
-    turned to a release not measured is refused before any prompt; a path naming nothing is refused."""
+    turned to a release that shows no tools is sent no prompt but the check's own; a path naming nothing
+    is refused."""
     monkeypatch.setattr(claude_code, "_version", _VERSION)
     monkeypatch.setattr(claude_code, "_identity", _IDENTITY)
     old = tmp_path / "old"
@@ -1844,9 +1828,10 @@ def test_each_call_reads_the_release_of_the_file_its_path_names_now_and_starts_t
     assert _argvs(tmp_path) == []
     link.unlink()
     link.symlink_to(new / "claude")
-    with pytest.raises(ClaudeCodeError, match=r"Claude Code 1\.0\.0 is not a release"):
+    with pytest.raises(ClaudeCodeError, match=r"Claude Code 1\.0\.0 is not started: .*no record"):
         asyncio.run(chat([IN0]))
-    assert _argvs(new) == [] and len(chat.calls) == 2
+    assert [seen["prompt"] for seen in _argvs(new)] == ["Reply with OK."]
+    assert [call.get("release_check") for call in chat.calls] == [None, None, "1.0.0"]
     link.unlink()
     link.symlink_to(first)
     Path(first).write_text(Path(first).read_text() + "\n")  # the same path, a file replaced
@@ -1856,7 +1841,7 @@ def test_each_call_reads_the_release_of_the_file_its_path_names_now_and_starts_t
     link.symlink_to(tmp_path / "missing")
     with pytest.raises(ClaudeCodeError, match="is gone"):
         asyncio.run(chat([IN0]))
-    assert len(chat.calls) == 3
+    assert len(chat.calls) == 4
 
 
 def test_a_program_given_no_environment_gets_the_hosts_home_and_no_credential(

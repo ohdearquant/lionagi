@@ -3,8 +3,9 @@
 > A Python library for programs that work with language models. A Branch is one conversation; a Session holds several
 > and runs a graph of operations over them. Python 3.11 or later, asyncio only.
 
-2.0 is a beta: pip install "lionagi>=2.0.0b1". pip install lionagi installs 1.x until 2.0.0 is final, and these pages
-are not about 1.x. lionhub, Lion Studio and the li command ship with 1.x only.
+2.0 is in development and has no release yet: pip install "lionagi @ git+https://github.com/ohdearquant/lionagi@main".
+pip install lionagi installs 1.x until 2.0.0 is final, and these pages are not about 1.x. lionhub, Lion Studio and the
+li command ship with 1.x only.
 
 ## Which operation
 
