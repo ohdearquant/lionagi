@@ -51,6 +51,8 @@ final. The entries say what differs from 1.6.0.
 - `examples/one_chat.py` asks a model one question from the command line, with the key read from a file that only its
   owner can read.
 
+- `examples/without_a_model.py` runs a Branch, a tool, a hook and a flow with a function in the place of the model.
+
 ### Changed
 
 - `Branch`, `Session` and `iModel` run on `lionagi.runtime`. A chat, `communicate`, `interpret`, `operate`, `parse` and
@@ -78,6 +80,20 @@ final. The entries say what differs from 1.6.0.
 - `branch.messages` is a tuple of the messages in order and `branch.progression` a tuple of their ids. `id in
   branch.messages` is `False` and raises nothing, because the tuple holds messages, and so is `str(id)` or a message
   asked in `branch.progression`: ask `id in branch.msgs`. A slice is a tuple, and `branch.msgs.get(id)` finds a message.
+
+- `session.branches` is a tuple of the Branches in the order they joined. `id in session.branches` is `False` and raises
+  nothing: find a Branch with `session.get_branch`, by id or by name. `split`, `asplit` and `change_default_branch` find
+  one by its name too, and `Session.concat_messages` gives a tuple.
+
+- `graph.internal_nodes` and `graph.internal_edges` are dicts by id. Looping over one gives the ids, not the items: use
+  `graph.internal_nodes.values()`. `get_heads`, `get_tails`, `get_predecessors`, `get_successors` and `find_node_edge`
+  give tuples.
+
+- `branch.logs` and `DataLogger.logs` are tuples. `DataLogger.log` adds a log and `DataLogger.clear` empties it. A dump
+  removes only the logs it wrote. When one holds a value of a type JSON does not have, it keeps them all and warns.
+
+- `Builder.add_operation` makes the edge of a dependency whose id is given as text. 1.x made none, and the operation did
+  not wait for it.
 
 - An action response is linked to its request with `ActionResponse.answering(request, output)`.
 
@@ -129,9 +145,22 @@ final. The entries say what differs from 1.6.0.
   `Instruct`, `Reason` and the action models keep their fields and have pydantic's own methods, without `to_dict`,
   `from_dict` and `to_json`.
 
-- `lionagi.adapters`, with `adapt_to`, `adapt_from`, their async forms and `list_adapters` of `Node` and `Pile`, the eight
-  adapter names `lionagi` exported. `Pile.dump` writes JSON, CSV and Parquet, and `Pile.to_df`
-  makes a DataFrame, as before. `Operable.create_model`, `Operative` and `Step.request_operative` take no `adapter=`.
+- `Pile` and `Progression`, from `lionagi` and `lionagi.protocols.generic`. Use a dict of the items by id, a list or a
+  tuple; an order of items is a list of ids. Data that 1.x saved still loads.
+
+- `Event`, from `lionagi` and `lionagi.protocols.generic`. An operation of a flow is an `Operation`, with the same
+  `execution`, `status` and `invoke`.
+
+- `FunctionCalling` and `RevalidationDeniedError` of `lionagi.protocols.action.function_calling`. Call a tool with
+  `branch.act`, and catch `ActionGovernanceDeniedError`.
+
+- The messages between Branches: `Session.send`, `receive`, `pop_message`, `collect`, `sync`, `register_participant` and
+  `exchange`, `Exchange` of `lionagi.session`, and `Flow` of `lionagi.protocols.generic`. Give one Branch's answer to
+  another as the `context` of its next call, or as an edge of a flow.
+
+- `lionagi.adapters`, with `adapt_to`, `adapt_from`, their async forms and `list_adapters` of a `Node`, and the eight
+  adapter names `lionagi` exported. `to_dict(mode="json")` gives what Python's `json` and `csv` can write.
+  `Operable.create_model`, `Operative` and `Step.request_operative` take no `adapter=`.
 
 - The observer, the signals and the hook bus: `Session.observe`, `route`, `emit`, `gate`, `clear_gate`, `authorize`,
   `observer` and `hooks`, `Branch.authorize`, `emit`, `emit_and_log`, `on_message_added`, `drain_signals` and
@@ -154,8 +183,15 @@ final. The entries say what differs from 1.6.0.
   `Executor` and `Processor`, `NodeConfig` and `create_node`, `load_pydantic_model_from_schema`, `deep_update` and
   `make_options`. `get_orjson_default` is now `get_json_default`.
 
-- `shield` and the settable `deadline` of `CancelScope`, `TaskGroup.start`, `Event.statistics`, and `remaining_tokens`,
+- `shield` and the settable `deadline` of `CancelScope`, `TaskGroup.start`, and `remaining_tokens`,
   `acquire_on_behalf_of` and `release_on_behalf_of` of `CapacityLimiter`.
+
+- Helpers of `lionagi.ln` that Python 3.11 has or that nothing uses. The migration guide names what takes the place of each.
+  - Concurrency: `fail_after`, `gather`, `sleep`, `current_time`, `maybe_await`, `Event`, `ConcurrencyEvent`, `is_cancelled`,
+    `get_cancelled_exc_class`, `non_cancel_subgroup`, `ExceptionGroup` and `BaseExceptionGroup`. `CancelScope`, `move_on_after`,
+    `TaskGroup`, `create_task_group`, `Lock`, `Semaphore`, `CapacityLimiter`, `run_sync` and `is_coro_func` stay.
+  - Hashes: `compute_hash`, `hash_file`, `HashAlgorithm` and `MAX_HASH_INPUT_BYTES`.
+  - Types: `union_members`, `is_union_type`, `async_synchronized`, the filters of `lionagi.ln.types` and `Spec.q`.
 
 - `MinimalDumper`, and the parameters `indent`, `line_width` and `sort_keys` of `minimal_yaml`.
 
@@ -181,6 +217,8 @@ final. The entries say what differs from 1.6.0.
 
 - Design records about code that ships only with 1.x. They are on the `release/1.x` branch, and their numbers stay
   taken.
+
+- The examples `event_lifecycle.py`, `pile_and_types.py` and `run_local_examples.py`.
 
 ### Fixed
 
@@ -209,8 +247,9 @@ final. The entries say what differs from 1.6.0.
   what it is handed today.
 
 - `li agent --no-access`, and `no_access: true` in an agent profile: a run on the Antigravity CLI
-  (`gemini-cli`) whose agent and subagents have no file, command, URL or MCP tool. Web search,
-  subagents, swarm and timers still answer. Any other model, `yolo` and `bypass` refuse it.
+  (`gemini-cli`) whose agent and subagents are refused every file and command tool. Web search,
+  subagents, swarm and timers still answer. The rule for MCP tools is set but has not been seen to
+  act. Any other model, `yolo` and `bypass` refuse it.
 
 - `li doctor --child-env [PROVIDER]` names the variables an agent would no longer inherit under the
   allow-list, and the launches it would stop, without starting one. It never shows a value.
@@ -236,13 +275,23 @@ final. The entries say what differs from 1.6.0.
 
 - `lionagi.MCPSecurityConfig`, which says what `load_mcp_tools` may start or reach.
 
+- `ActionGovernanceDeniedError` can be imported from `lionagi.protocols.action.tool`, where 2.0.0 has it.
+
+- The CLI reference shows how to sign in to the Antigravity CLI on macOS so that an agent can use the
+  sign-in: once, with the login keychain out of reach. The error of a failed sign-in under the sandbox
+  gives the address of that section, and so does the error when `agy` is not installed.
+
 ### Changed
 
 - The macOS sandbox a gemini-cli child runs in never opens the keychain service or
   `~/Library/Keychains`. `child_sandbox.agy_keychain` in `~/.lionagi/settings.yaml` is still accepted
-  and does nothing: with it on, a launch runs confined and logs one warning. An Antigravity CLI that
-  keeps its sign-in in the login keychain (1.5.19 and 1.5.20 do) cannot sign in under the sandbox;
-  install a newer one. Antigravity CLI 1.6.1 signs in without the keychain.
+  and does nothing: with it on, a launch runs confined and logs one warning. The Antigravity
+  CLI keeps its sign-in in the login keychain when that is unlocked, and a sign-in kept there cannot
+  be read under the sandbox. The sign-in error says so.
+
+- On macOS and Linux an Antigravity CLI that lionagi starts runs with
+  `AGY_CLI_DISABLE_AUTO_UPDATE=true`, so a run no longer replaces the installed CLI with a newer one,
+  and a `child_env` entry cannot turn it back on. On Windows the variable is not set.
 
 - `PydanticSpecAdapter` builds fields and models without importing `lionagi.models`. A `Spec` with
   more than 10 metadata entries no longer warns there that a `FieldModel` has too many.
@@ -302,15 +351,13 @@ final. The entries say what differs from 1.6.0.
 - The pytest fixtures `mock_factory`, `mocked_branch`, `make_mocked_branch` and `mocked_error_branch`, and
   `IModelKwargCaptor` and `MockClaudeCode` imported from `lionagi.testing.helpers`.
 
-- `SessionObserver.persist_refusal`. `SessionObserver.persist_dropped` stays.
-
 - `lionagi.models` and its names, such as `FieldModel`, `OperableModel` and `Note`. Declare a field with
   `Spec`, and a form with a pydantic model or `Operable`.
 
 - `lionagi.adapters`, `adapt_to` and `adapt_from` of a `Node` or a `Pile` with their async forms,
   `Pile.list_adapters`, and `adapter=` of `Operable.create_model`, `Operative` and
-  `Step.request_operative`. Write a `Pile` with `dump` or `to_df`, and anything else with `to_dict` and
-  `from_dict`. The first use of the `lionagi_async_pg` key no longer advises to register that adapter: a
+  `Step.request_operative`. Write each item with `to_dict` and read it with `from_dict`, and keep a
+  collection as a list of those dicts. The first use of the `lionagi_async_pg` key no longer advises to register that adapter: a
   `Node` of 2.0.0 has no adapters.
 
 - `Branch.capabilities`, `Branch.grant_capabilities` and `Branch.revoke_capabilities`. Give the Branch a
@@ -322,6 +369,33 @@ final. The entries say what differs from 1.6.0.
 
 - `hash_dict` of `lionagi.ln`, for `hash_obj`, and `AccountConfigError`, `ProviderAccount` and
   `CacheConfig` of `lionagi.config`.
+
+- `Pile`, `Progression` and `prog` now warn when a program makes one, as do fifteen methods of
+  `MessageManager` (`add_message`, `clear_messages`, the `create_*` methods and the rest),
+  `Session.exchange`, the verbs that use it (`register_participant`, `send`, `receive`,
+  `pop_message`, `collect`, `sync`) and `Exchange`. Importing `Event`, `Executor`, `Processor`,
+  `Flow`, `Pile`, `Progression`, `prog` or `to_list_type` from `lionagi.protocols.generic`,
+  `MessageManager` from `lionagi.protocols.messages`, or `FunctionCalling` from
+  `lionagi.protocols.action` warns too. lionagi 2.0.0 removes all of them. Each warning says what
+  to use instead, and says so where only 2.0.0 has it.
+
+- Four uses that answer differently in 2.0.0 without an error now warn: asking `in` of
+  `branch.messages` or `session.branches` with an id, asking `in` of a graph's nodes or edges
+  with a node, an edge or an id as text, and looping over a graph's nodes or edges.
+
+- The hook bus, the signals and the observer of a Session, which 2.0.0 replaces with `session.before`,
+  `session.after` and `session.on`: the names of `lionagi.hooks`, `lionagi.session.signal` and
+  `lionagi.session.observer`; `Session.hooks`, `observer`, `observe`, `route`, `gate`, `clear_gate`,
+  `authorize` and `emit`; and `Branch.attach_hook_bus`, `authorize`, `emit`, `emit_and_log`,
+  `drain_signals` and `on_message_added`.
+
+- Names of `lionagi.ln` and `lionagi.libs` that 2.0.0 does not have, among them the wrappers around
+  asyncio such as `gather`, `sleep` and `fail_after`, the hash functions but `hash_obj`, the filters,
+  the registry and `bcall`. The warning names the call of Python's own library where there is one.
+
+- `Node.touch`, `soft_delete`, `restore` and `rehash`, `Event.assert_completed` and `as_fresh_event`,
+  `Spec.q`, `NodeConfig` and `create_node`, and the functions of `lionagi.settings` that read a
+  project's settings files.
 
 ### Fixed
 
@@ -419,6 +493,20 @@ final. The entries say what differs from 1.6.0.
 - `python -m lionagi.migration convert` refuses a file that is nested too deeply to read, or whose text no UTF-8 file
   can hold, and converts the others. It stopped there without a report. It also converts a dict written with
   `to_dict(mode="db")`, which it called unchanged and 2.0.0 could not load.
+
+- `from lionagi.ln import concurrency` works in a program that has not imported it before. It ended in
+  a `RecursionError`.
+
+- The 1.6.0 notes say that an Antigravity CLI which keeps its sign-in in the macOS login keychain cannot sign
+  in under the sandbox, and that signing in again the same way does not change that.
+
+- Warnings that advised a `HookBus`, which 2.0.0 does not have, name what 2.0.0 has.
+
+- `DataLogger.dump` and `adump` keep every log when one holds a value of a type JSON does not have, and warn. `dump` removed them
+  all, though none had been written, and `adump` raised the error.
+
+- `OperationGraphBuilder.add_operation` makes the edge of a dependency whose id is given as text. Until now it made none and said
+  nothing, so the operation did not wait. A graph that names its dependencies as text now runs in the order it asks for.
 
 ### Security
 

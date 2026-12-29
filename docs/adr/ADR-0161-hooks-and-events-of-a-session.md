@@ -300,7 +300,7 @@ A saved Session or Branch holds no observer, no hook and no event, so nothing in
    model call, the flow's node events. Both ways work at this commit, and the tests of the old one still pass.
 2. What D5 lists is deleted, with its tests. The guide gets a row for each name.
 
-Both land in a beta after 2.0.0b1 and before the final 2.0.0. No warning is added in 2.x. A 1.6.x warns of the names, as ADR-0159
+Both are in 2.0.0b1. No warning is added in 2.x. A 1.6.x warns of the names, as ADR-0159
 Amendment 10 says for the others, before the final release.
 
 ## Required checks
