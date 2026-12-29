@@ -58,6 +58,10 @@ else:
 
 The messages given before that stay on the Branch.
 
+A command-line agent, `claude_code` or `codex`, calls the tools inside one turn, as often as it asks for them.
+`max_turns` cannot count that, so it is refused with one. `time_budget` and `cost_budget` are read once the agent's turn
+is over; the model's `timeout`, an hour when left out, ends the turn itself.
+
 ## Stop a run
 
 Closing the generator ends the run. From elsewhere, such as a hook or another task, leave the Branch a directive:

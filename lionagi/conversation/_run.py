@@ -93,6 +93,11 @@ def run(
 
     feed, offered = Feed(), _offered(branch, tools)
     model = branch.chat_model if model is None else model
+    if offered and bounds.get("max_turns") is not None and getattr(model, "is_cli", False):
+        raise ValueError(
+            f"max_turns cannot hold {model.provider}: a command-line agent calls the tools inside one turn, "
+            "as often as it asks for them. Leave it out; the model's timeout bounds that turn"
+        )
     acting = _Acting(branch, feed, offered, model, options, bounds) if offered else None
     close = feed.close if acting is None else acting.close
     broken: LoopBreak | None = None
