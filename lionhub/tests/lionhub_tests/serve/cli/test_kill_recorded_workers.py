@@ -711,7 +711,7 @@ def _mock_native_running_cleanup_processes(monkeypatch, module):
         signals.append((pgid, sig))
 
     monkeypatch.setattr(kill_service, "_runner_process_create_time", dead_runner)
-    monkeypatch.setattr(kill_service, "_snapshot_descendants", lambda pid: [])
+    monkeypatch.setattr(kill_service, "_snapshot_descendants", lambda pid, created: [])
     monkeypatch.setattr(kill_service, "_admit_recorded_worker_group", admit)
     monkeypatch.setattr(
         kill_service,

@@ -472,20 +472,29 @@ _RUN_PACKAGES = ("lionagi", "lionhub")
 _ENDED_SIGNALS = frozenset({"already_dead", "sigterm", "sigkill"})
 
 
-def _snapshot_descendants(pid: int) -> list[tuple[int, float]]:
+def _snapshot_descendants(pid: int, created: float | None = None) -> list[tuple[int, float]]:
     """The processes *pid* has started, directly or not, each with its start time.
 
     A command a run started can lead a session of its own. A signal to the run or to its
     process group does not reach it, and once the run has exited nothing links the two, so
     this is read before the first signal.
 
+    With *created* given, a pid that names a process started at another time has none.
+
     Left out: another lionagi process and everything below it, since that run has a record and
     a kill of its own; a process that cannot be read, with everything below it; and this process
     with its ancestors, since a run can be stopped by a command it started itself.
     """
     try:
-        children = psutil.Process(pid).children(recursive=True)
+        root = psutil.Process(pid)
+        started = raw_create_time(root)
+        if created is not None and started != created:
+            return []
+        children = root.children(recursive=True)
     except (psutil.NoSuchProcess, psutil.AccessDenied):
+        return []
+    if process_create_time(pid) != ("found", started):
+        # The listing is this process's own only if the pid still names it.
         return []
     own: set[int] = set()
     ancestor = os.getpid()
@@ -494,21 +503,19 @@ def _snapshot_descendants(pid: int) -> list[tuple[int, float]]:
             own.add(ancestor)
             ancestor = psutil.Process(ancestor).ppid()
     found: list[tuple[int, float]] = []
-    skipped: set[int] = set()
-    # A parent is always listed before its children.
+    # psutil lists a parent before its children. A child is taken only under a parent that was
+    # taken, so one whose parent is another run, or has exited since the listing, is left alone.
+    taken = {pid}
     for child in children:
-        try:
+        with contextlib.suppress(psutil.NoSuchProcess, psutil.AccessDenied):
             cmdline = child.cmdline()
-            if child.ppid() in skipped or any(
+            if child.ppid() not in taken or any(
                 _cmdline_is_lionagi(cmdline, package) for package in _RUN_PACKAGES
             ):
-                skipped.add(child.pid)
-            elif child.pid not in own:
+                continue
+            if child.pid not in own:
                 found.append((child.pid, raw_create_time(child)))
-        except psutil.NoSuchProcess:
-            continue
-        except psutil.AccessDenied:
-            skipped.add(child.pid)
+            taken.add(child.pid)
     return found
 
 
@@ -558,7 +565,7 @@ def _stopping_descendants(
 
 def _begin_termination(target: _TerminationTarget, signals: list[int]) -> str | None:
     if target.group is not None:
-        target.descendants.extend(_snapshot_descendants(target.pid))
+        target.descendants.extend(_snapshot_descendants(*target.group.leader))
         return _signal_command_group(target.group, signal.SIGTERM, signals)
     if _process_exited(target.pid):
         return "already_dead"
@@ -1719,7 +1726,9 @@ async def _try_recorded_worker_cleanup(
 
     for worker in workers:
         if worker.witness is not None:
-            worker.descendants = await asyncio.to_thread(_snapshot_descendants, worker.identity.pid)
+            worker.descendants = await asyncio.to_thread(
+                _snapshot_descendants, *worker.witness.leader
+            )
             await signal_one(worker, signal.SIGTERM)
             if changed or guard_failed:
                 break
