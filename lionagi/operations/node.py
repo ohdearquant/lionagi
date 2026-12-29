@@ -144,7 +144,7 @@ class Operation(Node):
 
     @classmethod
     def from_dict(cls, data: dict) -> "Operation":
-        raise NotImplementedError("Cannot recreate an event once it's done.")
+        raise NotImplementedError("Cannot recreate an operation once it's done.")
 
     async def _invoke(self):
         """Execute the operation on the pre-set branch; called by invoke()."""

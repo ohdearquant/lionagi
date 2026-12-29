@@ -193,7 +193,7 @@ async def test_operation_returning_cancelled_status_emits_cancelled_signal():
 @pytest.mark.asyncio
 async def test_abandonment_unexpected_flow_error_after_start_emits_one_terminal():
     """An unexpected flow-level error after "started" (not an operation-level
-    failure — those are caught inside Event.invoke() and become the normal
+    failure — those are caught inside Operation.invoke() and become the normal
     FAILED path) must still close the started identity with exactly one
     terminal "failed" signal, and must not propagate out of
     _execute_operation (matching the existing defensive-net contract)."""

@@ -947,7 +947,7 @@ async def test_a_before_that_answers_what_it_does_not_know_refuses(answer):
     with pytest.raises(ActionGovernanceDeniedError, match=f"returned {type(answer).__name__}"):
         await branch.act({"function": "delete", "arguments": {"path": "a"}}, suppress_errors=False)
     assert files.gone == []
-    branch = Branch(tools=[files.tool()])
+    branch.actor.befores.clear()  # the branch that refused one call makes the next
     branch.before(lambda run, call, arguments: None)
     await branch.act({"function": "delete", "arguments": {"path": "a"}})
     assert files.gone == ["a"]

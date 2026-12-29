@@ -89,11 +89,6 @@ the Session's bus when the Branch joins or the actor is first made. In `run` the
 model's commands go to a bus of their own, and `_Acting._heard` passes on what the
 `act` of a call does not tell itself, so a call is told once.
 
-**`exchange.py`** — `Exchange.run` does not reset `_stop` on entry: a
-`stop()` issued before the coroutine's first turn must make `run()` return
-immediately rather than clearing the signal and looping forever. Construct a
-fresh `Exchange` for a new run instead of reusing a stopped one.
-
 ## `ln/`
 
 **`types/_pydantic.py`** — the pydantic field, validators and model a `Spec` or an

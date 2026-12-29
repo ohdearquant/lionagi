@@ -236,7 +236,6 @@ class TestGetClassShortNameFallback:
             "ActionRequest",
             "ActionResponse",
             "AssistantResponse",
-            "Flow",
             "Log",
         ],
     )

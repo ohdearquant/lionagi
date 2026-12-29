@@ -585,10 +585,6 @@
       "layer": "foundation",
       "owner": "collections"
     },
-    "lionagi.protocols.generic.flow": {
-      "layer": "foundation",
-      "owner": "collections"
-    },
     "lionagi.protocols.generic.log": {
       "layer": "foundation",
       "owner": "collections"
@@ -730,10 +726,6 @@
       "owner": "session"
     },
     "lionagi.session.control": {
-      "layer": "sdk",
-      "owner": "session"
-    },
-    "lionagi.session.exchange": {
       "layer": "sdk",
       "owner": "session"
     },

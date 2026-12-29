@@ -456,7 +456,7 @@ class DependencyAwareExecutor:
 
             if node.branch_id:
                 try:
-                    branch = self.session.branches[node.branch_id]
+                    branch = self.session.get_branch(node.branch_id)
                     self.operation_branches[node.id] = branch
                 except Exception:
                     logger.debug(
@@ -482,7 +482,7 @@ class DependencyAwareExecutor:
 
         # Clone the Branch the flow was given, the one its root operations run on.
         base = self._default_branch or self.session.default_branch
-        async with self.session.branches.async_lock:
+        async with self.session._lock:
             for operation in operations_needing_branches:
                 branch_clone = base.clone(sender=self.session.id)
                 self.operation_branches[operation.id] = branch_clone
@@ -493,7 +493,7 @@ class DependencyAwareExecutor:
                             hasattr(branch_id, "__str__") and not hasattr(branch_id, "_mock_name")
                         ):
                             # Full session wiring (owner marker, hooks,
-                            # exchange), not a bare Pile insert that would
+                            # its bus and store), not a bare insert that would
                             # leave the clone claimable by another session.
                             self.session.include_branches(branch_clone)
                 except Exception:
@@ -1941,7 +1941,7 @@ class ReactiveExecutor(DependencyAwareExecutor):
         base = None
         if child.branch_id:
             try:
-                base = self.session.branches[child.branch_id]
+                base = self.session.get_branch(child.branch_id)
             except Exception:
                 base = None
         if base is None:

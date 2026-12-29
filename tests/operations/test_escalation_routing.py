@@ -245,7 +245,7 @@ async def test_escalation_retry_inherits_the_emitter_branch_not_the_session_defa
     assert "emitter_only_tool" in emitter_branch.tools
     assert "emitter_only_tool" not in session.default_branch.tools
 
-    retry_branch = session.branches[retry.branch_id]
+    retry_branch = session.get_branch(retry.branch_id)
     assert retry_branch is not emitter_branch
     assert retry_branch.metadata["clone_from"] is emitter_branch
     assert "emitter_only_tool" in retry_branch.tools
@@ -271,7 +271,7 @@ def test_injected_branch_base_is_explicit_and_independent_of_dependency_order():
         base_branch=emitter_branch,
     )
 
-    child_branch = session.branches[child.branch_id]
+    child_branch = session.get_branch(child.branch_id)
     assert child_branch is not emitter_branch
     assert child_branch.metadata["clone_from"] is emitter_branch
 

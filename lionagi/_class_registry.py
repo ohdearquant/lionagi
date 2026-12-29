@@ -16,8 +16,6 @@ LION_CLASS_REGISTRY: dict[str, type[T]] = {}
 # See docs/internals/support-libs.md#_class_registry-_builtin_modules
 _BUILTIN_MODULES = (
     "lionagi.protocols.generic.element",
-    "lionagi.protocols.generic.event",
-    "lionagi.protocols.generic.flow",
     "lionagi.protocols.generic.log",
     "lionagi.protocols.generic.pile",
     "lionagi.protocols.generic.progression",

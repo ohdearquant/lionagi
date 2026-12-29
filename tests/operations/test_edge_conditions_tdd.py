@@ -105,7 +105,7 @@ async def test_spec_edge_condition_controls_traversal():
 
     session = Session()
     branch = create_mock_branch()
-    session.branches.include(branch)
+    session.include_branches(branch)
     session.default_branch = branch
 
     # Execute with choice="A"
@@ -168,7 +168,7 @@ async def test_spec_multiple_conditions_any_satisfied():
 
     session = Session()
     branch = create_mock_branch()
-    session.branches.include(branch)
+    session.include_branches(branch)
     session.default_branch = branch
 
     result = await flow(session, graph, verbose=False)
@@ -199,7 +199,7 @@ async def test_spec_all_conditions_must_fail_to_skip():
 
     session = Session()
     branch = create_mock_branch()
-    session.branches.include(branch)
+    session.include_branches(branch)
     session.default_branch = branch
 
     result = await flow(session, graph, verbose=False)
@@ -225,7 +225,7 @@ async def test_spec_no_condition_means_always_traverse():
 
     session = Session()
     branch = create_mock_branch()
-    session.branches.include(branch)
+    session.include_branches(branch)
     session.default_branch = branch
 
     result = await flow(session, graph, verbose=False)
@@ -247,7 +247,7 @@ async def test_spec_operation_state_reset_between_executions():
 
     session = Session()
     branch = create_mock_branch()
-    session.branches.include(branch)
+    session.include_branches(branch)
     session.default_branch = branch
 
     # First execution
@@ -259,7 +259,7 @@ async def test_spec_operation_state_reset_between_executions():
 
     # Second execution should work identically
     branch2 = create_mock_branch("Branch2")
-    session.branches.include(branch2)
+    session.include_branches(branch2)
     session.default_branch = branch2
 
     result2 = await flow(session, graph, verbose=False)
@@ -287,7 +287,7 @@ async def test_spec_cascading_skip_propagation():
 
     session = Session()
     branch = create_mock_branch()
-    session.branches.include(branch)
+    session.include_branches(branch)
     session.default_branch = branch
 
     result = await flow(session, graph, verbose=False)
@@ -319,7 +319,7 @@ async def test_guard_against_error_on_false_condition():
 
     session = Session()
     branch = create_mock_branch()
-    session.branches.include(branch)
+    session.include_branches(branch)
     session.default_branch = branch
 
     # This should NOT raise an exception
@@ -354,7 +354,7 @@ async def test_guard_edge_check_condition_usage():
 
     session = Session()
     branch = create_mock_branch()
-    session.branches.include(branch)
+    session.include_branches(branch)
     session.default_branch = branch
 
     result = await flow(session, graph, verbose=False)
@@ -403,7 +403,7 @@ async def test_guard_conditional_aggregation():
 
     session = Session()
     branch = create_mock_branch()
-    session.branches.include(branch)
+    session.include_branches(branch)
     session.default_branch = branch
 
     result = await flow(session, graph, context={"test": "value"}, verbose=False)
@@ -450,7 +450,7 @@ async def test_validation_circular_conditional_dependency():
 
     session = Session()
     branch = create_mock_branch()
-    session.branches.include(branch)
+    session.include_branches(branch)
     session.default_branch = branch
 
     # Should detect cycle
@@ -497,7 +497,7 @@ async def test_behavior_diamond_pattern_with_conditions():
 
     # Test with path A
     branch_a = create_mock_branch("BranchA")
-    session.branches.include(branch_a)
+    session.include_branches(branch_a)
     session.default_branch = branch_a
 
     result_a = await flow(session, graph, context={"path": "A"}, verbose=False)
@@ -509,7 +509,7 @@ async def test_behavior_diamond_pattern_with_conditions():
 
     # Test with path B
     branch_b = create_mock_branch("BranchB")
-    session.branches.include(branch_b)
+    session.include_branches(branch_b)
     session.default_branch = branch_b
 
     # Reset operation states (this is the issue we're trying to fix)
@@ -566,7 +566,7 @@ async def test_behavior_multi_level_conditions():
             op.execution.status = EventStatus.PENDING
 
         branch = create_mock_branch(f"Level{level}")
-        session.branches.include(branch)
+        session.include_branches(branch)
         session.default_branch = branch
 
         result = await flow(session, graph, context={"level": level}, verbose=False)
@@ -604,7 +604,7 @@ async def test_performance_skip_expensive_operations():
     branch = create_mock_branch("ExpensiveBranch")
 
     session = Session()
-    session.branches.include(branch)
+    session.include_branches(branch)
     session.default_branch = branch
 
     result = await flow(session, graph, verbose=False)
