@@ -45,6 +45,23 @@ def test_fuzzy_json_missing_closing_bracket():
     assert result == {"key": "value"}
 
 
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("[1, 2, 3,]", [1, 2, 3]),
+        ("['a', -2]", ["a", -2]),
+        ("{outer: {'inner': 1}}", {"outer": {"inner": 1}}),
+        (" {'a': 1, b: '2'} ", {"a": 1, "b": "2"}),
+        ("{\"a\": 'value'}", {"a": "value"}),
+        ('[{"a": [1, 2', [{"a": [1, 2]}]),
+        (r'{"key": "\"value\""}', {"key": '"value"'}),
+        (r'{"path": "C:\\Users"}', {"path": r"C:\Users"}),
+    ],
+)
+def test_fuzzy_json_repairs_faults_that_come_together(text, expected):
+    assert fuzzy_json(text) == expected
+
+
 def test_fuzzy_json_invalid():
     """Test fuzzy_json with completely invalid JSON"""
     with pytest.raises(ValueError, match="Invalid JSON string"):
@@ -158,6 +175,12 @@ def test_fix_json_string_missing_array_bracket():
     json_str = '["item1", "item2"'
     result = fix_json_string(json_str)
     assert result == '["item1", "item2"]'
+
+
+def test_fix_json_string_counts_no_bracket_inside_a_string():
+    text = '{"text": "Use [brackets] and {braces} in text"}'
+    assert fix_json_string(text) == text
+    assert fix_json_string('{"a": [1, {"b": 3') == '{"a": [1, {"b": 3}]}'
 
 
 def test_fix_json_string_extra_closing_bracket():
