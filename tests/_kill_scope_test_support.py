@@ -27,7 +27,9 @@ def _guard_runner_probes_in_kill_tests(request, monkeypatch):
 @pytest.fixture(autouse=True)
 def no_descendants(monkeypatch: pytest.MonkeyPatch) -> None:
     """For tests that signal made-up pids: such a pid can belong to a real process here."""
-    monkeypatch.setattr("lionhub.orchestration.kill._snapshot_descendants", lambda pid: [])
+    monkeypatch.setattr(
+        "lionhub.orchestration.kill._snapshot_descendants", lambda pid, created=None: []
+    )
 
 
 @pytest.fixture(autouse=True)

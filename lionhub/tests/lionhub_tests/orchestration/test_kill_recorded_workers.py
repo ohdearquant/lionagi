@@ -66,7 +66,7 @@ async def test_interruption_while_a_workers_commands_end_sends_no_further_signal
     db = _CleanupDB()
     sent = _stub_recorded_groups(monkeypatch, module)
     command = (76599, 12.0)
-    monkeypatch.setattr(module, "_snapshot_descendants", lambda pid: [command])
+    monkeypatch.setattr(module, "_snapshot_descendants", lambda pid, created: [command])
     monkeypatch.setattr(module, "process_create_time", lambda pid: ("found", 12.0))
     monkeypatch.setattr(
         module,

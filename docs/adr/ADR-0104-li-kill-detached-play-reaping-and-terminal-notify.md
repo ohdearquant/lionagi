@@ -568,7 +568,7 @@ reported stopped, with no parent left to link it to the run.
 
 ### Limits
 
-A process started after the read, or one whose parent had already exited when it was read, is not
+A process started after the read, or one whose parent has exited before it is read itself, is not
 found. A process whose command line cannot be read is left alone with everything below it. A
 launcher that passes signals on to the run it started, as `uv run` does, ends that run with it.
 The gap between reading a start time and sending the signal is the one Amendment 4 accepts.
