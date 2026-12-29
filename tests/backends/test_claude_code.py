@@ -41,9 +41,11 @@ _IDENTITY = claude_code._identity  # the real read of the file the program's pat
 
 
 def _fake_exec(calls: list[dict]):
-    async def fake(cli, args, prompt, *, model, timeout, cwd=None, env=None, persist=False):
+    async def fake(
+        cli, args, prompt, *, model, timeout, cwd=None, env=None, persist=False, system=""
+    ):
         n = len(calls)
-        calls.append({"args": args, "prompt": prompt, "persist": persist})
+        calls.append({"args": args, "prompt": prompt, "persist": persist, "system": system})
         # the CLI's own shape on a resumed session: usage is per call, cost and api time accumulate
         usage = {"input_tokens": 500 + 50 * n, "output_tokens": (4, 3, 3, 5)[n]}
         return "ok", {
@@ -124,14 +126,11 @@ def test_turn_one_opens_the_session_and_later_turns_resume_it_with_only_the_new_
     asyncio.run(s([SYSTEM, IN0, SYS1]))
     asyncio.run(s([SYSTEM, IN0, M2, R3, SYS4]))
     first, second = calls
-    assert (
-        "--resume" not in first["args"]
-        and _after(first["args"], "--system-prompt") == "the profile"
-    )
+    assert "--resume" not in first["args"] and first["system"] == "the profile"
     assert first["prompt"] == "[in0] go\n\n<system turn=1/4>"
     # each call forks the point it resumes, which stays on disk as it was: the session goes on in the fork
     assert _after(second["args"], "--resume") == _after(first["args"], "--session-id")
-    assert "--fork-session" in second["args"] and "--system-prompt" not in second["args"]
+    assert "--fork-session" in second["args"] and second["system"] == ""
     assert (
         _after(second["args"], "--session-id")
         == s.session_id
@@ -186,7 +185,7 @@ def test_a_context_directive_that_frees_more_than_it_rewrites_restarts_the_sessi
     third = calls[2]
     assert s.restarts == 1 and s.session_id != old_id
     assert "--session-id" in third["args"] and "--resume" not in third["args"]
-    assert _after(third["args"], "--system-prompt") == "the profile"
+    assert third["system"] == "the profile"
     assert "the whole file" not in third["prompt"]  # the hidden result is gone
     assert "<ASSISTANT>\n<lact f1>" in third["prompt"]  # the model's own turns ride as a transcript
     assert third["prompt"].endswith("<ASSISTANT>")
@@ -245,9 +244,13 @@ def test_a_failed_call_starts_its_session_over_from_the_view_and_never_goes_on_i
     )
     argvs: list[list[str]] = []
     prompts: list[str] = []
+    told: list[str] = []
 
-    async def fake(cli, args, prompt, *, model, timeout, cwd=None, env=None, persist=False):
+    async def fake(
+        cli, args, prompt, *, model, timeout, cwd=None, env=None, persist=False, system=""
+    ):
         argvs.append(args)
+        told.append(system)
         prompts.append(prompt)
         answer = next(answers)
         if isinstance(answer, Exception):
@@ -266,7 +269,7 @@ def test_a_failed_call_starts_its_session_over_from_the_view_and_never_goes_on_i
     started, failed, after = argvs
     assert _after(failed, "--resume") == _after(started, "--session-id")
     assert ("--fork-session" in failed) is not acting  # an acting session went on in place
-    assert "--resume" not in after and _after(after, "--system-prompt") == "the profile"
+    assert "--resume" not in after and told == ["the profile", "", "the profile"]
     touched = {_after(a, "--session-id") for a in (started, failed) if "--session-id" in a}
     assert _after(after, "--session-id") not in touched
     assert prompts[2].startswith("<USER>\n[in0] go") and prompts[2].endswith(
@@ -291,7 +294,9 @@ def test_a_running_total_below_the_last_leaves_the_calls_share_unknown_and_never
     starts a session of its own, whose share is its whole total."""
     totals = iter([(0.4, 400), (0.1, 100), (0.45, 460)])
 
-    async def fake(cli, args, prompt, *, model, timeout, cwd=None, env=None, persist=False):
+    async def fake(
+        cli, args, prompt, *, model, timeout, cwd=None, env=None, persist=False, system=""
+    ):
         cost, ms = next(totals)
         envelope = {
             "usage": {"input_tokens": 10, "output_tokens": 1},
@@ -322,7 +327,7 @@ def test_another_run_on_the_same_backend_gets_its_own_session(monkeypatch):
     first, second = calls
     assert "--session-id" in second["args"] and "--resume" not in second["args"]
     assert _after(second["args"], "--session-id") != _after(first["args"], "--session-id")
-    assert _after(second["args"], "--system-prompt") == "another profile"
+    assert second["system"] == "another profile"
     assert second["prompt"] == "[in0] a different question\n\n<system turn=1/4>"
     assert s.restarts == 0  # another record, not a changed view
     asyncio.run(s([other, Message("user", "[in0] a third question", name="in0"), SYS1]))
@@ -339,9 +344,10 @@ def test_an_inputless_run_after_another_on_one_backend_is_planned_as_its_own_ses
     planned: the second run starts its own session within its own, smaller budget."""
     calls: list[tuple[list[str], str]] = []
 
-    async def fake(cli, args, prompt, *, model, timeout, cwd=None, env=None, persist=False):
+    async def fake(
+        cli, args, prompt, *, model, timeout, cwd=None, env=None, persist=False, system=""
+    ):
         calls.append((args, prompt))
-        system = _after(args, "--system-prompt") if "--system-prompt" in args else ""
         return "ok", {
             "usage": {"input_tokens": 4000 + (len(system) + len(prompt)) // 4},
             "total_cost_usd": 0.01,
@@ -369,7 +375,9 @@ def test_a_run_ends_once_its_calls_have_cost_its_budget(monkeypatch, kind, cost)
         [0.1, 0.3, 0.6]
     )  # a session tells its whole cost so far, a call by itself its own
 
-    async def fake(cli, args, prompt, *, model, timeout, cwd=None, env=None, persist=False):
+    async def fake(
+        cli, args, prompt, *, model, timeout, cwd=None, env=None, persist=False, system=""
+    ):
         return "still thinking", {"usage": {"input_tokens": 10}, "total_cost_usd": next(totals)}
 
     monkeypatch.setattr(claude_code, "_exec", fake)
@@ -430,7 +438,9 @@ def test_a_cancelled_call_lands_its_envelope_and_its_session_starts_over(monkeyp
     cancellation goes on, and a session it served starts over from the view at its next call."""
     entered = asyncio.Event()
 
-    async def hangs(cli, args, prompt, *, model, timeout, cwd=None, env=None, persist=False):
+    async def hangs(
+        cli, args, prompt, *, model, timeout, cwd=None, env=None, persist=False, system=""
+    ):
         entered.set()
         await asyncio.Event().wait()
 
@@ -584,7 +594,9 @@ def test_each_failed_session_call_lands_its_envelope_and_the_next_call_bills_onl
     prompts: list[str] = []
     resumed: list[str] = []
 
-    async def fake(cli, args, prompt, *, model, timeout, cwd=None, env=None, persist=False):
+    async def fake(
+        cli, args, prompt, *, model, timeout, cwd=None, env=None, persist=False, system=""
+    ):
         prompts.append(prompt)
         resumed.append(_after(args, "--resume") if "--resume" in args else "")
         answer = next(answers)
@@ -669,7 +681,9 @@ def test_a_session_call_the_cli_fails_lands_its_envelope_with_its_own_share(tmp_
 def test_both_chat_backends_hand_back_this_calls_prompt_count(monkeypatch):
     # fresh input, cache read and cache write together are the prompt this call sent, the CLI's own
     # context included; the actor anchors its context figure on it (lion1 ADR-0009/C2)
-    async def fake(cli, args, prompt, *, model, timeout, cwd=None, env=None, persist=False):
+    async def fake(
+        cli, args, prompt, *, model, timeout, cwd=None, env=None, persist=False, system=""
+    ):
         usage = {
             "input_tokens": 100,
             "cache_read_input_tokens": 2000,
@@ -714,7 +728,9 @@ def test_the_prompt_count_is_the_last_turns_when_the_cli_ran_several(monkeypatch
         ]
     )
 
-    async def fake(cli, args, prompt, *, model, timeout, cwd=None, env=None, persist=False):
+    async def fake(
+        cli, args, prompt, *, model, timeout, cwd=None, env=None, persist=False, system=""
+    ):
         return "ok", {"usage": next(envelopes), "num_turns": 5, "total_cost_usd": 0.01}
 
     monkeypatch.setattr(claude_code, "_exec", fake)
@@ -726,7 +742,9 @@ def test_the_prompt_count_is_the_last_turns_when_the_cli_ran_several(monkeypatch
 def test_the_runtimes_fold_restarts_the_session_from_the_folded_view(monkeypatch):
     calls: list[dict] = []
 
-    async def fake(cli, args, prompt, *, model, timeout, cwd=None, env=None, persist=False):
+    async def fake(
+        cli, args, prompt, *, model, timeout, cwd=None, env=None, persist=False, system=""
+    ):
         calls.append({"args": args, "prompt": prompt})
         return "ok", {"usage": {"input_tokens": 1, "output_tokens": 1}, "total_cost_usd": 0.0}
 
@@ -745,9 +763,13 @@ def test_the_runtimes_fold_restarts_the_session_from_the_folded_view(monkeypatch
     assert "the whole file" not in calls[2]["prompt"] and "folded" in calls[2]["prompt"]
 
 
-def _quiet(calls: list[list[str]]):
-    async def fake(cli, args, prompt, *, model, timeout, cwd=None, env=None, persist=False):
+def _quiet(calls: list[list[str]], told: list[str] | None = None):
+    async def fake(
+        cli, args, prompt, *, model, timeout, cwd=None, env=None, persist=False, system=""
+    ):
         calls.append(args)
+        if told is not None:
+            told.append(system)
         return "ok", {"usage": {"input_tokens": 1, "output_tokens": 1}, "total_cost_usd": 0.0}
 
     return fake
@@ -759,14 +781,15 @@ def test_the_fold_starts_an_acting_session_over_from_the_whole_view_even_with_no
     """The budget fold on a session that acts: the CLI's tool turns are what the figure measured over
     the budget, and every point it could go on from holds them, so it starts over."""
     calls: list[list[str]] = []
-    monkeypatch.setattr(claude_code, "_exec", _quiet(calls))
+    told: list[str] = []
+    monkeypatch.setattr(claude_code, "_exec", _quiet(calls, told))
     s = _acting()
     asyncio.run(s(_on([SYSTEM, IN0, SYS1])))
     fold = Message(
         "system", "<system turn=2/4>\nfolded: nothing older to fold", name="sys3", spec="fold"
     )
     asyncio.run(s(_on([SYSTEM, IN0, SYS1, Message("assistant", "ok", name="m2"), fold])))
-    assert "--resume" not in calls[1] and _after(calls[1], "--system-prompt") == "the profile"
+    assert "--resume" not in calls[1] and told == ["the profile", "the profile"]
     assert s.restarts == 1
 
 
@@ -823,7 +846,9 @@ def test_an_acting_session_is_handed_the_turns_server_and_only_its_tools(monkeyp
     server and no tool allowed."""
     calls: list[dict] = []
 
-    async def fake(cli, args, prompt, *, model, timeout, cwd=None, env=None, persist=False):
+    async def fake(
+        cli, args, prompt, *, model, timeout, cwd=None, env=None, persist=False, system=""
+    ):
         calls.append({"args": args, "cwd": cwd, "env": env, "states": [s.state for s in servers]})
         return "ok", {
             "usage": {"input_tokens": 1, "output_tokens": 1},
@@ -926,7 +951,7 @@ def test_an_acting_session_refuses_a_call_it_cannot_offer_tools_for_before_anyth
 
 # a program that prints its release when asked, and otherwise writes down its arguments and its prompt
 # and answers; numbered, so a case reads each call it made
-RECORDS = """import json, sys
+RECORDS = """import json, os, sys
 from pathlib import Path
 
 here = Path(sys.argv[0]).parent
@@ -936,7 +961,11 @@ if sys.argv[1:] == ['--version']:
     sys.exit(0)
 prompt = sys.stdin.read()
 n = len(list(here.glob('argv-*.json'))) + 1
-(here / f'argv-{n}.json').write_text(json.dumps({'argv': sys.argv[1:], 'prompt': prompt}))
+system = None
+if '--system-prompt-file' in sys.argv:
+    path = sys.argv[sys.argv.index('--system-prompt-file') + 1]
+    system = {'path': path, 'text': Path(path).read_text(), 'mode': os.stat(path).st_mode & 0o777}
+(here / f'argv-{n}.json').write_text(json.dumps({'argv': sys.argv[1:], 'system': system, 'prompt': prompt}))
 print(json.dumps({
     'type': 'result', 'subtype': 'success', 'is_error': False, 'result': 'ok', 'session_id': f's{n}',
     'total_cost_usd': 0.01, 'usage': {'input_tokens': 10, 'output_tokens': 1},
@@ -953,6 +982,15 @@ def _program(
     cli.chmod(0o755)
     (directory / "release").write_text(release)
     return str(cli)
+
+
+# the flags every call ends in
+FIXED = [
+    *("--tools", ""),
+    *("--setting-sources", ""),
+    "--strict-mcp-config",
+    "--disable-slash-commands",
+]
 
 
 def _argvs(directory: Path) -> list[dict]:
@@ -975,7 +1013,11 @@ def test_every_call_starts_the_program_with_its_tools_off_its_settings_unread_an
         a = seen["argv"]
         assert a[:3] == ["-p", "--output-format", "json"]
         assert _last(a, "--tools") == "" and _last(a, "--setting-sources") == ""
-        assert a[-5:] == ["--tools", "", "--setting-sources", "", "--strict-mcp-config"]
+        assert a[-6:] == FIXED
+        # the system prompt is in a file of this user's alone, gone with the call, and on no command line
+        system = seen["system"]
+        assert system["text"] == "the profile" and system["mode"] == 0o600
+        assert not Path(system["path"]).exists() and "the profile" not in " ".join(a)
         assert "--mcp-config" not in a and "--allowedTools" not in a
         assert not any("permission" in arg or "dangerously" in arg for arg in a)
     assert (
@@ -983,11 +1025,58 @@ def test_every_call_starts_the_program_with_its_tools_off_its_settings_unread_an
         and "--no-session-persistence" not in session["argv"]
     )
     assert chat["prompt"] == "<USER>\n[in0] go\n</USER>\n\n<ASSISTANT>"
-    assert (
-        _after(chat["argv"], "--max-turns") == "1"
-        and _after(chat["argv"], "--system-prompt") == "the profile"
-    )
+    assert _after(chat["argv"], "--max-turns") == "1"
     assert session["prompt"] == "[in0] go\n\n<system turn=1/4>"
+
+
+@pytest.mark.parametrize("ends", ["fails", "hangs", "cancelled", "cannot-start"])
+def test_the_file_of_the_system_prompt_is_gone_however_the_call_ends(tmp_path, monkeypatch, ends):
+    files = tmp_path / "files"
+    files.mkdir()
+    monkeypatch.setattr(claude_code.tempfile, "tempdir", str(files))
+    seen = tmp_path / "seen"
+    script = f"""import sys, time
+from pathlib import Path
+path = sys.argv[sys.argv.index('--system-prompt-file') + 1]
+Path({str(seen)!r}).write_text(Path(path).read_text())
+if {ends!r} == 'fails':
+    sys.exit('no')
+time.sleep(30)
+"""
+    cli = _program(tmp_path / "p", script=script)
+    if ends == "cannot-start":
+        Path(cli).write_text("#!/no/such/interpreter")
+    backend = ClaudeCode(cli=cli, timeout=2.0 if ends == "hangs" else 20.0)
+
+    async def main():
+        call = asyncio.create_task(backend([SYSTEM, IN0]))
+        if ends == "cancelled":
+            while not seen.exists() or not seen.read_text():
+                await asyncio.sleep(0.01)
+            assert len(list(files.iterdir())) == 1
+            call.cancel()
+        await call
+
+    with pytest.raises(asyncio.CancelledError if ends == "cancelled" else ClaudeCodeError):
+        asyncio.run(asyncio.wait_for(main(), 25))
+    assert list(files.iterdir()) == [] and len(backend.calls) == 1
+    assert ends == "cannot-start" or seen.read_text() == "the profile"
+
+
+def test_a_system_prompt_longer_than_a_command_line_may_be_is_sent_whole(tmp_path):
+    long = "a rule. " * 300_000
+    asyncio.run(ClaudeCode(cli=_program(tmp_path))([Message("system", long), IN0]))
+    assert _argvs(tmp_path)[0]["system"]["text"] == long
+
+
+def test_a_system_prompt_that_cannot_be_written_ends_the_call_before_the_program_starts(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(claude_code.tempfile, "tempdir", str(tmp_path / "gone"))
+    backend = ClaudeCode(cli=_program(tmp_path / "p"))
+    with pytest.raises(ClaudeCodeError, match="the system prompt could not be written"):
+        asyncio.run(backend([SYSTEM, IN0]))
+    assert _argvs(tmp_path / "p") == [] and backend.calls[0]["total_cost_usd"] is None
 
 
 @pytest.mark.parametrize(
@@ -1102,7 +1191,7 @@ def test_an_acting_session_runs_the_runs_handlers_through_the_turns_server_and_t
     assert len(results) == 1 and results[0].content.ok and results[0].content.value == "noted hello"
     argv = acted["argv"]
     # the fixed flags come last, after every argument the session adds, so none is named again
-    assert argv[-5:] == ["--tools", "", "--setting-sources", "", "--strict-mcp-config"]
+    assert argv[-6:] == FIXED
     assert _last(argv, "--tools") == "" and _last(argv, "--setting-sources") == ""
     assert argv.count("--mcp-config") == 1
     assert _after(argv, "--allowedTools") == "mcp__lionagi" and acted["mode"] == 0o600
@@ -1168,7 +1257,9 @@ def test_two_runs_whose_calls_overlap_keep_their_own_session_and_bill(monkeypatc
     runs: dict[str, str] = {}
     cost = {("A", 1): 0.4, ("B", 1): 0.1, ("A", 2): 0.6}  # the CLI's cost accumulates per session
 
-    async def fake(cli, args, prompt, *, model, timeout, cwd=None, env=None, persist=False):
+    async def fake(
+        cli, args, prompt, *, model, timeout, cwd=None, env=None, persist=False, system=""
+    ):
         resumed = _after(args, "--resume") if "--resume" in args else None
         run = next((r for r in ("A", "B") if f"{r}-first" in prompt), None) or runs[resumed]
         runs[_after(args, "--session-id")] = run
@@ -1226,7 +1317,9 @@ def test_a_failure_of_one_run_while_another_is_current_starts_only_its_own_sessi
     entered, release = asyncio.Event(), asyncio.Event()
     argvs: dict[str, list[list[str]]] = {"A": [], "B": []}
 
-    async def fake(cli, args, prompt, *, model, timeout, cwd=None, env=None, persist=False):
+    async def fake(
+        cli, args, prompt, *, model, timeout, cwd=None, env=None, persist=False, system=""
+    ):
         resumed = _after(args, "--resume") if "--resume" in args else None
         run = "A" if "A-" in prompt or resumed in _ids(argvs["A"]) else "B"
         argvs[run].append(args)
@@ -1297,13 +1390,15 @@ def _forking(*texts: str):
     total: dict[str | None, float] = {None: 0.0}
     replies = iter(texts)
 
-    async def fake(cli, args, prompt, *, model, timeout, cwd=None, env=None, persist=False):
+    async def fake(
+        cli, args, prompt, *, model, timeout, cwd=None, env=None, persist=False, system=""
+    ):
         base = _after(args, "--resume") if "--resume" in args else None
         sid = _after(args, "--session-id")
         text = next(replies)
         chars = held[base] + len(prompt)
         held[sid], total[sid] = chars + len(text), total[base] + 0.01
-        calls.append({"args": args, "prompt": prompt, "count": 4000 + chars // 4})
+        calls.append({"args": args, "prompt": prompt, "count": 4000 + chars // 4, "system": system})
         usage = {"input_tokens": 4000 + chars // 4, "output_tokens": 1}
         return text, {"usage": usage, "total_cost_usd": total[sid], "session_id": sid}
 
@@ -1388,7 +1483,7 @@ def test_a_hide_that_frees_more_than_it_rewrites_forks_from_the_point_before_it(
     asyncio.run(s(three))
     third = calls[2]
     assert _after(third["args"], "--resume") == _after(calls[0]["args"], "--session-id")
-    assert "--fork-session" in third["args"] and "--system-prompt" not in third["args"]
+    assert "--fork-session" in third["args"] and third["system"] == ""
     assert (
         third["prompt"].startswith("<USER>\n[hidden;")
         and f"<ASSISTANT>\n{HIDE}\n</ASSISTANT>" in third["prompt"]
@@ -1476,10 +1571,7 @@ def test_with_no_point_left_intact_the_session_starts_over_from_the_whole_view(m
     three = [SYSTEM, m["in0"], summary, m["s4"], m["t5"], m["r6"], m["s7"]]
     asyncio.run(s(three))
     third = calls[2]
-    assert (
-        "--resume" not in third["args"]
-        and _after(third["args"], "--system-prompt") == "the profile"
-    )
+    assert "--resume" not in third["args"] and third["system"] == "the profile"
     assert third["prompt"].startswith("<USER>\n[_in0]") and "n" * 100 not in third["prompt"]
     assert s.restarts == 1
 

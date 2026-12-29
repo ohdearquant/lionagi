@@ -131,8 +131,8 @@ def test_anthropic_marks_nothing_to_be_cached_without_a_cache_life():
 def test_the_one_shot_claude_code_backend_passes_its_effort(monkeypatch):
     ran = []
 
-    async def run(cli, args, prompt, **_):
-        ran.append(args)
+    async def run(cli, args, prompt, *, system, **_):
+        ran.append((args, system))
         return "ok", {"total_cost_usd": 0}
 
     async def check(self, cli, env, model, calls):
@@ -143,6 +143,6 @@ def test_the_one_shot_claude_code_backend_passes_its_effort(monkeypatch):
     for effort in (None, "low"):
         asyncio.run(claude_code.ClaudeCode(cli="/bin/claude", effort=effort)([HEAD, ASK]))
     assert ran == [
-        ["--max-turns", "1", "--system-prompt", "You count."],
-        ["--max-turns", "1", "--effort", "low", "--system-prompt", "You count."],
+        (["--max-turns", "1"], "You count."),
+        (["--max-turns", "1", "--effort", "low"], "You count."),
     ]

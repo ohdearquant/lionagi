@@ -87,7 +87,10 @@ def test_an_unknown_release_is_checked_once_by_its_own_record_and_then_started(t
     assert "the caller's own words" in call["prompt"] and not call["to"]
     assert "the caller's own words" not in json.dumps(check)
     argv = check["argv"]
-    assert argv[-5:] == [*claude_code._FIXED] and "--no-session-persistence" in argv
+    assert (
+        argv[-len(claude_code._FIXED) :] == [*claude_code._FIXED]
+        and "--no-session-persistence" in argv
+    )
     assert argv[argv.index("--model") + 1] == "haiku"
     config = argv[argv.index("--mcp-config") + 1]
     # everything the check made is gone with it: the record, the directory it ran in, the turn's server

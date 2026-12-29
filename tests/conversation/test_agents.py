@@ -20,8 +20,11 @@ def claude(monkeypatch):
     async def version(cli, env):
         return 0, "9.9.9 (Claude Code)"
 
-    async def ran(cli, args, prompt, *, model, timeout, cwd=None, env=None, persist=False):
-        sent.append({"args": args, "prompt": prompt, "model": model, "persist": persist})
+    async def ran(
+        cli, args, prompt, *, model, timeout, cwd=None, env=None, persist=False, system=""
+    ):
+        call = {"args": args, "prompt": prompt, "model": model, "persist": persist}
+        sent.append({**call, "system": system})
         return f"{TOLD} {len(sent)}", {
             "usage": {"input_tokens": 9, "output_tokens": 4},
             "total_cost_usd": 0.25,
@@ -73,7 +76,7 @@ async def test_each_call_of_claude_code_is_the_conversation_as_it_stands(claude)
     )
     for call in claude:  # no session is kept, and none is gone back to
         assert call["persist"] is False and "--resume" not in call["args"]
-        assert call["model"] == "haiku" and "--system-prompt" not in call["args"]
+        assert call["model"] == "haiku" and call["system"] == ""
     assert [log.content["total_cost_usd"] for log in b.logs] == [0.25, 0.25]
 
 

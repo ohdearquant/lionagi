@@ -9,8 +9,9 @@ gained since the last, so the provider's prompt cache can hit on the unchanged p
 that server's MCP configuration, so the model calls the actor's handlers inside the call, and each
 call lands on the run's record through `Actor.call`, checked as any command is.
 
-Both start the program with its built-in tools off (`--tools ''`), `--setting-sources ''` and
-`--strict-mcp-config`, so the turn's server is the only tool channel it has. Without the second the
+Both start the program with its built-in tools off (`--tools ''`), `--setting-sources ''`,
+`--strict-mcp-config` and `--disable-slash-commands`, so the turn's server is the only tool channel it
+has and a prompt that begins with a slash is read as text (ADR-0157 Amendment 10). Without the second the
 CLI loads every CLAUDE.md and settings file it can find, measured at 34k cached input tokens per call
 against 3.9k without. Without the third the account's claude.ai-connected MCP servers stay in the
 request even under `--tools ''`, and a model given any tool can emit a tool call (measured: Sonnet
@@ -19,6 +20,9 @@ built-in tools off, every tool call reaches the turn's server and is checked whe
 The flags leave two things on, which `_SWITCHES` turns off in the child's environment: the advisor, a
 second model the first may hand the whole conversation to, and tool search, which holds tools back from
 the request until the model searches for them (ADR-0157 Amendment 5).
+
+The system prompt goes in a file only this user can read, gone when the call ends: a command line is
+shown to every user of the machine, and is limited in length (ADR-0157 Amendment 10).
 
 Before any prompt goes out a backend reads the program's release. One `MEASURED` names goes on. Any
 other is checked first (ADR-0157 Amendment 9): the program is asked for one short answer, started as an
@@ -63,6 +67,7 @@ import time
 import uuid
 from collections import Counter
 from collections.abc import Iterator
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -78,12 +83,9 @@ __all__ = ("MEASURED", "ClaudeCode", "ClaudeCodeError", "ClaudeCodeSession")
 # the program's releases whose tools were measured through this backend as built: the model offered
 # only the turn's server tools, called by name with no tool search between. Every other release is
 # checked by its own record of one request before any prompt (`_offers`, ADR-0157 Amendment 9).
-# 2.1.353 was also measured with no environment given (2026-12-21):
-# started under `_ENV_KEPT` alone with the fixed flags, it found its login through the home
-# directory with no provider key and answered one turn. It was measured by use on 2026-12-22
-# (`scripts/measure_cli_release.py`, ADR-0157 Amendments 4 and 7): its own tools took effect in the
-# control, which ran on an API credential, and with them off none was offered and none took effect
-MEASURED: tuple[str, ...] = ("2.1.353",)
+# None stands here: 2.1.353 was measured by use (2026-12-22, `scripts/measure_cli_release.py`,
+# ADR-0157 Amendments 4 and 7) with other fixed flags than `_FIXED` now holds (Amendment 10)
+MEASURED: tuple[str, ...] = ()
 
 
 class ClaudeCodeError(RuntimeError):
@@ -145,11 +147,15 @@ class ClaudeCode:
         args = ["--max-turns", "1"]
         if self.effort:
             args += ["--effort", self.effort]
-        if system:
-            args += ["--system-prompt", system]
         try:
             text, envelope = await _exec(
-                program, args, prompt, model=self.model, timeout=self.timeout, env=self.env
+                program,
+                args,
+                prompt,
+                model=self.model,
+                timeout=self.timeout,
+                env=self.env,
+                system=system,
             )
         except ClaudeCodeError as e:
             failed = {**(e.envelope or {"total_cost_usd": None}), "error": _clipped(str(e))}
@@ -333,8 +339,6 @@ class ClaudeCodeSession:
         sid = self.session_id if step.kind == "start" else str(uuid.uuid4())
         if step.base is None:
             args += ["--session-id", sid]
-            if system:
-                args += ["--system-prompt", system]
         elif (
             server is not None
         ):  # an acting session goes on in place: its points past the latest are not kept
@@ -370,6 +374,8 @@ class ClaudeCodeSession:
                     cwd=self.cwd,
                     env=self.env,
                     persist=True,
+                    # a session resumed keeps the one it was started with
+                    system=system if step.base is None else "",
                 )
             finally:
                 if server is not None:
@@ -589,7 +595,7 @@ async def _accepted(
         "release": release,
         "lionagi": mcp_server._version(),
         "model": model,
-        "args": [*_FIXED, *_check_args("")],
+        "args": [*_FIXED, "--system-prompt-file", _CHECK_SYSTEM, *_check_args("")],
         "switches": _SWITCHES,
         "env": {k: v for k, v in child.items() if k == "HOME" or k not in _ENV_KEPT},
     }
@@ -616,7 +622,6 @@ class _Listed(BaseModel):
 def _check_args(config: str) -> list[str]:
     return [
         *("--allowedTools", f"mcp__{_CHECK_SERVER}"),
-        *("--system-prompt", "Answer with the one word asked for."),
         *("--mcp-config", config),
     ]
 
@@ -660,6 +665,7 @@ async def _offers(
                     timeout=_CHECK_S,
                     cwd=work,
                     env={**_child_env(env), **_records(records)},
+                    system=_CHECK_SYSTEM,
                 )
         except (ClaudeCodeError, OSError, ToolServerError) as e:
             spent = getattr(e, "envelope", None) or {"total_cost_usd": None}
@@ -844,6 +850,29 @@ def _delta(envelope: dict, prev: dict | None) -> dict:
     return out
 
 
+@contextmanager
+def _system_file(system: str) -> Iterator[str | None]:
+    """The path of a file that holds the system prompt and that this user alone can read, gone when the
+    call ends however it ends; None when there is no system prompt."""
+    if not system:
+        yield None
+        return
+    try:
+        fd, path = tempfile.mkstemp(prefix="lionagi-system-", suffix=".txt")  # 0o600
+    except OSError as e:
+        raise ClaudeCodeError(f"the system prompt could not be written: {e}") from None
+    try:
+        try:
+            with os.fdopen(fd, "wb") as file:
+                file.write(system.encode())
+        except (OSError, ValueError) as e:  # no room, or text that is not UTF-8
+            raise ClaudeCodeError(f"the system prompt could not be written: {e}") from None
+        yield path
+    finally:
+        with suppress(OSError):
+            os.unlink(path)
+
+
 async def _exec(
     cli: str,
     args: list[str],
@@ -854,6 +883,7 @@ async def _exec(
     cwd: str | Path | None = None,
     env: dict[str, str] | None = None,
     persist: bool = False,
+    system: str = "",
 ) -> tuple[str, dict]:
     argv = [cli, "-p", "--output-format", "json"]
     if not persist:
@@ -861,23 +891,26 @@ async def _exec(
     if model:
         argv += ["--model", model]
     argv += args
-    # the program's own tools off, no settings or CLAUDE.md read, and no MCP server but one the call
-    # names (ADR-0157 D6): in one place and last, so no caller's arguments can leave any of them out
-    # or name them again after them
-    argv += _FIXED
-    try:
-        proc = await _child.start(
-            *argv,
-            stdin=True,
-            cwd=cwd or None,
-            env={**_child_env(env), **_SWITCHES},  # last, as the flags are
-        )
-    except OSError as e:
-        raise ClaudeCodeError(f"claude could not start: {type(e).__name__}: {e}") from None
-    try:
-        out, err = await proc.communicate(prompt.encode(), timeout)
-    except TimeoutError:
-        raise ClaudeCodeError(f"claude did not answer within {timeout}s") from None
+    with _system_file(system) as path:
+        if path is not None:
+            argv += ["--system-prompt-file", path]
+        # the program's own tools off, no settings or CLAUDE.md read, no MCP server but one the call
+        # names, and no command read out of a prompt (ADR-0157 D6 and Amendment 10): in one place and
+        # last, so no caller's arguments can leave any of them out or name them again after them
+        argv += _FIXED
+        try:
+            proc = await _child.start(
+                *argv,
+                stdin=True,
+                cwd=cwd or None,
+                env={**_child_env(env), **_SWITCHES},  # last, as the flags are
+            )
+        except OSError as e:
+            raise ClaudeCodeError(f"claude could not start: {type(e).__name__}: {e}") from None
+        try:
+            out, err = await proc.communicate(prompt.encode(), timeout)
+        except TimeoutError:
+            raise ClaudeCodeError(f"claude did not answer within {timeout}s") from None
     if proc.returncode != 0:
         # the CLI reports some failures as a JSON result on stdout with nothing on stderr: a turn the
         # model ended with stop_reason "refusal" and no text is one (seen on a code-review prompt);
@@ -992,9 +1025,16 @@ _DIAGNOSTIC_CHARS = (
 _RELEASE_S = 60.0  # how long the program has to print its release
 _CHECK_S = 120.0  # how long it has to answer the check of a release
 _CHECK_SERVER = "lionagi"
+_CHECK_SYSTEM = "Answer with the one word asked for."
 _CHECK_BOX = "check-of-claude-code-"  # and a random end: nothing kept beside it begins so
-# the flags of every call: the program's own tools off, no settings read, no MCP server but the turn's
-_FIXED = ("--tools", "", "--setting-sources", "", "--strict-mcp-config")
+# the flags of every call: the program's own tools off, no settings read, no MCP server but the turn's,
+# no slash command or skill
+_FIXED = (
+    *("--tools", ""),
+    *("--setting-sources", ""),
+    "--strict-mcp-config",
+    "--disable-slash-commands",
+)
 # set for every call over whatever environment the child is given: what `--tools ''` leaves on, off
 _SWITCHES = {"CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "1", "ENABLE_TOOL_SEARCH": "false"}
 # what a child is given of this process's environment when the backend is given none: its home, user,
