@@ -118,7 +118,7 @@ class InstructionContent(MessageContent):
             base_exclude.discard("response_format")
         if exclude is not None:
             base_exclude.update(exclude)
-        # Use explicit class reference for Python 3.10 slots-dataclass compat.
+        # Not super(): a dataclass with slots is a new class, and super() still names the old one.
         from lionagi.ln.types import DataClass
 
         return DataClass.to_dict(

@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
-"""Locks, semaphores, capacity limiters and events for tasks.
+"""Locks, semaphores and capacity limiters for tasks.
 
 ``asyncio``'s own lock and semaphore stay with the first event loop that had to wait on them. A `DataLogger` outlives an
 ``asyncio.run``, so these keep no loop: only a waiting task belongs to one.
@@ -17,10 +17,7 @@ __all__ = (
     "Lock",
     "Semaphore",
     "CapacityLimiter",
-    "Event",
 )
-
-Event = asyncio.Event
 
 
 class _Places:

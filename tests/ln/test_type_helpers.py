@@ -7,7 +7,7 @@ from typing import Annotated, Any, Optional, Union
 import pytest
 from pydantic import BaseModel
 
-from lionagi.ln import is_pydantic_model_class, is_union_type
+from lionagi.ln import is_pydantic_model_class
 
 
 class Example(BaseModel):
@@ -77,18 +77,3 @@ def test_type_helpers_preserve_lazy_pydantic_import():
         [sys.executable, "-c", code], capture_output=True, text=True, timeout=30
     )
     assert result.returncode == 0, result.stderr
-
-
-@pytest.mark.parametrize(
-    ("annotation", "expected"),
-    [
-        (Optional[int], True),
-        (int | None, True),
-        (int | str, True),
-        (int, False),
-        (42, False),
-        (Annotated[Optional[int], "metadata"], False),
-    ],
-)
-def test_union_check_distinguishes_wrappers_and_values(annotation, expected):
-    assert is_union_type(annotation) is expected

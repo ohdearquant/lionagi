@@ -4,7 +4,8 @@
 - **Kind**: Aspirational
 - **Implementation-status**: partial: steps 2 and 3 of D8 are done. `Messages` replaces `MessageManager` and the tools of a
   Branch stand alone without `ActionManager` (D3); `FunctionCalling` is a record and `Event` leaves (D3, D4); the messages
-  between Branches leave (D5); `Pile` and `Progression` leave (D2, Amendment 2)
+  between Branches leave (D5); `Pile` and `Progression` leave (D2, Amendment 2); what Python 3.11 has is used from
+  Python (Amendment 3)
 - **Area**: core-data-model
 - **Date**: 2026-12-27
 - **Relations**: amends [ADR-0145](ADR-0145-lionagi-2-0-0-compatibility.md) D1 and
@@ -55,6 +56,30 @@ Required checks, besides D2's:
 - No module of lionagi 2.0 imports `Pile` or `Progression`, and importing either from `lionagi` or `lionagi.protocols.generic`
   raises `ImportError`.
 - A Branch, a Session and a graph saved with 1.x load, and their messages, Branches, nodes and edges keep their order.
+
+## Amendment 3 (2026-12-28): what Python 3.11 has is used from Python
+
+lionagi 2.0 needs Python 3.11. This changes D6 as signed, by D1's rule: a helper that only names something of Python's leaves,
+and so does one that nothing in lionagi calls now that `Pile` is gone.
+
+- `lionagi.ln.concurrency` keeps `CancelScope`, `move_on_after`, `TaskGroup`, `create_task_group`, `Lock`, `Semaphore`,
+  `CapacityLimiter`, `run_sync` and `is_coro_func`. Its other names leave: `fail_after` is `asyncio.timeout`, and
+  `gather`, `sleep`, `current_time`, `Event`, `ConcurrencyEvent`, `get_cancelled_exc_class`, `is_cancelled`, `non_cancel_subgroup`,
+  `maybe_await` and the two exception groups are `asyncio`'s, Python's, or one line.
+- `asyncio.TaskGroup` does not take the place of `TaskGroup`. On Python 3.11 and 3.12 a failure in it leaves its host counted as
+  cancelled, and a timeout around it no longer knows its own cancellation. It also goes on when one of its tasks is cancelled by
+  itself. `asyncio.Lock` and `asyncio.Semaphore` stay with the first event loop that waited on them, and a `DataLogger` outlives one.
+- `compute_hash`, `hash_file`, `HashAlgorithm` and `MAX_HASH_INPUT_BYTES` leave for `hashlib`, whose `file_digest` is new in 3.11.
+  The hashes recorded for trusted plugins stay the same.
+- `async_synchronized`, `union_members`, `is_union_type`, and the filters of `lionagi.ln.types` with `Spec.q`, leave.
+- `lionagi/_toml.py` leaves. `tomllib` reads TOML and does not write it, so a writer is still needed to record a trusted plugin.
+  The data converter has the same one, and that one is used.
+
+Required checks, besides D6's:
+
+- Each name has a row in the guide, and 1.x warns of it before the final 2.0.0.
+- A plugin trusted before the change is trusted after it.
+- A flow that is cancelled, paused, or stopped by its deadline ends as before.
 
 ## Context
 
@@ -234,7 +259,7 @@ that still imports it is told so by an `ImportError` and not by an object of ano
 - The eleven names `lionagi` itself exports from `ln` stay: `alcall`, `lcall`, `to_list`, `to_dict`, `json_dumps`, `DataClass`,
   `Operable`, `Params`, `Spec`, `Undefined`, `Unset`.
 - `lionagi.ln.concurrency` is written over `asyncio`. The runtime calls `asyncio` directly, so a Branch runs on nothing else
-  today. The names lionagi uses stay.
+  today. The names Amendment 3 lists stay.
 - `__all__` of `lionagi.libs` packages is emptied: what is left there serves lionagi, except the three names above.
 
 ### D7: dependencies

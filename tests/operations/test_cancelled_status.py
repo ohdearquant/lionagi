@@ -8,7 +8,6 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from lionagi.ln.concurrency import get_cancelled_exc_class
 from lionagi.operations.node import Operation
 from lionagi.protocols.generic.event import EventStatus
 
@@ -37,7 +36,7 @@ async def test_operation_cancelled_status():
     await asyncio.wait_for(started.wait(), timeout=2.0)  # Wait for task to actually start
     task.cancel()
 
-    with pytest.raises(get_cancelled_exc_class()):
+    with pytest.raises(asyncio.CancelledError):
         await task
 
     # Verify the operation has CANCELLED status
@@ -88,7 +87,7 @@ async def test_cancelled_vs_failed_status():
 
     try:
         await task
-    except get_cancelled_exc_class():
+    except asyncio.CancelledError:
         pass  # Expected
 
     # Cancelled operation should have CANCELLED status

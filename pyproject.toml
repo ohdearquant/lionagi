@@ -240,7 +240,7 @@ pythonVersion = "3.11"
 strictParameterNoneValue = false
 # Type-hygiene backlog (~1.4k findings, 2026-07-17): surfaced as warnings so
 # editors reserve errors for genuine breakage. Re-promote per-rule as the
-# sweep burns files down (start: session/branch.py, protocols/generic/pile.py).
+# sweep burns files down (start: conversation/branch.py).
 reportArgumentType = "warning"
 reportAttributeAccessIssue = "warning"
 reportOptionalMemberAccess = "warning"

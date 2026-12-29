@@ -24,21 +24,9 @@ def test_naive_iso_string_is_utc(value):
     assert _utils.coerce_created_at(value) == datetime(2025, 1, 1, tzinfo=UTC)
 
 
-@pytest.mark.parametrize("suffix", ["Z", "z"])
+@pytest.mark.parametrize("suffix", ["Z", "z", "+00:00", ""])
 @pytest.mark.parametrize("fraction", ["", ".1", ".12", ".123", ".1234", ".123456", ".1234567"])
-def test_trailing_z_is_normalized_before_python_iso_parser(monkeypatch, suffix, fraction):
-    class LegacyDatetime(datetime):
-        @classmethod
-        def fromisoformat(cls, value):
-            # Python 3.10 does not accept the UTC designator itself.
-            if value.endswith(("Z", "z")):
-                raise ValueError("Invalid isoformat string")
-            fractional = re.search(r"\.(\d+)", value)
-            if fractional and len(fractional[1]) not in (3, 6):
-                raise ValueError("Invalid isoformat string")
-            return super().fromisoformat(value)
-
-    monkeypatch.setattr(_utils, "datetime", LegacyDatetime)
+def test_every_length_of_fraction_and_both_forms_of_z_are_read(suffix, fraction):
     assert _utils.coerce_created_at(f"2025-01-01T00:00:00{fraction}{suffix}") == datetime(
         2025, 1, 1, microsecond=int((fraction[1:] + "000000")[:6]), tzinfo=UTC
     )

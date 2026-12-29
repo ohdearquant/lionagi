@@ -20,15 +20,10 @@ from uuid import UUID
 from lionagi._errors import ExecutionError, OperationError
 from lionagi.ln import AlcallParams, coerce_created_at, to_dict
 from lionagi.ln.concurrency import (
-    BaseExceptionGroup,
     CancelScope,
     CapacityLimiter,
-    ConcurrencyEvent,
     Lock,
     create_task_group,
-    current_time,
-    get_cancelled_exc_class,
-    is_cancelled,
 )
 from lionagi.operations._unrecorded import unrecorded_in
 from lionagi.operations.node import Operation, create_operation
@@ -141,7 +136,7 @@ def _refusal(error: BaseException) -> BaseException | None:
     if refusal is None:
         return None
     for other in _leaf_errors(error):
-        if other is refusal or is_cancelled(other):
+        if other is refusal or isinstance(other, asyncio.CancelledError):
             continue
         logger.warning("flow error alongside the refusal that is raised: %s", other)
     return refusal
@@ -288,7 +283,7 @@ class DependencyAwareExecutor:
         # Operations announced as queued, by id. Anything in here is owed a
         # terminal signal, whether or not execution ever reached it.
         self._queued_announced: dict[Any, Operation] = {}
-        self._pause_event: ConcurrencyEvent | None = None
+        self._pause_event: asyncio.Event | None = None
         # An operation was cancelled. The task group ends with it, but only after the tasks that
         # were waiting for it, or for its place, have woken: they start nothing.
         self._ending = False
@@ -305,7 +300,7 @@ class DependencyAwareExecutor:
             executor_ref["executor"] = self
         for node in graph.internal_nodes.values():
             if isinstance(node, Operation):
-                self.completion_events[node.id] = ConcurrencyEvent()
+                self.completion_events[node.id] = asyncio.Event()
 
                 # If operation is already completed, mark it and store results
                 if node.execution.status == EventStatus.COMPLETED:
@@ -333,7 +328,7 @@ class DependencyAwareExecutor:
                     await self._alcall(nodes, self._execute_operation, limiter=limiter)
                 finally:
                     self._tg = None
-        except (get_cancelled_exc_class(), KeyboardInterrupt, SystemExit):
+        except (asyncio.CancelledError, KeyboardInterrupt, SystemExit):
             # Any entry point that announces must also sweep. Announcing is
             # structural -- one helper, called from every path -- but this
             # sweep is hand-placed per entry point, so a new path gets the
@@ -558,7 +553,7 @@ class DependencyAwareExecutor:
     def pause(self) -> None:
         """Install a pause gate at the next operation boundary; idempotent."""
         if self._pause_event is None:
-            self._pause_event = ConcurrencyEvent()
+            self._pause_event = asyncio.Event()
 
     def resume(self) -> None:
         """Release the pause gate; idempotent. A later pause() installs a fresh event."""
@@ -769,7 +764,11 @@ class DependencyAwareExecutor:
     def _defer_if_expired(self, operation: Operation) -> bool:
         """End the queued attempt, leaving the assignment pending for resume."""
         admission = self._admission
-        if admission is None or admission.deadline is None or current_time() < admission.deadline:
+        if (
+            admission is None
+            or admission.deadline is None
+            or asyncio.get_running_loop().time() < admission.deadline
+        ):
             return False
         admission.deferred.add(operation.id)
         self._emit_abandoned_terminal(operation, "cancelled", require_started=False)
@@ -1020,7 +1019,7 @@ class DependencyAwareExecutor:
 
                 await self._operation_ended(operation)
 
-        except (get_cancelled_exc_class(), KeyboardInterrupt, SystemExit):
+        except (asyncio.CancelledError, KeyboardInterrupt, SystemExit):
             # Cancellation (task-group teardown, timeout, abandonment) skips
             # the normal completed/failed paths above; emit the terminal
             # this started operation is still owed so it never renders as
@@ -1525,7 +1524,7 @@ class ReactiveExecutor(DependencyAwareExecutor):
                     tg.start_soon(self._run_tracked, node)
             if self._ending:  # what was added since then was announced, and never started
                 self._cancel_announced_unfinished()
-        except (get_cancelled_exc_class(), KeyboardInterrupt, SystemExit):
+        except (asyncio.CancelledError, KeyboardInterrupt, SystemExit):
             # Any entry point that announces must also sweep -- see the note
             # at the first of these. Hand-placed, so a new entry point repeats
             # it or leaves its announced operations queued forever.
@@ -1600,7 +1599,7 @@ class ReactiveExecutor(DependencyAwareExecutor):
                                 tg.start_soon(self._run_tracked, node)
                         if self._ending:  # as in execute
                             self._cancel_announced_unfinished()
-                    except get_cancelled_exc_class():
+                    except asyncio.CancelledError:
                         # Any entry point that announces must also sweep -- see the
                         # note at the first of these. Hand-placed, so a new entry
                         # point repeats it or strands its announced operations.
@@ -1628,7 +1627,7 @@ class ReactiveExecutor(DependencyAwareExecutor):
             self._result_sink = None
             if not driver_done.is_set():  # early break / consumer close: tear down
                 driver_cancel_scope.cancel()
-                with contextlib.suppress(get_cancelled_exc_class(), Exception):
+                with contextlib.suppress(asyncio.CancelledError, Exception):
                     await driver_done.wait()
         if driver_errors:
             # A refusal settles announced nodes the way the driver's own cancellation path
@@ -1882,7 +1881,7 @@ class ReactiveExecutor(DependencyAwareExecutor):
                     edges[0].label = ["escalation"]
                 else:
                     self.graph.add_node(child)
-                self.completion_events[child.id] = ConcurrencyEvent()
+                self.completion_events[child.id] = asyncio.Event()
 
             edge = None
             if not splice_after_emitter and not independent and emitter_id is not None:

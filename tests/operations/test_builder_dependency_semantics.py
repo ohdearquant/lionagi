@@ -8,8 +8,12 @@ serialized fan completes fine, it is only slow.
 
 from __future__ import annotations
 
+import asyncio
 from collections import Counter
 
+import pytest
+
+from lionagi import Session
 from lionagi.operations.builder import ExpansionStrategy, OperationGraphBuilder
 
 
@@ -33,6 +37,43 @@ def test_empty_depends_on_builds_a_fan_not_a_chain():
 
     incoming = {str(e.tail) for e in builder.graph.internal_edges.values()}
     assert incoming == {str(sink)}
+
+
+def test_a_dependency_given_as_text_makes_its_edge():
+    builder = OperationGraphBuilder("text")
+    first = builder.add_operation("operate", instruction="one")
+    second = builder.add_operation(
+        "operate", depends_on=[str(first)], inherit_context=True, instruction="two"
+    )
+
+    (edge,) = builder.graph.internal_edges.values()
+    assert (edge.head, edge.tail) == (first, second)
+    assert builder.graph.internal_nodes[second].metadata["primary_dependency"] == first
+
+
+@pytest.mark.asyncio
+async def test_an_operation_waits_for_a_dependency_given_as_text():
+    done = []
+
+    async def slow(**_kw):
+        await asyncio.sleep(0.05)
+        done.append("slow")
+
+    async def quick(**_kw):
+        done.append("quick")
+
+    session = Session()
+    session.register_operation("slow", slow)
+    session.register_operation("quick", quick)
+    builder = OperationGraphBuilder("text")
+    first = builder.add_operation("slow", depends_on=[])
+    builder.add_operation("quick", depends_on=[str(first)])
+    builder.add_operation("quick", depends_on=[])
+
+    await session.flow(builder.get_graph())
+
+    # The one that depends on nothing did not wait, so they can run at the same time.
+    assert done == ["quick", "slow", "quick"]
 
 
 def test_none_depends_on_still_chains_onto_current_heads():

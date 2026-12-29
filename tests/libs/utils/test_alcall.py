@@ -9,7 +9,7 @@ import pytest
 from pydantic import BaseModel
 
 from lionagi.ln import AlcallParams, alcall
-from lionagi.ln.concurrency import BaseExceptionGroup, create_task_group
+from lionagi.ln.concurrency import create_task_group
 
 
 async def async_func(x: int, add: int = 0) -> int:
@@ -298,7 +298,7 @@ class TestAlcallRetryTimeout:
             assert await call_it == [1]
 
     async def test_alcall_retry_backoff(self):
-        with patch("lionagi.ln._async_call.sleep", new_callable=AsyncMock) as mock_sleep:
+        with patch("asyncio.sleep", new_callable=AsyncMock) as mock_sleep:
             inputs = [3]  # Only one item that triggers error
             await alcall(
                 inputs,
@@ -308,7 +308,8 @@ class TestAlcallRetryTimeout:
                 retry_backoff=2,
                 retry_default=0,
             )
-            assert mock_sleep.await_args_list == [call(0.1), call(0.2)]
+            waits = [c for c in mock_sleep.await_args_list if c != call(0)]
+            assert waits == [call(0.1), call(0.2)]
 
 
 class TestAlcallExceptionHandling:
@@ -376,7 +377,7 @@ class TestAlcallConcurrency:
         assert results == [1, 2, 3]
 
     async def test_alcall_delay_before_start(self):
-        with patch("lionagi.ln._async_call.sleep", new_callable=AsyncMock) as mock_sleep:
+        with patch("asyncio.sleep", new_callable=AsyncMock) as mock_sleep:
             inputs = [1, 2, 3]
             await alcall(inputs, async_func, delay_before_start=0.5)
             mock_sleep.assert_any_call(0.5)

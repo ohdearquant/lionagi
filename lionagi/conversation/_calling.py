@@ -3,7 +3,7 @@
 
 """The record of one call of a tool, which `Tools.invoke` makes, runs and gives back."""
 
-from typing import Any
+from typing import Any, Self
 
 from pydantic import (
     BaseModel,
@@ -13,7 +13,6 @@ from pydantic import (
     field_validator,
     model_validator,
 )
-from typing_extensions import Self
 
 from lionagi.protocols.action.tool import ActionGovernanceDeniedError, Tool
 from lionagi.protocols.generic.element import Element

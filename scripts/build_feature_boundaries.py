@@ -45,7 +45,6 @@ ROOT_MODULES = {
     "lionagi._deprecation": ("foundation", "compatibility"),
     "lionagi._errors": ("contracts", "errors"),
     "lionagi._paths": ("foundation", "path_configuration"),
-    "lionagi._toml": ("foundation", "path_configuration"),
     "lionagi.config": ("sdk", "configuration"),
     "lionagi.settings": ("sdk", "configuration"),
     "lionagi.version": ("foundation", "version"),

@@ -21,10 +21,6 @@
       "layer": "foundation",
       "owner": "path_configuration"
     },
-    "lionagi._toml": {
-      "layer": "foundation",
-      "owner": "path_configuration"
-    },
     "lionagi.backends": {
       "layer": "adapter",
       "owner": "backends"
@@ -313,14 +309,6 @@
       "layer": "foundation",
       "owner": "primitives"
     },
-    "lionagi.ln.concurrency.errors": {
-      "layer": "foundation",
-      "owner": "primitives"
-    },
-    "lionagi.ln.concurrency.patterns": {
-      "layer": "foundation",
-      "owner": "primitives"
-    },
     "lionagi.ln.concurrency.primitives": {
       "layer": "foundation",
       "owner": "primitives"
@@ -378,10 +366,6 @@
       "owner": "primitives"
     },
     "lionagi.ln.types.base": {
-      "layer": "foundation",
-      "owner": "primitives"
-    },
-    "lionagi.ln.types.filters": {
       "layer": "foundation",
       "owner": "primitives"
     },

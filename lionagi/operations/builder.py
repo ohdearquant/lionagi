@@ -70,6 +70,9 @@ class OperationGraphBuilder:
         """
         node = create_operation(operation=operation, parameters=parameters)
 
+        if depends_on is not None:  # an id may be given as text
+            depends_on = [ID.get_id(dep) if ID.is_id(dep) else dep for dep in depends_on]
+
         if inherit_context and depends_on:
             node.metadata["inherit_context"] = True
             node.metadata["primary_dependency"] = depends_on[0]

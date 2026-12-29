@@ -10,7 +10,6 @@ import math
 import pytest
 
 from lionagi.ln import json_dumpb, json_dumps
-from lionagi.ln._hash import compute_hash
 from lionagi.protocols.generic.element import Element
 
 NON_FINITE = [float("inf"), float("-inf"), float("nan")]
@@ -61,14 +60,6 @@ def test_non_finite_reached_through_the_default_hook_is_rejected():
 def test_safe_fallback_does_not_suppress_the_error():
     with pytest.raises(ValueError, match="non-finite float"):
         json_dumps({"v": float("inf")}, safe_fallback=True, check_non_finite=True)
-
-
-def test_compute_hash_does_not_check_and_collides_on_non_finite():
-    """Hashing does not ask for the check, so inf and None hash alike, as in 1.x.
-
-    A caller that needs the distinction serializes with check_non_finite=True before hashing.
-    """
-    assert compute_hash({"v": float("inf")}) == compute_hash({"v": None})
 
 
 @pytest.mark.parametrize("bad", NON_FINITE)

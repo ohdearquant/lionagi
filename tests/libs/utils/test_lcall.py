@@ -80,7 +80,7 @@ class TestLCallFunction(unittest.IsolatedAsyncioTestCase):
 
     async def test_lcall_with_backoff_factor(self):
         inputs = [1, 2, 3]
-        with patch("lionagi.ln._async_call.sleep", new_callable=AsyncMock) as mock_sleep:
+        with patch("asyncio.sleep", new_callable=AsyncMock) as mock_sleep:
             await alcall(
                 inputs,
                 mock_func_with_error,

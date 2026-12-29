@@ -5,56 +5,14 @@ import pytest
 from lionagi.ln.concurrency import (
     CancelScope,
     create_task_group,
-    current_time,
-    fail_after,
     move_on_after,
 )
-
-
-async def test_fail_after_zero_deadline_raises_fast():
-    completed = False
-    with pytest.raises(TimeoutError):
-        with fail_after(0):
-            await asyncio.sleep(0)
-            completed = True
-    assert completed is False
 
 
 async def test_move_on_after_zero_deadline_sets_flag():
     with move_on_after(0) as scope:
         await asyncio.sleep(0.001)
     assert scope.cancelled_caught is True
-
-
-async def test_nested_scopes_fail_after_inside_move_on_after():
-    # Outer move_on_after should swallow, inner fail_after should raise within block.
-    with move_on_after(0.1) as outer:
-        with pytest.raises(TimeoutError):
-            with fail_after(0.01):
-                await asyncio.sleep(0.05)
-    assert outer.cancelled_caught is False  # inner raised before outer deadline
-
-
-async def test_none_timeout_still_cancellable():
-    cancelled = False
-    work_started = asyncio.Event()
-
-    async def work():
-        nonlocal cancelled
-        try:
-            with fail_after(None):  # No timeout
-                work_started.set()
-                await asyncio.sleep(1.0)
-        except BaseException:
-            cancelled = True
-            raise
-
-    async with create_task_group() as tg:
-        tg.start_soon(work)
-        await work_started.wait()  # deterministic: work is inside fail_after
-        tg.cancel_scope.cancel()
-
-    assert cancelled is True
 
 
 async def test_none_move_on_after_still_cancellable():
@@ -79,15 +37,6 @@ async def test_none_move_on_after_still_cancellable():
         tg.cancel_scope.cancel()
 
     assert cancelled is True
-
-
-async def test_fail_after_none_completes_successfully():
-    completed = False
-    with fail_after(None) as scope:
-        await asyncio.sleep(0.001)
-        completed = True
-    assert completed is True
-    assert scope is not None
 
 
 async def test_move_on_after_none_completes_successfully():
@@ -210,17 +159,11 @@ async def test_an_error_beside_the_cancellation_is_raised():
     assert asyncio.current_task().cancelling() == 0
 
 
-async def test_fail_after_raises_no_timeout_for_a_scope_that_was_cancelled_by_hand():
-    with fail_after(60) as scope:
-        scope.cancel()
-        await asyncio.Event().wait()
-    assert scope.cancelled_caught
-
-
 async def test_a_deadline_is_a_time_of_the_loops_clock():
-    with CancelScope(deadline=current_time() + 0.01) as scope:
+    loop = asyncio.get_running_loop()
+    with CancelScope(deadline=loop.time() + 0.01) as scope:
         await asyncio.Event().wait()
-    assert scope.cancelled_caught and current_time() >= scope.deadline
+    assert scope.cancelled_caught and loop.time() >= scope.deadline
 
 
 async def test_a_timer_of_a_scope_that_ended_in_time_does_nothing():
@@ -251,10 +194,10 @@ def test_a_deadline_ends_nothing_before_its_time():
 
         beside = asyncio.create_task(busy())
         for _ in range(5):
-            with pytest.raises(TimeoutError):
-                with fail_after(0.03) as scope:
-                    await asyncio.sleep(1)
-            assert current_time() >= scope.deadline
+            with move_on_after(0.03) as scope:
+                await asyncio.sleep(1)
+            assert scope.cancelled_caught
+            assert asyncio.get_running_loop().time() >= scope.deadline
         beside.cancel()
 
     with asyncio.Runner(loop_factory=_EarlyTimers) as runner:

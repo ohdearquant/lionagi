@@ -17,10 +17,7 @@ from .primitives import CapacityLimiter
 R = TypeVar("R")
 __all__ = (
     "is_coro_func",
-    "maybe_await",
     "run_sync",
-    "sleep",
-    "current_time",
 )
 
 
@@ -114,20 +111,3 @@ async def run_sync(
         raise TypeError("abandon_on_cancel must be a bool")
     async with contextlib.nullcontext() if limiter is None else limiter:
         return await _in_thread(partial(func, *args, **kwargs), abandon_on_cancel)
-
-
-async def maybe_await(result: Any, *, classifier: Callable[[Any], bool] | None = None) -> Any:
-    """Await one result if the selected classifier accepts it; otherwise return it unchanged."""
-    predicate = inspect.isawaitable if classifier is None else classifier
-    if predicate(result):
-        return await result
-    return result
-
-
-async def sleep(seconds: float) -> None:
-    await asyncio.sleep(seconds)
-
-
-def current_time() -> float:
-    """The running event loop's clock, in seconds."""
-    return asyncio.get_running_loop().time()

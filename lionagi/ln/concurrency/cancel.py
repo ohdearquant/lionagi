@@ -13,7 +13,6 @@ from typing import Any
 
 __all__ = (
     "CancelScope",
-    "fail_after",
     "move_on_after",
 )
 
@@ -113,15 +112,6 @@ def _until(seconds: float | None) -> CancelScope:
     if seconds is None:
         return CancelScope()
     return CancelScope(deadline=asyncio.get_running_loop().time() + seconds)
-
-
-@contextmanager
-def fail_after(seconds: float | None) -> Iterator[CancelScope]:
-    """Context manager that raises TimeoutError after seconds (None = no timeout, still cancellable)."""
-    with _until(seconds) as scope:
-        yield scope
-    if scope.cancelled_caught and asyncio.get_running_loop().time() >= scope.deadline:
-        raise TimeoutError
 
 
 @contextmanager

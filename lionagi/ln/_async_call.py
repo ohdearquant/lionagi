@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from contextlib import nullcontext
 from dataclasses import dataclass
@@ -13,15 +14,11 @@ from typing import Any, ClassVar
 from ._lazy_init import LazyInit
 from ._to_list import to_list
 from .concurrency import (
-    BaseExceptionGroup,
     Semaphore,
     create_task_group,
-    get_cancelled_exc_class,
     is_coro_func,
     move_on_after,
-    non_cancel_subgroup,
     run_sync,
-    sleep,
 )
 from .types import ModelConfig, Params, T, Unset, not_sentinel
 
@@ -148,14 +145,11 @@ async def _execute_with_retry(
         try:
             return await _call_with_timeout(func, item, is_coro, timeout, **kwargs)
 
-        except get_cancelled_exc_class():
-            raise
-
         except Exception:
             attempts += 1
             if attempts <= max_attempts:
                 if current_delay:
-                    await sleep(current_delay)
+                    await asyncio.sleep(current_delay)
                     current_delay *= backoff
             else:
                 if not_sentinel(default):
@@ -205,7 +199,7 @@ async def alcall(
     )
 
     if delay_before_start:
-        await sleep(delay_before_start)
+        await asyncio.sleep(delay_before_start)
 
     semaphore = Semaphore(max_concurrent) if max_concurrent else None
     throttle_delay = throttle_period or 0
@@ -239,10 +233,10 @@ async def alcall(
             for idx, item in enumerate(input_):
                 tg.start_soon(task_wrapper, item, idx)
                 if throttle_delay and idx < n_items - 1:
-                    await sleep(throttle_delay)
+                    await asyncio.sleep(throttle_delay)
     except BaseExceptionGroup as eg:
         if not return_exceptions:
-            rest = non_cancel_subgroup(eg)
+            _, rest = eg.split(asyncio.CancelledError)
             if rest is not None:
                 # Unwrap single-exception groups for ergonomic catching
                 if len(rest.exceptions) == 1:

@@ -161,16 +161,6 @@ class Spec:
         return self.get(CommonMeta.NAME.value)
 
     @property
-    def q(self):
-        """Entry point to the filter DSL via FieldRef.
-
-        Separate from Spec because Spec.__eq__ is load-bearing (sets/dedup/caches).
-        """
-        from .filters import FieldRef
-
-        return FieldRef(self.name)
-
-    @property
     def is_nullable(self) -> bool:
         return self.get(CommonMeta.NULLABLE.value) is True
 

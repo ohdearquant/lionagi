@@ -5,18 +5,13 @@ from __future__ import annotations
 
 import contextlib
 import copy
-import hashlib
-from enum import Enum
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from ._json_dump import json_dumpb
 from ._lazy_init import LazyInit
 from ._structural import _is_circular_reference
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from hashlib import _Hash
 
 try:
     import msgspec as _msgspec
@@ -25,13 +20,7 @@ except ImportError:
     _MsgspecStruct = None
     _msgspec = None
 
-__all__ = (
-    "HashAlgorithm",
-    "MAX_HASH_INPUT_BYTES",
-    "compute_hash",
-    "hash_file",
-    "hash_obj",
-)
+__all__ = ("hash_obj",)
 
 _lazy = LazyInit()
 PydanticBaseModel = None
@@ -222,7 +211,7 @@ def _set_representation(item: Any, active: set[int], marker: int) -> Any:
 
 
 def hash_obj(data: Any, strict: bool = False) -> int:
-    """Stable int hash for set/dict membership; use compute_hash for cryptographic integrity."""
+    """Stable int hash for set/dict membership. It is no digest: for that, use `hashlib`."""
     _lazy.ensure(_do_init)
 
     data_to_process = data
@@ -240,69 +229,3 @@ def hash_obj(data: Any, strict: bool = False) -> int:
             f"Representation type: {type(hashable_repr).__name__}. "
             f"Original error: {e}"
         ) from e
-
-
-MAX_HASH_INPUT_BYTES = 10 * 1024 * 1024
-"""Max hash input (10MB). DoS prevention."""
-
-
-class HashAlgorithm(Enum):
-    """SHA-2 and BLAKE2b algorithms for cryptographic integrity."""
-
-    SHA256 = "sha256"
-    SHA384 = "sha384"
-    SHA512 = "sha512"
-    BLAKE2B = "blake2b"
-
-    def get_hasher(self) -> Callable[..., _Hash]:
-        """Return hashlib constructor for this algorithm."""
-        return getattr(hashlib, self.value)
-
-    @property
-    def digest_size(self) -> int:
-        """Digest size in bytes (32/48/64 for SHA256/384/512; 64 for BLAKE2b)."""
-        return self.get_hasher()(b"").digest_size
-
-
-def compute_hash(
-    obj: Any,
-    algorithm: HashAlgorithm = HashAlgorithm.SHA256,
-    none_as_valid: bool = False,
-    *,
-    max_bytes: int | None = MAX_HASH_INPUT_BYTES,
-) -> str:
-    """Hash content with an optional byte cap (10 MiB by default).
-
-    Pass ``max_bytes=None`` for uncapped inputs. Use hash_obj for __hash__.
-    """
-    payload: bytes
-    if none_as_valid and obj is None:
-        payload = b"null"
-    elif isinstance(obj, bytes):
-        payload = obj
-    elif isinstance(obj, str):
-        payload = obj.encode()
-    else:
-        payload = json_dumpb(obj, sort_keys=True, deterministic_sets=True)
-
-    if max_bytes is not None and len(payload) > max_bytes:
-        raise ValueError(f"Payload {len(payload):,}B > {max_bytes:,}B limit")
-
-    hasher = algorithm.get_hasher()
-    return hasher(payload).hexdigest()
-
-
-def hash_file(
-    path: str | Path,
-    *,
-    algorithm: HashAlgorithm = HashAlgorithm.SHA256,
-    chunk_size: int = 1 << 20,
-) -> str:
-    """Hash a file in chunks without a size cap; filesystem errors propagate."""
-    if chunk_size <= 0:
-        raise ValueError("chunk_size must be positive")
-    hasher = algorithm.get_hasher()()
-    with open(path, "rb") as stream:
-        while chunk := stream.read(chunk_size):
-            hasher.update(chunk)
-    return hasher.hexdigest()
