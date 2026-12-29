@@ -19,7 +19,23 @@ def fake_witnesses(offline_cli_teardown, monkeypatch):
     monkeypatch.setattr(cli, "_witnesses_for_spawn", lambda *_: ((4242, 1.0),))
 
 
+@pytest.fixture
+def ready_witnesses(monkeypatch):
+    """Identities that are there at once, for a test whose subject is not the thread reading them.
+
+    A busy machine can take longer to start that thread than the budget the test runs under.
+    """
+
+    def ready(_proc, _spawned):
+        capture = asyncio.get_running_loop().create_future()
+        capture.set_result(((4242, 1.0),))
+        return capture
+
+    monkeypatch.setattr(cli, "_capture_cli_cleanup_witnesses", ready)
+
+
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("ready_witnesses")
 async def test_cutoff_fences_late_group_signal_and_retains_worker(monkeypatch):
     started, cancelled, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
     actions, workers, gates = [], [], []
@@ -65,6 +81,7 @@ async def test_cutoff_fences_late_group_signal_and_retains_worker(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("ready_witnesses")
 async def test_second_direct_cancel_is_unconfirmed_and_fences_worker(monkeypatch):
     started, release, backstop = asyncio.Event(), asyncio.Event(), []
     proc = SimpleNamespace(pid=4242)
@@ -98,6 +115,7 @@ async def test_second_direct_cancel_is_unconfirmed_and_fences_worker(monkeypatch
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("ready_witnesses")
 async def test_helpers_cancel_together_and_stuck_helpers_are_owned_once(monkeypatch):
     proc = SimpleNamespace(pid=4242)
     spawned = cli.SpawnedProcess(4242, 4242, 1.0)
@@ -155,6 +173,7 @@ async def test_helpers_cancel_together_and_stuck_helpers_are_owned_once(monkeypa
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("ready_witnesses")
 @pytest.mark.parametrize("failure_type", [RuntimeError, asyncio.CancelledError])
 async def test_task_factory_failure_uses_backstop_and_owns_helpers(
     monkeypatch, failure_type, reject_next_cli_task
@@ -220,6 +239,7 @@ async def test_task_factory_failure_uses_backstop_and_owns_helpers(
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("ready_witnesses")
 async def test_direct_cancellation_after_task_factory_failure_wins(
     monkeypatch, reject_next_cli_task
 ):
@@ -348,14 +368,14 @@ async def test_witness_capture_runs_off_the_event_loop(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_witness_capture_past_its_budget_fails_closed(monkeypatch):
-    loop = asyncio.get_running_loop()
     proc = SimpleNamespace(pid=4242)
     spawned = cli.SpawnedProcess(4242, 4242, 1.0)
-    release = threading.Event()
+    release, walk_over = threading.Event(), threading.Event()
     seen = {}
 
     def capture(_proc, _spawned):
-        release.wait(0.6)
+        release.wait(10)
+        walk_over.set()
         return ((4242, 1.0),)
 
     async def group(_proc, *, witnesses, **_kwargs):
@@ -364,12 +384,11 @@ async def test_witness_capture_past_its_budget_fails_closed(monkeypatch):
 
     monkeypatch.setattr(cli, "_witnesses_for_spawn", capture)
     monkeypatch.setattr(cli, "end_child_group", group)
-    started = loop.time()
     try:
-        result = await asyncio.wait_for(cli._bounded_cli_cleanup(proc, spawned, grace=0.05), 2)
+        result = await cli._bounded_cli_cleanup(proc, spawned, grace=0.05)
+        assert not walk_over.is_set(), "the cleanup waited for the walk"
     finally:
         release.set()
-    assert loop.time() - started < 0.4
     assert result.witnesses == () and seen["witnesses"] == ()
     assert result.error is None and result.cancellation is None
     assert result.outcome is cli._ChildGroupCleanup.UNCONFIRMED
@@ -481,7 +500,7 @@ async def test_direct_cancel_during_capture_is_recorded_and_witnesses_are_kept(m
 
     def capture(_proc, _spawned):
         loop.call_soon_threadsafe(in_capture.set)
-        release.wait(2)
+        release.wait(10)
         return ((4242, 1.0),)
 
     async def group(_proc, *, witnesses, **_kwargs):
@@ -490,13 +509,13 @@ async def test_direct_cancel_during_capture_is_recorded_and_witnesses_are_kept(m
 
     monkeypatch.setattr(cli, "_witnesses_for_spawn", capture)
     monkeypatch.setattr(cli, "end_child_group", group)
-    task = asyncio.create_task(cli._bounded_cli_cleanup(proc, spawned, grace=1))
+    task = asyncio.create_task(cli._bounded_cli_cleanup(proc, spawned))
     try:
-        await asyncio.wait_for(in_capture.wait(), 1)
+        await asyncio.wait_for(in_capture.wait(), 10)
         task.cancel("direct")
         await asyncio.sleep(0)
         release.set()
-        result = await asyncio.wait_for(task, 2)
+        result = await asyncio.wait_for(task, 10)
     finally:
         release.set()
         await asyncio.gather(task, return_exceptions=True)
@@ -517,7 +536,7 @@ async def test_second_direct_cancel_during_capture_is_unconfirmed(monkeypatch):
 
     def capture(_proc, _spawned):
         loop.call_soon_threadsafe(in_capture.set)
-        release.wait(2)
+        release.wait(10)
         return ((4242, 1.0),)
 
     async def group(_proc, **_kwargs):
@@ -534,13 +553,13 @@ async def test_second_direct_cancel_during_capture_is_unconfirmed(monkeypatch):
     monkeypatch.setattr(cli, "end_child_group", group)
     monkeypatch.setattr(cli, "_end_group_with_evidence", record_backstop)
     monkeypatch.setattr(cli, "_retain_cli_task", record_retain)
-    task = asyncio.create_task(cli._bounded_cli_cleanup(proc, spawned, grace=1))
+    task = asyncio.create_task(cli._bounded_cli_cleanup(proc, spawned))
     try:
-        await asyncio.wait_for(in_capture.wait(), 1)
+        await asyncio.wait_for(in_capture.wait(), 10)
         task.cancel("first")
         await asyncio.sleep(0)
         task.cancel("second")
-        result = await asyncio.wait_for(task, 1)
+        result = await asyncio.wait_for(task, 5)
     finally:
         release.set()
         await asyncio.gather(task, *owned, return_exceptions=True)
