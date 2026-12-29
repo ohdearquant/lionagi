@@ -787,16 +787,15 @@ async def test_run_and_collect_parses_when_response_format_is_set(monkeypatch):
     branch = Branch()
     parse_calls: list[str] = []
 
-    async def fake_run(b, ins, param):
-        ar = AssistantResponse(
-            content=AssistantResponseContent(assistant_response='{"value": 42}'),
-            sender=branch.id,
-            recipient="user",
-        )
-        yield ar
+    replies = [_text_response(branch, ""), _text_response(branch, '{"value": 42}')]
 
-    async def fake_parse(b, text, pp):
+    async def fake_run(b, ins, param):
+        for reply in replies:
+            yield reply
+
+    async def fake_parse(b, text, pp, *, repair_responses):
         parse_calls.append(text)
+        repair_responses.append({"usage": {"input_tokens": 7}})
         return Answer(value=42)
 
     monkeypatch.setattr("lionagi.operations.run.run.run", fake_run)
@@ -818,6 +817,9 @@ async def test_run_and_collect_parses_when_response_format_is_set(monkeypatch):
     assert result.value == 42
     assert len(parse_calls) == 1
     assert parse_calls[0] == '{"value": 42}'
+    # The repair's response is kept on the turn's last reply, where the usage totals read it.
+    assert "repair_model_responses" not in replies[0].metadata
+    assert replies[1].metadata["repair_model_responses"] == [{"usage": {"input_tokens": 7}}]
 
 
 # Timeout enforcement tests — regression for the "timeout silently ignored"

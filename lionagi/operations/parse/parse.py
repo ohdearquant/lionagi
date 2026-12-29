@@ -110,6 +110,20 @@ def _try_propagate_structure(content: Any, parse_param: "ParseParam") -> "ParseP
     return parse_param
 
 
+async def _keep_repair_responses(
+    branch: "Branch", reply: AssistantResponse | None, responses: list[Any]
+) -> None:
+    """Keep the responses of repair requests on the reply they were made for, and store it again.
+
+    The usage totals of a branch are read from its messages, and a repair is not one.
+    """
+    if reply is None or not responses:
+        return
+    reply.metadata["repair_model_responses"] = responses
+    if branch._persist_message_update is not None:
+        await branch._persist_message_update(reply)
+
+
 def prepare_parse_kws(
     branch: "Branch",
     text: str,
@@ -166,6 +180,7 @@ async def parse(
     return_res_message: bool = False,
     *,
     stopped_at_output_limit: bool = False,
+    repair_responses: list[Any] | None = None,
 ) -> Any | tuple[Any, AssistantResponse | None]:
     """Parse ``text`` into the response format of ``parse_param``.
 
@@ -176,6 +191,10 @@ async def parse(
     ``UnparsedResponse`` of kind ``"extraction"`` with a ``reason`` describing the stop. Any
     unparsed return value carries the last failure reason; schema rejections also expose the
     pydantic exception as ``validation_error``. A text that parses as it is is still used.
+
+    ``repair_responses`` receives the raw response of every repair request that was answered, in
+    order, whether or not it parsed. No repair is a message of the branch, so a caller that holds
+    the reply keeps them there (see ``_keep_repair_responses``).
     """
     structure = parse_param.structure if isinstance(parse_param.structure, Structure) else None
     attempts = _ReformatAttempts()
@@ -235,6 +254,8 @@ async def parse(
                 _turn_origin=TurnOrigin.no_origin(),
             )
 
+        if repair_responses is not None:
+            repair_responses.append(res.model_response)
         res.metadata["is_parsed"] = True
         res.metadata["original_text"] = text
 
