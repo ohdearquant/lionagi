@@ -30,7 +30,7 @@ class Element(BaseModel):
 
     Structurally satisfies the ``Observable`` protocol through its ``id`` field;
     it does not inherit ``Observable`` (a runtime-checkable Protocol cannot be a
-    pydantic base), and does not need to -- Pile admission is by capability.
+    pydantic base), and does not need to: a lookup by id asks for an ``id``, not for the class.
     """
 
     model_config = ConfigDict(
@@ -251,7 +251,7 @@ def _is_observable(obj: Any) -> bool:
     """``isinstance(obj, Observable)``, at less cost for an Element and for a value that is no item.
 
     A check against a runtime protocol reads the protocol's members again at every call, which takes
-    CPython 3.11 microseconds, and a Pile asks this of each item it is given.
+    CPython 3.11 microseconds, and a lookup by id asks this of each value it is given.
     """
     return isinstance(obj, Element) or (
         type(obj) not in _NOT_OBSERVABLE and isinstance(obj, Observable)
@@ -262,7 +262,7 @@ def _observable_uuid(obj: Observable) -> UUID:
     """Extract an Observable's ``id`` as a UUID (coercing a string id).
 
     Shared by ``validate_order`` and ``ID.get_id`` so every id-resolution path
-    accepts the same structural contract Pile admits by -- any object exposing an
+    accepts the same structural contract -- any object exposing an
     ``id``, not only nominal Element subclasses.
     """
     oid = obj.id
@@ -313,10 +313,9 @@ class ID(Generic[E]):
     def get_id(item: E) -> UUID:
         """Return UUID from an Observable, UUID, or str; raises ValueError otherwise.
 
-        Resolution is structural, matching Pile's admission contract: any object
-        exposing an ``id`` (an Element or a duck-typed item) resolves, not just
-        nominal Element subclasses -- otherwise an object Pile admits could not
-        be looked up or removed by identity.
+        Resolution is structural: any object exposing an ``id`` (an Element or a
+        duck-typed item) resolves, not just nominal Element subclasses, so what a
+        graph or a store holds can be looked up or removed by identity.
         """
         if isinstance(item, UUID):
             return item

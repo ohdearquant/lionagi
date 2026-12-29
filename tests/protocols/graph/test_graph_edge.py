@@ -46,7 +46,8 @@ class TestEdgeBasics:
 
         edge = Edge(head=node1, tail=node2)
         graph.add_edge(edge)
-        assert edge in graph.internal_edges
+        assert edge.id in graph.internal_edges
+        assert edge in graph
 
         edge_with_label = Edge(head=node1, tail=node2, label=["test_label"])
         graph.add_edge(edge_with_label)

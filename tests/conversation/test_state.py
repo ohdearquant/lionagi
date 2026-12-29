@@ -12,7 +12,7 @@ from lionagi.conversation.branch import Branch
 from lionagi.conversation.model import iModel
 from lionagi.protocols.action.lion_tool import LionTool
 from lionagi.protocols.action.tool import Tool
-from lionagi.protocols.generic import Element, Progression
+from lionagi.protocols.generic import Element
 from lionagi.protocols.memory import InMemoryStore
 from lionagi.protocols.messages import AssistantResponse
 from lionagi.runtime.record import IMAGE_TOKENS
@@ -110,7 +110,7 @@ def test_a_budget_leaves_out_what_the_view_hides():
     alone = branch.token_budget
     said = branch.msgs.add(_instruction_of(instruction="one", sender="user", recipient=branch.id))
     assert branch.token_budget.used > alone.used > 0
-    branch.metadata["current_progression"] = Progression(order=[branch.system.id, uuid.uuid4()])
+    branch.metadata["current_progression"] = [branch.system.id, uuid.uuid4()]
     assert branch.token_budget == alone and said.id in branch.msgs
     assert (alone.limit, alone.model) == (1_000_000, "gpt-4.1-mini")
 
@@ -170,7 +170,7 @@ def test_the_messages_as_a_table():
     said = branch.msgs.add(_instruction_of(instruction="one", sender="user", recipient=branch.id))
     table = branch.to_df()
     assert len(table) == 2 and "content" in table.columns
-    assert len(branch.to_df(progression=Progression(order=[said.id]))) == 1
+    assert len(branch.to_df(progression=[said.id])) == 1
 
 
 async def test_the_logs_are_written(tmp_path):

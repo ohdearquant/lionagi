@@ -101,7 +101,8 @@ def stub_branch_chat(monkeypatch):
 async def _run_flow(builder: OperationGraphBuilder, n: int) -> float:
     session = Session()
     graph = builder.get_graph()
-    nodes = [node for node in graph.internal_nodes if isinstance(node, Operation)]
+    nodes = [node for node in graph.internal_nodes.values() if isinstance(node, Operation)]
+    assert nodes
     t0 = time.perf_counter()
     result = await flow(session, graph, max_concurrent=50)
     elapsed = time.perf_counter() - t0

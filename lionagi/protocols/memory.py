@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Minimal memory contract: a typed item, a typed query, a Protocol, and a
-zero-dependency in-process default backend built on `Pile`."""
+zero-dependency in-process default backend that keeps its items in a dict by id."""
 
 from __future__ import annotations
 
@@ -11,8 +11,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
-from .generic.element import Element
-from .generic.pile import Pile
+from .generic.element import ID, Element
 
 __all__ = (
     "MemoryItem",
@@ -51,17 +50,22 @@ class MemoryStore(Protocol):
 
 
 class InMemoryStore:
-    """Default MemoryStore: a Pile[MemoryItem] with substring/tag search."""
+    """Default MemoryStore: its items in a dict by id, in the order they came, with substring/tag search."""
 
     def __init__(self) -> None:
-        self._items: Pile[MemoryItem] = Pile(item_type={MemoryItem})
+        self._items: dict[UUID, MemoryItem] = {}
 
     async def store(self, item: MemoryItem) -> UUID:
-        await self._items.ainclude(item)
+        if not isinstance(item, MemoryItem):
+            raise TypeError(f"a memory store holds MemoryItems, not {type(item).__name__}")
+        self._items[item.id] = item
         return item.id
 
     async def retrieve(self, item_id: UUID) -> MemoryItem | None:
-        return await self._items.aget(item_id, None)
+        try:
+            return self._items.get(ID.get_id(item_id))
+        except ValueError:
+            return None
 
     async def search(self, query: MemoryQuery) -> list[MemoryItem]:
         results = list(self._items.values())

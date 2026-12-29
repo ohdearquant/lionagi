@@ -40,8 +40,6 @@ class TestMainImports:
         "Operable",
         "Operation",
         "Params",
-        "Pile",
-        "Progression",
         "ProviderReport",
         "Session",
         "Spec",
@@ -143,11 +141,9 @@ class TestLazyLoadingBehavior:
         assert obj1 is obj2 is obj3
 
     def test_all_protocol_types_importable(self):
-        from lionagi import Edge, Element, Graph, Node, Pile, Progression
+        from lionagi import Edge, Element, Graph, Node
 
         assert Element is not None
-        assert Pile is not None
-        assert Progression is not None
         assert Node is not None
         assert Edge is not None
         assert Graph is not None

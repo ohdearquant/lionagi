@@ -8,7 +8,6 @@ from pydantic import BaseModel
 
 from lionagi._errors import ExecutionError
 from lionagi.conversation._messages import _instruction_of
-from lionagi.protocols.generic import Progression
 
 from ._programs import IMAGE, OTHER, New, assistant, held, user
 

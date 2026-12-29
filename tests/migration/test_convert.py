@@ -916,17 +916,18 @@ from lionagi.protocols.generic.element import Element
 register_type_prefix("lionhub.")
 with open(sys.argv[1], encoding="utf-8") as handle:
     data = json.load(handle)
+# 2.0 has no Pile class: what reads a collection 1.x saved reads each of its items.
 try:
-    loaded = Element.from_dict(data)
+    items = [Element.from_dict(item) for item in data["collections"]]
+    for item in items:
+        json.loads(item.to_json())
 except Exception as exc:
     print(json.dumps({"loaded": False, "error": str(exc)[:300]}))
 else:
-    again = json.loads(loaded.to_json())
-    items = list(loaded.collections.values())
     print(json.dumps({
         "loaded": True,
-        "lion_class": again["metadata"]["lion_class"],
-        "item_type": sorted(t.__module__ + "." + t.__qualname__ for t in loaded.item_type or ()),
+        "lion_class": data["metadata"]["lion_class"],
+        "item_type": sorted(data.get("item_type") or ()),
         "items": [[type(i).__module__ + "." + type(i).__qualname__, i.title] for i in items],
     }))
 """

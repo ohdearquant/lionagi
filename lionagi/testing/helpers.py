@@ -216,7 +216,7 @@ class TestDataHelpers:
 # Module-level so it's picklable; duplicated per-test snippets should import
 # this instead.
 class MockElement(Element):
-    """Minimal ``Element`` subclass for Pile/Progression tests."""
+    """Minimal ``Element`` subclass for tests."""
 
     value: Any = _Field(None)
 

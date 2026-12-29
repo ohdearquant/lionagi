@@ -29,8 +29,6 @@ from lionagi.protocols.generic import (
     DataLoggerConfig,
     Element,
     Log,
-    Pile,
-    Progression,
 )
 from lionagi.protocols.messages import (
     AssistantResponse,
@@ -180,7 +178,7 @@ class Branch(Element, Relational):
         system_datetime: bool | str | None = None,
         system_template: Any = None,
         system_template_context: dict[str, Any] | None = None,
-        logs: Pile[Log] | None = None,
+        logs: Iterable[Log] | Mapping[str, Any] | None = None,
         use_lion_system_message: bool = False,
         memory: MemoryStore | None = None,
         store: RunStore | None = None,
@@ -262,7 +260,7 @@ class Branch(Element, Relational):
         return self._messages.progression if view is None else tuple(view)
 
     @property
-    def logs(self) -> Pile[Log]:
+    def logs(self) -> tuple[Log, ...]:
         """One `Log` per model call: the model, the usage, the cost and how the call ended, with the ids of
         its run and its call. What was sent is in the run's record."""
         return self._log_manager.logs
@@ -465,7 +463,7 @@ class Branch(Element, Relational):
         data = super().to_dict(mode=mode, db_meta_key=db_meta_key, **kw)
         data["messages"] = self._messages.saved(mode=mode)
         if include_logs and self.logs:
-            data["logs"] = self.logs.to_dict(mode=mode)
+            data["logs"] = self._log_manager.to_dict(mode=mode)
         if self.system is not None:
             data["system"] = self.system.to_dict(mode=mode)
         if include_log_config:
@@ -529,7 +527,7 @@ class Branch(Element, Relational):
         recipient: ID.Ref | None = ...,
         request_fields: list[str] | dict[str, JsonValue] | None = ...,
         response_format: type[BaseModel] | BaseModel | None = ...,
-        progression: Progression | list[ID[RoledMessage].ID] | None = ...,
+        progression: ID.IDSeq | None = ...,
         imodel: Model | None = ...,
         tool_schemas: list[dict[str, Any]] | None = ...,
         images: list[Any] | None = ...,
@@ -549,7 +547,7 @@ class Branch(Element, Relational):
         recipient: ID.Ref | None = ...,
         request_fields: list[str] | dict[str, JsonValue] | None = ...,
         response_format: type[BaseModel] | BaseModel | None = ...,
-        progression: Progression | list[ID[RoledMessage].ID] | None = ...,
+        progression: ID.IDSeq | None = ...,
         imodel: Model | None = ...,
         tool_schemas: list[dict[str, Any]] | None = ...,
         images: list[Any] | None = ...,
@@ -570,7 +568,7 @@ class Branch(Element, Relational):
         recipient: ID.Ref | None = ...,
         request_fields: list[str] | dict[str, JsonValue] | None = ...,
         response_format: type[BaseModel] | BaseModel | None = ...,
-        progression: Progression | list[ID[RoledMessage].ID] | None = ...,
+        progression: ID.IDSeq | None = ...,
         imodel: Model | None = ...,
         tool_schemas: list[dict[str, Any]] | None = ...,
         images: list[Any] | None = ...,
@@ -589,7 +587,7 @@ class Branch(Element, Relational):
         recipient: ID.Ref | None = None,
         request_fields: list[str] | dict[str, JsonValue] | None = None,
         response_format: type[BaseModel] | BaseModel | None = None,
-        progression: Progression | list[ID[RoledMessage].ID] | None = None,
+        progression: ID.IDSeq | None = None,
         imodel: Model | None = None,
         tool_schemas: list[dict[str, Any]] | None = None,
         images: list[Any] | None = None,

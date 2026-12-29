@@ -584,7 +584,7 @@ async def test_an_added_operation_is_told_once():
     assert result["spawned_operations"] == 1
     (told,) = session.bus.events("flow.operation.spawned")
     assert told.payload["independent"] is True
-    assert told.payload["operation"] in {str(node.id) for node in graph.internal_nodes}
+    assert told.payload["operation"] in {str(node.id) for node in graph.internal_nodes.values()}
 
 
 @pytest.mark.asyncio

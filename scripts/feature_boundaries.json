@@ -589,14 +589,6 @@
       "layer": "foundation",
       "owner": "collections"
     },
-    "lionagi.protocols.generic.pile": {
-      "layer": "foundation",
-      "owner": "collections"
-    },
-    "lionagi.protocols.generic.progression": {
-      "layer": "foundation",
-      "owner": "collections"
-    },
     "lionagi.protocols.graph": {
       "layer": "sdk",
       "owner": "graph"

@@ -34,8 +34,6 @@ One module per API (`anthropic`, `gemini`, `openai_responses`, `openrouter` for 
 ### Core Primitives (`protocols/`)
 
 - **Element** (`protocols/generic/element.py`): UUID + timestamp + metadata. Base for all objects.
-- **Pile** (`protocols/generic/pile.py`): O(1) UUID-keyed. Thread/async-safe.
-- **Progression** (`protocols/generic/progression.py`): Ordered UUID deque, decoupled from Pile.
 - **Node/Graph** (`protocols/graph/`): Node = Element + content + embedding. Graph = directed.
 
 ### Message Types (`protocols/messages/`)
@@ -60,8 +58,8 @@ RoledMessage
 ## Key Design Patterns
 
 - **Lazy imports**: `__init__.py` uses `__getattr__`, so a name is loaded when it is first used.
-- **Pile + Progression**: Storage (dict) and ordering (deque) are independent. Multiple orderings over same Pile.
-- **Observable** (`protocols/_concepts.py`): runtime-checkable **Protocol** — admission is **structural**. Any object exposing an `id` satisfies `isinstance(item, Observable)` and is admissible to a `Pile`; inheritance is not required and `Element` does *not* inherit it (a Protocol cannot be a pydantic base — Element conforms via its `id` field). Id resolution (`ID.get_id`, `validate_order`) and `item_type` validation are structural to match, so a duck-typed item can be admitted, found, and removed by identity. Admission by inheritance alone would refuse such an item; `tests/protocols/test_observable_protocol.py` holds the contract. (Serializing a Pile still requires items to be Element-shaped, since dumping calls `to_dict()`.)
+- **Collections are Python's own**: a graph and a DataLogger keep their items in dicts by id; a Branch and a Session give tuples. An order of items is a list of ids.
+- **Observable** (`protocols/_concepts.py`): a runtime-checkable **Protocol**. Any object with an `id` satisfies `isinstance(item, Observable)`; it need not inherit anything, and `Element` conforms through its `id` field. `ID.get_id` and `validate_order` read an item by its `id` in the same way. `tests/protocols/test_observable_protocol.py` holds the contract.
 - **Serialization**: `element.to_dict(mode="python"|"json"|"db")`.
 
 ## Code Conventions

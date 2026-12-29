@@ -1,5 +1,6 @@
 """Coverage gap tests for lionagi/protocols/generic/log.py."""
 
+import json
 import logging
 from unittest.mock import patch
 
@@ -10,7 +11,6 @@ from lionagi.protocols.generic.log import (
     DataLoggerConfig,
     Log,
 )
-from lionagi.protocols.generic.pile import Pile
 
 # DataLoggerConfig validators
 
@@ -75,12 +75,37 @@ class TestLogCreate:
 
 
 class TestDataLoggerInitFromDict:
-    def test_init_with_pile_dict(self):
-        log = Log(content={"x": 1})
-        pile = Pile(collections=[log], item_type=Log, strict_type=True)
-        pile_dict = pile.to_dict()
-        dl = DataLogger(logs=pile_dict, auto_save_on_exit=False)
-        assert len(dl.logs) == 1
+    def test_init_with_the_saved_form_of_lionagi_1x(self):
+        first, second = Log(content={"x": 1}), Log(content={"x": 2})
+        saved = {
+            "id": "7f9c4c1e-0c55-4d1c-9a43-1f3a1c2b5d10",
+            "created_at": 1.0,
+            "metadata": {"lion_class": "lionagi.protocols.generic.pile.Pile"},
+            "collections": [second.to_dict(), first.to_dict()],
+            "progression": {"order": [str(first.id), str(second.id)], "name": None},
+            "item_type": ["lionagi.protocols.generic.log.Log"],
+            "strict_type": True,
+        }
+        dl = DataLogger(logs=saved, auto_save_on_exit=False)
+        assert [log_.content for log_ in dl.logs] == [{"x": 1}, {"x": 2}]
+
+        again = DataLogger(logs=dl.to_dict(), auto_save_on_exit=False)
+        assert [log_.id for log_ in again.logs] == [first.id, second.id]
+
+    @pytest.mark.parametrize("times", [0, 2])
+    def test_a_saved_order_that_does_not_name_the_saved_logs_is_refused(self, times):
+        log_ = Log(content={"x": 1})
+        saved = {"collections": [log_.to_dict()], "progression": {"order": [str(log_.id)] * times}}
+        with pytest.raises(ValueError, match="does not name the saved Logs"):
+            DataLogger(logs=saved, auto_save_on_exit=False)
+
+    @pytest.mark.parametrize("form", ["saved", "list"])
+    def test_two_saved_logs_with_one_id_are_refused(self, form):
+        log_ = Log(content={"x": 1})
+        items = [log_.to_dict(), log_.to_dict()]
+        saved = {"collections": items, "progression": {"order": [str(log_.id)]}}
+        with pytest.raises(ValueError, match="two saved Logs have one id"):
+            DataLogger(logs=saved if form == "saved" else items, auto_save_on_exit=False)
 
 
 # DataLogger.log — capacity auto-dump failure
@@ -117,15 +142,15 @@ class TestDataLoggerDump:
             dl.dump(persist_path=xml_path)
 
     def test_dump_json_serialization_error_clears_without_raise(self, tmp_path):
-        from lionagi.protocols.generic.pile import Pile
+        import lionagi.protocols.generic.log as log_module
 
         dl = DataLogger(persist_dir=tmp_path, auto_save_on_exit=False)
         dl.log(Log(content={"x": 1}))
         json_path = tmp_path / "out.json"
 
         with patch.object(
-            Pile,
-            "dump",
+            log_module,
+            "_serialize_records",
             side_effect=TypeError("Object is not JSON serializable"),
         ):
             dl.dump(persist_path=json_path)
@@ -133,15 +158,15 @@ class TestDataLoggerDump:
         assert len(dl.logs) == 0
 
     def test_dump_json_serialization_error_no_clear_when_false(self, tmp_path):
-        from lionagi.protocols.generic.pile import Pile
+        import lionagi.protocols.generic.log as log_module
 
         dl = DataLogger(persist_dir=tmp_path, auto_save_on_exit=False)
         dl.log(Log(content={"x": 1}))
         json_path = tmp_path / "out.json"
 
         with patch.object(
-            Pile,
-            "dump",
+            log_module,
+            "_serialize_records",
             side_effect=TypeError("Object is not JSON serializable"),
         ):
             dl.dump(persist_path=json_path, clear=False)
@@ -149,19 +174,56 @@ class TestDataLoggerDump:
         assert len(dl.logs) == 1
 
     def test_dump_non_json_error_re_raises(self, tmp_path):
-        from lionagi.protocols.generic.pile import Pile
+        import lionagi.protocols.generic.log as log_module
 
         dl = DataLogger(persist_dir=tmp_path, auto_save_on_exit=False)
         dl.log(Log(content={"x": 1}))
         json_path = tmp_path / "out.json"
 
         with patch.object(
-            Pile,
-            "dump",
+            log_module,
+            "_serialize_records",
             side_effect=RuntimeError("unexpected disk failure"),
         ):
             with pytest.raises(RuntimeError, match="unexpected disk failure"):
                 dl.dump(persist_path=json_path)
+
+
+# What a dump removes when the logs change while it writes
+
+
+class TestDumpWhileLogsChange:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("way", ["dump", "adump", "at exit"])
+    async def test_only_the_logs_it_wrote_are_removed(self, tmp_path, way):
+        import lionagi.protocols.generic.log as log_module
+
+        dl = DataLogger(persist_dir=tmp_path, auto_save_on_exit=False)
+        written, replaced = Log(content={"x": 1}), Log(content={"x": 2})
+        dl.log(written)
+        dl.log(replaced)
+        newer = Log.from_dict({**replaced.to_dict(), "content": {"x": "newer"}})
+        added = Log(content={"x": 3})
+        serialize = log_module._serialize_records
+
+        def serialize_while_logs_change(records, obj_key):
+            dl.log(newer)
+            dl.log(added)
+            return serialize(records, obj_key)
+
+        with patch.object(log_module, "_serialize_records", serialize_while_logs_change):
+            if way == "dump":
+                dl.dump()
+            elif way == "adump":
+                await dl.adump()
+            else:
+                dl.save_at_exit()
+
+        assert newer.id == replaced.id
+        assert [log.content for log in dl.logs] == [{"x": "newer"}, {"x": 3}]
+        (file,) = tmp_path.iterdir()
+        saved = [json.loads(line) for line in file.read_text().splitlines()]
+        assert [row["content"] for row in saved] == [{"x": 1}, {"x": 2}]
 
 
 # DataLogger.adump
