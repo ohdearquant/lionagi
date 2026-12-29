@@ -1,5 +1,8 @@
 {
   "environment_lookups": {
+    "lionagi/backends/_kept.py": [
+      "os.environ.get:\"LIONAGI_HOME\""
+    ],
     "lionagi/backends/_mcp_bridge.py": [
       "os.environ:\"LIONAGI_TOOLS_RUN\"",
       "os.environ:\"LIONAGI_TOOLS_SECRET_FILE\"",
@@ -27,6 +30,9 @@
       "from .openai_responses import OpenAIResponses",
       "from .openrouter import ChatCompletions, ChatCompletionsError, OpenRouter, OpenRouterError",
       "__all__ = (\n    \"CATALOG\",\n    \"Anthropic\",\n    \"AnthropicError\",\n    \"Catalog\",\n    \"CatalogError\",\n    \"ChatCompletions\",\n    \"ChatCompletionsError\",\n    \"Gemini\",\n    \"Model\",\n    \"OpenAIResponses\",\n    \"OpenRouter\",\n    \"OpenRouterError\",\n    \"Provider\",\n    \"Resolved\",\n)"
+    ],
+    "lionagi/backends/_kept.py": [
+      "__all__ = (\"KEPT_S\", \"NotKeptError\", \"once\")"
     ],
     "lionagi/backends/anthropic.py": [
       "__all__ = (\n    \"URL\",\n    \"PRICES\",\n    \"PRICES_DATED\",\n    \"AnthropicError\",\n    \"priced\",\n    \"Anthropic\",\n)"
@@ -66,6 +72,10 @@
     ]
   },
   "public_definitions": {
+    "lionagi/backends/_kept.py": [
+      "NotKeptError",
+      "once"
+    ],
     "lionagi/backends/_mcp_bridge.py": [
       "main"
     ],

@@ -80,6 +80,10 @@ assert "messages" in await branch.chat("hello")
 `claude_code` and `codex` run the agent's program for each turn, and give it the Branch's tools. The program has to
 be installed and signed in. Three run at once unless `concurrency_limit` says otherwise.
 
+The first time a release of Claude Code is met, lionagi makes one short call on your login, with none of your text in
+it. It reads what the program sent, and refuses a release that offers the model any tool but the Branch's. The result is
+kept for a day under `~/.lionagi/checks`, or under `LIONAGI_HOME` when that is set.
+
 ## Limits
 
 A provider's refusal for its rate is waited out as the provider asks, and tried again. `concurrency_limit` bounds how

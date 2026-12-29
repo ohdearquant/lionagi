@@ -135,8 +135,8 @@ def test_the_one_shot_claude_code_backend_passes_its_effort(monkeypatch):
         ran.append(args)
         return "ok", {"total_cost_usd": 0}
 
-    async def check(self, cli, env, unmeasured):
-        return cli, None
+    async def check(self, cli, env, model, calls):
+        return cli
 
     monkeypatch.setattr(claude_code, "_exec", run)
     monkeypatch.setattr(claude_code._Release, "check", check)
