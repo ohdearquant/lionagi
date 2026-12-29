@@ -1,5 +1,7 @@
 """to_dict decodes JSON text through json_loads, with its refusals and its nesting bound."""
 
+import json
+
 import pytest
 
 from lionagi.ln import _json_load
@@ -52,6 +54,14 @@ def test_the_nesting_bound_holds_when_decoder_options_are_passed():
 
 def test_decoder_options_the_caller_passes_decide_constants():
     assert to_dict('{"b": NaN}', parse_constant=lambda name: name) == {"b": "NaN"}
+
+
+def test_a_decoder_class_the_caller_passes_is_used():
+    class Wrapping(json.JSONDecoder):
+        def decode(self, s):
+            return {"custom": super().decode(s)}
+
+    assert to_dict('{"a": 1}', cls=Wrapping) == {"custom": {"a": 1}}
 
 
 @pytest.mark.parametrize("text", ['{"x": NaN}', _nested_object(_BOUND + 1)])
