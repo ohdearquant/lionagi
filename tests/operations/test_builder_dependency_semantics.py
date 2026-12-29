@@ -54,26 +54,30 @@ def test_a_dependency_given_as_text_makes_its_edge():
 @pytest.mark.asyncio
 async def test_an_operation_waits_for_a_dependency_given_as_text():
     done = []
+    free_ran = asyncio.Event()
 
-    async def slow(**_kw):
-        await asyncio.sleep(0.05)
-        done.append("slow")
+    async def step_one(**_kw):
+        await free_ran.wait()
+        done.append("step_one")
 
-    async def quick(**_kw):
-        done.append("quick")
+    async def step_two(**_kw):
+        done.append("step_two")
+
+    async def free(**_kw):
+        done.append("free")
+        free_ran.set()
 
     session = Session()
-    session.register_operation("slow", slow)
-    session.register_operation("quick", quick)
+    for function in (step_one, step_two, free):
+        session.register_operation(function.__name__, function)
     builder = OperationGraphBuilder("text")
-    first = builder.add_operation("slow", depends_on=[])
-    builder.add_operation("quick", depends_on=[str(first)])
-    builder.add_operation("quick", depends_on=[])
+    first = builder.add_operation("step_one", depends_on=[])
+    builder.add_operation("step_two", depends_on=[str(first)])
+    builder.add_operation("free", depends_on=[])
 
-    await session.flow(builder.get_graph())
-
-    # The one that depends on nothing did not wait, so they can run at the same time.
-    assert done == ["quick", "slow", "quick"]
+    # `step_one` ends only once `free` has run, so they run at the same time and `step_two` waits by its edge.
+    await asyncio.wait_for(session.flow(builder.get_graph()), timeout=10)
+    assert done == ["free", "step_one", "step_two"]
 
 
 def test_none_depends_on_still_chains_onto_current_heads():
