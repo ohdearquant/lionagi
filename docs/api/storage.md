@@ -23,7 +23,10 @@ with tempfile.TemporaryDirectory() as folder, SqliteStore(Path(folder, "runs.db"
 ```
 
 An answer names its run in `metadata["run"]`. `result` gives the run's row: how it ended, its error, its turns and
-its cost, `None` when no model call in it said what it cost. `history` gives what was said in it, in order.
+its cost, `None` when none is known. `history` gives what was said in it, in order.
+
+The cost is the sum of what the answered calls are known to have cost. A call that failed, or one the provider named no
+cost for, adds nothing, so the real cost can be higher.
 
 A Session's store keeps each flow and its steps. It also keeps the runs of the Branches the Session makes, those a flow
 makes among them, and of a Branch you give it that has no store of its own and has not run yet. `Branch.clone` gives

@@ -33,7 +33,8 @@ assert len(branch.messages) == 2
 ```
 
 With `response_format` the answer is an object. When the answer does not have the form, the model is asked to write
-it again, up to `num_parse_retries` times.
+it again, up to `num_parse_retries` times. The model is told each field's default as well, so keep a secret out of a
+default. The default of a `SecretStr` is shown to it masked.
 
 `images` takes addresses or data URLs of pictures, for a model that reads them.
 
