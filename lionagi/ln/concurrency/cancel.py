@@ -13,7 +13,6 @@ from typing import Any
 
 __all__ = (
     "CancelScope",
-    "fail_after",
     "move_on_after",
 )
 
@@ -23,7 +22,7 @@ class CancelScope:
 
     The cancellation is the task's own (``asyncio.Task.cancel``), once: code inside that catches it and goes on
     is not cancelled again. The scope ends it on the way out, unless something else cancelled the task as well.
-    ``deadline`` is a time of the event loop's clock, as ``current_time()`` gives it.
+    ``deadline`` is a time of the event loop's clock, as ``asyncio.get_running_loop().time()`` gives it.
     """
 
     __slots__ = (
@@ -113,15 +112,6 @@ def _until(seconds: float | None) -> CancelScope:
     if seconds is None:
         return CancelScope()
     return CancelScope(deadline=asyncio.get_running_loop().time() + seconds)
-
-
-@contextmanager
-def fail_after(seconds: float | None) -> Iterator[CancelScope]:
-    """Context manager that raises TimeoutError after seconds (None = no timeout, still cancellable)."""
-    with _until(seconds) as scope:
-        yield scope
-    if scope.cancelled_caught and asyncio.get_running_loop().time() >= scope.deadline:
-        raise TimeoutError
 
 
 @contextmanager

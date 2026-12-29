@@ -15,7 +15,6 @@ import pytest
 from lionagi.ln import _utils as lu
 from lionagi.ln._utils import (
     _ALLOWED_MODULE_PREFIXES,
-    async_synchronized,
     coerce_created_at,
     load_type_from_string,
     register_type_prefix,
@@ -189,23 +188,3 @@ class TestSynchronizedDecorator:
         for t in threads:
             t.join()
         assert c.value == 50
-
-
-class TestAsyncSynchronizedDecorator:
-    def test_async_decorator_uses_lock(self):
-        class AsyncCounter:
-            def __init__(self):
-                self._async_lock = asyncio.Lock()
-                self.value = 0
-
-            @async_synchronized
-            async def inc(self, n):
-                self.value += n
-                return self.value
-
-        async def main():
-            c = AsyncCounter()
-            assert await c.inc(3) == 3
-            assert await c.inc(4) == 7
-
-        asyncio.run(main())

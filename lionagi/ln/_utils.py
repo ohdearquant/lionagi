@@ -8,23 +8,17 @@ import copy as _copy
 import importlib
 import importlib.util
 import inspect
-import re
-import types
 import uuid
 import warnings
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from functools import wraps
 from pathlib import Path as StdPath
 from typing import (
-    Annotated,
     Any,
     NamedTuple,
     ParamSpec,
     TypeVar,
-    Union,
-    get_args,
-    get_origin,
 )
 from uuid import UUID
 
@@ -33,7 +27,6 @@ R = TypeVar("R")
 T = TypeVar("T")
 
 __all__ = (
-    "async_synchronized",
     "coerce_created_at",
     "copy",
     "create_path",
@@ -41,14 +34,12 @@ __all__ = (
     "is_import_installed",
     "is_pydantic_model_class",
     "is_same_dtype",
-    "is_union_type",
     "load_type_from_string",
     "now_utc",
     "quick_factory",
     "register_type_prefix",
     "synchronized",
     "to_uuid",
-    "union_members",
 )
 
 
@@ -314,15 +305,8 @@ def coerce_created_at(v: Any) -> datetime:
         with contextlib.suppress(ValueError, OverflowError, OSError):
             return datetime.fromtimestamp(float(v), tz=UTC)
         with contextlib.suppress(ValueError):
-            iso = v[:-1] + "+00:00" if v.endswith(("Z", "z")) else v
-            # Python 3.10 accepts only 3 or 6 fractional digits. Match newer
-            # parsers by padding or truncating seconds to microsecond precision.
-            iso = re.sub(
-                r"(\d{2}:\d{2}:\d{2})\.(\d+)",
-                lambda match: match[1] + "." + (match[2] + "000000")[:6],
-                iso,
-            )
-            parsed = datetime.fromisoformat(iso)
+            # A small "z" is not read as UTC, a capital one is.
+            parsed = datetime.fromisoformat(v[:-1] + "Z" if v.endswith("z") else v)
             return parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed
         raise ValueError(f"String '{v}' is neither timestamp nor ISO format")
 
@@ -340,38 +324,6 @@ def synchronized(func: Callable[P, R]) -> Callable[P, R]:
         self = args[0]
         with self._lock:
             return func(*args, **kwargs)
-
-    return wrapper
-
-
-def async_synchronized(
-    func: Callable[P, Awaitable[R]],
-) -> Callable[P, Awaitable[R]]:
-    """Async-safe method decorator; requires ``self._async_lock``.
-
-    If the instance also carries ``self._lock``, acquires both (async lock
-    first, then a non-blocking spin on the threading lock) so this mutually
-    excludes ``@synchronized`` sync callers. See
-    docs/internals/agent-runtime.md#dual-lock-ordering for the deadlock argument.
-    """
-
-    @wraps(func)
-    async def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
-        from lionagi.ln.concurrency import sleep
-
-        self = args[0]
-        async with self._async_lock:  # type: ignore[attr-defined]
-            sync_lock = getattr(self, "_lock", None)
-            if sync_lock is None:
-                return await func(*args, **kwargs)
-            # Spin instead of a blocking acquire so a contended lock held by
-            # another thread never stalls the event loop itself.
-            while not sync_lock.acquire(blocking=False):
-                await sleep(0.0005)
-            try:
-                return await func(*args, **kwargs)
-            finally:
-                sync_lock.release()
 
     return wrapper
 
@@ -418,38 +370,6 @@ def is_pydantic_model_class(tp: Any) -> bool:
         return issubclass(tp, BaseModel)
     except TypeError:
         return False
-
-
-def is_union_type(tp) -> bool:
-    """True for typing.Union[...] and PEP 604 unions (A | B)."""
-    origin = get_origin(tp)
-    return origin is Union or origin is getattr(types, "UnionType", object())
-
-
-_NoneType = type(None)
-_PEP604UnionType = getattr(types, "UnionType", None)
-
-
-def _unwrap_annotated(tp):
-    while get_origin(tp) is Annotated:
-        tp = get_args(tp)[0]
-    return tp
-
-
-def union_members(
-    tp, *, unwrap_annotated: bool = True, drop_none: bool = False
-) -> tuple[type, ...]:
-    """Return member types of a Union (typing.Union or A|B). Empty tuple if not a Union."""
-    tp = _unwrap_annotated(tp) if unwrap_annotated else tp
-    origin = get_origin(tp)
-    if origin is not Union and origin is not _PEP604UnionType:
-        return ()
-    members = get_args(tp)
-    if unwrap_annotated:
-        members = tuple(_unwrap_annotated(m) for m in members)
-    if drop_none:
-        members = tuple(m for m in members if m is not _NoneType)
-    return members
 
 
 def create_path(

@@ -9,22 +9,6 @@ import asyncio
 import inspect
 
 
-def test_is_cancelled_works_with_cancelled_error():
-    """is_cancelled() must recognise asyncio.CancelledError outside a loop."""
-    from lionagi.ln.concurrency.errors import is_cancelled
-
-    exc = asyncio.CancelledError()
-    assert is_cancelled(exc) is True
-
-
-def test_is_cancelled_false_for_non_cancel():
-    """is_cancelled() must return False for non-cancellation exceptions."""
-    from lionagi.ln.concurrency.errors import is_cancelled
-
-    assert is_cancelled(ValueError("not a cancel")) is False
-    assert is_cancelled(RuntimeError()) is False
-
-
 def test_flow_aggregation_wait_reads_metadata():
     """DependencyAwareExecutor._wait_for_dependencies reads aggregation_sources
     from operation.metadata (not operation.parameters).

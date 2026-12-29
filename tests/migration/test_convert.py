@@ -447,20 +447,6 @@ def test_a_plugin_whose_enabled_has_no_value_stays_off(tmp_path, mapping):
     assert (record["changed"], report.as_dict()["changed"]) == (["plugins.a.enabled"],) * 2
 
 
-def test_the_settings_writer_is_the_converters_own_writer_word_for_word():
-    from lionagi import _toml
-
-    names = {"_quoted", "_key", "_inline", "_check_keys", "_table_lines", "toml_text"}
-
-    def functions(module):
-        body = ast.parse(inspect.getsource(module)).body
-        return {n.name: ast.unparse(n) for n in body if getattr(n, "name", None) in names}
-
-    assert functions(_toml).keys() == names
-    assert functions(_toml) == functions(conv)
-    assert _toml._BARE_KEY.pattern == conv._BARE_KEY.pattern
-
-
 def test_a_list_that_names_itself_many_times_is_counted_in_bounded_memory():
     import tracemalloc
 

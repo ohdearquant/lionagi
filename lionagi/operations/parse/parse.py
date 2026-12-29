@@ -12,7 +12,6 @@ from lionagi.ln import (
     AlcallParams,
     extract_json,
     fuzzy_validate_mapping,
-    get_cancelled_exc_class,
     is_pydantic_model_class,
     to_list,
 )
@@ -272,8 +271,6 @@ async def parse(
         result = await _call([0], _inner_parse)
         if isinstance(result[0], (InputTokenCapError, RequestRefusedError)):
             raise result[0]
-    except get_cancelled_exc_class():
-        raise
     except (InputTokenCapError, RequestRefusedError):
         # The repair request was refused by max_input_tokens or by a hook before it was sent; that is
         # no parse failure, and an unparsed fallback would let the caller go on as if it were.

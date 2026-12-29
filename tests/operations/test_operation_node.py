@@ -11,7 +11,6 @@ import pytest
 from pydantic import BaseModel
 
 from lionagi import Branch
-from lionagi.ln.concurrency import get_cancelled_exc_class
 from lionagi.operations.node import BranchOperations, Operation
 from lionagi.protocols.generic.event import EventStatus
 
@@ -385,7 +384,7 @@ async def test_operation_invoke_cancellation():
     await asyncio.wait_for(started.wait(), timeout=2.0)  # wait for task to start
     task.cancel()
 
-    with pytest.raises(get_cancelled_exc_class()):
+    with pytest.raises(asyncio.CancelledError):
         await task
 
     # Verify cancellation was handled by Operation.invoke()'s BaseException handler

@@ -57,8 +57,8 @@ async def test_operation_without_a_branch_inherits_the_primary_dependency_conver
     session = _session_with(_branch("default"), a)
     builder = OperationGraphBuilder()
     first = builder.add_operation("answer", branch=a, instruction="q1")
-    second = builder.add_operation(
-        "answer", depends_on=[given(str(first))], inherit_context=True, instruction="q2"
+    second = builder.add_aggregation(
+        "answer", source_node_ids=[given(str(first))], inherit_context=True, instruction="q2"
     )
     graph = builder.get_graph()
     _mark_completed(graph, first)
@@ -157,8 +157,8 @@ async def test_a_primary_dependency_given_as_text_is_found():
     session = _session_with(a)
     builder = OperationGraphBuilder()
     first = builder.add_operation("answer", branch=a, instruction="q1")
-    second = builder.add_operation(
-        "answer", depends_on=[str(first)], inherit_context=True, branch=a, instruction="q2"
+    second = builder.add_aggregation(
+        "answer", source_node_ids=[str(first)], inherit_context=True, branch=a, instruction="q2"
     )
 
     result = await flow(session, builder.get_graph(), parallel=False)

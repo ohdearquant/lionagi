@@ -161,8 +161,10 @@ A graph keeps its nodes and its edges in dicts by id, a DataLogger keeps its
 logs in a dict by id and gives them as a tuple, and a Branch and a Session give
 tuples (ADR-0162, Amendment 2). A loop over a dict that is changed meanwhile
 raises the dict's own `RuntimeError`, so no item is passed over without a
-word. The DataLogger guards its pending logs with a threading lock, and `alog`
-waits on an asyncio lock.
+word. The DataLogger guards every change of its pending logs with a threading
+lock, and `alog` waits on a `Lock` of `lionagi.ln.concurrency`, which stays with
+no event loop. `DataLogger.logs` takes no lock and relies on the GIL, so a
+free-threaded build of Python is not supported there.
 
 ### Message render-cache safety
 

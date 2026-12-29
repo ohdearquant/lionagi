@@ -24,19 +24,6 @@ concurrent mutation for as long as the caller resolves it the same way
 concurrently mutating relative `directory` should pass an absolute directory
 instead.
 
-## dual-lock-ordering
-
-`async_synchronized` (`lionagi/ln/_utils.py`): when the instance also
-carries a `self._lock` (threading lock), the wrapper acquires *both* — the
-async lock first, then the threading lock via a non-blocking spin — so
-async-decorated methods mutually exclude `@synchronized` sync callers
-running in other threads. The async lock serializes async callers, so at
-most one task ever contends for the threading lock per instance, which keeps
-`RLock` thread-ownership semantics intact and lets the decorated body
-reenter `@synchronized` methods. Lock order is strictly async-then-sync;
-sync holders never await, so the spin is bounded by a sync critical section
-and never deadlocks.
-
 ## non-finite-float-detection
 
 `lionagi/ln/_json_dump.py`: JSON has no representation for `inf`, `-inf` and

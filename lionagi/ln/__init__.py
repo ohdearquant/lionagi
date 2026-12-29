@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 from ._cache import BoundedLRUCache
-from ._hash import MAX_HASH_INPUT_BYTES, HashAlgorithm, compute_hash, hash_file, hash_obj
+from ._hash import hash_obj
 from ._json_dump import get_json_default, json_dumpb, json_dumps
 from ._json_load import JSONDecodeError, json_loads
 from ._lazy_init import LazyInit, lazy_import
@@ -24,8 +24,6 @@ from .types import (
     CommonMeta,
     DataClass,
     Enum,
-    FieldRef,
-    Filter,
     KeysDict,
     KeysLike,
     MaybeSentinel,
@@ -37,18 +35,14 @@ from .types import (
     Params,
     SingletonType,
     Spec,
-    SpecFilter,
     T,
-    TypeFilter,
     Undefined,
     UndefinedType,
     UnhashableStructuralValueError,
     Unset,
     UnsetType,
-    as_filter,
     is_sentinel,
     not_sentinel,
-    resolve_path,
 )
 
 # Deferred off the cold `import lionagi` path: `.concurrency` (which imports asyncio),
@@ -62,7 +56,6 @@ _LAZY_MAP: dict[str, tuple[str, str | None]] = {
     # ._to_list
     "to_list": ("_to_list", "to_list"),
     # ._utils
-    "async_synchronized": ("_utils", "async_synchronized"),
     "coerce_created_at": ("_utils", "coerce_created_at"),
     "copy": ("_utils", "copy"),
     "create_path": ("_utils", "create_path"),
@@ -70,19 +63,13 @@ _LAZY_MAP: dict[str, tuple[str, str | None]] = {
     "is_import_installed": ("_utils", "is_import_installed"),
     "is_pydantic_model_class": ("_utils", "is_pydantic_model_class"),
     "is_same_dtype": ("_utils", "is_same_dtype"),
-    "is_union_type": ("_utils", "is_union_type"),
     "load_type_from_string": ("_utils", "load_type_from_string"),
     "now_utc": ("_utils", "now_utc"),
     "register_type_prefix": ("_utils", "register_type_prefix"),
     "synchronized": ("_utils", "synchronized"),
     "to_uuid": ("_utils", "to_uuid"),
-    "union_members": ("_utils", "union_members"),
     # .concurrency
     "create_task_group": ("concurrency", "create_task_group"),
-    "fail_after": ("concurrency", "fail_after"),
-    "gather": ("concurrency", "gather"),
-    "get_cancelled_exc_class": ("concurrency", "get_cancelled_exc_class"),
-    "is_cancelled": ("concurrency", "is_cancelled"),
     "is_coro_func": ("concurrency", "is_coro_func"),
     "move_on_after": ("concurrency", "move_on_after"),
 }
@@ -104,10 +91,6 @@ def __dir__() -> list[str]:
 __all__ = (
     "alcall",
     "BoundedLRUCache",
-    "HashAlgorithm",
-    "MAX_HASH_INPUT_BYTES",
-    "compute_hash",
-    "hash_file",
     "hash_obj",
     "get_json_default",
     "json_dumps",
@@ -116,7 +99,6 @@ __all__ = (
     "json_dumpb",
     "lcall",
     "to_list",
-    "async_synchronized",
     "coerce_created_at",
     "copy",
     "create_path",
@@ -124,18 +106,12 @@ __all__ = (
     "is_import_installed",
     "is_pydantic_model_class",
     "is_same_dtype",
-    "is_union_type",
     "load_type_from_string",
     "now_utc",
     "register_type_prefix",
     "synchronized",
     "to_uuid",
-    "union_members",
     "create_task_group",
-    "fail_after",
-    "gather",
-    "get_cancelled_exc_class",
-    "is_cancelled",
     "is_coro_func",
     "move_on_after",
     "SIMILARITY_TYPE",
@@ -170,12 +146,6 @@ __all__ = (
     "Spec",
     "CommonMeta",
     "Operable",
-    "Filter",
-    "TypeFilter",
-    "SpecFilter",
-    "FieldRef",
-    "as_filter",
-    "resolve_path",
     # is_ssrf_safe, lazy_import
     "is_ssrf_safe",
     "LazyInit",

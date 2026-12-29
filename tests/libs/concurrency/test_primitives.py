@@ -3,7 +3,7 @@ import math
 
 import pytest
 
-from lionagi.ln.concurrency import CapacityLimiter, Event, Lock, Semaphore, create_task_group
+from lionagi.ln.concurrency import CapacityLimiter, Lock, Semaphore, create_task_group
 
 
 async def test_capacity_limiter_one_token():
@@ -157,7 +157,7 @@ async def test_capacity_limiter_is_async_context_manager():
 
 
 async def test_event_signaling():
-    event = Event()
+    event = asyncio.Event()
     results = []
 
     async def waiter(n):

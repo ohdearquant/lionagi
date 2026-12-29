@@ -318,6 +318,7 @@ def _qualnames(text: str) -> set[str]:
 # The same for a symbol, where the file is on both branches. One that is held here again is named.
 SYMBOLS_ON_RELEASE_1X = frozenset(
     {
+        "lionagi/ln/_utils.py::async_synchronized",
         "lionagi/operations/types.py::RunParam",
         "lionagi/protocols/action/manager.py::ActionManager._validate_prebuilt_mcp_tool_admission",
         "lionagi/protocols/action/manager.py::ActionManager.load_mcp_config",

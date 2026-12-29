@@ -18,7 +18,6 @@ from ._sentinel import (
     not_sentinel,
 )
 from .base import DataClass, Enum, KeysDict, KeysLike, Meta, ModelConfig, Params
-from .filters import FieldRef, Filter, SpecFilter, TypeFilter, as_filter, resolve_path
 from .operable import Operable
 from .spec import CommonMeta, Spec
 
@@ -48,11 +47,4 @@ __all__ = (
     "Spec",
     "CommonMeta",
     "Operable",
-    # Filter DSL
-    "Filter",
-    "TypeFilter",
-    "SpecFilter",
-    "FieldRef",
-    "as_filter",
-    "resolve_path",
 )

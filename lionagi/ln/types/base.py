@@ -7,10 +7,10 @@ from collections.abc import Callable, Collection, Hashable, MutableMapping
 from dataclasses import MISSING, dataclass, fields
 from enum import Enum as _Enum
 from functools import lru_cache
-from typing import Any, ClassVar, Literal, cast
+from typing import Any, ClassVar, Literal, Self, cast
 from weakref import finalize
 
-from typing_extensions import Self, TypedDict, override
+from typing_extensions import TypedDict, override
 
 from .._structural import (
     UnhashableStructuralValueError,

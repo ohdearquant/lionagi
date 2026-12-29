@@ -56,7 +56,7 @@ def test_dir_includes_submodule_names():
 
 @pytest.mark.parametrize(
     "line",
-    ["from lionagi.ln import concurrency", "import lionagi.ln as ln; ln.concurrency.gather"],
+    ["from lionagi.ln import concurrency", "import lionagi.ln as ln; ln.concurrency.run_sync"],
 )
 def test_the_concurrency_module_is_imported_by_its_name_in_a_new_interpreter(line):
     done = subprocess.run([sys.executable, "-c", line], env=dict(os.environ), capture_output=True)

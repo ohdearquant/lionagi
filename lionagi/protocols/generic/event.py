@@ -31,11 +31,6 @@ class EventStatus(str, ln.types.Enum):
     CANCELLED = "cancelled"
     ABORTED = "aborted"
 
-    def __as_filter__(self) -> Any:
-        from lionagi.ln.types import FieldRef
-
-        return FieldRef("status") == self
-
 
 class Execution:
     """Mutable execution state for an event (status, duration, response, error)."""
@@ -92,7 +87,7 @@ class Execution:
 
         error_value = self.error
         if isinstance(self.error, BaseException):
-            if ExceptionGroup is not None and isinstance(self.error, ExceptionGroup):
+            if isinstance(self.error, ExceptionGroup):
                 error_value = self._serialize_exception_group(self.error)
             else:
                 error_value = {
@@ -119,7 +114,7 @@ class Execution:
             return {
                 "error": "ExceptionGroup",
                 "message": f"Max nesting depth ({max_depth}) exceeded",
-                "nested_count": len(eg.exceptions) if hasattr(eg, "exceptions") else 0,
+                "nested_count": len(eg.exceptions),
             }
 
         if _seen is None:
@@ -161,7 +156,7 @@ class Execution:
         """Accumulate errors, grouping into ExceptionGroup. Capped at _MAX_ERRORS."""
         if self.error is None:
             self.error = exc
-        elif ExceptionGroup is not None and isinstance(self.error, ExceptionGroup):
+        elif isinstance(self.error, ExceptionGroup):
             if len(self.error.exceptions) >= self._MAX_ERRORS:
                 return
             self.error = ExceptionGroup(
@@ -169,14 +164,7 @@ class Execution:
                 [*self.error.exceptions, exc],  # type: ignore[arg-type]
             )
         elif isinstance(self.error, BaseException):
-            if ExceptionGroup is not None:
-                self.error = ExceptionGroup(
-                    "multiple errors",
-                    [self.error, exc],  # type: ignore[arg-type]
-                )
-            else:
-                # Fallback for Python 3.10 without exceptiongroup
-                self.error = Exception(f"multiple errors: {self.error}, {exc}")
+            self.error = ExceptionGroup("multiple errors", [self.error, exc])  # type: ignore[list-item]
         else:
             # error is a string or other non-exception type
             self.error = exc

@@ -19,7 +19,6 @@ from typing import Any
 
 from lionagi import ln
 from lionagi._paths import ensure_lionagi_dir
-from lionagi._toml import toml_text
 from lionagi.settings import SettingsError, user_settings_path
 
 if sys.platform == "win32":
@@ -149,6 +148,8 @@ def locked_user_settings():
             if data == before:
                 return
             # Written out before the file is emptied: a value may have no TOML form.
+            from lionagi.migration.convert import toml_text
+
             text = toml_text(data).encode()
             fp.seek(0)
             fp.truncate()

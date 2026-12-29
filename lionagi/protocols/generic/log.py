@@ -361,7 +361,11 @@ class DataLogger:
 
     @property
     def logs(self) -> tuple[Log, ...]:
-        """The logs in the order they came."""
+        """The logs in the order they came.
+
+        The read takes no lock and relies on the GIL, so a free-threaded build of Python is not
+        supported here.
+        """
         return tuple(self._pending.logs.values())
 
     @logs.setter
@@ -465,11 +469,9 @@ class DataLogger:
             if do_clear:
                 pending.drop(written)
         except Exception as e:
-            # JSON serialization errors on complex objects are swallowed, not raised
+            # A value of a type JSON does not have is told, not raised. Nothing was written, so every log stays.
             if "JSON serializable" in str(e):
-                logger.debug(f"Could not serialize logs to JSON: {e}")
-                if clear is not False:
-                    self.clear()
+                logger.warning(f"No logs were written to {fp}, and all are kept: {e}")
             else:
                 logger.error(f"Failed to dump logs: {e}")
                 raise
@@ -493,7 +495,6 @@ class DataLogger:
                 raise ValueError(f"Unsupported file extension: {suffix}")
             with pending.lock:
                 written = dict(pending.logs)
-                records = pending.records()
 
         do_clear = self._config.clear_after_dump if clear is None else clear
         obj_key = "csv" if suffix == ".csv" else "json"
@@ -504,11 +505,12 @@ class DataLogger:
                 f.write(text)
 
         try:
+            records = [log_.to_dict(mode="json") for log_ in written.values()]
             await run_sync(_write)
             logger.info(f"Dumped logs to {fp}")
         except Exception as e:
             if "JSON serializable" in str(e):
-                logger.debug(f"Could not serialize logs to JSON: {e}")
+                logger.warning(f"No logs were written to {fp}, and all are kept: {e}")
             else:
                 logger.error(f"Failed to dump logs: {e}")
                 raise

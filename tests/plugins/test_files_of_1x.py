@@ -15,8 +15,8 @@ import pytest
 import yaml
 
 from lionagi import Branch, Session
-from lionagi._toml import toml_text
 from lionagi.ln import AlcallParams
+from lionagi.migration.convert import toml_text
 from lionagi.plugins import PluginRegistry, PluginState, discovery, trust
 from lionagi.settings import SettingsError, SettingsNotConvertedError, convert_command
 from lionagi.testing import TestBranch

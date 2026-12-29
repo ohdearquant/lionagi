@@ -1,5 +1,6 @@
 """Coverage gap tests for lionagi/protocols/generic/log.py."""
 
+import csv
 import json
 import logging
 from unittest.mock import patch
@@ -141,37 +142,45 @@ class TestDataLoggerDump:
         with pytest.raises(ValueError, match="Unsupported file extension"):
             dl.dump(persist_path=xml_path)
 
-    def test_dump_json_serialization_error_clears_without_raise(self, tmp_path):
-        import lionagi.protocols.generic.log as log_module
-
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("way", ["dump", "adump"])
+    @pytest.mark.parametrize("clear", [None, True, False])
+    async def test_a_log_json_cannot_hold_is_told_and_no_log_is_removed(
+        self, tmp_path, caplog, way, clear
+    ):
         dl = DataLogger(persist_dir=tmp_path, auto_save_on_exit=False)
         dl.log(Log(content={"x": 1}))
+        dl.log(Log(content={"x": object()}))
+        before = dl.logs
         json_path = tmp_path / "out.json"
 
-        with patch.object(
-            log_module,
-            "_serialize_records",
-            side_effect=TypeError("Object is not JSON serializable"),
-        ):
-            dl.dump(persist_path=json_path)
+        if way == "dump":
+            dl.dump(clear=clear, persist_path=json_path)
+        else:
+            await dl.adump(clear=clear, persist_path=json_path)
 
-        assert len(dl.logs) == 0
+        assert dl.logs == before
+        assert not json_path.exists()
+        (record,) = caplog.records
+        assert record.levelno == logging.WARNING
+        assert str(json_path) in record.getMessage()
 
-    def test_dump_json_serialization_error_no_clear_when_false(self, tmp_path):
-        import lionagi.protocols.generic.log as log_module
-
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("way", ["dump", "adump"])
+    async def test_a_number_json_does_not_have_is_raised_and_no_log_is_removed(self, tmp_path, way):
         dl = DataLogger(persist_dir=tmp_path, auto_save_on_exit=False)
         dl.log(Log(content={"x": 1}))
+        dl.log(Log(content={"x": float("nan")}))
         json_path = tmp_path / "out.json"
 
-        with patch.object(
-            log_module,
-            "_serialize_records",
-            side_effect=TypeError("Object is not JSON serializable"),
-        ):
-            dl.dump(persist_path=json_path, clear=False)
+        with pytest.raises(ValueError, match="non-finite"):
+            if way == "dump":
+                dl.dump(persist_path=json_path)
+            else:
+                await dl.adump(persist_path=json_path)
 
-        assert len(dl.logs) == 1
+        assert len(dl.logs) == 2
+        assert not json_path.exists()
 
     def test_dump_non_json_error_re_raises(self, tmp_path):
         import lionagi.protocols.generic.log as log_module
@@ -187,6 +196,45 @@ class TestDataLoggerDump:
         ):
             with pytest.raises(RuntimeError, match="unexpected disk failure"):
                 dl.dump(persist_path=json_path)
+
+
+# What the written files hold
+
+
+class TimedLog(Log):
+    took: float = 0.0
+
+
+class TestWrittenFiles:
+    def test_json_is_a_line_for_each_log_and_reads_back(self, tmp_path):
+        dl = DataLogger(auto_save_on_exit=False)
+        dl.log(Log(content={"x": "a\nb", "y": "\u732b"}))
+        dl.log(Log(content={"x": [1, None]}))
+        path = tmp_path / "out.jsonl"
+        dl.dump(clear=False, persist_path=path)
+
+        text = path.read_text(encoding="utf-8")
+        assert text.count("\n") == 2 and text.endswith("\n")
+        assert "\u732b" in text
+
+        read = DataLogger(logs=map(json.loads, text.splitlines()), auto_save_on_exit=False)
+        assert [(log.id, log.content) for log in read.logs] == [
+            (log.id, log.content) for log in dl.logs
+        ]
+
+    def test_the_header_of_a_csv_has_every_key_of_every_log(self, tmp_path):
+        dl = DataLogger(auto_save_on_exit=False)
+        dl.log(Log(content={"x": 'a, "b"\nc'}))
+        dl.log(TimedLog(content={"x": 2}, took=1.5))
+        path = tmp_path / "out.csv"
+        dl.dump(clear=False, persist_path=path)
+
+        with open(path, encoding="utf-8", newline="") as file:
+            rows = list(csv.DictReader(file))
+        assert [row["id"] for row in rows] == [str(log.id) for log in dl.logs]
+        assert [row["took"] for row in rows] == ["", "1.5"]
+        assert rows[0]["content"] == str(dl.logs[0].content)
+        assert set(rows[0]) == set(dl.logs[1].to_dict(mode="json"))
 
 
 # What a dump removes when the logs change while it writes

@@ -12,8 +12,7 @@ from typing import Any, TypeVar
 
 from pydantic import Field as _Field
 
-from lionagi.ln import fail_after, gather, move_on_after
-from lionagi.ln.concurrency import current_time, sleep
+from lionagi.ln import move_on_after
 from lionagi.protocols.generic.element import UUID, Element
 from lionagi.protocols.generic.event import EventStatus
 from lionagi.protocols.graph.node import Node
@@ -31,11 +30,12 @@ class AsyncTestHelpers:
         interval: float = 0.1,
         error_message: str | None = None,
     ) -> None:
-        start_time = current_time()
-        while current_time() - start_time < timeout:
+        loop = asyncio.get_running_loop()
+        start_time = loop.time()
+        while loop.time() - start_time < timeout:
             if condition():
                 return
-            await sleep(interval)
+            await asyncio.sleep(interval)
         raise AssertionError(error_message or f"Condition not met within {timeout} seconds")
 
     @staticmethod
@@ -58,21 +58,19 @@ class AsyncTestHelpers:
         coro: Callable[..., Any], timeout: float = 5.0, *args: Any, **kwargs: Any
     ) -> Any:
         """Run *coro* with a hard timeout, raising ``TimeoutError`` on expiry."""
-        with fail_after(timeout):
+        async with asyncio.timeout(timeout):
             return await coro(*args, **kwargs)
 
     @staticmethod
     async def wait_for_all(tasks: list[asyncio.Task], timeout: float = 10.0) -> list[Any]:
-        """Await all *tasks* within *timeout* seconds; cancels incomplete tasks and
-        re-raises ``TimeoutError`` on expiry."""
+        """Await all *tasks* within *timeout* seconds. The first error is raised, and so is
+        ``TimeoutError`` on expiry; either cancels the tasks that are not done."""
         try:
-            with fail_after(timeout):
-                return list(await gather(*tasks))
-        except TimeoutError:
+            async with asyncio.timeout(timeout):
+                return await asyncio.gather(*tasks)
+        finally:
             for task in tasks:
-                if not task.done():
-                    task.cancel()
-            raise
+                task.cancel()  # does nothing to a task that is done
 
     @staticmethod
     def assert_async_context_cleanup(func: Callable) -> Callable:
@@ -80,7 +78,7 @@ class AsyncTestHelpers:
             initial_tasks = len(asyncio.all_tasks())
             try:
                 result = await func(*args, **kwargs)
-                await sleep(0.01)
+                await asyncio.sleep(0.01)
                 final_tasks = len(asyncio.all_tasks())
                 if final_tasks > initial_tasks:
                     remaining = [t for t in asyncio.all_tasks() if not t.done()]
