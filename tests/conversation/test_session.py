@@ -160,6 +160,20 @@ async def test_including_and_splitting_wait_for_who_holds_the_branches():
     assert len(session.branches) == 3 and branch in session.branches
 
 
+def test_a_session_takes_in_branches_under_one_event_loop_and_then_another():
+    session = Session()
+
+    async def three_at_once():
+        async with session._lock:
+            waiting = [asyncio.create_task(session.ainclude_branches(Branch())) for _ in range(3)]
+            await asyncio.sleep(0)
+        await asyncio.gather(*waiting)
+
+    asyncio.run(three_at_once())
+    asyncio.run(three_at_once())
+    assert len(session.branches) == 7
+
+
 def test_a_new_branch_is_made_as_asked():
     session = Session()
     first = session.default_branch
@@ -258,12 +272,16 @@ def test_the_branches_are_a_tuple_and_one_is_found_by_get_branch():
         assert not hasattr(session, gone), gone
 
 
-@pytest.mark.parametrize("kept", [(0, 0), (0,), ()], ids=["twice", "one left out", "empty"])
+@pytest.mark.parametrize(
+    "kept",
+    [(0, 0), (0,), (), (0, 1, 2), (0, 2)],
+    ids=["twice", "one left out", "empty", "one more", "another in its place"],
+)
 def test_a_saved_order_that_does_not_name_each_branch_once_is_refused(kept):
     session = Session()
     session.new_branch()
     data = session.to_dict(mode="json")
-    order = data["branches"]["progression"]["order"]
+    order = [*data["branches"]["progression"]["order"], str(uuid4())]
     data["branches"]["progression"]["order"] = [order[i] for i in kept]
     with pytest.raises(ValueError, match="each once"):
         Session.from_dict(data)
@@ -322,10 +340,38 @@ def test_a_session_is_read_back(mode):
     assert type(read.default_branch) is Branch and read.default_branch.id == second.id
     assert read.default_branch is read.branches[1] and len(second.messages) == 1
     assert [m.id for m in read.default_branch.messages] == [m.id for m in second.messages]
+    # every way to write it holds the same
+    saved = session.to_dict(mode="json")
+    for text in (
+        session.to_json(),
+        session.model_dump_json(),
+        json.dumps(session.model_dump(mode="json")),
+    ):
+        assert json.loads(text)["branches"] == saved["branches"]
+        again = Session.from_json(text)
+        assert again.branches == session.branches and again.default_branch == second
+        assert again.to_dict(mode="json") == saved
     # as often as it is read, it is the same
     assert Session.from_dict(json.loads(json.dumps(read.to_dict(), default=str))).branches == (
         read.branches
     )
+
+
+def test_the_branches_are_left_out_of_what_is_written_when_that_is_asked():
+    session = Session()
+    assert "branches" in session.model_dump() and "branches" in session.model_dump(
+        include={"branches"}
+    )
+    assert set(session.model_dump(include={"name"})) == {"name"}
+    assert "branches" not in session.model_dump(exclude={"branches"})
+    assert "branches" not in session.to_dict(exclude={"branches"})
+
+
+def test_two_branches_of_one_name_are_both_read_back():
+    session = Session(branches=[Branch(name="same"), Branch(name="same")])
+    read = Session.from_dict(session.to_dict(mode="json"))
+    assert names(read.branches) == ["same", "same"] and read.branches == session.branches
+    assert read.get_branch("same") is read.branches[0]
 
 
 @pytest.mark.parametrize("form", ["json", "db"])
