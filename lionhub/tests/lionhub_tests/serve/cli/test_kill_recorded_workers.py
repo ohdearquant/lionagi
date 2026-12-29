@@ -56,11 +56,15 @@ def stop(*_):
 
 signal.signal(signal.SIGTERM, stop)
 child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])
+# Outside the group, and not ended by the leader: only the kill can stop it.
+command = subprocess.Popen(
+    [sys.executable, '-c', 'import time; time.sleep(60)'], start_new_session=True
+)
 try:
     ready = Path(sys.argv[1])
     pending = ready.with_suffix(".tmp")
     with pending.open("w") as output:
-        json.dump({"child": child.pid}, output)
+        json.dump({"child": child.pid, "command": command.pid}, output)
         output.flush()
     pending.replace(ready)
     while True:
@@ -113,10 +117,13 @@ async def test_terminal_session_stops_its_recorded_worker_group(tmp_path, monkey
     try:
         owned[leader.pid] = raw_create_time(psutil.Process(leader.pid))
         reaped = asyncio.create_task(_reap_leader(leader))
-        child_pid = int((await _wait_for_file(ready, leader))["child"])
+        started = await _wait_for_file(ready, leader)
+        child_pid, command_pid = int(started["child"]), int(started["command"])
         owned[child_pid] = raw_create_time(psutil.Process(child_pid))
+        owned[command_pid] = raw_create_time(psutil.Process(command_pid))
         assert os.getpgid(leader.pid) == leader.pid
         assert os.getpgid(child_pid) == leader.pid
+        assert os.getpgid(command_pid) == command_pid
         # Limit population enumeration to this fixture's exact known children.
         # Per-pid birth, group and kernel absence probes stay real.
         monkeypatch.setattr(psutil, "pids", lambda: list(owned))
@@ -176,6 +183,7 @@ async def test_terminal_session_stops_its_recorded_worker_group(tmp_path, monkey
         assert await asyncio.wait_for(asyncio.shield(reaped), timeout=3.0) == 0
         with pytest.raises(ProcessLookupError):
             os.killpg(leader.pid, 0)
+        assert not _same_owned_process(command_pid, owned[command_pid])
         async with StateDB(path) as db:
             assert await db.get_session(session_id) == before
             assert (
@@ -703,6 +711,7 @@ def _mock_native_running_cleanup_processes(monkeypatch, module):
         signals.append((pgid, sig))
 
     monkeypatch.setattr(kill_service, "_runner_process_create_time", dead_runner)
+    monkeypatch.setattr(kill_service, "_snapshot_descendants", lambda pid: [])
     monkeypatch.setattr(kill_service, "_admit_recorded_worker_group", admit)
     monkeypatch.setattr(
         kill_service,
