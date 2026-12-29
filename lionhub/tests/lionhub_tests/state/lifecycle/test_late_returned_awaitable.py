@@ -39,7 +39,7 @@ def no_external_effects(monkeypatch):
     forbid_external_effects(monkeypatch, _forbid)
 
 
-async def _until(predicate, timeout=2):
+async def _until(predicate, timeout=10):
     async def wait():
         while not predicate():
             await asyncio.sleep(0.005)

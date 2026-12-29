@@ -27,6 +27,8 @@ fastapi = pytest.importorskip("fastapi", reason="studio extra not installed")
 
 from fastapi.testclient import TestClient  # noqa: E402
 
+# Copies the zone when it is first imported, so that happens here, before a test patches the zone.
+import lionagi_studio.config  # noqa: E402, F401
 import lionhub.orchestration.schedule.timing as config
 
 NY = ZoneInfo("America/New_York")

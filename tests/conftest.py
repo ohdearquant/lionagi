@@ -8,6 +8,7 @@ sys.path.insert(
     0, str(Path(__file__).resolve().parents[1] / "apps" / "studio" / "backend" / "tests")
 )
 
+from tests._cli_logging_test_support import _restore_cli_logging  # noqa: F401
 from tests._shared_conftest import (  # noqa: F401
     _close_the_scheduler_store,
     _contain_the_frontend_dist_variable,
