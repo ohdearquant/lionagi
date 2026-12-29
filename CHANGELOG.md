@@ -21,8 +21,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   what it is handed today.
 
 - `li agent --no-access`, and `no_access: true` in an agent profile: a run on the Antigravity CLI
-  (`gemini-cli`) whose agent and subagents have no file, command, URL or MCP tool. Web search,
-  subagents, swarm and timers still answer. Any other model, `yolo` and `bypass` refuse it.
+  (`gemini-cli`) whose agent and subagents are refused every file and command tool. Web search,
+  subagents, swarm and timers still answer. The rule for MCP tools is set but has not been seen to
+  act. Any other model, `yolo` and `bypass` refuse it.
 
 - `li doctor --child-env [PROVIDER]` names the variables an agent would no longer inherit under the
   allow-list, and the launches it would stop, without starting one. It never shows a value.
@@ -52,9 +53,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 - The macOS sandbox a gemini-cli child runs in never opens the keychain service or
   `~/Library/Keychains`. `child_sandbox.agy_keychain` in `~/.lionagi/settings.yaml` is still accepted
-  and does nothing: with it on, a launch runs confined and logs one warning. An Antigravity CLI that
-  keeps its sign-in in the login keychain (1.5.19 and 1.5.20 do) cannot sign in under the sandbox;
-  install a newer one. Antigravity CLI 1.6.1 signs in without the keychain.
+  and does nothing: with it on, a launch runs confined and logs one warning. The Antigravity
+  CLI keeps its sign-in in the login keychain when that is unlocked, and a sign-in kept there cannot
+  be read under the sandbox. The sign-in error says so.
+
+- On macOS and Linux an Antigravity CLI that lionagi starts runs with
+  `AGY_CLI_DISABLE_AUTO_UPDATE=true`, so a run no longer replaces the installed CLI with a newer one,
+  and a `child_env` entry cannot turn it back on. On Windows the variable is not set.
 
 - `PydanticSpecAdapter` builds fields and models without importing `lionagi.models`. A `Spec` with
   more than 10 metadata entries no longer warns there that a `FieldModel` has too many.
@@ -114,7 +119,24 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 - The pytest fixtures `mock_factory`, `mocked_branch`, `make_mocked_branch` and `mocked_error_branch`, and
   `IModelKwargCaptor` and `MockClaudeCode` imported from `lionagi.testing.helpers`.
 
-- `SessionObserver.persist_refusal`. `SessionObserver.persist_dropped` stays.
+- `lionagi.models` and its names, such as `FieldModel`, `OperableModel` and `Note`. Declare a field with
+  `Spec`, and a form with a pydantic model or `Operable`.
+
+- `lionagi.adapters`, `adapt_to` and `adapt_from` of a `Node` or a `Pile` with their async forms,
+  `Pile.list_adapters`, and `adapter=` of `Operable.create_model`, `Operative` and
+  `Step.request_operative`. Write a `Pile` with `dump` or `to_df`, and anything else with `to_dict` and
+  `from_dict`. The first use of the `lionagi_async_pg` key no longer advises to register that adapter: a
+  `Node` of 2.0.0 has no adapters.
+
+- `Branch.capabilities`, `Branch.grant_capabilities` and `Branch.revoke_capabilities`. Give the Branch a
+  tool that takes the same fields.
+
+- A name taken from a module that only passes it on, such as `Branch` from `lionagi.session` and the
+  names of `lionagi.types` and `lionagi.protocols.types`. The warning gives an import that works in 1.x
+  and in 2.0.0.
+
+- `hash_dict` of `lionagi.ln`, for `hash_obj`, and `AccountConfigError`, `ProviderAccount` and
+  `CacheConfig` of `lionagi.config`.
 
 ### Fixed
 
@@ -208,6 +230,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   3.4 seconds between the requests, though none of them had failed. A request that fails still waits.
 
 - `Branch.dump_logs` and `Branch.adump_logs` take `persist_path` as text. Only a `Path` worked.
+
+- `python -m lionagi.migration convert` refuses a file that is nested too deeply to read, or whose text no UTF-8 file
+  can hold, and converts the others. It stopped there without a report. It also converts a dict written with
+  `to_dict(mode="db")`, which it called unchanged and 2.0.0 could not load.
 
 ### Security
 

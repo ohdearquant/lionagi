@@ -89,26 +89,46 @@ _AGY_STATE_DIRS: tuple[str, ...] = ("~/.gemini/antigravity-cli",)
 #: Every other entry stays unreadable to it.
 _AGY_SIGN_IN_READS: frozenset[str] = frozenset()
 
-#: What agy reports when it cannot sign in. agy 1.5.19 and 1.5.20 keep their sign-in in the macOS
-#: login keychain and read it through ``/usr/bin/security``. The sandbox never gives agy the
-#: keychain service (ADR-0041 Amendment 19), so signing in again or retrying does not help them.
+#: What agy reports when it cannot sign in. agy keeps its sign-in in the macOS login keychain when
+#: that is unlocked. The sandbox never gives agy the keychain service (ADR-0041 Amendment 19), so a
+#: sign-in kept there cannot be read, and neither a retry nor the same sign-in again helps. A sign-in
+#: made with the keychain out of reach is kept in a file, which the child can read.
 _AGY_SIGN_IN_FAILED = re.compile(r"authentication\s+failed\s+or\s+timed\s+out", re.IGNORECASE)
+
+#: Where the docs show a sign-in the sandboxed child can use.
+_AGY_SIGN_IN_DOCS = (
+    "https://ohdearquant.github.io/lionagi/cli-reference/"
+    "#signing-in-to-the-antigravity-cli-on-macos"
+)
+
+#: Set for every agy child on macOS and Linux (Windows has no env(1) to set it through). agy updates itself in the background (its troubleshooting page names
+#: this variable), and an update replaces the installed CLI, so one run would change which
+#: version, and which way of signing in, the next run starts with.
+_AGY_CHILD_ENV: tuple[str, ...] = ("AGY_CLI_DISABLE_AUTO_UPDATE=true",)
+
+#: The names `_AGY_CHILD_ENV` sets. The sandbox's own child environment never sets one of them
+#: again, so a configured value cannot turn the self-updater back on.
+_AGY_FORCED: frozenset[str] = frozenset(item.split("=", 1)[0] for item in _AGY_CHILD_ENV)
 
 
 def _agy_sign_in_hint() -> str | None:
-    """Why a failed agy sign-in may not pass on a retry, where the sandbox can be the cause."""
+    """Why a failed agy sign-in may not pass on a retry, where the sandbox can be the cause. agy is
+    not run to read its version: that run would be outside the sandbox."""
     from lionhub.tools._seatbelt import seatbelt_available
 
     if not seatbelt_available():
         return None
     return (
-        "An agy that keeps its sign-in in the macOS login keychain, as 1.5.19 and 1.5.20 do, cannot "
-        "read it in the sandbox lionagi runs it in, and signing in again does not change that; "
-        "install a newer agy (1.6.1 signs in without the keychain)"
+        "agy keeps its sign-in in the macOS login keychain when that is unlocked, and the sandbox "
+        "lionagi runs agy in never opens the keychain, so a sign-in kept there cannot be read and "
+        "signing in again the same way does not change that; for a sign-in the sandbox can read, "
+        f"see {_AGY_SIGN_IN_DOCS}"
     )
 
 
-#: What ``no_access`` hands agy. The deny rules hold in print mode and in agy's subagents;
+#: What ``no_access`` hands agy. ``write_file`` covers its ``edit_file`` and ``command`` its
+#: ``run_command`` and ``run_workflow``; the rules hold in its subagents, swarm workers and timers.
+#: agy 1.6.1 has no URL tool, and the MCP rule has not been seen to act (ADR-0041 Amendment 22).
 #: ``toolPermission`` alone does not stop a tool that no rule can name, such as its web search.
 _NO_ACCESS_SETTINGS = (
     '{"toolPermission":"strict","permissions":{"deny":["read_file(*)","write_file(*)",'
@@ -180,6 +200,9 @@ def _confined_agy_argv(
     from lionhub.tools._seatbelt import SeatbeltPolicy, seatbelt_available
 
     profile_reads = _path_list("profile deny_read", list(profile_deny_read))
+    if "=" in binary:
+        # /usr/bin/env would read the path as one more variable to set.
+        raise ConfigurationError(f"the agy path {binary!r} contains '='; install it elsewhere")
     if not seatbelt_available():
         if read_only:
             raise ConfigurationError(
@@ -209,7 +232,11 @@ def _confined_agy_argv(
                 "without the sandbox, set `child_sandbox: {enabled: false}` in "
                 f"{user_settings_path(check=False)}."
             )
-        return [binary, *argv(True)]
+        if os.name == "nt":
+            # Windows has no env(1) to set `_AGY_CHILD_ENV` through, so there the self-updater
+            # stays as agy itself sets it.
+            return [binary, *argv(True)]
+        return ["/usr/bin/env", *_AGY_CHILD_ENV, binary, *argv(True)]
     roots = (
         _agy_read_only_roots(workspace, include_directories, repo or workspace)
         if read_only
@@ -225,15 +252,12 @@ def _confined_agy_argv(
     if _agy_keychain_set():
         log.warning(
             "child_sandbox.agy_keychain is on in %s and does nothing: the sandbox never gives "
-            "gemini-cli the keychain. Install agy 1.6.1 or newer, which signs in without it, and "
-            "remove the setting.",
+            "gemini-cli the keychain, so a sign-in agy keeps there cannot be read. The setting can "
+            "be removed.",
             user_settings_path(check=False),
         )
     deny_read = [p for p in configured_deny_read() if p not in _AGY_SIGN_IN_READS]
     deny_read += [p for p in profile_reads if p not in deny_read]
-    if "=" in binary:
-        # /usr/bin/env would read the path as one more variable to set.
-        raise ConfigurationError(f"the agy path {binary!r} contains '='; install it elsewhere")
     policy = SeatbeltPolicy.for_workspace(
         workspace,
         network=True,
@@ -253,8 +277,8 @@ def _confined_agy_argv(
                 f"{list(policy.writable_roots)}, not only under {roots['writable']}, the roots a "
                 "read_only run records; the run is not started"
             )
-    env = [f"{name}={value}" for name, value in policy.child_env]
-    return policy.wrap(["/usr/bin/env", *env, binary, *argv(False)])
+    env = [f"{name}={value}" for name, value in policy.child_env if name not in _AGY_FORCED]
+    return policy.wrap(["/usr/bin/env", *_AGY_CHILD_ENV, *env, binary, *argv(False)])
 
 
 def _agy_read_only_roots(
@@ -465,8 +489,9 @@ class GeminiCodeRequest(BaseModel):
     no_access: bool = Field(
         default=False,
         description=(
-            "Deny agy and its subagents every file, command, URL and MCP tool (--settings). Its "
-            "web search, subagents, swarm and timers still answer. Refused together with yolo."
+            "Deny agy and its subagents every file and command tool, and set rules for URL and "
+            "MCP tools (--settings). Its web search, subagents, swarm and timers still answer. "
+            "Refused together with yolo."
         ),
     )
     print_timeout: str | None = Field(
@@ -822,7 +847,8 @@ async def _ndjson_from_cli(request: GeminiCodeRequest):
     if AGY_CLI is None:
         raise RuntimeError(
             "Antigravity CLI 'agy' not found. Install it and sign in "
-            "(it installs to ~/.local/bin/agy); run `agy` once to authenticate."
+            "(it installs to ~/.local/bin/agy). On macOS, sign in as shown at "
+            f"{_AGY_SIGN_IN_DOCS}"
         )
     workspace = request.cwd()
     cmd = _confined_agy_command(AGY_CLI, request)

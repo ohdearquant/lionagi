@@ -5596,8 +5596,9 @@ def add_agent_subparser(subparsers: argparse._SubParsersAction) -> argparse.Argu
         dest="no_access",
         action="store_true",
         help=(
-            "Deny the agent and its subagents every file, command, URL and MCP tool "
-            "(gemini-cli only). It is not 'no tools': web search, subagents, swarm and timers "
+            "Deny the agent and its subagents every file and command tool (gemini-cli only); "
+            "rules for URL and MCP tools are set as well. It is not 'no tools': web search, "
+            "subagents, swarm and timers "
             "still answer, so text from the web can reach the agent. Refused on any other model "
             "and with yolo or bypass, from the line or the profile. Defaults to the profile's "
             "'no_access'."

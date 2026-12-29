@@ -52,6 +52,9 @@ class Graph(Element, Relational, Generic[T]):
 
     @model_validator(mode="after")
     def _validate_node_mapping(self) -> Self:
+        # 2.0.0 holds them in a dict by id, which loops over the ids (ADR-0162 D8).
+        self.internal_nodes._said_as = "Graph.internal_nodes"
+        self.internal_edges._said_as = "Graph.internal_edges"
         self.node_edge_mapping = {}
         self._predecessor_cache = {}
         self._successor_cache = {}

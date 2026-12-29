@@ -1356,8 +1356,8 @@ def refuse_unheld_read_only(profile: str | None, provider: str, *, is_cli: bool)
 def hold_no_access(models: Iterable[Any], asked_by: str) -> None:
     """Hand ``no_access`` to every model, refusing the run when one cannot hold it.
 
-    Only the Antigravity CLI takes deny rules that cover all its file, command, URL and MCP
-    tools (ADR-0041 Amendment 22). ``asked_by`` names what set it, for the refusal.
+    Only the Antigravity CLI takes deny rules that cover all its file and command tools
+    (ADR-0041 Amendment 22). ``asked_by`` names what set it, for the refusal.
 
     Raises:
         ConfigurationError: a model runs elsewhere, or is set to approve every tool.

@@ -166,8 +166,11 @@ class Spec:
 
         Separate from Spec because Spec.__eq__ is load-bearing (sets/dedup/caches).
         """
+        from lionagi._removed import warn_removed
+
         from .filters import FieldRef
 
+        warn_removed("spec-q")
         return FieldRef(self.name)
 
     @property

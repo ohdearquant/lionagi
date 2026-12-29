@@ -14,7 +14,7 @@
 - **Date**: 2026-07-09
 - **Relations**: supersedes v0-0078, v0-0100
 
-## Amendment 22 (2026-12-27) — a gemini-cli run without file, command, URL or MCP access
+## Amendment 22 (2026-12-27) — a gemini-cli run without file or command access
 
 **Status: Accepted.**
 
@@ -23,17 +23,26 @@ in print mode it reads any file of the disk the macOS sandbox does not deny, wit
 CLI has no switch that starts it without tools. It takes settings on its command line
 (`--settings`), with a permission mode and a list of deny rules.
 
-Measured on 2026-12-27 in print mode, with `toolPermission` `strict` and a deny rule for `read_file`,
-`write_file`, `command`, `read_url`, `execute_url` and `mcp`:
+Measured on 2026-12-28 with agy 1.6.1 in print mode, with `toolPermission` `strict` and a deny rule for
+`read_file`, `write_file`, `command`, `read_url`, `execute_url` and `mcp`. Each tool was asked for once
+with these settings and once without them, in a new folder that was read afterwards:
 
-| Tool asked for | Result |
+| Tool asked for | Result with the settings |
 | --- | --- |
-| `read_file`, `run_command`, `write_file` | refused by the deny rule; no file was written |
-| `read_file` asked by a subagent | refused by the same rule |
-| `search_web`, `invoke_subagent`, `swarm`, `schedule`, `manage_task` | ran |
+| `read_file`, `write_file`, `run_command` | refused by the deny rule |
+| `edit_file` | refused by the `write_file` rule |
+| `run_workflow` | refused by the `command` rule |
+| `invoke_subagent`, `swarm` | started; the read, the edit and the command asked for inside were each refused |
+| `schedule` | the timer was set and fired; the command it asked for was refused |
+| `manage_task` | not measured: it only acts on tasks that already exist |
+| `search_web` | ran, in a run of 2026-12-27; not asked for again |
 
-The run did not ask for a URL or an MCP tool. So the deny rules hold, and `strict` alone does not
-stop a tool that no rule names.
+No file was read or changed and no command ran. So the deny rules hold, and `strict` alone does not stop
+a tool that no rule names. Two limits of the measurement:
+
+- agy 1.6.1 has no URL tool, and no MCP server was set up. The URL and MCP rules were not seen to act.
+- Without the settings, `run_command` and `run_workflow` did not complete either, for reasons of the test's
+  own sandbox and of print mode. Their refusal rests on agy's message, which names the deny rule.
 
 Decision:
 
@@ -42,9 +51,10 @@ Decision:
   reads like `read_only` (Amendment 15): any other value warns and reads as set, and a frontmatter
   that names it and cannot be parsed refuses the profile.
 - **What it does.** The CLI is started with exactly those settings. The agent and its subagents have
-  no file, command, URL or MCP access.
-- **What stays open.** Web search, subagents, swarm and timers. A subagent and a swarm worker are
-  bounded by the same deny rules. Text from a web search can reach the agent, and what the agent
+  no file or command access. Rules for URL and MCP tools are set as well, and the reference says that
+  the MCP rule is not to be relied on until it has been seen to act.
+- **What stays open.** Web search, subagents, swarm and timers. A subagent, a swarm worker and
+  what a timer starts are bounded by the same deny rules. Text from a web search can reach the agent, and what the agent
   searches for leaves the machine. The name says no access and not no tools, and the flag's help and
   the reference state what still answers.
 - **It refuses rather than weakens.** A run on any other model is refused, and so is one that
@@ -58,8 +68,8 @@ Required checks:
 - The command holds the settings once, and a control without the key holds none.
 - Every refusal above, each before the run directory exists or the agent is built.
 - One run through the flag on the installed CLI that asks for a file, a command, a URL and an MCP
-  tool, and records each refusal. The first two are measured above. Until the run is recorded, the
-  URL and MCP rules are configured and not shown to hold.
+  tool, and records each refusal. The first two are measured above, with agy started by hand with the
+  settings the flag passes. The URL and MCP rules are configured and not shown to hold.
 
 ## Amendment 21 (2026-12-25) — a scheduled command names the credentials it needs
 
@@ -505,10 +515,19 @@ This amendment replaces the exception Amendment 4 makes in its "No keychain serv
 sentences of Amendment 9 that describe the same setting. The rest of both amendments stands.
 
 The exception let one confined process reach `com.apple.SecurityServer`, and with it any keychain
-item whose access list admits `/usr/bin/security`. It existed because Antigravity CLI 1.5.19 and
-1.5.20 read their sign-in from the login keychain. Antigravity CLI 1.6.1 does not need it: with the
-setting off, it completed a one-turn probe and a 24-minute review run, both under this policy. 1.6.1
-is the version measured, not a known minimum.
+item whose access list admits `/usr/bin/security`. It existed because the Antigravity CLI reads its
+sign-in from the login keychain. That gain does not justify opening every such item to the commands
+an agent runs, so the exception goes even where the CLI then cannot sign in.
+
+Corrected 2026-12-28: this amendment first said that Antigravity CLI 1.6.1 signs in without the
+keychain. It does not. Its release notes say that it uses the login keychain when that is unlocked and
+a file otherwise, and a confined run after a new sign-in in the keychain failed to sign in. Two
+confined runs did complete with the setting off; which version they ran, and where they read their
+sign-in, was not recorded.
+
+Measured later that day with 1.6.1 on macOS: signed in where the keychain service was denied, the CLI kept
+its sign-in in a file, and two confined runs completed with the setting off. The second started after
+the first sign-in had expired, so the refresh works under this policy too.
 
 Decision:
 
@@ -517,16 +536,27 @@ Decision:
   that folder holds for this policy as it does for every other.
 - **The setting is accepted and does nothing.** `child_sandbox.agy_keychain` must still be true or
   false, and is still refused in an `extends` file or a `profiles` entry. When it is true, the launch
-  goes ahead under the same policy and logs one warning, which names the settings file read, says the
-  setting does nothing, and says to install Antigravity CLI 1.6.1 or newer.
+  goes ahead under the same policy and logs one warning, which names the settings file read, and says
+  that the setting does nothing and that a sign-in kept in the keychain cannot be read.
 - **`agy_keychain_allowed` is deprecated.** It returns False and emits a `DeprecationWarning`. It and
   the setting are removed together, no sooner than the first minor release after the one that ships
   the warning.
-- **A failed sign-in offers no switch.** Under the sandbox the error says that an Antigravity CLI
-  that keeps its sign-in in the login keychain cannot read it there, and to install a newer one.
+- **A failed sign-in offers no switch.** Under the sandbox the error says that a sign-in kept
+  in the login keychain cannot be read there, and that the same sign-in again does not change that. It
+  gives the address of the section of the CLI reference that shows the sign-in below.
 
-A person whose Antigravity CLI reads its sign-in from the login keychain upgrades it, or runs it
-themselves outside lionagi, where this policy does not apply.
+A person whose Antigravity CLI keeps its sign-in in the login keychain signs in once with the keychain
+service denied, or runs the CLI themselves outside lionagi, where this policy does not apply. A sign-in
+kept in a file is readable to the child and to the commands it runs, which have the network, so a command
+the child was tricked into running can send it elsewhere. Amendment 4 names that limit, and no policy here
+removes it: the CLI reads the file in the sandbox its commands run in. It exposes one login, where the
+setting exposed every keychain item `/usr/bin/security` may read. The CLI reference states the cost before
+the steps and advises against it for work on untrusted input.
+
+The commands cannot be given a stricter profile of their own: a child inherits the sandbox, and macOS
+refuses to apply a second one inside it. A rule that lets only the CLI's own program read the file
+(`process-path`) is accepted by the profile compiler of macOS 27.2. Whether it holds is not measured, and it
+would not stop a file tool that runs in the CLI's own process, so it is not part of this decision.
 
 Required checks:
 
@@ -1940,8 +1970,7 @@ Decision:
   `/usr/bin/security` reads the folder's metadata before it asks the service, so with the folder
   denied the lookup alone does not sign the CLI in (measured with Antigravity CLI 1.5.20). An agent
   profile's `deny_read` entry for the folder still holds. No other policy takes either.
-  Antigravity CLI 1.6.1 completes a turn with the setting off. Amendment 19 replaces this
-  exception: the setting does nothing, and no policy opens the service.
+  Amendment 19 replaces this exception: the setting does nothing, and no policy opens the service.
 - **The gemini-cli policy.** On a host with the sandbox, lionagi runs the whole CLI process under
   a policy built by `SeatbeltPolicy.for_workspace`, and leaves the CLI's own `--sandbox` flag out,
   since macOS refuses a second sandbox inside the first. Writes go under the working directory,

@@ -80,9 +80,16 @@ def test_a_wildcard_import_of_builtins_gives_the_five_names_and_warns_at_its_lin
             line = here.f_lineno + 1
             from lionagi.hooks.builtins import *
         deprecations = [w for w in caught if issubclass(w.category, DeprecationWarning)]
-        assert len(deprecations) == 1, [str(w.message) for w in deprecations]
-        origin = (deprecations[0].filename, deprecations[0].lineno)
-        assert origin == (here.f_code.co_filename, line), origin
+        said = [str(w.message).partition(";")[0].partition(":")[0] for w in deprecations]
+        # one for the five that moved, and one for each of the three that 2.0.0 removes
+        assert said == [
+            "lionagi.hooks._persistence_handlers moved to lionhub.orchestration.run_persistence",
+            "lionagi 2.0.0 removes log_api_metrics from lionagi.hooks.builtins",
+            "lionagi 2.0.0 removes log_tool_call from lionagi.hooks.builtins",
+            "lionagi 2.0.0 removes log_tool_use from lionagi.hooks.builtins",
+        ], said
+        origins = {{(w.filename, w.lineno) for w in deprecations}}
+        assert origins == {{(here.f_code.co_filename, line)}}, origins
 
         from lionhub.orchestration import run_persistence
 

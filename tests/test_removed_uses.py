@@ -8,10 +8,14 @@ Each function in ``USES`` is a small program with one such use, on the line mark
 """
 
 import asyncio
+import contextlib
 import importlib
+import importlib.util
 import inspect
 import json
 import linecache
+import os
+import pickle
 import pkgutil
 import subprocess
 import sys
@@ -31,11 +35,24 @@ from pydantic import BaseModel, model_validator
 import lionagi
 from lionagi import Branch, Session, _removed, iModel
 from lionagi._deprecation import REMOVAL_RELEASE
-from lionagi._removed import REMOVED, unwarned
+from lionagi._removed import LEFT, MANAGER_METHODS, REMOVED, unwarned
+from lionagi.adapters import AdapterError, JsonAdapter
 from lionagi.config import AppSettings, settings
 from lionagi.hooks import HookBus, HookPoint
+from lionagi.ln.types import Operable, Spec
+from lionagi.operations.node import Operation
+from lionagi.operations.operate.operative import Operative
+from lionagi.operations.operate.step import Step
 from lionagi.protocols.action.manager import ActionManager
 from lionagi.protocols.action.tool import Tool
+from lionagi.protocols.generic.element import Element
+from lionagi.protocols.generic.event import EventStatus
+from lionagi.protocols.generic.pile import Pile
+from lionagi.protocols.generic.progression import Progression, prog
+from lionagi.protocols.graph.edge import Edge
+from lionagi.protocols.graph.graph import Graph
+from lionagi.protocols.graph.node import Node
+from lionagi.protocols.graph.node_factory import NodeConfig
 from lionagi.service.connections import (
     Endpoint,
     EndpointConfig,
@@ -750,16 +767,6 @@ def observing_the_calls_of_a_session():
     session.observe(APICalling)(print)  # said
 
 
-@use("observe-call")
-def observing_the_calls_with_the_observer():
-    Session(default_branch=a_branch()).observer.observe(APICalling)(print)  # said
-
-
-@use("persist-refusal")
-def what_a_state_store_refused():
-    Session(default_branch=a_branch()).observer.persist_refusal  # noqa: B018 # said
-
-
 @use("process-group", name="terminate_process_group")
 def a_function_that_ends_a_process_group():
     from lionagi.ln import terminate_process_group  # noqa: F401 # said
@@ -817,6 +824,519 @@ def a_hook_of_the_1_x_model_layer():
     from lionagi.service.hooks import HookRegistry  # noqa: F401 # said
 
 
+def left(module, name):
+    return use("name", name=name, module=module, instead=LEFT[module][name])
+
+
+@left("lionagi", "FieldModel")
+def a_field_from_the_root():
+    from lionagi import FieldModel  # noqa: F401 # said
+
+
+@left("lionagi", "JsonAdapter")
+def an_adapter_read_from_the_root():
+    lionagi.JsonAdapter  # said
+
+
+@left("lionagi.ln", "hash_dict")
+def a_second_name_of_a_function():
+    from lionagi.ln import hash_dict  # noqa: F401 # said
+
+
+@left("lionagi.models", "Note")
+def a_model_of_lionagis_own():
+    from lionagi.models import Note  # noqa: F401 # said
+
+
+@use("name", name="Branch", module="lionagi.session.branch", instead="import it from lionagi")
+def a_branch_from_the_module_it_is_in():
+    from lionagi.session.branch import Branch  # noqa: F401 # said
+
+
+@use("name", name="Pile", module="lionagi.types", instead=LEFT["lionagi.protocols.types"]["Pile"])
+def a_type_read_from_types():
+    lionagi.types.Pile  # said
+
+
+@use(
+    "name",
+    name="Instruct",
+    module="lionagi.types",
+    instead="import it from lionagi.operations.fields",
+)
+def a_form_read_from_types():
+    lionagi.types.Instruct  # said
+
+
+@use("adapt", name="Pile.adapt_to")
+def a_pile_through_an_adapter():
+    with unwarned():
+        pile = Pile([Element()])
+    pile.adapt_to("json", many=True)  # said
+
+
+@use("adapt", name="Pile.adapt_from")
+def a_pile_from_an_adapter():
+    with contextlib.suppress(AdapterError):
+        Pile.adapt_from("{", "json")  # said
+
+
+@use("adapt", name="Pile.list_adapters")
+def the_adapters_of_a_pile():
+    Pile.list_adapters()  # said
+
+
+@use("adapt", name="Node.adapt_to")
+def a_node_through_an_adapter():
+    Node(content=1).adapt_to("json")  # said
+
+
+@use("adapt", name="Node.adapt_from")
+def a_node_from_an_adapter():
+    Node.adapt_from('{"content": 1}', "json")  # said
+
+
+@use("adapt", name="Node.adapt_to_async")
+async def a_node_through_an_async_adapter():
+    with contextlib.suppress(AdapterError):
+        await Node(content=1).adapt_to_async("none")  # said
+
+
+@use("adapt", name="Node.adapt_from_async")
+async def a_node_from_an_async_adapter():
+    with contextlib.suppress(AdapterError):
+        await Node.adapt_from_async({}, "none")  # said
+
+
+@use("adapt", name="Pile.adapt_to_async")
+async def a_pile_through_an_async_adapter():
+    with contextlib.suppress(AdapterError):
+        await PILE.adapt_to_async("none")  # said
+
+
+@use("adapt", name="Pile.adapt_from_async")
+async def a_pile_from_an_async_adapter():
+    with contextlib.suppress(AdapterError):
+        await Pile.adapt_from_async({}, "none")  # said
+
+
+@use("adapt", name="Mine.register_adapter")
+def an_adapter_of_ones_own():
+    class Mine(Node):
+        pass
+
+    Mine.register_adapter(JsonAdapter)  # said
+
+
+@use("spec-adapter", name="Operable.create_model")
+def the_adapter_of_a_model():
+    Operable((Spec(int, name="n"),)).create_model("pydantic", "M")  # said
+
+
+@use("spec-adapter", name="Operative")
+def the_adapter_of_an_operative():
+    Operative(adapter="pydantic")  # said
+
+
+@use("spec-adapter", name="Step.request_operative")
+def the_adapter_of_a_step():
+    Step.request_operative(adapter="pydantic")  # said
+
+
+# ------ ADR-0162 D8: the data classes and the machinery that leave with them
+
+with unwarned():
+    PILE = Pile([Element()])
+
+
+def a_graph():
+    graph, first, second = Graph(), Node(content=1), Node(content=2)
+    graph.add_node(first)
+    graph.add_node(second)
+    graph.add_edge(Edge(head=first, tail=second))
+    return graph, first
+
+
+@use("pile")
+def making_a_pile():
+    Pile([Element()])  # said
+
+
+@use("pile")
+def a_pile_from_its_saved_form():
+    Pile.from_dict(PILE.to_dict())  # said
+
+
+@use("progression", name="Progression")
+def making_a_progression():
+    Progression(order=[])  # said
+
+
+@use("progression", name="prog")
+def making_a_progression_with_prog():
+    prog([])  # said
+
+
+def manager(name):
+    return use("message-manager", name=name, instead=MANAGER_METHODS[name])
+
+
+@manager("add_message")
+def adding_a_message_through_the_manager():
+    a_branch().msgs.add_message(instruction="hi")  # said
+
+
+@manager("a_add_message")
+async def adding_a_message_in_a_coroutine():
+    await a_branch().msgs.a_add_message(instruction="hi")  # said
+
+
+@manager("create_instruction")
+def making_an_instruction_through_the_manager():
+    a_branch().msgs.create_instruction(instruction="hi")  # said
+
+
+@manager("clear_messages")
+def emptying_the_manager():
+    a_branch().msgs.clear_messages()  # said
+
+
+@manager("aclear_messages")
+async def emptying_the_manager_in_a_coroutine():
+    await a_branch().msgs.aclear_messages()  # said
+
+
+@manager("create_assistant_response")
+def making_an_answer_through_the_manager():
+    a_branch().msgs.create_assistant_response(assistant_response="hi")  # said
+
+
+@manager("create_action_request")
+def making_a_request_through_the_manager():
+    a_branch().msgs.create_action_request(function="add", arguments={})  # said
+
+
+@manager("create_action_response")
+def making_a_response_through_the_manager():
+    branch = a_branch()
+    with unwarned():
+        request = branch.msgs.create_action_request(function="add", arguments={})
+    branch.msgs.create_action_response(action_request=request, action_output=1)  # said
+
+
+@manager("create_system")
+def making_a_system_message_through_the_manager():
+    a_branch().msgs.create_system(system="Be short.")  # said
+
+
+@manager("remove_messages")
+def removing_a_message_through_the_manager():
+    branch = a_branch()
+    with unwarned():
+        message = branch.msgs.add_message(instruction="hi")
+    branch.msgs.remove_messages(message)  # said
+
+
+@manager("remove_last_instruction_tool_schemas")
+def taking_the_tools_off_the_last_instruction():
+    a_branch().msgs.remove_last_instruction_tool_schemas()  # said
+
+
+@manager("concat_recent_action_responses_to_instruction")
+def putting_the_answers_of_tools_into_an_instruction():
+    branch = a_branch()
+    with unwarned():
+        instruction = branch.msgs.create_instruction(instruction="hi")
+    branch.msgs.concat_recent_action_responses_to_instruction(instruction)  # said
+
+
+@manager("actions")
+def the_actions_of_the_manager():
+    a_branch().msgs.actions  # noqa: B018 # said
+
+
+@manager("to_chat_msgs")
+def the_request_the_manager_makes():
+    a_branch().msgs.to_chat_msgs()  # said
+
+
+@use("exchange", name="Session.register_participant")
+def a_mailbox_of_a_session():
+    session = Session(default_branch=a_branch())
+    session.register_participant(session.id)  # said
+
+
+@use("exchange", name="Session.sync")
+async def routing_the_mail_of_a_session():
+    await Session(default_branch=a_branch()).sync()  # said
+
+
+def a_mailed_session():
+    session = Session(default_branch=a_branch())
+    with unwarned():
+        session.register_participant(session.id)
+    return session
+
+
+@use("exchange", name="Session.exchange")
+def the_mail_of_a_session():
+    Session(default_branch=a_branch()).exchange  # noqa: B018 # said
+
+
+def a_mailbox():
+    with unwarned():
+        from lionagi.session.exchange import Exchange
+
+        return Exchange()
+
+
+@use("exchange", name="Session.exchange")
+def a_session_given_its_mail():
+    mail = a_mailbox()
+    Session(exchange=mail, default_branch=a_branch())  # said
+
+
+@use("exchange", name="Session.exchange")
+def giving_a_session_its_mail():
+    session, mail = Session(default_branch=a_branch()), a_mailbox()
+    session.exchange = mail  # said
+
+
+@pytest.mark.parametrize("given", ["made with it", "assigned it"])
+def test_a_session_sends_and_receives_through_the_mail_it_is_given(given):
+    mail = a_mailbox()
+    with unwarned():
+        if given == "made with it":
+            session = Session(exchange=mail, default_branch=a_branch())
+            branch = session.default_branch.id
+            assert mail.has(branch)
+        else:
+            session = Session(default_branch=a_branch())
+            session.exchange = mail
+            branch = session.default_branch.id
+            session.register_participant(branch)
+        assert session.exchange is mail
+        session.register_participant(session.id)
+        session.send(session.id, branch, "hi")
+        assert mail.collect_all_sync() == 1
+        assert [message.content for message in session.receive(branch)] == ["hi"]
+        assert [message.content for message in mail.receive(branch)] == ["hi"]
+
+
+def test_a_session_made_with_mail_in_its_dict_shape_holds_an_exchange_made_from_it():
+    from lionagi.session.exchange import Exchange
+
+    mail = a_mailbox()
+    with unwarned():
+        session = Session(exchange=mail.to_dict(), default_branch=a_branch())
+        assert isinstance(session.exchange, Exchange)
+        assert session.exchange.id == mail.id
+        assert session.exchange.has(session.default_branch.id)
+
+
+def test_a_session_refuses_mail_that_is_no_exchange_with_the_error_its_field_gave():
+    from pydantic import ValidationError
+
+    from lionagi.session.exchange import Exchange
+
+    class Held(BaseModel):
+        exchange: Exchange
+
+    with pytest.raises(ValidationError) as expected:
+        Held(exchange="mail")
+    with unwarned(), pytest.raises(ValidationError) as refused:
+        Session(exchange="mail", default_branch=a_branch())
+    assert refused.value.title == "Session"
+    assert refused.value.errors() == expected.value.errors()
+
+
+@use("exchange", name="Session.send")
+def sending_through_a_session():
+    session = a_mailed_session()
+    session.send(session.id, None, "hi")  # said
+
+
+@use("exchange", name="Session.receive")
+def receiving_through_a_session():
+    session = a_mailed_session()
+    session.receive(session.id)  # said
+
+
+@use("exchange", name="Session.pop_message")
+def popping_a_message_of_a_session():
+    session = a_mailed_session()
+    session.pop_message(session.id, session.id)  # said
+
+
+@use("exchange", name="Session.collect")
+async def collecting_the_mail_of_a_session():
+    session = a_mailed_session()
+    await session.collect(session.id)  # said
+
+
+THE_MESSAGES = (
+    "a tuple of the messages",
+    "ask for the message itself, or look the id up with branch.msgs.get(id), which 2.0.0 has",
+)
+
+
+def asked_in(name, what, kind, instead):
+    return use("asked-in", name=name, what=what, kind=kind, instead=instead)
+
+
+@asked_in("Branch.messages", "an id", *THE_MESSAGES)
+def an_id_asked_of_the_messages():
+    branch = a_branch(system="Be short.")
+    assert branch.messages[0].id in branch.messages  # said
+
+
+@asked_in("Branch.messages", "an id", *THE_MESSAGES)
+def an_id_as_text_asked_of_the_messages():
+    branch = a_branch(system="Be short.")
+    assert str(branch.messages[0].id) in branch.msgs.messages  # said
+
+
+@asked_in(
+    "Session.branches",
+    "an id",
+    "a tuple of the Branches",
+    "ask for the Branch itself, or look the id up with session.get_branch(id)",
+)
+def an_id_asked_of_the_branches():
+    session = Session(default_branch=a_branch())
+    assert session.default_branch.id in session.branches  # said
+
+
+@asked_in("Graph.internal_nodes", "a node", "a dict by id", "ask for its id")
+def a_node_asked_of_a_graph():
+    graph, node = a_graph()
+    assert node in graph.internal_nodes  # said
+
+
+@asked_in("Graph.internal_nodes", "an id as text", "a dict by id", "ask for the id as a UUID")
+def an_id_as_text_asked_of_a_graph():
+    graph, node = a_graph()
+    assert str(node.id) in graph.internal_nodes  # said
+
+
+@asked_in("Graph.internal_edges", "an edge", "a dict by id", "ask for its id")
+def an_edge_asked_of_a_graph():
+    graph, _ = a_graph()
+    [edge] = graph.internal_edges.values()
+    assert edge in graph.internal_edges  # said
+
+
+@use("graph-loop", name="internal_nodes")
+def looping_over_the_nodes_of_a_graph():
+    graph, _ = a_graph()
+    assert len(list(graph.internal_nodes)) == 2  # said
+
+
+@use("graph-loop", name="internal_edges")
+def looping_over_the_edges_of_a_graph():
+    graph, _ = a_graph()
+    for edge in graph.internal_edges:  # said
+        assert edge.head
+
+
+@use(
+    "name", name="Event", module="lionagi.protocols.generic.event", instead=LEFT["lionagi"]["Event"]
+)
+def an_event_from_the_module_it_is_in():
+    from lionagi.protocols.generic.event import Event  # noqa: F401 # said
+
+
+def a_flow_from_where_it_was():
+    from lionagi.protocols.generic import Flow  # noqa: F401
+
+
+# One use of each key of ADR-0162 D8, with the words a program reads written out, so a wrong text fails.
+SAID = [
+    (making_a_pile, "Pile: keep the items in a dict by id, or in a list or a tuple"),
+    (making_a_progression, "Progression: keep the ids in a list"),
+    (
+        adding_a_message_through_the_manager,
+        "MessageManager.add_message: add the message with branch.msgs.add, which 2.0.0 has in its place",
+    ),
+    (
+        the_mail_of_a_session,
+        "Session.exchange: give one Branch's answer to another as the context of its next call, "
+        "or as an edge of a flow",
+    ),
+    (
+        an_id_asked_of_the_messages,
+        "asking `in` of Branch.messages with an id: in 2.0.0 the answer is False, with no error, "
+        "because Branch.messages is a tuple of the messages; ask for the message itself, or look the "
+        "id up with branch.msgs.get(id), which 2.0.0 has",
+    ),
+    (
+        a_node_asked_of_a_graph,
+        "asking `in` of Graph.internal_nodes with a node: in 2.0.0 the answer is False, with no "
+        "error, because Graph.internal_nodes is a dict by id; ask for its id",
+    ),
+    (
+        looping_over_the_nodes_of_a_graph,
+        "looping over Graph.internal_nodes: loop over Graph.internal_nodes.values(), since in 2.0.0 "
+        "it is a dict by id and looping over it gives the ids",
+    ),
+    (
+        a_flow_from_where_it_was,
+        "Flow from lionagi.protocols.generic: pass the items between two tasks with an asyncio.Queue, "
+        "or give one Branch's answer to the next as the context of its call",
+    ),
+]
+
+
+@pytest.mark.parametrize(("program", "words"), SAID, ids=[p.__name__ for p, _ in SAID])
+def test_what_a_program_reads_of_a_data_class(program, words):
+    assert [str(w.message) for w in heard(program)] == [f"lionagi 2.0.0 removes {words}."]
+
+
+def test_a_pickled_pile_still_answers_in_and_loops():
+    # A Graph, a Branch and a Session do not pickle in 1.x; a Pile does, the nodes of a graph included.
+    graph, node = a_graph()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        pile, nodes = pickle.loads(pickle.dumps((PILE, graph.internal_nodes)))  # noqa: S301
+    [element] = list(pile)
+    assert element in pile
+    assert node.id in nodes
+    assert len(list(nodes.values())) == 2
+    [said] = heard(lambda: list(nodes))
+    assert "looping over Graph.internal_nodes" in str(said.message)
+
+
+def test_a_pile_saved_by_1_x_still_loads():
+    with unwarned():
+        saved = Pile([Node(content=1)]).to_dict()
+        assert [node.content for node in Pile.from_dict(saved)] == [1]
+
+
+@use("spec-q")
+def a_check_written_with_a_field():
+    Spec(int, name="n").q > 3  # noqa: B015 # said
+
+
+@use("capabilities", name="grant_capabilities")
+def granting():
+    a_branch().grant_capabilities(Operable((Spec(int, name="n"),)))  # said
+
+
+@use("capabilities", name="revoke_capabilities")
+def revoking():
+    a_branch().revoke_capabilities()  # said
+
+
+@use("capabilities", name="capabilities")
+def reading_a_grant():
+    a_branch().capabilities  # noqa: B018 # said
+
+
+@use("capabilities", name="capabilities")
+def setting_a_grant():
+    a_branch().capabilities = None  # said
+
+
 @pytest.mark.parametrize(("key", "names", "program"), USES)
 def test_a_use_is_said_once_at_its_line(key, names, program):
     what, instead = (part.format(**names) for part in REMOVED[key])
@@ -830,15 +1350,15 @@ def test_a_use_is_said_once_at_its_line(key, names, program):
 
 
 def test_each_removal_has_a_use():
-    assert {use.values[0] for use in USES} == set(REMOVED)
+    # each `method` has its program in METHODS_THAT_LEAVE
+    assert {use.values[0] for use in USES} | {"method"} == set(REMOVED)
 
 
-def _service_names():
-    """Each public name of each public module of lionagi.service."""
-    import lionagi.service
-
-    modules = ["lionagi.service"]
-    for found in pkgutil.walk_packages(lionagi.service.__path__, "lionagi.service."):
+def _names(package):
+    """Each public name of each public module of a package."""
+    modules = [package]
+    path = getattr(importlib.import_module(package), "__path__", ())
+    for found in pkgutil.walk_packages(path, f"{package}."):
         if not any(part.startswith("_") for part in found.name.split(".")):
             modules.append(found.name)
     for module in modules:
@@ -852,12 +1372,11 @@ def _service_names():
 @needs_hub
 def test_each_name_of_the_service_is_said_where_a_program_takes_it():
     silent = {}
-    for module, name in _service_names():
+    for module, name in _names("lionagi.service"):
         said = heard(lambda m=module, n=name: exec(f"from {m} import {n}", {"__name__": "program"}))
         if len(said) != 1:
             silent.setdefault(name, []).append((module, len(said)))
     assert set(silent) == {
-        "iModel",  # it stays
         # these are said when they are called
         "MCPConnectionPool",
         "create_mcp_tool",
@@ -877,11 +1396,295 @@ def test_a_module_or_a_private_name_of_the_service_is_not_said(monkeypatch, name
     assert not heard(lambda: getattr(service, name) and None)
 
 
-def test_lionagis_own_imports_of_the_service_are_not_said():
+@pytest.mark.parametrize(
+    "package",
+    ["lionagi.adapters", "lionagi.models", "lionagi.protocols.types", "lionagi.utils"],
+)
+def test_each_name_of_a_module_that_goes_is_said_where_a_program_takes_it(package):
+    taken = 0
+    for module, name in _names(package):
+        if module.endswith("pandas_") and importlib.util.find_spec("pandas") is None:
+            continue
+        said = heard(lambda m=module, n=name: exec(f"from {m} import {n}", {"__name__": "program"}))
+        [warning] = said
+        assert f" removes {name} from {module}: " in str(warning.message)
+        taken += 1
+    assert taken >= len(LEFT[package]) - 1
+
+
+_GENERIC = "lionagi.protocols.generic"
+LEFT_WITH_THE_DATA_CLASSES = [
+    ("lionagi", "Event"),
+    ("lionagi", "Pile"),
+    ("lionagi", "Progression"),
+    *(
+        (_GENERIC, name)
+        for name in ("Event", "Executor", "Flow", "Pile", "Processor", "Progression")
+    ),
+    (f"{_GENERIC}.event", "Event"),
+    (f"{_GENERIC}.flow", "Flow"),
+    (f"{_GENERIC}.pile", "Pile"),
+    (f"{_GENERIC}.pile", "to_list_type"),
+    (f"{_GENERIC}.processor", "Executor"),
+    (f"{_GENERIC}.processor", "Processor"),
+    (f"{_GENERIC}.progression", "Progression"),
+    (f"{_GENERIC}.progression", "prog"),
+    ("lionagi.protocols.messages", "MessageManager"),
+    ("lionagi.protocols.messages.manager", "MessageManager"),
+    ("lionagi.protocols.action.function_calling", "FunctionCalling"),
+    ("lionagi.protocols.action.function_calling", "RevalidationDeniedError"),
+    ("lionagi.protocols.types", "Event"),
+    ("lionagi.protocols.types", "MessageManager"),
+    ("lionagi.protocols.types", "Pile"),
+    ("lionagi.protocols.types", "prog"),
+    ("lionagi.session", "Exchange"),
+    ("lionagi.session.exchange", "Exchange"),
+]
+
+
+@pytest.mark.parametrize(("module", "name"), LEFT_WITH_THE_DATA_CLASSES)
+def test_each_name_that_leaves_with_the_data_classes_is_said_where_a_program_takes_it(module, name):
+    [warning] = heard(lambda: exec(f"from {module} import {name}", {"__name__": "program"}))
+    assert f" removes {name} from {module}: " in str(warning.message)
+    assert "import it from" not in str(warning.message)
+
+
+def test_what_stays_beside_the_data_classes_is_not_said():
+    def program():
+        from lionagi.protocols.action.tool import Tool  # noqa: F401
+        from lionagi.protocols.generic import (  # noqa: F401
+            ID,
+            DataLogger,
+            Element,
+            EventStatus,
+            Execution,
+            Log,
+        )
+        from lionagi.protocols.generic.element import validate_order  # noqa: F401
+        from lionagi.protocols.generic.event import EventStatus as Status  # noqa: F401
+        from lionagi.protocols.messages import Instruction, RoledMessage, System  # noqa: F401
+
+    assert not heard(program)
+
+
+# What a program is told for each kind of name that leaves with the hook bus, the signals and the observer, the helpers
+# nothing in 2.0.0 calls, and the settings of a project directory: one text of each, written out.
+TOLD = [
+    (
+        "lionagi.hooks",
+        "HookBus",
+        "register the function with session.before, session.after or session.on, which 2.0.0 has",
+    ),
+    (
+        "lionagi.hooks.loader",
+        "load_hooks_for_agent",
+        "register the function with session.before, session.after or session.on, which 2.0.0 has",
+    ),
+    (
+        "lionagi.session.signal",
+        "RunEnd",
+        "subscribe to the kind of event with session.on, which 2.0.0 has",
+    ),
+    (
+        "lionagi.session",
+        "RunEnd",
+        "subscribe to the kind of event with session.on, which 2.0.0 has",
+    ),
+    (
+        "lionagi.session",
+        "SessionObserver",
+        "subscribe with session.on, and read what each run did from the store of the Session, which 2.0.0 has",
+    ),
+    (
+        "lionagi.session.control",
+        "ToolInvocation",
+        "check a tool call before it runs with session.before, which 2.0.0 has",
+    ),
+    (
+        "lionagi.protocols.action.gate",
+        "GateEvaluator",
+        "check a tool call before it runs with session.before, which 2.0.0 has",
+    ),
+    (
+        "lionagi.protocols.action.tool_hooks",
+        "ToolPreHook",
+        "check a tool call before it runs with session.before, which 2.0.0 has",
+    ),
+    (
+        "lionagi.protocols.action.tool_hooks",
+        "ActionGovernanceDeniedError",
+        "import it from lionagi.protocols.action.tool",
+    ),
+    (
+        "lionagi.protocols.action.manager",
+        "ActionManager",
+        "register tools with branch.register_tools and read them from branch.tools, which 2.0.0 has",
+    ),
+    ("lionagi.protocols.action.manager", "load_mcp_tools", "import it from lionagi"),
+    ("lionagi.protocols.generic.log", "LogManager", "use DataLogger, of which it is another name"),
+    ("lionagi.protocols.graph", "create_node", "lionagi 1.x keeps it"),
+    ("lionagi.protocols.flow_requests", "SPAWN_ALLOWED_OPERATIONS", "lionagi 1.x keeps it"),
+    (
+        "lionagi.protocols.messages",
+        "prepare_messages_for_chat",
+        "a Branch puts its messages together for each call in 2.0.0, and no function of its own does it",
+    ),
+    ("lionagi.protocols.messages.rendering", "CustomRenderer", "lionagi 1.x keeps it"),
+    ("lionagi.ln.concurrency", "fail_at", "use asyncio.timeout_at"),
+    ("lionagi.ln.concurrency.utils", "sigterm_received", "use loop.add_signal_handler of asyncio"),
+    ("lionagi.ln.concurrency", "bounded_map", "use asyncio.TaskGroup with an asyncio.Semaphore"),
+    ("lionagi.ln", "get_orjson_default", "use get_json_default of lionagi.ln, which 2.0.0 has"),
+    ("lionagi.ln.types", "Registry", "lionagi 1.x keeps it"),
+    ("lionagi.ln.concurrency", "fail_after", "use asyncio.timeout"),
+    ("lionagi.ln.concurrency", "Event", "use asyncio.Event"),
+    ("lionagi.ln.concurrency", "ExceptionGroup", "Python has it without an import"),
+    ("lionagi.ln", "is_cancelled", "use isinstance with asyncio.CancelledError"),
+    ("lionagi.ln", "hash_file", "use hashlib.file_digest"),
+    (
+        "lionagi.ln",
+        "compute_hash",
+        "use hashlib, over what json_dumpb writes for a value that is not text or bytes",
+    ),
+    ("lionagi.ln", "union_members", "use get_origin and get_args of typing"),
+    ("lionagi.utils", "union_members", "use get_origin and get_args of typing"),
+    (
+        "lionagi.ln.types",
+        "Filter",
+        "write a function that takes the value and returns True or False",
+    ),
+    ("lionagi.libs.nested", "deep_merge", "lionagi 1.x keeps it"),
+    ("lionagi.libs.credential_fields", "is_secret_field_name", "lionagi 1.x keeps it"),
+    (
+        "lionagi.settings",
+        "load_settings",
+        "2.0.0 reads the user's settings.toml, and no settings file of a project directory",
+    ),
+]
+
+
+@pytest.mark.parametrize(("module", "name", "instead"), TOLD)
+def test_a_program_is_told_what_to_use_in_place_of_a_name_that_leaves(module, name, instead):
+    [warning] = heard(lambda: exec(f"from {module} import {name}", {"__name__": "program"}))
+    assert str(warning.message) == f"lionagi 2.0.0 removes {name} from {module}: {instead}."
+
+
+_WITH_THE_HOOK_BUS = (
+    "lionagi.hooks",
+    "lionagi.libs",
+    "lionagi.ln",
+    "lionagi.protocols.action.gate",
+    "lionagi.protocols.action.tool_hooks",
+    "lionagi.protocols.flow_requests",
+    "lionagi.protocols.graph",
+    "lionagi.session.observer",
+    "lionagi.session.signal",
+    "lionagi.settings",
+)
+
+
+def _left_under(package):
+    """Each module of `package` with each name LEFT has for it, where the module has the name."""
+    modules = [package]
+    path = getattr(importlib.import_module(package), "__path__", ())
+    modules += [m.name for m in pkgutil.walk_packages(path, f"{package}.") if "._" not in m.name]
+    for module in modules:
+        held = vars(importlib.import_module(module))
+        for name in sorted(held.get("__all__", ())):
+            if not name.startswith("_") and _removed._instead(module, name):
+                yield module, name
+
+
+@pytest.mark.parametrize("package", _WITH_THE_HOOK_BUS)
+def test_each_name_that_leaves_with_the_hook_bus_or_the_helpers_is_said_once(package):
+    taken = 0
+    for module, name in _left_under(package):
+        try:
+            said = heard(
+                lambda m=module, n=name: exec(f"from {m} import {n}", {"__name__": "program"})
+            )
+        except (
+            ModuleNotFoundError
+        ) as error:  # a name lionhub holds, which lionagi without lionhub has not
+            assert str(error.name).partition(".")[0] == "lionhub", error
+            continue
+        assert [str(w.message).partition(":")[0] for w in said] == [
+            f"lionagi 2.0.0 removes {name} from {module}"
+        ]
+        taken += 1
+    assert taken >= 1
+
+
+def test_lionagis_own_imports_of_the_helpers_and_the_hook_bus_are_not_said():
     """Also where a program makes each such warning an error, which would end the import."""
     program = (
-        "import importlib, pkgutil, lionagi.service as service\n"
-        "found = [m.name for m in pkgutil.walk_packages(service.__path__, 'lionagi.service.')]\n"
+        "import importlib, pkgutil\n"
+        "found = []\n"
+        f"for package in {_WITH_THE_HOOK_BUS!r} + ('lionagi.session',):\n"
+        "    path = getattr(importlib.import_module(package), '__path__', ())\n"
+        "    found += [m.name for m in pkgutil.walk_packages(path, package + '.')]\n"
+        "for name in found:\n"
+        "    importlib.import_module(name)\n"
+        "print(len(found))\n"
+    )
+    command = [sys.executable, "-W", "error::DeprecationWarning", "-c", program]
+    proc = subprocess.run(  # noqa: S603 -- this interpreter, a fixed program
+        command, capture_output=True, text=True, timeout=120
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert int(proc.stdout) > 40
+
+
+def test_where_a_name_is_to_be_imported_from_has_it_in_1_x_too():
+    checked = 0
+    for module, names in LEFT.items():
+        for name, instead in names.items():
+            if instead.startswith("import it from "):
+                home = importlib.import_module(instead.removeprefix("import it from "))
+                held = getattr(importlib.import_module(module), name)
+                assert getattr(home, name) is held, (module, name)
+                checked += 1
+    assert checked > 50
+
+
+def test_what_python_reads_about_a_method_is_not_said():
+    assert not heard(lambda: inspect.getdoc(Branch.clone) and None)
+
+
+def test_the_package_of_concurrency_is_imported_from_ln_in_a_new_process():
+    command = [
+        sys.executable,
+        "-c",
+        "from lionagi.ln import concurrency; print(concurrency.__name__)",
+    ]
+    proc = subprocess.run(command, capture_output=True, text=True, timeout=60)  # noqa: S603
+    assert proc.stdout == "lionagi.ln.concurrency\n", proc.stderr
+
+
+def test_a_module_that_leaves_answers_as_a_module():
+    assert not hasattr(importlib.import_module("lionagi.models"), "__module__")
+    assert not hasattr(lionagi.types, "__module__")
+    assert heard(lambda: lionagi.types.__all__) == []
+
+
+def test_a_name_that_stays_in_a_module_others_leave_is_not_said():
+    def program():
+        from lionagi.config import settings  # noqa: F401
+        from lionagi.libs.nested import nget  # noqa: F401
+        from lionagi.ln import (  # noqa: F401
+            alcall,
+            hash_obj,  # noqa: F401
+            json_dumps,
+        )
+
+    assert not heard(program)
+
+
+@pytest.mark.parametrize("package", ["lionagi.service", "lionagi.protocols"])
+def test_lionagis_own_imports_of_the_service_are_not_said(package):
+    """Also where a program makes each such warning an error, which would end the import."""
+    program = (
+        f"import importlib, pkgutil, {package} as service\n"
+        f"found = [m.name for m in pkgutil.walk_packages(service.__path__, '{package}.')]\n"
         "for name in found:\n"
         "    importlib.import_module(name)\n"
         "print(len(found))\n"
@@ -910,6 +1713,160 @@ def test_a_fixture_that_goes_is_said_when_a_test_asks_for_it(request, name):
 
 def test_a_fixture_that_stays_is_not_said(request):
     assert not heard(lambda: request.getfixturevalue("scripted_branch") and None)
+
+
+# ------ a method of a class that stays
+
+ON = "subscribe to the kind of event with session.on, which 2.0.0 has"
+BEFORE = "check a tool call before it runs with session.before, which 2.0.0 has"
+REGISTER = "register the function with session.before, session.after or session.on, which 2.0.0 has"
+STORE = "subscribe with session.on, and read what each run did from the store of the Session, which 2.0.0 has"
+TELL = "tell an event of your own with branch.actor.bus.emit, which 2.0.0 has"
+FIELDS = "declare a subclass of Node with the fields you want, and set them"
+
+
+class Kept(Node):
+    node_config = NodeConfig(soft_delete=True, content_hashing=True)
+
+
+def an_operation():
+    operation = Operation(operation="chat", parameters={})
+    operation.execution.status = EventStatus.COMPLETED
+    return operation
+
+
+METHODS_THAT_LEAVE = {
+    "Session.hooks": (lambda s, b: s.hooks, REGISTER),
+    "Session.observer": (lambda s, b: s.observer, STORE),
+    "Session.observe": (lambda s, b: s.observe(str)(print), ON),
+    "Session.route": (lambda s, b: s.route(bool, into="one"), ON),
+    "Session.gate": (lambda s, b: s.gate(lambda *_: True), BEFORE),
+    "Session.clear_gate": (
+        lambda s, b: s.clear_gate(),
+        "take the function out of session.befores, which 2.0.0 has",
+    ),
+    "Session.authorize": (lambda s, b: s.authorize(1), BEFORE),
+    "Session.emit": (
+        lambda s, b: s.emit("an event"),
+        "tell an event of your own with session.bus.emit, which 2.0.0 has",
+    ),
+    "Branch.attach_hook_bus": (lambda s, b: b.attach_hook_bus(HookBus()), REGISTER),
+    "Branch.authorize": (lambda s, b: b.authorize(1), BEFORE),
+    "Branch.emit": (lambda s, b: b.emit("an event"), TELL),
+    "Branch.emit_and_log": (lambda s, b: b.emit_and_log(Element()), TELL),
+    "Branch.drain_signals": (
+        lambda s, b: b.drain_signals(),
+        "wait for the events with branch.actor.bus.drain, which 2.0.0 has",
+    ),
+    "Branch.on_message_added": (
+        lambda s, b: b.on_message_added,
+        "give the Branch a function with on_turn=, which 2.0.0 has",
+    ),
+    "Node.touch": (lambda s, b: Node(content=1).touch(), FIELDS),
+    "Node.soft_delete": (lambda s, b: Kept(content=1).soft_delete(), FIELDS),
+    "Node.restore": (lambda s, b: Kept(content=1).restore(), FIELDS),
+    "Node.rehash": (lambda s, b: Kept(content=1).rehash(), FIELDS),
+    "Event.assert_completed": (
+        lambda s, b: an_operation().assert_completed(),
+        "compare its status with EventStatus.COMPLETED",
+    ),
+    "Event.as_fresh_event": (lambda s, b: an_operation().as_fresh_event(), "lionagi 1.x keeps it"),
+}
+
+
+def test_every_method_that_leaves_has_a_program_here():
+    assert METHODS_THAT_LEAVE.keys() == _removed.METHODS.keys()
+
+
+@pytest.mark.parametrize("name", METHODS_THAT_LEAVE)
+def test_a_method_that_leaves_is_said_once_where_a_program_uses_it(name):
+    use_it, instead = METHODS_THAT_LEAVE[name]
+    session = Session(default_branch=a_branch())
+
+    async def program():
+        found = use_it(session, session.default_branch)
+        if inspect.isawaitable(found):
+            await found
+
+    [warning] = heard(program)
+    assert str(warning.message) == f"lionagi 2.0.0 removes {name}: {instead}."
+    assert warning.filename == __file__
+
+
+def test_a_class_of_the_programs_own_is_not_taken_for_a_model_call():
+    session = Session(default_branch=a_branch())
+    [warning] = heard(lambda: session.observe(type("APICalling", (), {})) and None)
+    assert " removes Session.observe: " in str(warning.message)
+
+
+@needs_hub
+async def test_what_lionagi_does_with_them_itself_is_not_said():
+    """A Session with an observer, a gate and a hook bus runs a tool, a chat and a flow."""
+    from lionagi import Builder
+
+    session = Session(default_branch=a_branch(*[text("one")] * 6, tools=[add]))
+    seen = []
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        session.observe(object, handler=lambda event, _: seen.append(event))
+        session.gate(lambda *_: True)
+        session.hooks.on(HookPoint.TOOL_PRE, lambda **_: seen.append("asked"))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DeprecationWarning)
+        branch = session.default_branch
+        await branch.act({"function": "add", "arguments": {"a": 1}})
+        await branch.communicate("go")
+        builder = Builder()
+        builder.add_operation("communicate", instruction="one")
+        await session.flow(builder.get_graph())
+        session.new_branch()
+        session.split(branch)
+        branch.clone()
+    assert "asked" in seen and len(seen) > 3
+
+
+@needs_hub
+def test_the_signals_of_a_graph_an_engine_runs_reach_the_observer_where_warnings_are_errors():
+    """The engine sends each signal in a task of its own, above which there is only the program's loop."""
+    from lionagi import Builder
+    from lionhub.orchestration.engines import Engine
+
+    session = Session(default_branch=a_branch(text("one")))
+    seen = []
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        session.observe(object, handler=lambda event, _: seen.append(type(event).__name__))
+    builder = Builder()
+    builder.add_operation("communicate", instruction="go")
+
+    async def program():
+        await Engine().new_run(session=session).run_dag(builder.get_graph())
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DeprecationWarning)
+        asyncio.run(program())
+    assert [name for name in seen if name.startswith("Node")] == [
+        "NodeQueued",
+        "NodeStarted",
+        "NodeCompleted",
+    ]
+
+
+async def test_a_method_that_leaves_still_answers_what_it_did():
+    session = Session(default_branch=a_branch())
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        session.gate(lambda action: action == "read")
+        assert await session.authorize("read") is True
+        assert await session.authorize("write") is False
+        assert await session.default_branch.authorize("write") is False
+        session.clear_gate()
+        assert await session.authorize("write") is True
+        kept = Kept(content=1)
+        first = kept.rehash()
+        assert first and first == kept.rehash()
+        kept.content = 2
+        assert kept.rehash() != first
 
 
 # ------ programs that use none of them
@@ -1005,10 +1962,19 @@ async def copies_and_saves():
     session.split(branch)
     branch.chat_model.copy()
     branch.chat_model.to_dict()
-    session.observe(str)(print)
-    session.observe(type("APICalling", (), {}))(print)  # a class of its own
-    HookBus().on(HookPoint.API_POST_CALL, print)
     branch.to_dict(), session.to_dict()
+
+
+@kept
+def asks_what_2_0_answers_alike():
+    branch, session = a_branch(system="Be short."), Session(default_branch=a_branch())
+    message = branch.messages[0]
+    assert message in branch.messages and [message] == list(branch.messages)
+    assert session.default_branch in session.branches and len(list(session.branches)) == 1
+    graph, node = a_graph()
+    assert node.id in graph.internal_nodes and graph.internal_nodes[node.id] is node
+    assert len(list(graph.internal_nodes.values())) == 2 and len(graph.internal_edges) == 1
+    assert set(graph.internal_nodes.keys()) == {n.id for n in graph.internal_nodes.values()}
 
 
 @kept(hub=True)
@@ -1030,6 +1996,64 @@ def a_server_that_speaks_the_chat_protocol():
 @pytest.mark.parametrize("program", KEPT)
 def test_a_program_that_uses_none_hears_nothing(program):
     assert [str(w.message) for w in heard(program)] == []
+
+
+A_PROGRAM_OF_BOTH = """
+import asyncio
+
+from pydantic import BaseModel
+
+from lionagi import Branch, Builder, Node, Operable, Session, Spec, load_mcp_tools
+from lionagi.testing import TestBranch
+
+
+class Answer(BaseModel):
+    value: int
+
+
+def add(a: int, b: int) -> int:
+    return a + b
+
+
+def text(content):
+    return {"type": "text", "content": content}
+
+
+async def main():
+    branch = TestBranch.from_responses(
+        [text("one"), text('{"value": 2}'), text("three"), text("four")], tools=[add], system="Be short."
+    )
+    assert await branch.chat("hi") == "one"
+    assert (await branch.operate(instruction="go", response_format=Answer)).value == 2
+    await branch.act({"function": "add", "arguments": {"a": 1, "b": 2}})
+    session = Session(default_branch=branch)
+    builder = Builder()
+    first = builder.add_operation("communicate", instruction="one")
+    builder.add_operation("communicate", depends_on=[first], instruction="two")
+    await session.flow(builder.get_graph())
+    branch.clone()
+    Branch.from_dict(Branch().to_dict())
+
+
+asyncio.run(main())
+form = Operable([Spec(int, name="value")]).create_model(model_name="Form")
+assert form(value=1).value == 1
+assert Node.from_dict(Node(content=1).to_dict()).content == 1
+print("done")
+"""
+
+
+def test_a_program_of_1_x_and_2_0_runs_with_every_warning_an_error(tmp_path):
+    program = tmp_path / "program.py"
+    program.write_text(A_PROGRAM_OF_BOTH)
+    ran = subprocess.run(  # noqa: S603
+        [sys.executable, "-W", "error", str(program)],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, sys.path))},
+        timeout=60,
+    )
+    assert (ran.returncode, ran.stdout) == (0, "done\n"), ran.stderr
 
 
 # ------ whose line it is
@@ -1072,6 +2096,22 @@ def test_a_function_for_process_groups_is_said_to_the_program_after_lionhub_took
     take = f"from lionagi.ln import {name}"
     assert not heard(lambda: exec(take, {"__name__": "lionhub.tools"}))
     assert len(heard(lambda: exec(take, {"__name__": "program"}))) == 1
+
+
+@pytest.mark.parametrize(
+    ("run", "said"),
+    [
+        ("lionagi_studio.a_server", 0),
+        ("lionhub.a_command", 0),
+        ("a_program.__main__", 1),
+        (None, 1),
+    ],
+)
+def test_a_module_run_as_main_is_whose_it_is_by_the_name_it_is_run_by(run, said):
+    spec = run and importlib.machinery.ModuleSpec(run, None)
+    module = {"__name__": "__main__", "__spec__": spec}
+    take = "from lionagi.ln.concurrency import sleep"
+    assert len(heard(lambda: exec(take, module))) == said
 
 
 def test_what_lionhub_uses_is_not_said():

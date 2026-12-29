@@ -10,7 +10,6 @@ from ._hash import (
     HashAlgorithm,
     compute_chain_hash,
     compute_hash,
-    hash_dict,
     hash_fd,
     hash_file,
     hash_obj,
@@ -143,10 +142,10 @@ _LEAVING = frozenset(name for name, (module, _) in _LAZY_MAP.items() if module =
 
 def __getattr__(name: str):
     if name == "concurrency":
-        from . import concurrency
+        import importlib
 
-        globals()["concurrency"] = concurrency
-        return concurrency
+        # `from . import concurrency` would ask this function for the name again, without end.
+        return importlib.import_module(f"{__name__}.concurrency")
     if name in _LEAVING:
         from lionagi._removed import warn_removed_name
 
@@ -154,6 +153,12 @@ def __getattr__(name: str):
 
         warn_removed_name("process-group", name=name)
         return getattr(_proc, name)
+    if (
+        name == "hash_dict"
+    ):  # not kept in the module, so the module says it each time a program reads it
+        from ._hash import hash_dict
+
+        return hash_dict
     return lazy_import(name, _LAZY_MAP, __name__, globals())
 
 
@@ -281,3 +286,8 @@ __all__ = (
     "LazyInit",
     "lazy_import",
 )
+
+from lionagi._removed import module_leaves  # noqa: E402
+
+module_leaves(__name__)
+del module_leaves

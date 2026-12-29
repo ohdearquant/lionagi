@@ -1,7 +1,7 @@
 # Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
-"""``no_access``: a gemini-cli run whose agent has no file, command, URL or MCP tool."""
+"""``no_access``: a gemini-cli run whose agent is denied its file and command tools."""
 
 from __future__ import annotations
 

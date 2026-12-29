@@ -123,6 +123,7 @@ AGENT_HELP_FLAGS = [
     "--max-continuations",
     "--mcp-config",
     "--mcp-submit-snapshot",
+    "--no-access",
     "--no-mcp-config",
     "--notify",
     "--notify-sender",

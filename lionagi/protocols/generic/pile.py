@@ -18,6 +18,7 @@ from pydantic import Field, PrivateAttr, field_serializer
 from typing_extensions import Self, override
 
 from lionagi._errors import ItemExistsError, ItemNotFoundError, ValidationError
+from lionagi._removed import check_in, check_loop, warn_removed
 from lionagi.adapters._base import Adaptable, AsyncAdaptable
 from lionagi.ln import is_same_dtype, is_union_type, union_members
 from lionagi.ln._utils import async_synchronized, quick_factory, synchronized
@@ -183,6 +184,10 @@ def _validate_collections(value: Any, item_type: set | None, strict_type: bool, 
     return result
 
 
+# The key of a pickled pile that keeps what a program reads it as.
+_SAID_AS = "__said_as__"
+
+
 class Pile(Element, Collective[T], Generic[T], Adaptable, AsyncAdaptable):
     """Ordered collection of Observable elements with a two-lock concurrency
     contract (sync under ``_lock``, async under both locks). See
@@ -218,6 +223,8 @@ class Pile(Element, Collective[T], Generic[T], Adaptable, AsyncAdaptable):
     # wrapper already holds it.
     _lock: threading.RLock = PrivateAttr(default_factory=quick_factory(threading.RLock))
     _async_lock: ConcurrencyLock = PrivateAttr(default_factory=quick_factory(ConcurrencyLock))
+    # The name a program reads this Pile by, where 2.0.0 holds it in another type (ADR-0162 D8).
+    _said_as: str | None = PrivateAttr(default=None)
 
     @classmethod
     def _validate_before(cls, data: dict[str, Any]) -> dict[str, Any]:
@@ -247,6 +254,7 @@ class Pile(Element, Collective[T], Generic[T], Adaptable, AsyncAdaptable):
         strict_type: bool = False,
         **kwargs,
     ) -> None:
+        warn_removed("pile")
         data = Pile._validate_before(
             {
                 "collections": collections,
@@ -280,6 +288,7 @@ class Pile(Element, Collective[T], Generic[T], Adaptable, AsyncAdaptable):
         data: dict[str, Any],
         /,
     ) -> Pile:
+        warn_removed("pile")
         if "node_metadata" in data:  # as `to_dict(mode="db")` writes it
             data = dict(data)
             data["metadata"] = data.pop("node_metadata")
@@ -390,6 +399,8 @@ class Pile(Element, Collective[T], Generic[T], Adaptable, AsyncAdaptable):
         return len(self.progression)
 
     def __iter__(self) -> Iterator[T]:
+        if self._said_as is not None:
+            check_loop(self._said_as)
         with self._lock:
             order = list(self.progression)
 
@@ -409,9 +420,11 @@ class Pile(Element, Collective[T], Generic[T], Adaptable, AsyncAdaptable):
     def __getitem__(self, key: ID.Ref | ID.RefSeq | int | slice) -> Any | list | T:
         return self._getitem(key)
 
-    @synchronized
     def __contains__(self, item: ID.RefSeq | ID.Ref) -> bool:
-        return item in self.progression
+        if self._said_as is not None:
+            check_in(self._said_as, item)
+        with self._lock:
+            return item in self.progression
 
     @synchronized
     def __len__(self) -> int:
@@ -519,17 +532,26 @@ class Pile(Element, Collective[T], Generic[T], Adaptable, AsyncAdaptable):
         state = self.__dict__.copy()
         state.pop("_lock", None)
         state.pop("_async_lock", None)
+        # What a program reads the pile as goes with it, so a loaded pile warns as it did.
+        said_as = (self.__pydantic_private__ or {}).get("_said_as")
+        if said_as is not None:
+            state[_SAID_AS] = said_as
         return state
 
     def __setstate__(self, state):
+        state = dict(state)
+        said_as = state.pop(_SAID_AS, None)
         self.__dict__.update(state)
         try:
             priv = object.__getattribute__(self, "__pydantic_private__")
         except AttributeError:
+            priv = None
+        if priv is None:
             priv = {}
             object.__setattr__(self, "__pydantic_private__", priv)
         priv["_lock"] = threading.RLock()
         priv["_async_lock"] = ConcurrencyLock()
+        priv["_said_as"] = said_as
 
     def __deepcopy__(self, memo):
         import copy
@@ -893,6 +915,7 @@ class Pile(Element, Collective[T], Generic[T], Adaptable, AsyncAdaptable):
 
     @classmethod
     def list_adapters(cls) -> list[str]:
+        warn_removed("adapt", name="Pile.list_adapters")
         # Reach the registries through their accessors: the sync registry is a
         # per-class attribute created on demand, and the async registry is None
         # until first use, so the bare class attributes do not exist.
@@ -901,15 +924,18 @@ class Pile(Element, Collective[T], Generic[T], Adaptable, AsyncAdaptable):
         return list(set(syn_) | set(asy_))
 
     def adapt_to(self, obj_key: str, many=False, **kw: Any) -> Any:
+        warn_removed("adapt", name="Pile.adapt_to")
         kw["adapt_meth"] = "to_dict"
         return super().adapt_to(obj_key=obj_key, many=many, **kw)
 
     @classmethod
     def adapt_from(cls, obj: Any, obj_key: str, many=False, **kw: Any):
+        warn_removed("adapt", name="Pile.adapt_from")
         kw["adapt_meth"] = "from_dict"
         return super().adapt_from(obj, obj_key=obj_key, many=many, **kw)
 
     async def adapt_to_async(self, obj_key: str, many=False, **kw: Any) -> Any:
+        warn_removed("adapt", name="Pile.adapt_to_async")
         kw["adapt_meth"] = "to_dict"
         # Serialize under the both-lock protocol so a sync-thread mutation
         # cannot race the adapter's snapshot of the pile.
@@ -918,6 +944,7 @@ class Pile(Element, Collective[T], Generic[T], Adaptable, AsyncAdaptable):
 
     @classmethod
     async def adapt_from_async(cls, obj: Any, obj_key: str, many=False, **kw: Any):
+        warn_removed("adapt", name="Pile.adapt_from_async")
         kw["adapt_meth"] = "from_dict"
         return await super().adapt_from_async(obj, obj_key=obj_key, many=many, **kw)
 

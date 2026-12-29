@@ -13,11 +13,19 @@ if TYPE_CHECKING:
 
     from .observer import SessionObserver
 
-from pydantic import Field, JsonValue, PrivateAttr, field_serializer, model_validator
+from pydantic import (
+    Field,
+    JsonValue,
+    PrivateAttr,
+    TypeAdapter,
+    ValidationError,
+    field_serializer,
+    model_validator,
+)
 from typing_extensions import Self
 
 from lionagi._deprecation import REMOVAL_RELEASE
-from lionagi._removed import check_call, check_observed
+from lionagi._removed import check_call, check_observed, warn_method, warn_removed
 from lionagi.protocols.memory import InMemoryStore, MemoryStore
 from lionagi.protocols.types import (
     ID,
@@ -40,6 +48,8 @@ from ..protocols.messages import Message
 from .branch import Branch, OperationManager, Tool
 from .exchange import Exchange
 
+_EXCHANGE = TypeAdapter(Exchange)
+
 
 class Session(Node, Relational):
     """Multi-branch conversation session with exchange, observer, and hook bus."""
@@ -47,7 +57,6 @@ class Session(Node, Relational):
     branches: Pile[Branch] = Field(
         default_factory=lambda: Pile(item_type={Branch}, strict_type=False)
     )
-    exchange: Exchange = Field(default_factory=Exchange, exclude=True)
     default_branch: Any = Field(default=None, exclude=True)
     name: str = Field(default="Session")
     user: SenderRecipient | None = None
@@ -55,9 +64,41 @@ class Session(Node, Relational):
     _observer: Any = PrivateAttr(default=None)
     _hooks: Any = PrivateAttr(default=None)
     _memory: MemoryStore | None = PrivateAttr(default=None)
+    _exchange: Exchange = PrivateAttr(default_factory=Exchange)
 
-    def __init__(self, *, memory: MemoryStore | None = None, **kwargs: Any):
+    def __init__(
+        self,
+        *,
+        memory: MemoryStore | None = None,
+        exchange: Exchange | None = None,
+        **kwargs: Any,
+    ):
+        if exchange is not None:
+            # The field of 1.5 took an Exchange, made one from its to_dict shape and refused anything else
+            # when the Session was made, with the error a field gives. So does this.
+            try:
+                exchange = _EXCHANGE.validate_python(exchange)
+            except ValidationError as error:
+                raise ValidationError.from_exception_data(
+                    type(self).__name__,
+                    [
+                        {
+                            "type": detail["type"],
+                            "loc": ("exchange", *detail["loc"]),
+                            "input": detail["input"],
+                            **({"ctx": detail["ctx"]} if "ctx" in detail else {}),
+                        }
+                        for detail in error.errors()
+                    ],
+                ) from None
         super().__init__(**kwargs)
+        if exchange is not None:
+            # A program that hands a Session its own Exchange keeps it, with the branches registered on it.
+            warn_removed("exchange", name="Session.exchange")
+            self._exchange = exchange
+            for branch in self.branches:
+                if not exchange.has(branch.id):
+                    exchange.register(branch.id)
         # `_initialize_branches` may have lazily created + wired a store already;
         # an explicit store here overrides it and rewires branches holding the temp one.
         temp = self._memory
@@ -104,8 +145,8 @@ class Session(Node, Relational):
                 # First claim wins; reading self.memory lazily creates and
                 # shares one store instance across every branch taken in.
                 branch._memory = self.memory
-            if not self.exchange.has(branch.id):
-                self.exchange.register(branch.id)
+            if not self._exchange.has(branch.id):
+                self._exchange.register(branch.id)
             if self.default_branch is None:
                 self.default_branch = branch
 
@@ -141,6 +182,7 @@ class Session(Node, Relational):
     @property
     def hooks(self) -> "HookBus":
         """Lazily-created per-session hook bus."""
+        warn_method("Session.hooks")
         if self._hooks is None:
             from lionagi.hooks import build_session_bus
 
@@ -152,6 +194,7 @@ class Session(Node, Relational):
     @property
     def observer(self) -> "SessionObserver":
         """Lazily-created reactive event dispatcher."""
+        warn_method("Session.observer")
         if self._observer is None:
             from .observer import SessionObserver
 
@@ -176,6 +219,7 @@ class Session(Node, Relational):
         return self.observer.observe(*keys, handler=handler, role=role)
 
     def route(self, condition: Callable, *, into: str) -> "SessionObserver":
+        warn_method("Session.route")
         return self.observer.route(condition, into=into)
 
     def gate(self, check: Callable) -> "SessionObserver":
@@ -183,21 +227,27 @@ class Session(Node, Relational):
 
         Filter observations with route predicates or subscribers instead.
         """
+        warn_method("Session.gate")
         return self.observer.gate(check)
 
     def clear_gate(self) -> "SessionObserver":
         """Remove the governance gate; dispatch and authorize() allow everything again."""
+        warn_method("Session.clear_gate")
         return self.observer.clear_gate()
 
     async def emit(self, event: Any) -> list[Any]:
+        warn_method("Session.emit")
         return await self.observer.emit(event)
 
     async def authorize(self, action: Any) -> bool:
         """Pre-invoke governance gate. Allows when no gate is set."""
+        warn_method("Session.authorize")
         return await self.observer.authorize(action)
 
     @model_validator(mode="after")
     def _initialize_branches(self) -> Self:
+        # 2.0.0 gives them as a tuple, where an id is never in it (ADR-0162 D8).
+        self.branches._said_as = "Session.branches"
         if self.default_branch is None:
             self.default_branch = Branch()
         if self.default_branch not in self.branches:
@@ -264,7 +314,7 @@ class Session(Node, Relational):
         resolved_branch: Branch = self.branches[branch]
 
         self.branches.exclude(resolved_branch)
-        self.exchange.unregister(resolved_branch.id)
+        self._exchange.unregister(resolved_branch.id)
 
         # Routing infra is session-owned: torn down so branch reverts to clean,
         # reparentable state. Branch data (messages/memory/logs) stays with it.
@@ -305,8 +355,20 @@ class Session(Node, Relational):
             raise ValueError("Input value for branch is not a valid branch.")
         self.default_branch = branch
 
+    @property
+    def exchange(self) -> Exchange:
+        warn_removed("exchange", name="Session.exchange")
+        return self._exchange
+
+    @exchange.setter
+    def exchange(self, value: Exchange) -> None:
+        # Not checked, as in 1.5: an Element does not validate an assignment.
+        warn_removed("exchange", name="Session.exchange")
+        self._exchange = value
+
     def register_participant(self, entity_id: UUID) -> Flow[Message, Progression]:
-        return self.exchange.register(entity_id)
+        warn_removed("exchange", name="Session.register_participant")
+        return self._exchange.register(entity_id)
 
     def send(
         self,
@@ -315,19 +377,24 @@ class Session(Node, Relational):
         content: Any,
         channel: str | None = None,
     ) -> Message:
-        return self.exchange.send(sender, recipient, content, channel)
+        warn_removed("exchange", name="Session.send")
+        return self._exchange.send(sender, recipient, content, channel)
 
     def receive(self, owner_id: UUID, sender: UUID | None = None) -> list[Message]:
-        return self.exchange.receive(owner_id, sender)
+        warn_removed("exchange", name="Session.receive")
+        return self._exchange.receive(owner_id, sender)
 
     def pop_message(self, owner_id: UUID, sender: UUID) -> Message | None:
-        return self.exchange.pop_message(owner_id, sender)
+        warn_removed("exchange", name="Session.pop_message")
+        return self._exchange.pop_message(owner_id, sender)
 
     async def collect(self, owner_id: UUID) -> int:
-        return await self.exchange.collect(owner_id)
+        warn_removed("exchange", name="Session.collect")
+        return await self._exchange.collect(owner_id)
 
     async def sync(self) -> int:
-        return await self.exchange.sync()
+        warn_removed("exchange", name="Session.sync")
+        return await self._exchange.sync()
 
     def to_df(
         self,

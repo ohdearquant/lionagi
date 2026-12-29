@@ -54,3 +54,9 @@ def __getattr__(name: str) -> Any:
 
 def __dir__() -> list[str]:
     return sorted({*globals(), *__all__})
+
+
+from lionagi._removed import module_leaves  # noqa: E402
+
+module_leaves(__name__)
+del module_leaves

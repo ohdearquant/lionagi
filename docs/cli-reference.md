@@ -211,7 +211,7 @@ startup exit 78.
 | `--completion-file PATH` | profile's `completion_marker.file` | A file under the working directory that holds the `--completion-marker` text until the task is done (see below). The path holds no control, format or surrogate character and no line or paragraph separator. |
 | `--completion-marker TEXT` | profile's `completion_marker.text` | One line of at most 200 characters, holding no control, format or surrogate character and no line or paragraph separator. |
 | `--max-continuations N` | profile's `completion_marker.max_continuations`, else `1` | `0` to `5`; `0` checks the marker without continuing. Refused without a completion file. |
-| `--no-access` | profile's `no_access`, else off | gemini-cli only. Denies the agent and its subagents every file, command, URL and MCP tool. It is not "no tools": web search, subagents, swarm and timers still answer, so text from the web can reach the agent. Refused on any other model, and together with `yolo` or `bypass` |
+| `--no-access` | profile's `no_access`, else off | gemini-cli only. Denies the agent, its subagents and swarm workers every file and command tool; a timer it sets is held to the same rules. It is not "no tools": web search, subagents, swarm and timers still answer, so text from the web can reach the agent. Checked with `agy` 1.6.1, which has no URL tool. The rule for MCP tools is set and has not been seen to act, so do not rely on it when `agy` has an MCP server set up. Refused on any other model, and together with `yolo` or `bypass` |
 | `--workload light\|heavy` | profile's `workload`, else `heavy` | How the leg counts against the machine-wide agent caps and how a CLI worker is confined; see [Agent caps and workload](#agent-caps-and-workload). |
 
 `-r` and `-c` are mutually exclusive. `--context-from` is rejected together with `-r` / `-c` (resume already carries the source context). Common flags apply.
@@ -456,6 +456,45 @@ would no longer be handed with the reason, and what would stop it. `PROVIDER` is
 `claude_code`, `codex` or `pi`; without it all four are shown. `--json` prints the same as JSON. It
 starts no agent and prints no value. While the mode is `inherit`, the first agent launch the list would
 change logs one line that names this command.
+
+### Signing in to the Antigravity CLI on macOS
+
+On macOS a `gemini-cli` agent runs in a sandbox that never opens the login keychain. The Antigravity CLI
+(`agy`) keeps its sign-in in the keychain when it can reach it, and an agent cannot read it there. Signed in
+once with the keychain out of reach, `agy` keeps the sign-in in a file instead, and the agent can use it.
+
+**Decide first whether you accept what that costs.** The agent can read the file, and so can every command it
+runs. A `gemini-cli` agent always has network access, so a command it was tricked into running could send the
+sign-in elsewhere. lionagi does not hide the file from those commands: `agy` runs them in the sandbox it reads the
+file in. Do this only with an account you would hand to the agent, and not for agents that work on
+code or text you do not trust. Otherwise leave the sign-in in the keychain and run `agy` yourself, outside
+lionagi.
+
+To go ahead, save this as `agy-nokeychain.sb`:
+
+```text
+(version 1)
+(allow default)
+(deny mach-lookup
+  (global-name "com.apple.SecurityServer")
+  (global-name-prefix "com.apple.securityd")
+  (global-name "com.apple.secd"))
+```
+
+Then sign in under it. The command prints an address; open it, sign in, and paste the code back:
+
+```bash
+AGY_CLI_DISABLE_AUTO_UPDATE=true /usr/bin/sandbox-exec -f agy-nokeychain.sb agy login --no-browser
+```
+
+- **Run `agy` yourself under the same profile.** Started without it, `agy` can move the sign-in back to the
+  keychain, and agents fail to sign in again.
+- **Sign in with the `agy` that lionagi starts.** That is the first one on the `PATH` of the process that
+  starts the agent, then `~/.local/bin`, `/usr/local/bin` and `/opt/homebrew/bin`. A daemon or an MCP server
+  can have a shorter `PATH` than your terminal.
+
+This was checked with `agy` 1.6.1, through the refresh of the sign-in an hour later. Another version may
+keep its sign-in elsewhere.
 
 ## `li team`
 
@@ -1723,7 +1762,7 @@ All frontmatter fields are optional; matching CLI flags override them at invocat
 | `tools` | Claude Code only. List of the built-in tools the agent has at all, for example `[Read, Grep, Glob]`; it becomes `--tools`. Each entry is a non-empty string and the list must name at least one tool: an empty list is refused rather than read as "no tools" or "no restriction". The one other value is the word `none`, written with no list around it (`tools: none`): the agent has no built-in tool at all (`--tools ""`) and works only through the MCP servers it is handed, so a role that also names its servers with `--mcp-config` reads, writes and runs commands nowhere but through them. A list that names `none` as a tool is refused. Leave the field out to keep every built-in tool |
 | `allowed_tools` | Claude Code only. List of tools (or tool patterns such as `Bash(git status:*)`) the agent may use without asking; it becomes `--allowedTools`. Each entry is a non-empty string |
 | `disallowed_tools` | Claude Code only. List of tools the agent may not use; it becomes `--disallowedTools`. Each entry is a non-empty string. A `light` workload adds `Edit`, `Write` and `NotebookEdit` to this list |
-| `no_access` | gemini-cli only. `true` denies the agent and its subagents every file, command, URL and MCP tool; web search, subagents, swarm and timers still answer. Refused on any other model, with `yolo` or `bypass`, and in a flow, fan-out, play or engine. `--no-access` sets it for one run. A value other than `true` or `false` warns and reads as `true` |
+| `no_access` | gemini-cli only. `true` denies the agent and its subagents every file and command tool; web search, subagents, swarm and timers still answer, and MCP tools are not shown to be denied (see `--no-access`). Refused on any other model, with `yolo` or `bypass`, and in a flow, fan-out, play or engine. `--no-access` sets it for one run. A value other than `true` or `false` warns and reads as `true` |
 | `timeout` | Default hard timeout in seconds. `--timeout` (or the `timeout` a caller passes) wins over it. The run records the deadline it is held to as `deadline` in its `run.json`, with `seconds` and `origin` (`explicit` or `profile`), plus `legs` (the first attempt's share and the continuation's) when `resume_on_timeout` splits it, which `job.status` returns under `run`; a run past it ends as `timed_out` |
 | `idle_timeout` | Seconds of silence from an answering worker before the run counts as stalled; defaults to `LIONAGI_WORKER_IDLE_TIMEOUT` (`600`). `--idle-timeout` overrides it |
 | `workload` | `light` or `heavy` (default). Sets how the role's CLI workers count against the agent caps and how they are confined; see [Agent caps and workload](#agent-caps-and-workload). Any other value reads as `heavy` with a warning. `--workload` overrides it, and orchestration workers take their own profile's value. A flow graph node at `light` also confines its worker light; one at `heavy` changes only how the worker counts against the caps |

@@ -11,6 +11,7 @@ from typing import Any, ClassVar
 from pydantic import Field, PrivateAttr, field_serializer
 
 from lionagi import ln
+from lionagi._removed import warn_method
 from lionagi.ln.concurrency._compat import ExceptionGroup  # noqa: A004
 from lionagi.ln.types import not_sentinel
 from lionagi.utils import Unset, UnsetType, to_dict
@@ -337,6 +338,7 @@ class Event(Element):
         raise NotImplementedError("Cannot recreate an event once it's done.")
 
     def assert_completed(self) -> None:
+        warn_method("Event.assert_completed")
         if self.execution.status != EventStatus.COMPLETED:
             exec_dict = self.execution.to_dict()
             exec_dict.pop("response", None)
@@ -344,6 +346,7 @@ class Event(Element):
 
     def as_fresh_event(self, copy_meta: bool = False) -> Event:
         """Clone with fresh execution state, re-attaching exclude=True fields."""
+        warn_method("Event.as_fresh_event")
         skip = {"execution", "created_at", "id", "metadata"}
         d_ = self.model_dump(exclude=skip)
         for name, field_info in self.__class__.model_fields.items():

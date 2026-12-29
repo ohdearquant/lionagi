@@ -1034,7 +1034,7 @@ class AgentProfile:
     Antigravity CLI's macOS sandbox policy, and refused on every other route (ADR-0041
     Amendment 15)."""
     no_access: bool = False
-    """Deny a child of this role every file, command, URL and MCP tool: held only by the
+    """Deny a child of this role every file and command tool: held only by the
     Antigravity CLI, and refused on every other route (ADR-0041 Amendment 22)."""
     require_hooks: bool = False
     """Refuse a leg of this role when a hook declared for it will not run: checked against the

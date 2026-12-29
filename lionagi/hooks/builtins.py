@@ -104,10 +104,10 @@ async def log_tool_use(
     args: dict[str, Any] | None = None,
     **_unused: Any,
 ) -> None:
-    """Deprecated: use log_tool_call instead."""
+    """Deprecated: 2.0.0 has none of the handlers here."""
     warnings.warn(
         f"log_tool_use is deprecated and will be removed in lionagi {REMOVAL_RELEASE}. "
-        "Use log_tool_call instead.",
+        "Log the call in a function of your own, registered with session.before, which 2.0.0 has.",
         DeprecationWarning,
         stacklevel=2,
     )
