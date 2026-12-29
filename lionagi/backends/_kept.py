@@ -71,6 +71,8 @@ def _folder() -> Path:
     try:
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         st = folder.stat()
+        if st.st_uid == os.getuid() and st.st_mode & 0o077 and not st.st_mode & 0o022:
+            folder.chmod(0o700)  # it was there before, and others could read it
     except OSError as e:
         raise NotKeptError(
             f"its result cannot be kept in {folder}: {e.strerror}. Set LIONAGI_HOME to a directory "

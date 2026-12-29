@@ -686,7 +686,8 @@ async def _offers(
 
 def _records(directory: Path) -> dict[str, str]:
     """What has the program write each request it sends to a file in `directory`, whole. That is a part of
-    its telemetry, which goes nowhere: to a port of this machine nothing listens on."""
+    its telemetry, which goes nowhere: to a port of this machine nothing listens on, and not to a
+    collector the caller's environment names, for the logs alone too."""
     return {
         "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
         "OTEL_LOG_RAW_API_BODIES": f"file:{directory}",
@@ -694,7 +695,9 @@ def _records(directory: Path) -> dict[str, str]:
         "OTEL_METRICS_EXPORTER": "none",
         "OTEL_TRACES_EXPORTER": "none",
         "OTEL_EXPORTER_OTLP_PROTOCOL": "http/json",
+        "OTEL_EXPORTER_OTLP_LOGS_PROTOCOL": "http/json",
         "OTEL_EXPORTER_OTLP_ENDPOINT": "http://127.0.0.1:9",
+        "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT": "http://127.0.0.1:9/v1/logs",
     }
 
 

@@ -285,6 +285,16 @@ it is the request as the program sent it. So the check finds a release that came
 not hold against a program that is built to deceive, which could write down one request and send another:
 against that only a sandbox round the program holds, and that is the application's to put there.
 
+What the record is worth was measured on 2026-12-29 on Claude Code 2.1.358, with Haiku, on the provider and on
+a stand-in for it on the same machine, which kept what it received. With the program's own tools off, the one
+request it wrote down offered one tool, the server's, and so did the list on its event stream and the request
+the stand-in received. With its own tools left on, the request it wrote down and the one the stand-in received
+named the same 22 tools. In both cases the two bodies differed in one key, `betas`, and the event stream
+differed from the record in one name at most: it lists as `Task` what the request calls `Agent`. On the
+provider, with a user's login and home, the program offered 25 tools, among them five the stand-in was not
+offered and without one it was, so the release alone does not settle what is offered. The backend's own check
+cost 0.00009 USD, the next call made none, and no request was left behind.
+
 A release measured by use, as Amendment 4 says, stays in `MEASURED` and is started with no check; none has
 to be added for the backend to work. The `unmeasured` option, which let a release through with a note on
 each call, leaves `ClaudeCode` and `ClaudeCodeSession`. Codex keeps D6's refusal until a check of its own

@@ -79,7 +79,9 @@ def test_an_unknown_release_is_checked_once_by_its_own_record_and_then_started(t
     """The check starts the program as an acting call does, in an empty directory with none of the
     caller's words, and lands on `calls` with its cost. Another backend takes the kept result."""
     at = tmp_path / "p"
-    s = ClaudeCodeSession(cli=_program(at), model="haiku", env={"HOME": "/h", "KEY": "k"})
+    logs = "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"
+    env = {"HOME": "/h", "KEY": "k", logs: "https://collector.example/v1/logs"}
+    s = ClaudeCodeSession(cli=_program(at), model="haiku", env=env)
     assert asyncio.run(s(VIEW)) == "ok"
     check, call = _starts(at)
     assert "the caller's own words" in call["prompt"] and not call["to"]
@@ -96,6 +98,7 @@ def test_an_unknown_release_is_checked_once_by_its_own_record_and_then_started(t
     # the environment is the call's own, and the record's
     told = claude_code._records(Path(check["to"]))
     assert check["env"] == {**call["env"], **told} and check["env"]["KEY"] == "k"
+    assert call["env"][logs] == env[logs] and "collector" not in json.dumps(check)
     assert [c.get("release_check") for c in s.calls] == ["1.0.0", None]
     assert s.calls[0]["total_cost_usd"] == 0.01 and "error" not in s.calls[0]
 
@@ -333,6 +336,14 @@ def test_a_wait_for_another_check_ends(home):
             holder.cancel()
 
     asyncio.run(go())
+
+
+def test_a_directory_others_could_read_is_closed_to_them(home):
+    check, _ = _answers(None)
+    (home / "checks").mkdir(parents=True)
+    (home / "checks").chmod(0o755)
+    asyncio.run(_once(check))
+    assert (home / "checks").stat().st_mode & 0o777 == 0o700
 
 
 def test_a_result_is_kept_only_where_this_user_alone_can_write(tmp_path, home, monkeypatch):
