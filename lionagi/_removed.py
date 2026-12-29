@@ -234,6 +234,11 @@ REMOVED: dict[str, tuple[str, str]] = {
         "an operation named {name}",
         "register it under another name, since Branch has {name} itself in 2.0.0",
     ),
+    # ADR-0023 Amendment 4
+    "flow-dependency": (
+        "depends_on={given!r}, which names no operation of this builder and so waits for nothing",
+        "give a list of the ids its methods returned",
+    ),
     # ADR-0159 Amendments 10 to 12, with `instead` from `LEFT`
     "name": ("{name} from {module}", "{instead}"),
     # with `instead` from `METHODS`

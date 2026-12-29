@@ -1,5 +1,6 @@
 """Shared fixtures for the Studio application test tree."""
 
+from tests._cli_logging_test_support import _restore_cli_logging  # noqa: F401
 from tests._shared_conftest import (  # noqa: F401
     _close_the_scheduler_store,
     _contain_the_frontend_dist_variable,
