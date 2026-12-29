@@ -73,6 +73,10 @@ class OperationGraphBuilder:
         """
         node = create_operation(operation=operation, parameters=parameters)
 
+        if isinstance(depends_on, str) or ID.is_id(depends_on):
+            raise OperationError(
+                f"depends_on takes a list of ids, not one id: write [{str(depends_on)!r}]"
+            )
         if depends_on is not None:  # an id may be given as text
             depends_on = [ID.get_id(dep) if ID.is_id(dep) else dep for dep in depends_on]
             unknown = [str(dep) for dep in depends_on if dep not in self._operations]
