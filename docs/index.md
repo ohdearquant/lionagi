@@ -4,11 +4,12 @@ lionagi is a Python library for programs that work with language models. A `Bran
 the messages, asks the model, and calls your functions when the model asks for them. A `Session` holds several
 Branches and runs a graph of operations over them.
 
-lionagi 2.0 is a beta. `pip install lionagi` installs [1.x](https://ohdearquant.github.io/lionagi/) until 2.0.0 is
-final, planned for March 2027. To install the beta:
+lionagi 2.0 is in development and has no release yet. `pip install lionagi` installs
+[1.x](https://ohdearquant.github.io/lionagi/) until 2.0.0 is final, planned for March 2027. To install 2.0 from its
+source:
 
 ```bash
-pip install "lionagi>=2.0.0b1"
+pip install "lionagi @ git+https://github.com/ohdearquant/lionagi@main"
 ```
 
 <!-- the model answers: ["Paris.", {"city": "Paris", "population": 2100000}] -->

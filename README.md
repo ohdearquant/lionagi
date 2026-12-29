@@ -16,11 +16,11 @@ Branches and runs a graph of operations over them.
 
 > **Looking for lionagi 1.x? It is on the [`release/1.x`](https://github.com/ohdearquant/lionagi/tree/release/1.x) branch.**
 > 1.x is the default: `pip install lionagi` installs it until 2.0.0 is final, planned for March 2027. This page is about
-> 2.0, a beta: the core library alone, on a new runtime.
+> 2.0, the core library alone on a new runtime. It is in development and has no release yet.
 >
-> | | 1.x | 2.0 beta |
+> | | 1.x | 2.0, in development |
 > |--|--|--|
-> | Install | `pip install lionagi` | `pip install "lionagi>=2.0.0b1"` |
+> | Install | `pip install lionagi` | `pip install "lionagi @ git+https://github.com/ohdearquant/lionagi@main"` |
 > | Holds | the library, the `li` command, Lion Studio, `lionhub` | the library |
 > | Gets | fixes, until at least 2027-09-30 | new features, and changes before 2.0.0 |
 > | Branch | [`release/1.x`](https://github.com/ohdearquant/lionagi/tree/release/1.x) | [`main`](https://github.com/ohdearquant/lionagi/tree/main) |
@@ -32,7 +32,7 @@ Branches and runs a graph of operations over them.
 ## Quick start
 
 ```bash
-pip install "lionagi>=2.0.0b1"
+pip install "lionagi @ git+https://github.com/ohdearquant/lionagi@main"
 export OPENAI_API_KEY=...
 ```
 
