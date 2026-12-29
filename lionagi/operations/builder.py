@@ -6,6 +6,7 @@
 from typing import Any
 
 from lionagi._errors import OperationError
+from lionagi._removed import warn_removed
 from lionagi.ln.types import Enum
 from lionagi.models.note import Note
 from lionagi.operations.node import create_operation
@@ -72,7 +73,11 @@ class OperationGraphBuilder:
         node = create_operation(operation=operation, parameters=parameters)
 
         if depends_on:
-            depends_on = [ID.get_id(dep) if ID.is_id(dep) else dep for dep in depends_on]
+            given = depends_on
+            depends_on = [ID.get_id(dep) if ID.is_id(dep) else dep for dep in given]
+            unknown = [str(dep) for dep in depends_on if dep not in self._operations]
+            if unknown:
+                warn_removed("flow-dependency", given=given if isinstance(given, str) else unknown)
 
         if inherit_context and depends_on:
             node.metadata["inherit_context"] = True
