@@ -805,6 +805,34 @@ def an_operation_with_a_name_of_its_own():
     Session(default_branch=a_branch()).register_operation("a_step", a_step)
 
 
+@use("flow-dependency", given=["gather"])
+def a_dependency_the_builder_does_not_know():
+    from lionagi import Builder
+
+    builder = Builder()
+    known = builder.add_operation("operate")
+    builder.add_operation("operate", depends_on=[known, "gather"])  # said
+
+
+@use("flow-dependency", given="gather")
+def a_dependency_given_without_a_list():
+    from lionagi import Builder
+
+    Builder().add_operation("operate", depends_on="gather")  # said
+
+
+@kept
+def dependencies_the_builder_knows():
+    from lionagi import Builder
+
+    builder = Builder()
+    known = builder.add_operation("operate")
+    builder.add_operation("operate", depends_on=[known])
+    builder.add_operation("operate", depends_on=[str(known)])
+    builder.add_operation("operate", depends_on=[])
+    builder.add_operation("operate")
+
+
 @use("root-name", name="HookRegistry")
 def a_name_of_the_root():
     lionagi.HookRegistry  # said
