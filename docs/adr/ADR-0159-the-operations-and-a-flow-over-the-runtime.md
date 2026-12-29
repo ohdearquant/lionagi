@@ -422,6 +422,26 @@ there and is refused here.
 rest pending. Only the `li` command of 1.x told it one, through a private class, so nothing in 2.0.0 could reach that code.
 It leaves. `asyncio.timeout` around `flow` cancels the flow and what runs in it, and its row ends `cancelled`.
 
+## Amendment 14 (2026-12-29): `max_turns` is refused with a command-line agent
+
+**What went wrong (D5, Amendment 2).** A command-line agent calls the run's tools over MCP while its turn is under way, one
+response of its model after the other, and the runtime counts all of it as one turn. `Branch.run(..., max_turns=1)` over
+Codex was measured on 2026-12-29: the agent called both tools, answered, and the run's row says one turn and success. A
+program that set the bound to hold the agent held nothing and was told nothing. Claude Code is offered the same tools the
+same way. The run measured on it did end at the bound, because its model wrote the call as text that time, which ends the
+turn; nothing makes it do so.
+
+**What it does now.** `run` with `tools=` raises a `ValueError` when it is given `max_turns` and the model is a command-line
+agent, before anything is recorded or asked. It names the model's `timeout`, which ends the agent's turn. Without the
+argument the runtime's own 100 stands, for an agent that writes its calls as text. `time_budget` and `cost_budget` are
+taken: they are read between turns, as for any model, so after the agent's turn and not during it, and the page of `run`
+says so.
+
+**What was not done.** Counting the rounds of calls at the turn's tool server would be a guess: neither program says there
+which calls came in one response of its model. Claude Code has a bound of its own for its model's turns, which Codex lacks.
+Passing it on would hold one of the two and needs a way for a backend to say how many turns its call took; it can be added
+later without breaking a program, since it takes what is refused today.
+
 ## Context
 
 ADR-0158 puts `Branch.chat` and `Session` on the runtime. It leaves nine names of `Branch` (`act`,

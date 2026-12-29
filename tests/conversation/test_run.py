@@ -639,6 +639,22 @@ async def test_a_command_line_agent_calls_the_tools_in_its_turn(monkeypatch):
     assert agent.model._input_scale == 1.5
 
 
+async def test_a_bound_of_turns_is_refused_with_a_command_line_agent(monkeypatch):
+    async def turn(agent):  # as many calls as it likes, one after the other, and all in one turn
+        return str([await agent.use("add", a=n, b=n) for n in range(3)])
+
+    agent, store = Agent(monkeypatch, turn), Kept()
+    branch = Branch(chat_model=agent.model, tools=[add], store=store)
+    with pytest.raises(ValueError, match="max_turns cannot hold claude_code: .* inside one turn"):
+        await everything(branch.run("Go", tools=True, max_turns=1))
+    assert len(branch.messages) == 0 and len(agent.turns) == 1  # nothing was asked
+    seen = await asyncio.wait_for(everything(branch.run("Go", tools=True)), 5)
+    assert shown(seen)[-1] == ("said", "[0, 2, 4]")
+    assert [(await store.result(run))["turns"] for run in {seen[-1].metadata["run"]}] == [1]
+    # without tools it is one question, and the bound is not read
+    assert await everything(branch.run("Again", max_turns=1))
+
+
 async def test_closing_the_run_ends_a_command_line_agents_turn(monkeypatch):
     made, store = [], Kept()
 

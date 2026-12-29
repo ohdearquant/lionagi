@@ -834,8 +834,9 @@ class Branch(Element, Relational):
         cost, or when the conversation is over the model's `max_input_tokens`, 200,000 when it names none. That
         count is an estimate, so set the model's own limit where it differs. Each turn the model is told what
         it has used of these. `details["reason"]` of the error names the one that ended the run. They are read
-        between turns, and a turn under way is not cut short: the model's `timeout` bounds that. Without `tools`
-        the model is asked once, and none of them is read.
+        between turns, and a turn under way is not cut short: the model's `timeout` bounds that. A command-line
+        agent calls the tools inside one turn, so `max_turns` is refused with one. Without `tools` the model is
+        asked once, and none of them is read.
 
         Calls of tools that only read, as a `Handler` with `effect="read"` says of itself, are made together.
         Any other waits for the calls before it. In a long run the oldest results are taken out of what the
