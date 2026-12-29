@@ -40,7 +40,7 @@ __all__ = [
     "raise_if_non_finite",
 ]
 
-# Types written without asking default(), the first three unless passthrough_datetime is set.
+# Types written without asking default(). With passthrough_datetime set, only UUID is.
 _NATIVE = (dt.datetime, dt.date, dt.time, UUID)
 _SERIALIZATION_METHODS = ("model_dump", "to_dict", "dict")
 # Same methods, different priority: the projection prefers an owner's own
@@ -664,7 +664,7 @@ class _Plain:
         if isinstance(obj, str):
             return str.__str__(obj)
         if isinstance(obj, int):
-            return self._int(int(obj))
+            return self._int(int.__int__(obj))
         if isinstance(obj, list):
             return self._list(obj, depth)
         if isinstance(obj, dict):
@@ -771,7 +771,7 @@ class _Plain:
         if isinstance(key, str):
             return str.__str__(key)
         if isinstance(key, int):
-            return str(self._int(int(key)))
+            return str(self._int(int.__int__(key)))
         raise TypeError(f"Dict key has no JSON text: {cls.__name__}")
 
 

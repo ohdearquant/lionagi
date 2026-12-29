@@ -37,6 +37,11 @@ class Word(str):
         return "another"
 
 
+class Count(int):
+    def __int__(self):
+        return 9
+
+
 @dataclasses.dataclass
 class Point:
     x: object = None
@@ -71,6 +76,7 @@ RECORDED = [
         '"\\u0000\\u0001\\u0002\\u0003\\u0004\\u0005\\u0006\\u0007\\b\\t\\n\\u000b\\f\\r\\u000e\\u000f\\u0010\\u0011\\u0012\\u0013\\u0014\\u0015\\u0016\\u0017\\u0018\\u0019\\u001a\\u001b\\u001c\\u001d\\u001e\\u001f"',
     ),
     (Word("word"), (), '"word"'),
+    (Count(1), (), "1"),
     (
         [
             0.1,
@@ -155,6 +161,7 @@ RECORDED = [
     ),
     ({10: 1, 9: 2, "a": 3}, ("allow_non_str_keys", "sort_keys"), '{"10":1,"9":2,"a":3}'),
     ({Word("k"): 1, Size.BIG: 2}, ("allow_non_str_keys",), '{"k":1,"big":2}'),
+    ({Count(1): Count(2)}, ("allow_non_str_keys",), '{"1":2}'),
 ]
 
 
