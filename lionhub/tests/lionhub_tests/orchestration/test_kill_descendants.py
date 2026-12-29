@@ -177,12 +177,23 @@ def test_a_command_of_another_run_is_left_to_that_run(line):
 
 def test_a_command_whose_parent_exited_during_the_read_is_left_alone(line, monkeypatch):
     """Its parent can have been another run, and nothing says so any more."""
-    (top, _), _, command = line
-    monkeypatch.setattr(
-        psutil.Process, "children", lambda self, recursive: [psutil.Process(command[0])]
-    )
+    (top, _), nested, command = line
+    listing = psutil.Process.children
+
+    def children(self, recursive):
+        found = listing(self, recursive=recursive)
+        assert [child.pid for child in found] == [nested[0], command[0]]
+        os.kill(nested[0], signal.SIGKILL)
+        deadline = time.monotonic() + 10.0
+        while psutil.Process(command[0]).ppid() == nested[0]:
+            assert time.monotonic() < deadline, "the command kept its parent"
+            time.sleep(0.01)
+        return found
+
+    monkeypatch.setattr(psutil.Process, "children", children)
 
     assert kill_service._snapshot_descendants(top) == []
+    assert _is_running(command)
 
 
 def test_a_pid_started_at_another_time_has_no_commands(start_runner):
@@ -194,27 +205,31 @@ def test_a_pid_started_at_another_time_has_no_commands(start_runner):
     assert kill_service._snapshot_descendants(runner.pid, created - 60.0) == []
 
 
-def test_a_pid_reused_during_the_listing_has_no_commands(start_runner, monkeypatch):
+@pytest.mark.parametrize("after", ["reused", "unknown", "gone"])
+def test_a_listing_counts_only_while_the_pid_names_the_same_process(
+    start_runner, monkeypatch, after
+):
     runner, command = start_runner()
     _, created = process_create_time(runner.pid)
+    answer = ("found", created + 60.0) if after == "reused" else (after, None)
     listing = psutil.Process.children
-    reused = []
+    listed = []
 
     def children(self, recursive):
         found = listing(self, recursive=recursive)
         assert [child.pid for child in found] == [command[0]]
-        reused.append(self.pid)
+        listed.append(self.pid)
         return found
 
     monkeypatch.setattr(psutil.Process, "children", children)
     monkeypatch.setattr(
         kill_service,
         "process_create_time",
-        lambda pid: ("found", created + 60.0) if pid in reused else process_create_time(pid),
+        lambda pid: answer if pid in listed else process_create_time(pid),
     )
 
     assert kill_service._snapshot_descendants(runner.pid, created) == []
-    assert reused == [runner.pid]
+    assert listed == [runner.pid]
 
 
 def test_a_run_that_was_not_stopped_keeps_its_commands(start_runner, monkeypatch):

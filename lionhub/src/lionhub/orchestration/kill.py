@@ -493,9 +493,8 @@ def _snapshot_descendants(pid: int, created: float | None = None) -> list[tuple[
         children = root.children(recursive=True)
     except (psutil.NoSuchProcess, psutil.AccessDenied):
         return []
-    state, observed = process_create_time(pid)
-    if state == "found" and observed != started:
-        # The pid was reused during the listing, which can hold the new process's children.
+    if process_create_time(pid) != ("found", started):
+        # The listing is this process's own only if the pid still names it.
         return []
     own: set[int] = set()
     ancestor = os.getpid()
