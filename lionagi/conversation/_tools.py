@@ -282,7 +282,7 @@ class Tools:
         )
 
     async def _run(self, branch: Branch, calling: FunctionCalling) -> Any:
-        from lionagi.runtime.actor import Handle, Handler, _captured
+        from lionagi.runtime.actor import Handle, Handler, captured
 
         from ._chat import actor_of, inside
 
@@ -321,7 +321,7 @@ class Tools:
             if returned:
                 return returned[0]
         if result.ok:
-            return _captured(result.value)
+            return captured(result.value)
         if result.reason == "invalid":
             raise RevalidationDeniedError(result.error)
         if result.reason in ("refused", "privilege"):

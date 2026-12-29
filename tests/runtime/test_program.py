@@ -1943,14 +1943,14 @@ def test_a_value_of_a_kind_a_capture_shares_is_shared_in_the_output():
 
 
 def test_an_output_that_cannot_be_copied_refuses_the_turn_and_the_run_goes_on(monkeypatch):
-    real = actor_module._captured
+    real = actor_module.captured
 
     def captured(value, memo=None):
         if isinstance(value, dict) and "deep" in value:  # a nesting past the interpreter's depth
             raise RecursionError("maximum recursion depth exceeded")
         return real(value, memo)
 
-    monkeypatch.setattr(actor_module, "_captured", captured)
+    monkeypatch.setattr(actor_module, "captured", captured)
     run = _run(_actor("out-uncopyable", []), fenced('OUT{deep: "x"}'))
     assert run.output is None and not isinstance(run.outcome, Success)
     assert run.retry_error == (
