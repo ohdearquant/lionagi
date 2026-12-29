@@ -89,6 +89,15 @@ def _is_running(process: tuple[int, float]) -> bool:
     return process_create_time(pid) == ("found", created)
 
 
+def _stop(descendants: list[tuple[int, float]]) -> float:
+    """Stop them as a kill does; return how long it waited."""
+    waited = 0.0
+    for pause in kill_service._stopping_descendants(descendants, grace_seconds=0):
+        waited += pause
+        time.sleep(pause)
+    return waited
+
+
 @pytest.mark.parametrize("child", ["obey", "ignore"])
 @pytest.mark.parametrize(("own", "outcome"), [("obey", "sigterm"), ("ignore", "sigkill")])
 def test_a_command_in_its_own_session_ends_with_its_run(start_runner, own, outcome, child):
@@ -126,7 +135,7 @@ def test_a_pid_that_names_another_process_is_never_signalled(start_runner, monke
     sent: list[tuple[int, int]] = []
     with monkeypatch.context() as patched:
         patched.setattr(kill_service.os, "kill", lambda *args: sent.append(args))
-        assert kill_service._stop_descendants([(pid, created - 60.0)], grace_seconds=0) == []
+        assert _stop([(pid, created - 60.0)]) == 0
 
     assert sent == []
     assert _is_running((pid, created))
@@ -143,7 +152,7 @@ def test_a_command_that_cannot_be_stopped_is_reported(start_runner, monkeypatch)
         patched.setattr(kill_service, "_DESCENDANT_GRACE_SECONDS", 0.1)
         patched.setattr(kill_service, "warn", warnings.append)
         patched.setattr(kill_service.os, "kill", refuse)
-        assert kill_service._stop_descendants([command], grace_seconds=0) == [command[0]]
+        assert _stop([command]) > 0
 
     assert len(warnings) == 1 and str(command[0]) in warnings[0]
 

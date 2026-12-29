@@ -1584,7 +1584,7 @@ A command that a run or its agent CLI started in a session of its own is outside
 signalled above, and once its parent has exited nothing links the two. `kill.py` therefore reads
 the target's descendants, each with its start time, just before the first signal
 (`_snapshot_descendants`), and after the target has ended it stops those still alive under the
-same start time (`_stop_descendants`): SIGTERM, at most two seconds, then SIGKILL, with a warning
+same start time (`_stopping_descendants`): SIGTERM, at most two seconds, then SIGKILL, with a warning
 that names any pid left. Another lionagi process below the target is left alone with everything it
 started, since that run has its own record and its own kill, and so is the process doing the kill.
 

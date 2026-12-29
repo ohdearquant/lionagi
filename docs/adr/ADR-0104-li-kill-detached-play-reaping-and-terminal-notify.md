@@ -557,6 +557,7 @@ reported stopped, with no parent left to link it to the run.
    under the start time that was read gets SIGTERM, then SIGKILL after the grace period or two
    seconds, whichever is shorter. Its start time is read again before each signal. When the target
    was not stopped, or its session changed during a cleanup, its descendants are not signalled.
+   A cleanup under Amendment 4 that is cancelled in that wait sends no further signal.
 3. **Another run is left alone.** A descendant that is a lionagi process, and everything below it,
    is not signalled. A submitted job or a nested `li` has a record and a kill of its own.
    `--recursive` keeps its meaning.

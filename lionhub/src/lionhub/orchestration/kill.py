@@ -13,7 +13,7 @@ import json
 import os
 import signal
 import time
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from dataclasses import field as dataclass_field
@@ -465,6 +465,9 @@ def _process_exited(pid: int) -> bool:
 #: Longest wait for a left-over child process to exit, after SIGTERM and again after SIGKILL.
 _DESCENDANT_GRACE_SECONDS = 2.0
 
+#: Packages whose processes are runs of their own.
+_RUN_PACKAGES = ("lionagi", "lionhub")
+
 #: Outcomes that say the signalled process has ended.
 _ENDED_SIGNALS = frozenset({"already_dead", "sigterm", "sigkill"})
 
@@ -497,7 +500,7 @@ def _snapshot_descendants(pid: int) -> list[tuple[int, float]]:
         try:
             cmdline = child.cmdline()
             if child.ppid() in skipped or any(
-                _cmdline_is_lionagi(cmdline, package) for package in ("lionagi", "lionhub")
+                _cmdline_is_lionagi(cmdline, package) for package in _RUN_PACKAGES
             ):
                 skipped.add(child.pid)
             elif child.pid not in own:
@@ -519,13 +522,14 @@ def _remaining_descendants(descendants: Sequence[tuple[int, float]]) -> list[tup
     return remaining
 
 
-def _stop_descendants(
+def _stopping_descendants(
     descendants: Sequence[tuple[int, float]], *, grace_seconds: float
-) -> list[int]:
-    """End what a stopped process left running; return the pids that are still there.
+) -> Iterator[float]:
+    """End what a stopped process left running, yielding each pause for the caller to wait out.
 
-    Each process is signalled by pid, right after its start time is read again, so a pid that
-    now names another process is never signalled.
+    The caller owns the wait, so one that is cancelled in it sends no further signal. Each
+    process is signalled by pid, right after its start time is read again, so a pid that now
+    names another process is never signalled.
     """
     remaining = _remaining_descendants(descendants)
     grace = min(max(0.0, grace_seconds), _DESCENDANT_GRACE_SECONDS)
@@ -537,15 +541,18 @@ def _stop_descendants(
                 with contextlib.suppress(ProcessLookupError, PermissionError):
                     os.kill(pid, sig)
         deadline = time.monotonic() + wait
-        while (remaining := _remaining_descendants(remaining)) and time.monotonic() < deadline:
-            time.sleep(0.05)
-    pids = [pid for pid, _ in remaining]
-    if pids:
+        interval = 0.05
+        while remaining := _remaining_descendants(remaining):
+            left = deadline - time.monotonic()
+            if left <= 0:
+                break
+            yield min(left, interval)
+            interval = min(interval * 2, 0.5)
+    if remaining:
         warn(
-            f"  {len(pids)} process(es) started by the stopped run could not be stopped: "
-            f"pid {', '.join(map(str, pids))}"
+            f"  {len(remaining)} process(es) started by the stopped run could not be stopped: "
+            f"pid {', '.join(str(pid) for pid, _ in remaining)}"
         )
-    return pids
 
 
 def _begin_termination(target: _TerminationTarget, signals: list[int]) -> str | None:
@@ -622,7 +629,7 @@ def _finish_terminations(
         for index, (target, signals) in enumerate(targets)
     ]
     # A process that is still running keeps what it started.
-    _stop_descendants(
+    for pause in _stopping_descendants(
         [
             descendant
             for (target, _), outcome in zip(targets, outcomes, strict=True)
@@ -630,7 +637,8 @@ def _finish_terminations(
             for descendant in target.descendants
         ],
         grace_seconds=grace_seconds,
-    )
+    ):
+        time.sleep(pause)
     return outcomes
 
 
@@ -1776,8 +1784,7 @@ async def _try_recorded_worker_cleanup(
 
     # The session is as it was when its workers were signalled. A worker's command that leads
     # a session of its own is outside the group that was just confirmed empty.
-    await asyncio.to_thread(
-        _stop_descendants,
+    for pause in _stopping_descendants(
         [
             descendant
             for worker in workers
@@ -1785,7 +1792,8 @@ async def _try_recorded_worker_cleanup(
             for descendant in worker.descendants
         ],
         grace_seconds=grace_seconds,
-    )
+    ):
+        await sleep(pause)
 
     if not running and any(w.refusal and not w.empty for w in workers):
         log_error(f"session {sid[:12]} is already in terminal state: {status!r} — nothing to kill")
