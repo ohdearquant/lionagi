@@ -12,6 +12,7 @@ from pydantic import (
     PrivateAttr,
     SerializationInfo,
     SerializerFunctionWrapHandler,
+    TypeAdapter,
     field_serializer,
     model_serializer,
 )
@@ -51,6 +52,7 @@ if TYPE_CHECKING:
 __all__ = ("Session",)
 
 _1X = "lionagi.session.session.Session"  # the class a Session saved by lionagi 1.x names
+_ANY = TypeAdapter(Any)
 
 
 def _read_branches(value: Any) -> list[Branch]:
@@ -488,14 +490,21 @@ class Session(Node, Relational):
         """The fields, and each Branch as `Branch.to_dict` writes it, in their order: in `to_dict`, `to_json` and
         `model_dump` alike."""
         data = handler(self)
-        if (info.include is None or "branches" in info.include) and not (
-            info.exclude and "branches" in info.exclude
-        ):
+
+        def chosen(value: Any) -> dict[str, Any]:
+            """What pydantic leaves of it by `include` and `exclude`, which may name parts of a Branch."""
+            return _ANY.dump_python(
+                {"branches": value}, mode=info.mode, include=info.include, exclude=info.exclude
+            )
+
+        if chosen(None):
             mode = "json" if info.mode == "json" else "python"
-            data["branches"] = {
-                "collections": [branch.to_dict(mode=mode) for branch in self.branches],
-                "progression": {"order": [str(branch.id) for branch in self.branches]},
-            }
+            data |= chosen(
+                {
+                    "collections": [branch.to_dict(mode=mode) for branch in self.branches],
+                    "progression": {"order": [str(branch.id) for branch in self.branches]},
+                }
+            )
         return data
 
     @classmethod

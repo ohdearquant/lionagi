@@ -365,6 +365,34 @@ def test_the_branches_are_left_out_of_what_is_written_when_that_is_asked():
     assert set(session.model_dump(include={"name"})) == {"name"}
     assert "branches" not in session.model_dump(exclude={"branches"})
     assert "branches" not in session.to_dict(exclude={"branches"})
+    assert "branches" not in session.model_dump(exclude={"branches": True})
+
+
+@pytest.mark.parametrize(
+    "write",
+    [
+        lambda s, **kw: s.model_dump(**kw),
+        lambda s, **kw: json.loads(s.model_dump_json(**kw)),
+        lambda s, **kw: s.to_dict(mode="json", **kw),
+    ],
+    ids=["model_dump", "model_dump_json", "to_dict"],
+)
+def test_include_and_exclude_choose_parts_of_the_branches(write):
+    session = Session(branches=[Branch(name="a", system="first"), Branch(name="b", system="other")])
+
+    def branches(**kw):
+        return write(session, **kw)["branches"]
+
+    left = branches(exclude={"branches": {"collections": {0: {"messages", "system"}}}})
+    assert "first" not in str(left) and "other" in str(left)
+    assert names(session.branches) == [b["name"] for b in left["collections"]]
+    assert left["progression"] == branches()["progression"]
+    assert "first" in str(branches())
+
+    only = {"metadata": True, "branches": {"collections": {"__all__": {"name"}}}}
+    assert branches(include=only) == {"collections": [{"name": "a"}, {"name": "b"}]}
+    only["branches"] = {"progression"}
+    assert set(branches(include=only)) == {"progression"}
 
 
 def test_two_branches_of_one_name_are_both_read_back():
