@@ -58,15 +58,18 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import math
 import os
 import re
 import shutil
+import stat
 import tempfile
 import time
 import uuid
+import weakref
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -79,6 +82,8 @@ from lionagi.runtime import _child
 from lionagi.runtime.actor import Actor, Message, Profile, Reply, Run, RunRequest, SessionPlan
 
 __all__ = ("MEASURED", "ClaudeCode", "ClaudeCodeError", "ClaudeCodeSession")
+
+_logger = logging.getLogger(__name__)
 
 # the program's releases whose tools were measured through this backend as built: the model offered
 # only the turn's server tools, called by name with no tool search between. Every other release is
@@ -132,6 +137,8 @@ class ClaudeCode:
     )  # the CLI's result envelope per call, minus the text
     # the CLI's --effort (low, medium, high, xhigh, max); None = its default
     effort: str | None = field(default=None, kw_only=True)
+    # for the session a run that acts is given (`ClaudeCodeSession`): this shape opens none
+    keep_sessions: bool = field(default=False, kw_only=True)
     _release: _Release = field(default_factory=_Release, repr=False)
 
     def __post_init__(self) -> None:
@@ -185,6 +192,31 @@ class _Point:
     read: float  # when the provider last read or wrote its prefix: that call's first request, else its reply
 
 
+class _Sessions:
+    """The sessions a backend opened under ids it made itself, and where the program keeps their files.
+    One that is dropped loses its file, and so do the rest once nothing holds this object any more or the
+    interpreter exits. An id a caller handed in is none of them, so its file is never removed."""
+
+    def __init__(self) -> None:
+        # by id; None while no program was started with it, and for one whose file is to stay
+        self._own: dict[str, Path | None] = {}
+        weakref.finalize(self, _remove_sessions, self._own, os.getpid())
+
+    def new(self) -> str:
+        made = str(uuid.uuid4())
+        self._own[made] = None
+        return made
+
+    def opened(self, session: str, projects: Path | None) -> None:
+        if session in self._own:
+            self._own[session] = projects
+
+    def drop(self, sessions: Iterable[str]) -> None:
+        for session in sessions:
+            if (projects := self._own.pop(session, None)) is not None:
+                _remove_session(session, projects)
+
+
 @dataclass
 class _Step:
     """What a call does: open the session, go on from the current point, go on from an earlier point
@@ -224,8 +256,10 @@ class ClaudeCodeSession:
     run's next call: no point it passed is gone on from (ADR-0157 D6, lion1 ADR-0009 C4 and C7).
 
     The program keeps every session it runs in its own configuration directory under the child's
-    home: each prompt and reply, one file per session and so one per fork. This backend removes none
-    of them; whoever runs it owns that directory."""
+    home: each prompt and reply, one file per session and so one per fork. This backend removes the file
+    of a session it opened once it can no longer go on from it: when the point is dropped, and otherwise
+    when the backend is let go or the interpreter exits. `keep_sessions` leaves them all, and the session
+    of an id a caller gave as `session_id` always stays (ADR-0157 Amendment 11)."""
 
     model: str | None = None
     cli: str | None = None
@@ -254,9 +288,11 @@ class ClaudeCodeSession:
     # a prompt count and the characters it stood in, from a session before this backend's (a resumed
     # chat's last call): the first start's figure stands on it; each start after sets its own
     base: tuple[int, int] | None = None
-    session_id: str = field(default_factory=lambda: str(uuid.uuid4()))
+    session_id: str = ""  # empty: one of the backend's own making
     sent: dict[str, int] = field(default_factory=dict)  # entry name -> hash of what the session got
     restarts: int = 0  # sessions started over because the view changed under them, or a call failed
+    # leave the program's files of the sessions this backend opened, for whoever reads them after it
+    keep_sessions: bool = field(default=False, kw_only=True)
     _last: dict | None = field(default=None, repr=False)
     _system: str | None = field(default=None, repr=False)
     _points: list[_Point] = field(default_factory=list, repr=False)  # the current session's last
@@ -264,8 +300,10 @@ class ClaudeCodeSession:
     _run: str | None = field(default=None, repr=False)  # the record the current session serves
     _runs: dict[str, dict] = field(default_factory=dict, repr=False)  # the other records' sessions
     _release: _Release = field(default_factory=_Release, repr=False)
+    _sessions: _Sessions = field(default_factory=_Sessions, repr=False)
 
     def __post_init__(self) -> None:
+        self.session_id = self.session_id or self._sessions.new()
         if self.max_turns is None:
             self.max_turns = 0 if self.actor is not None else 1
         if self.actor is not None and self.max_turns == 1:
@@ -315,8 +353,14 @@ class ClaudeCodeSession:
         ):
             # a caller that names no run: entry names start over at _in0 in every run, so a first
             # entry already delivered with other content, or another system prompt, is a different
-            # run on this backend. It gets its own session; nothing is treated as sent.
-            self.session_id, self.sent, self._last, self._points = str(uuid.uuid4()), {}, None, []
+            # run on this backend. It gets its own session; nothing is treated as sent. The files of the
+            # one before stay until the backend goes: a call of its may still be out
+            self.session_id, self.sent, self._last, self._points = (
+                self._sessions.new(),
+                {},
+                None,
+                [],
+            )
             self.base, self._failed = None, False
         self._system = system
         # decided on the view without its last entry when that entry is new (the notification the
@@ -336,7 +380,7 @@ class ClaudeCodeSession:
             args += ["--effort", self.effort]
         if server is not None:
             args += ["--allowedTools", f"mcp__{self.server}"]
-        sid = self.session_id if step.kind == "start" else str(uuid.uuid4())
+        sid = self.session_id if step.kind == "start" else self._sessions.new()
         if step.base is None:
             args += ["--session-id", sid]
         elif (
@@ -361,6 +405,7 @@ class ClaudeCodeSession:
             args += ["--mcp-config", str(server.config)]
         if step.kind in ("fork", "full"):
             self.restarts += 1
+        self._sessions.opened(sid, None if self.keep_sessions else _projects(self.env, self.cwd))
         failed: ClaudeCodeError | None = None
         started = _clock()
         try:
@@ -391,12 +436,12 @@ class ClaudeCodeSession:
         except ClaudeCodeError as e:
             if e.envelope is None:
                 self.calls.append({"total_cost_usd": None, "error": _clipped(str(e))})
-                self._over(run, points)
+                self._over(run, points, sid)
                 raise
             failed, envelope = e, e.envelope
         except asyncio.CancelledError:
             self.calls.append({"total_cost_usd": None, "error": _CANCELLED})
-            self._over(run, points)
+            self._over(run, points, sid)
             raise
         # over a resumed session the CLI's cost and api time accumulate along the forks, its usage does
         # not: the share is read against the point resumed
@@ -406,7 +451,7 @@ class ClaudeCodeSession:
         }
         self.calls.append(call if failed is None else {**call, "error": _clipped(str(failed))})
         if failed is not None:
-            self._over(run, points)
+            self._over(run, points, sid)
             raise failed
         now = _clock()
         # the provider's hour runs from a request's read of the cache. The CLI times its turn from after
@@ -448,7 +493,9 @@ class ClaudeCodeSession:
             read_at,
         )
         # past the cache's life a point costs its whole prefix again, as starting over does: it goes
+        before = {p.id for p in points} | {sid}
         points[:] = [p for p in points if now - p.read < _CACHE_TTL_S and server is None] + [point]
+        self._sessions.drop(before - {p.id for p in points})
         state: dict = {
             "session_id": point.id,
             "sent": _named(content),
@@ -533,13 +580,16 @@ class ClaudeCodeSession:
             return best
         return cont
 
-    def _over(self, run: str | None, points: list[_Point]) -> None:
+    def _over(self, run: str | None, points: list[_Point], sid: str) -> None:
         """The session a failed or cancelled call served starts over at the run's next call, from the
-        whole view, in a session of its own: no point it passed is gone on from."""
+        whole view, in a session of its own: no point it passed, nor `sid`, the session the call ran in,
+        is gone on from."""
+        gone = {p.id for p in points} | {sid}
         points.clear()
         self._keep(
-            run, {"session_id": str(uuid.uuid4()), "sent": {}, "_last": None, "_failed": True}
+            run, {"session_id": self._sessions.new(), "sent": {}, "_last": None, "_failed": True}
         )
+        self._sessions.drop(gone)
 
     def _keep(self, run: str | None, state: dict) -> None:
         """A call's outcome on its own run's session: the current one, or the one parked by another
@@ -562,7 +612,8 @@ class ClaudeCodeSession:
             for k in keys:
                 setattr(self, k, saved[k])
         elif self._run is not None or self.sent:
-            self.session_id, self.sent, self._last, self._system = str(uuid.uuid4()), {}, None, None
+            self.session_id, self.sent = self._sessions.new(), {}
+            self._last, self._system = None, None
             self._points, self.base, self._failed = [], None, False
         self._run = run
 
@@ -848,6 +899,52 @@ def _delta(envelope: dict, prev: dict | None) -> dict:
         now, before = _number(envelope.get(k)), _number(prev.get(k))
         out[k] = None if now is None or before is None or now < before else now - before
     return out
+
+
+def _projects(env: dict[str, str] | None, cwd: str | Path | None) -> Path | None:
+    """Where a program started with this environment and directory keeps its sessions, one folder in it
+    for each directory it is started in; None when the environment names no home."""
+    child = _child_env(env)
+    if own := child.get("CLAUDE_CONFIG_DIR"):
+        return Path(cwd or ".", own, "projects").absolute()
+    if home := child.get("HOME"):
+        return Path(cwd or ".", home, ".claude", "projects").absolute()
+    return None
+
+
+def _remove_session(session: str, projects: Path) -> None:
+    """Remove the file the program keeps of `session`, `<id>.jsonl` in a folder of `projects`: a regular
+    file of that very name and nothing else, and no folder. One that is not there is no error, and one
+    that cannot be removed is a warning, since the call it belongs to stands."""
+    name = f"{uuid.UUID(session)}.jsonl"
+    try:
+        with os.scandir(projects) as found:
+            folders = [folder.path for folder in found]
+    except OSError:  # the program kept nothing there
+        return
+    for folder in folders:
+        path = os.path.join(folder, name)
+        try:
+            if not stat.S_ISREG(os.lstat(path).st_mode):
+                continue
+        except OSError:  # not in this one, or this one is no folder
+            continue
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            _logger.warning("the file of a Claude Code session stays: %s", e)
+
+
+def _remove_sessions(own: dict[str, Path | None], pid: int) -> None:
+    """Remove the files of every session in `own`, unless this process is a fork of `pid`, whose sessions
+    they are."""
+    if os.getpid() != pid:
+        return
+    for session, projects in own.items():
+        if projects is not None:
+            _remove_session(session, projects)
 
 
 @contextmanager

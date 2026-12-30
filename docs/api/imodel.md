@@ -84,6 +84,11 @@ The first time a release of Claude Code is met, lionagi makes one short call on 
 it. It reads what the program sent, and refuses a release that offers the model any tool but the Branch's. The result is
 kept for a day under `~/.lionagi/checks`, or under `LIONAGI_HOME` when that is set.
 
+While Claude Code calls tools it writes the prompts and replies of its session to a file under `~/.claude/projects`.
+lionagi removes the files of the sessions it opened after the run, or when your program exits. The messages are on the
+Branch and in its [store](storage.md). To leave the files for a tool that reads them, such as one that counts usage or
+shows transcripts, make the model with `keep_sessions=True`.
+
 ## Limits
 
 A provider's refusal for its rate is waited out as the provider asks, and tried again. `concurrency_limit` bounds how
