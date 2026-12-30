@@ -109,9 +109,10 @@ model = iModel(
 )
 ```
 
-Each run then has an empty configuration directory of its own, which names no account and goes with the run. A token
-that is empty is refused, since Claude Code would go on with the machine's own sign-in. `env` is the whole environment
-of the program. With a `CLAUDE_CONFIG_DIR` in it that directory is used as it is, and `keep_sessions=True` asks for one.
+Each run then has an empty configuration directory of its own, which names no account and goes with the run. `env` is
+the whole environment of the program. With a `CLAUDE_CONFIG_DIR` in it that directory is used as it is, and
+`keep_sessions=True` asks for one. Without one, a token that is empty is refused, since Claude Code would go on with the
+machine's own sign-in.
 
 ## Limits
 

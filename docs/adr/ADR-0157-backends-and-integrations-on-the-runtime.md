@@ -401,7 +401,9 @@ and on a second in the same directory.
 
 The check sees one short call, and a longer one can write more into its directory. So the directory is looked at again
 before each later call, and once the program has written an account there no further call starts in it. What the call
-that writes it sends itself is not seen. The working directory and the operating system are still sent.
+that writes it sends itself is not seen. Nor is what another call sends that was already past that look: one backend
+can serve several runs at once, whose calls share the directory and do not wait for each other. The working directory
+and the operating system are still sent.
 
 Two alternatives were left. Removing the account from the user's own configuration file changes a file that is not
 lionagi's and signs their other work out. One directory for every run would hold whatever any run wrote there.
