@@ -109,8 +109,11 @@ model = iModel(
 )
 ```
 
-Each run then has an empty configuration directory of its own, which names no account and goes with the run. `env` is
-the whole environment of the program. With a `CLAUDE_CONFIG_DIR` in it that directory is used as it is, and
+An `iModel` makes a backend for each run, whether or not the run calls tools, and each backend has an empty
+configuration directory of its own, which names no account and goes with it. A `ClaudeCode` or `ClaudeCodeSession` that
+you make yourself and give to a Branch as its model is one backend, so all its runs share one directory.
+
+`env` is the whole environment of the program. With a `CLAUDE_CONFIG_DIR` in it that directory is used as it is, and
 `keep_sessions=True` asks for one. Without one, a token that is empty is refused, since Claude Code would go on with the
 machine's own sign-in.
 
