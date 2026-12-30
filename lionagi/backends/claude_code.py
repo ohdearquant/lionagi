@@ -11,15 +11,21 @@ call lands on the run's record through `Actor.call`, checked as any command is.
 
 Both start the program with its built-in tools off (`--tools ''`), `--setting-sources ''`,
 `--strict-mcp-config` and `--disable-slash-commands`, so the turn's server is the only tool channel it
-has and a prompt that begins with a slash is read as text (ADR-0157 Amendment 10). Without the second the
+has and none of its skills is offered (ADR-0157 Amendment 10). Without the second the
 CLI loads every CLAUDE.md and settings file it can find, measured at 34k cached input tokens per call
 against 3.9k without. Without the third the account's claude.ai-connected MCP servers stay in the
 request even under `--tools ''`, and a model given any tool can emit a tool call (measured: Sonnet
 invented a `grep` tool it was never given). The program's pre-tool hook is not used: with its
 built-in tools off, every tool call reaches the turn's server and is checked where the handler runs.
-The flags leave two things on, which `_SWITCHES` turns off in the child's environment: the advisor, a
+The flags leave four things on, which `_SWITCHES` turns off in the child's environment: the advisor, a
 second model the first may hand the whole conversation to, and tool search, which holds tools back from
-the request until the model searches for them (ADR-0157 Amendment 5).
+the request until the model searches for them (ADR-0157 Amendment 5); the reading of a file a prompt
+names after an `@`, and the word that raises the effort of the prompt it stands in (Amendment 10).
+
+A conversation is text for the model, and none of it is a command to the program. Under every flag here
+the program still takes a prompt whose first character is a slash for a command of its own and answers it
+with no call to the model (measured on 2.1.358), so such a prompt goes as a transcript, which begins with
+the role of its first entry, in a new session and a resumed one (`_plain`, ADR-0157 Amendment 10).
 
 The system prompt goes in a file only this user can read, gone when the call ends: a command line is
 shown to every user of the machine, and is limited in length (ADR-0157 Amendment 10).
@@ -27,8 +33,9 @@ shown to every user of the machine, and is limited in length (ADR-0157 Amendment
 Before any prompt goes out a backend reads the program's release. One `MEASURED` names goes on. Any
 other is checked first (ADR-0157 Amendment 9): the program is asked for one short answer, started as an
 acting call starts it with one tool of the turn's server to offer, and told to write down each request
-it sends. It is refused unless that tool, and no other, stands in those requests. The answer costs one
-small call on the login the backend runs on, which lands on `calls` marked `release_check`; what it
+it sends. It is refused unless that tool, and no other, stands in those requests, and unless the check's
+own prompt, which begins with a command and names a file, stands there whole and the file's text does
+not (Amendment 10). The answer costs one small call on the login the backend runs on, which lands on `calls` marked `release_check`; what it
 found is kept a day for every process of this user (`_kept`). The record is the program's own word on
 what it sent: the check finds a release that came to offer more, never one built to deceive, against
 which only a sandbox holds.
@@ -597,6 +604,7 @@ async def _accepted(
         "model": model,
         "args": [*_FIXED, "--system-prompt-file", _CHECK_SYSTEM, *_check_args("")],
         "switches": _SWITCHES,
+        "prompt": _check_prompt(),
         "env": {k: v for k, v in child.items() if k == "HOME" or k not in _ENV_KEPT},
     }
     try:
@@ -626,6 +634,11 @@ def _check_args(config: str) -> list[str]:
     ]
 
 
+def _check_prompt() -> str:
+    """The check's prompt, in the form a conversation of these words is sent in."""
+    return _plain([Message("user", f"/help @{_CHECK_FILE} is a line of text. Reply with OK.")])
+
+
 async def _offers(
     folder: Path,
     program: str,
@@ -635,9 +648,10 @@ async def _offers(
     calls: list[dict],
 ) -> str | None:
     """Why a release is refused, or None: whether the requests the program sends its model offer the
-    turn's tool and nothing else, read from the program's own record of them (`_records`). It is started
-    in an empty directory, with an acting call's arguments, switches and environment and a turn's server
-    that offers one tool. The record holds this account's data, so its directory, one in `folder`, is this
+    turn's tool and nothing else, and hold the prompt as it was written and nothing of the file it names,
+    read from the program's own record of them (`_records`). It is started in a directory that holds that
+    file alone, with an acting call's arguments, switches and environment and a turn's server that offers
+    one tool. The record holds this account's data, so its directory, one in `folder`, is this
     user's alone and gone when this returns, and no error repeats more of it than a tool's name."""
     # one check runs at a time, so what stands there now a killed process left
     for left in folder.glob(f"{_CHECK_BOX}*"):
@@ -650,17 +664,19 @@ async def _offers(
     run.turn = 1
     actor.runs[run.id] = run
     mark = {"release_check": release}
+    prompt, inside = _check_prompt(), uuid.uuid4().hex
     box = Path(tempfile.mkdtemp(prefix=_CHECK_BOX, dir=folder))  # 0o700: this user alone
     try:
         records, work = box / "requests", box / "work"
         records.mkdir()
         work.mkdir()
+        (work / _CHECK_FILE).write_text(inside)
         try:
             async with ToolServer(actor, run.id, run.turn, name=_CHECK_SERVER) as server:
                 _, envelope = await _exec(
                     program,
                     _check_args(str(server.config)),
-                    "Reply with OK.",
+                    prompt,
                     model=model,
                     timeout=_CHECK_S,
                     cwd=work,
@@ -675,16 +691,21 @@ async def _offers(
             calls.append({"total_cost_usd": None, "error": _CANCELLED, **mark})
             raise
         calls.append({**envelope, **mark})
-        offered = _offered(records)
+        requests = _requests(records)
     finally:
         _remove(box)
     tool = f"mcp__{_CHECK_SERVER}__release_check"
-    if offered is None:
+    offered = set(_tool_names(requests))
+    if not requests:
         why = "left no record of its requests that can be read, so what it offers is not known"
     elif more := sorted(offered - {tool}):
         why = f"offers its model tools the turn did not: {_clipped(', '.join(more))}"
     elif tool not in offered:
         why = "did not offer its model the turn's tool"
+    elif not any(prompt in text for body in requests for text in _texts(body.get("messages"))):
+        why = "did not send its model a prompt that names a command as it was written"
+    elif any(inside in text for text in _texts(requests)):
+        why = "sent its model the text of a file the prompt names"
     else:
         return None
     return f"Claude Code {release} is not started: checked with its own tools off, it {why}"
@@ -707,20 +728,27 @@ def _records(directory: Path) -> dict[str, str]:
     }
 
 
-def _offered(directory: Path) -> set[str] | None:
-    """Every tool the recorded requests offer, by name, or None when there is no request or one cannot
-    be read."""
-    found = list(directory.rglob("*.request.json"))
-    names: set[str] = set()
-    for path in found:
+def _requests(directory: Path) -> list[dict]:
+    """The body of every recorded request, or none at all when one of them cannot be read."""
+    bodies: list[dict] = []
+    for path in directory.rglob("*.request.json"):
         try:
             body = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            return None
+            return []
         if not isinstance(body, dict):
-            return None
-        names.update(_tool_names(body))
-    return names if found else None
+            return []
+        bodies.append(body)
+    return bodies
+
+
+def _texts(node: object) -> Iterator[str]:
+    """Every text anywhere in a part of a request, its keys left out."""
+    if isinstance(node, str):
+        yield node
+    elif isinstance(node, list | dict):
+        for item in node.values() if isinstance(node, dict) else node:
+            yield from _texts(item)
 
 
 def _tool_names(node: object) -> Iterator[str]:
@@ -895,7 +923,7 @@ async def _exec(
         if path is not None:
             argv += ["--system-prompt-file", path]
         # the program's own tools off, no settings or CLAUDE.md read, no MCP server but one the call
-        # names, and no command read out of a prompt (ADR-0157 D6 and Amendment 10): in one place and
+        # names, and no skill of the program's (ADR-0157 D6 and Amendment 10): in one place and
         # last, so no caller's arguments can leave any of them out or name them again after them
         argv += _FIXED
         try:
@@ -1026,17 +1054,24 @@ _RELEASE_S = 60.0  # how long the program has to print its release
 _CHECK_S = 120.0  # how long it has to answer the check of a release
 _CHECK_SERVER = "lionagi"
 _CHECK_SYSTEM = "Answer with the one word asked for."
+_CHECK_FILE = "release-check.txt"  # its prompt names this file, and no request may hold its text
 _CHECK_BOX = "check-of-claude-code-"  # and a random end: nothing kept beside it begins so
 # the flags of every call: the program's own tools off, no settings read, no MCP server but the turn's,
-# no slash command or skill
+# no skill
 _FIXED = (
     *("--tools", ""),
     *("--setting-sources", ""),
     "--strict-mcp-config",
     "--disable-slash-commands",
 )
-# set for every call over whatever environment the child is given: what `--tools ''` leaves on, off
-_SWITCHES = {"CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "1", "ENABLE_TOOL_SEARCH": "false"}
+# set for every call over whatever environment the child is given: what the flags leave on, off. The last
+# two would let words of a conversation have a file read into it or its effort raised
+_SWITCHES = {
+    "CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "1",
+    "ENABLE_TOOL_SEARCH": "false",
+    "CLAUDE_CODE_DISABLE_ATTACHMENTS": "1",
+    "CLAUDE_CODE_DISABLE_ULTRATHINK": "1",
+}
 # what a child is given of this process's environment when the backend is given none: its home, user,
 # path, shell, temporary directory, locale and time zone, and no credential (ADR-0157 D6, ADR-0142)
 _ENV_KEPT = (
@@ -1121,7 +1156,10 @@ def _refuse_images(messages: list[Message], error: type[RuntimeError]) -> None:
 
 
 def _plain(messages: list[Message]) -> str:
-    return "\n\n".join(m.content for m in messages)
+    """The messages' text alone, or their transcript when that text would begin with a slash: the program
+    takes such a prompt, white space before it or not, for a command of its own."""
+    text = "\n\n".join(m.content for m in messages)
+    return _transcript(messages) if re.match(r"[\s\ufeff]*/", text) else text
 
 
 def _transcript(messages: list[Message]) -> str:
