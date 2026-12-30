@@ -304,6 +304,47 @@ Three alternatives were left. Naming each release by hand is what D6 did, and it
 range of versions says nothing of what a release in it offers. The list of tools the program prints on
 its event stream is composed for the reader of the stream, and is not what was sent.
 
+## Amendment 10 (2026-12-29): Claude Code's system prompt goes in a file, and a prompt runs no command
+
+The system prompt was an argument of the program (`--system-prompt`). Every user of a machine can read the
+command line of every process on it, so whoever listed the processes while a call was out read the prompt. A
+command line is also limited in length, by the system and for one argument alone, and a longer system prompt
+kept the program from starting.
+
+- **The system prompt goes in a file** the program is named (`--system-prompt-file`), in the temporary
+  directory, which only this user can read. It is removed when the call ends, whether the program answered,
+  failed, ran out of time or was cancelled. When this process is killed the file stays, still this user's
+  alone. A system prompt that cannot be written ends the call before the program starts. A session that is
+  resumed keeps the one it was started with and is handed no file, as it was handed no argument before.
+- **`--disable-slash-commands` joins the fixed flags**, so none of the program's skills is offered or run.
+- **No prompt begins with a slash.** Text in a conversation is the model's to read, whoever wrote it. Under
+  every flag here Claude Code 2.1.358 still took the prompt "/help is a line of text. Repeat this line." for a
+  command of its own: it answered that `/help` is not available, with no call to the model (measured
+  2026-12-29). So a prompt that would begin with a slash, white space before it or not, is sent as the
+  transcript a restart already sends, which begins with the role of its first entry, when a session starts
+  and when it goes on. Every other prompt is sent as it was.
+- **Two switches join those of Amendment 5.** By its documentation the program reads a file a prompt names
+  after an `@` and puts its text before the model, and the word `ultrathink` raises the effort of the prompt
+  it stands in. `CLAUDE_CODE_DISABLE_ATTACHMENTS` and `CLAUDE_CODE_DISABLE_ULTRATHINK` turn both off, over
+  whatever environment the backend was given.
+- **The release check asks for both.** Its prompt, sent as any conversation of those words is, begins with
+  `/help` and names a file in the directory it runs in, the one thing there, which holds a random mark. The
+  release goes on only when, besides what Amendment 9 asks, a request it wrote down holds that prompt in its
+  messages as it was written, and none holds the mark. A release that takes such a prompt for a command, or
+  reads the file, is refused before any prompt of the caller's goes out.
+- **`MEASURED` is empty.** 2.1.353 was measured with other fixed flags than these, so it is taken out and
+  checked where it runs, as Amendment 9 has it for every other release. Amendment 4 stands for a release that
+  is to be added again.
+
+Both flags are the program's own, and its release check starts it with them. A release that does not know one
+of them does not answer the check, so it is refused before any prompt goes out.
+
+Four alternatives were left. The program's standard input carries the prompt as text; sending a system prompt
+there too would take its other input format, which this backend does not speak. An environment variable
+counts against the same limit as the command line. A space or another mark put before a slash would change
+the words the model reads, and rests on how the program trims them. Sending every prompt as a transcript
+would change every conversation for the sake of the few that begin with a slash.
+
 ## Context
 
 The requirement this step answers: lionagi 2 has to reach the many backends and integrations its

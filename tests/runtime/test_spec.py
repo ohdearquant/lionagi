@@ -403,14 +403,20 @@ class Slot(TypedDict, Generic[T]):
     inside: T
 
 
-@pytest.mark.parametrize("held", [Parcel, Slot])
+class Coil(NamedTuple, Generic[T]):
+    inside: T
+
+
+@pytest.mark.parametrize("held", [Parcel, Slot, Coil])
 def test_a_held_generic_that_is_no_model_is_told_with_its_type_argument(held):
     spec = create_model("Probe", value=(held[int], ...))
     _, line, told = render_guidance(spec).splitlines()
     assert line == f"  value: {held.__name__}[int]"
     said, schema = told.split(" JSON schema says: ")
     assert said == f"  {held.__name__}[int] is what this"
-    assert json.loads(schema)["properties"]["inside"]["type"] == "integer"
+    schema = json.loads(schema)
+    inside = schema["prefixItems"][0] if held is Coil else schema["properties"]["inside"]
+    assert inside["type"] == "integer"
 
 
 def test_a_held_type_with_no_json_schema_is_left_at_its_name():

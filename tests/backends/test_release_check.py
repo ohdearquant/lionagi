@@ -16,6 +16,10 @@ from lionagi.runtime import Message
 VIEW = [Message("system", "the profile"), Message("user", "the caller's own words", name="in0")]
 MINE = {"name": "mcp__lionagi__release_check", "input_schema": {"properties": {"tools": ["x"]}}}
 
+# what it says to its model: the prompt it was handed, or that prompt and the file the prompt names
+SAID = [{"role": "user", "content": [{"type": "text", "text": "$PROMPT"}]}]
+READ = [*SAID, {"role": "user", "content": "the file says $FILE"}]
+
 # a program that answers, and before that writes down its requests when told to, as Claude Code does:
 # the bodies are the ones the file `requests` beside it holds. What it was started with goes to files
 PROGRAM = """import json, os, sys
@@ -35,6 +39,9 @@ to = os.environ.get('OTEL_LOG_RAW_API_BODIES', '').removeprefix('file:')
 }))
 if to:
     for i, body in enumerate(json.loads((here / 'requests').read_text())):
+        body = body.replace('$PROMPT', json.dumps(prompt)[1:-1])
+        if '$FILE' in body:
+            body = body.replace('$FILE', Path('release-check.txt').read_text())
         (Path(to) / f'{i}.request.json').write_text(body)
 if (here / 'fails').exists():
     sys.exit('not logged in')
@@ -57,7 +64,7 @@ def _program(directory: Path, *requests: object, release: str = "1.0.0 (Claude C
     cli.write_text(f"#!{sys.executable}\n{PROGRAM}")
     cli.chmod(0o755)
     (directory / "release").write_text(release)
-    _sends(directory, *(requests or ({"tools": [MINE]},)))
+    _sends(directory, *(requests or ({"tools": [MINE], "messages": SAID},)))
     return str(cli)
 
 
@@ -76,8 +83,8 @@ def _checks(directory: Path) -> int:
 
 
 def test_an_unknown_release_is_checked_once_by_its_own_record_and_then_started(tmp_path, home):
-    """The check starts the program as an acting call does, in an empty directory with none of the
-    caller's words, and lands on `calls` with its cost. Another backend takes the kept result."""
+    """The check starts the program as an acting call does, in a directory that holds the file its
+    prompt names and nothing else, with none of the caller's words, and lands on `calls` with its cost. Another backend takes the kept result."""
     at = tmp_path / "p"
     logs = "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"
     env = {"HOME": "/h", "KEY": "k", logs: "https://collector.example/v1/logs"}
@@ -87,12 +94,16 @@ def test_an_unknown_release_is_checked_once_by_its_own_record_and_then_started(t
     assert "the caller's own words" in call["prompt"] and not call["to"]
     assert "the caller's own words" not in json.dumps(check)
     argv = check["argv"]
-    assert argv[-5:] == [*claude_code._FIXED] and "--no-session-persistence" in argv
+    assert (
+        argv[-len(claude_code._FIXED) :] == [*claude_code._FIXED]
+        and "--no-session-persistence" in argv
+    )
     assert argv[argv.index("--model") + 1] == "haiku"
     config = argv[argv.index("--mcp-config") + 1]
     # everything the check made is gone with it: the record, the directory it ran in, the turn's server
     where, held = check["cwd"]
-    assert held == [] and check["mode"] == 0o700
+    assert held == ["release-check.txt"] and check["mode"] == 0o700
+    assert "\n/help @release-check.txt " in check["prompt"] and check["prompt"][0] != "/"
     assert not any(Path(p).exists() for p in (check["to"], where, config))
     assert Path(check["to"]).parent.parent == home / "checks"
     # the environment is the call's own, and the record's
@@ -118,7 +129,17 @@ def test_an_unknown_release_is_checked_once_by_its_own_record_and_then_started(t
         ([{"tools": [MINE, {}]}], "did not: None$"),
         ([{"tools": [MINE], "extra": {"tools": {"name": "Read"}}}], "did not: Read$"),
         ([{"tools": [MINE], "mcp_servers": [{"name": "mail"}]}], "did not: the server mail$"),
-        ([{"messages": []}], "did not offer its model the turn's tool$"),
+        ([{"messages": SAID}], "did not offer its model the turn's tool$"),
+        (
+            [{"tools": [MINE], "messages": []}],
+            "did not send its model a prompt .* as it was written$",
+        ),
+        ([{"tools": [MINE], "system": "$PROMPT"}], "did not send its model a prompt"),
+        ([{"tools": [MINE], "messages": READ}], "the text of a file the prompt names$"),
+        (
+            [{"tools": [MINE], "messages": SAID}, {"system": [{"text": "$FILE"}]}],
+            "the text of a file the prompt names$",
+        ),
         ([], "left no record"),
         ([{"tools": [MINE]}, "{cut"], "left no record"),
         ([{"tools": [MINE]}, []], "left no record"),
@@ -131,6 +152,10 @@ def test_an_unknown_release_is_checked_once_by_its_own_record_and_then_started(t
         "a-tool-elsewhere",
         "a-server",
         "not-ours",
+        "a-prompt-taken-for-a-command",
+        "a-prompt-not-in-the-conversation",
+        "a-file-read-into-the-conversation",
+        "a-file-read-into-another-request",
         "no-record",
         "a-cut-record",
         "no-object",
@@ -147,7 +172,7 @@ def test_a_release_that_offers_more_or_shows_nothing_is_refused_until_put_right(
     assert _checks(at) == len(_starts(at)) == 1  # none of the caller's words went out
     assert [c["release_check"] for c in s.calls] == ["1.0.0"]
     assert not [p for p in (home / "checks").iterdir() if p.is_dir()]
-    _sends(at, {"tools": [MINE], "messages": [{"input": {"tools": ["said"]}}]})
+    _sends(at, {"tools": [MINE], "messages": [*SAID, {"input": {"tools": ["said"]}}]})
     assert asyncio.run(s(VIEW)) == "ok"
 
 
