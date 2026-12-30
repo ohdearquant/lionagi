@@ -424,6 +424,34 @@ async def test_review_verdict_served_model_is_none_without_a_provider_report(tmp
 
 
 @pytest.mark.asyncio
+async def test_review_reply_with_two_decisions_does_not_approve(tmp_path, monkeypatch):
+    """A block may hold a list, so one synthesis reply can propose two decisions."""
+    _write_script(
+        tmp_path,
+        monkeypatch,
+        _verified_issue_script(
+            _when(
+                "Issue a single ProposedVerdict",
+                {
+                    "proposed_verdict": [
+                        {"verdict": "REQUEST-CHANGES", "blocking": ["fix cursor advance"]},
+                        {"verdict": "APPROVE", "rationale": "on reflection, fine"},
+                    ]
+                },
+            )
+        ),
+    )
+
+    eng = ReviewEngine(**HERMETIC, dimensions=("correctness",))
+    run = eng.new_run()
+    out = await eng._run(run, "fn next(&mut self) { self.pos += 1; ... }")
+    (final,) = run.by_type(ReviewVerdict)
+    assert final.verdict == "REQUEST-CHANGES"
+    assert final.blocking == ["fix cursor advance"]
+    assert "more than one decision" in out
+
+
+@pytest.mark.asyncio
 async def test_review_repair_recovers_prose_reviewer_e2e(tmp_path, monkeypatch):
     """Repair re-prompts after prose-only first response; second response emits valid issue through fenced-JSON bundle path."""
     _write_script(
