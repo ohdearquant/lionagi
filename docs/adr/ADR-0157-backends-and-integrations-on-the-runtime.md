@@ -359,10 +359,11 @@ nobody was told.
   run, or when the interpreter exits. A process that is killed leaves its files.
 - **Only an id the backend made itself is looked for.** A session whose id the caller gave stays, whatever
   becomes of the calls in it. The file is found by its name, the id, in the folders of `projects`; it is removed
-  when it is a regular file there, and no folder is.
+  when it is a regular file there, and no folder is. A folder that is a link, to another disk for one, is looked
+  in too, since the program writes through it: what is removed there bears an id the backend drew at random.
 - **`keep_sessions=True` leaves them all.** Programs that count usage or show transcripts read these files. The
   setting is off unless it is given, on the backend or as an option of the model.
-- **A file that cannot be removed is a warning.** The call it belongs to was answered, and stands.
+- **A file that cannot be looked for or removed is a warning.** The call it belongs to was answered, and stands.
 
 Nothing is lost that is kept nowhere else: the messages and the tool calls of a run are on its record, and what a
 call cost is on the backend's `calls`.

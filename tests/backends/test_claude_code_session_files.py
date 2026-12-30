@@ -235,6 +235,33 @@ def test_only_a_regular_file_by_the_sessions_name_is_removed(tmp_path):
         claude_code._remove_session("../target", tmp_path / "projects")
 
 
+def test_a_folder_that_is_a_link_is_looked_in_and_stays(tmp_path):
+    """The program writes through a link its user made of a folder, so the file is there to remove."""
+    session, other = str(uuid.uuid4()), str(uuid.uuid4())
+    elsewhere, projects = tmp_path / "elsewhere", tmp_path / "projects"
+    elsewhere.mkdir()
+    projects.mkdir()
+    (projects / "linked").symlink_to(elsewhere)
+    for name in (session, other):
+        (elsewhere / f"{name}.jsonl").write_text("")
+    claude_code._remove_session(session, projects)
+    assert [p.stem for p in elsewhere.iterdir()] == [other] and (projects / "linked").is_symlink()
+
+
+def test_sessions_that_cannot_be_looked_for_are_a_warning(tmp_path, monkeypatch, caplog):
+    def refused(path):
+        raise PermissionError(13, "may not be read", str(path))
+
+    session = str(uuid.uuid4())
+    with caplog.at_level(logging.WARNING, logger=claude_code.__name__):
+        claude_code._remove_session(session, tmp_path / "nowhere")
+        assert not caplog.records
+        monkeypatch.setattr(claude_code.os, "scandir", refused)
+        claude_code._remove_session(session, tmp_path)
+        monkeypatch.undo()
+    assert "may not be read" in caplog.text
+
+
 def test_a_fork_of_the_process_removes_none_of_its_sessions(cli):
     s = ClaudeCodeSession(cli=cli)
     _say(s, IN0)

@@ -942,13 +942,17 @@ def _projects(env: dict[str, str] | None, cwd: str | Path | None) -> Path | None
 
 def _remove_session(session: str, projects: Path) -> None:
     """Remove the file the program keeps of `session`, `<id>.jsonl` in a folder of `projects`: a regular
-    file of that very name and nothing else, and no folder. One that is not there is no error, and one
-    that cannot be removed is a warning, since the call it belongs to stands."""
+    file of that very name and nothing else, and no folder. A folder that is a link is looked in as any
+    other, since the program writes through it. A file that is not there is no error, and one that cannot
+    be looked for or removed is a warning, since the call it belongs to stands."""
     name = f"{uuid.UUID(session)}.jsonl"
     try:
         with os.scandir(projects) as found:
             folders = [folder.path for folder in found]
-    except OSError:  # the program kept nothing there
+    except (FileNotFoundError, NotADirectoryError):  # the program kept nothing there
+        return
+    except OSError as e:
+        _logger.warning("the file of a Claude Code session may stay: %s", e)
         return
     for folder in folders:
         path = os.path.join(folder, name)
