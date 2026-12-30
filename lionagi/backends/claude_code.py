@@ -35,7 +35,8 @@ other is checked first (ADR-0157 Amendment 9): the program is asked for one shor
 acting call starts it with one tool of the turn's server to offer, and told to write down each request
 it sends. It is refused unless that tool, and no other, stands in those requests, and unless the check's
 own prompt, which begins with a command and names a file, stands there whole and the file's text does
-not (Amendment 10). The answer costs one small call on the login the backend runs on, which lands on `calls` marked `release_check`; what it
+not (Amendment 10), and, in a directory of the backend's own, unless no email address stands there and the
+program wrote no account into that directory (Amendment 12). The answer costs one small call on the login the backend runs on, which lands on `calls` marked `release_check`; what it
 found is kept a day for every process of this user (`_kept`). The record is the program's own word on
 what it sent: the check finds a release that came to offer more, never one built to deceive, against
 which only a sandbox holds.
@@ -49,6 +50,11 @@ The child's environment is the one the backend is given, and with none a short l
 process's (`_ENV_KEPT`: its home, user, path, shell, temporary directory, locale and time zone): a
 provider key in this process would otherwise be used ahead of the program's own login, and the
 parent's other variables would reach the program (ADR-0157 D6, ADR-0142). `_SWITCHES` is set over either.
+
+The program puts the email address of the account its configuration directory names in every request it
+sends, and has no switch against it (measured on 2.1.358). Given a login's token in its environment it
+needs nothing of that directory, so a backend given one, and no directory by name, starts it in an empty
+one of its own, which goes with the backend (`_Config`, ADR-0157 Amendment 12).
 
 A call that asks its program to start and fails lands on `calls` as a failed envelope before the
 error is raised: the CLI's own result envelope when it printed one (a refused turn carries its cost),
@@ -147,6 +153,8 @@ class ClaudeCode:
     # for the session a run that acts is given (`ClaudeCodeSession`): this shape opens none
     keep_sessions: bool = field(default=False, kw_only=True)
     _release: _Release = field(default_factory=_Release, repr=False)
+    # not handed to a copy: a run's backend is a copy of its model's, and has a directory of its own
+    _config: _Config = field(default_factory=lambda: _Config(), init=False, repr=False)
 
     def __post_init__(self) -> None:
         self.cli = self.cli or shutil.which("claude")
@@ -168,7 +176,7 @@ class ClaudeCode:
                 prompt,
                 model=self.model,
                 timeout=self.timeout,
-                env=self.env,
+                env=self._config.env(self.env),
                 system=system,
             )
         except ClaudeCodeError as e:
@@ -199,6 +207,29 @@ class _Point:
     read: float  # when the provider last read or wrote its prefix: that call's first request, else its reply
 
 
+class _Config:
+    """The configuration directory of a backend that is given a token and no directory: empty, this user's
+    alone, made for its first call, and gone once nothing holds this object any more or the interpreter
+    exits."""
+
+    def __init__(self) -> None:
+        self._path: str | None = None
+
+    def env(self, env: dict[str, str] | None) -> dict[str, str] | None:
+        """The environment to start the program with: `env`, and this directory where it is to have one."""
+        if not _takes_own_config(env):
+            return env
+        if self._path is None:
+            try:
+                self._path = tempfile.mkdtemp(prefix="lionagi-claude-")  # 0o700
+            except OSError as e:
+                raise ClaudeCodeError(
+                    f"Claude Code's configuration directory could not be made: {e}"
+                ) from None
+            weakref.finalize(self, _remove_config, self._path, os.getpid())
+        return {**(env or {}), "CLAUDE_CONFIG_DIR": self._path}
+
+
 class _Sessions:
     """The sessions a backend opened under ids it made itself, and where the program keeps their files.
     One that is dropped loses its file, and so do the rest once nothing holds this object any more or the
@@ -213,6 +244,9 @@ class _Sessions:
         made = str(uuid.uuid4())
         self._own[made] = None
         return made
+
+    def __contains__(self, session: str) -> bool:
+        return session in self._own
 
     def opened(self, session: str, projects: Path | None) -> None:
         if session in self._own:
@@ -266,7 +300,8 @@ class ClaudeCodeSession:
     home: each prompt and reply, one file per session and so one per fork. This backend removes the file
     of a session it opened once it can no longer go on from it: when the point is dropped, and otherwise
     when the backend is let go or the interpreter exits. `keep_sessions` leaves them all, and the session
-    of an id a caller gave as `session_id` always stays (ADR-0157 Amendment 11)."""
+    of an id a caller gave as `session_id` always stays (ADR-0157 Amendment 11). Neither has a place in a
+    configuration directory of the backend's own, so with a token both ask for one by name."""
 
     model: str | None = None
     cli: str | None = None
@@ -308,8 +343,16 @@ class ClaudeCodeSession:
     _runs: dict[str, dict] = field(default_factory=dict, repr=False)  # the other records' sessions
     _release: _Release = field(default_factory=_Release, repr=False)
     _sessions: _Sessions = field(default_factory=_Sessions, repr=False)
+    _config: _Config = field(default_factory=_Config, repr=False)  # where those sessions' files are
 
     def __post_init__(self) -> None:
+        stays = self.keep_sessions or (self.session_id and self.session_id not in self._sessions)
+        if stays and _takes_own_config(self.env):
+            raise ClaudeCodeError(
+                "keep_sessions, or a session_id given, leaves files in Claude Code's configuration "
+                f"directory, and with {_LOGIN} that is one of the backend's own, which goes with it: "
+                "name the directory to keep them in as CLAUDE_CONFIG_DIR in env"
+            )
         self.session_id = self.session_id or self._sessions.new()
         if self.max_turns is None:
             self.max_turns = 0 if self.actor is not None else 1
@@ -325,6 +368,7 @@ class ClaudeCodeSession:
     async def __call__(self, messages: list[Message]) -> Reply:
         _refuse_images(messages, ClaudeCodeError)
         program = await self._release.check(self.cli, self.env, self.model, self.calls)
+        env = self._config.env(self.env)
         system = messages[0].content if messages and messages[0].role == "system" else ""
         body = messages[1:] if system else messages
         run = messages[0].run if messages else None
@@ -412,7 +456,7 @@ class ClaudeCodeSession:
             args += ["--mcp-config", str(server.config)]
         if step.kind in ("fork", "full"):
             self.restarts += 1
-        self._sessions.opened(sid, None if self.keep_sessions else _projects(self.env, self.cwd))
+        self._sessions.opened(sid, None if self.keep_sessions else _projects(env, self.cwd))
         failed: ClaudeCodeError | None = None
         started = _clock()
         try:
@@ -424,7 +468,7 @@ class ClaudeCodeSession:
                     model=self.model,
                     timeout=self.timeout,
                     cwd=self.cwd,
-                    env=self.env,
+                    env=env,
                     persist=True,
                     # a session resumed keeps the one it was started with
                     system=system if step.base is None else "",
@@ -657,6 +701,7 @@ async def _accepted(
         "switches": _SWITCHES,
         "prompt": _check_prompt(),
         "env": {k: v for k, v in child.items() if k == "HOME" or k not in _ENV_KEPT},
+        "own config": _takes_own_config(env),
     }
     try:
         until, refused = await _kept.once(
@@ -702,7 +747,8 @@ async def _offers(
     turn's tool and nothing else, and hold the prompt as it was written and nothing of the file it names,
     read from the program's own record of them (`_records`). It is started in a directory that holds that
     file alone, with an acting call's arguments, switches and environment and a turn's server that offers
-    one tool. The record holds this account's data, so its directory, one in `folder`, is this
+    one tool. Where a call has a configuration directory of the backend's own so has the check, and the
+    account may then stand neither in a request nor in that directory. The record holds this account's data, so its directory, one in `folder`, is this
     user's alone and gone when this returns, and no error repeats more of it than a tool's name."""
     # one check runs at a time, so what stands there now a killed process left
     for left in folder.glob(f"{_CHECK_BOX}*"):
@@ -722,6 +768,11 @@ async def _offers(
         records.mkdir()
         work.mkdir()
         (work / _CHECK_FILE).write_text(inside)
+        child, config = _child_env(env), None
+        if _takes_own_config(env):
+            config = box / "config"
+            config.mkdir()
+            child["CLAUDE_CONFIG_DIR"] = str(config)
         try:
             async with ToolServer(actor, run.id, run.turn, name=_CHECK_SERVER) as server:
                 _, envelope = await _exec(
@@ -731,7 +782,7 @@ async def _offers(
                     model=model,
                     timeout=_CHECK_S,
                     cwd=work,
-                    env={**_child_env(env), **_records(records)},
+                    env={**child, **_records(records)},
                     system=_CHECK_SYSTEM,
                 )
         except (ClaudeCodeError, OSError, ToolServerError) as e:
@@ -743,6 +794,7 @@ async def _offers(
             raise
         calls.append({**envelope, **mark})
         requests = _requests(records)
+        named = config is not None and _names_account(config)
     finally:
         _remove(box)
     tool = f"mcp__{_CHECK_SERVER}__release_check"
@@ -757,9 +809,25 @@ async def _offers(
         why = "did not send its model a prompt that names a command as it was written"
     elif any(inside in text for text in _texts(requests)):
         why = "sent its model the text of a file the prompt names"
+    elif config is not None and any(_ADDRESS.search(text) for text in _texts(requests)):
+        why = "sent its model an email address from a configuration directory that names no account"
+    elif named:
+        why = "wrote the account into a configuration directory of the backend's own"
     else:
         return None
     return f"Claude Code {release} is not started: checked with its own tools off, it {why}"
+
+
+def _names_account(config: Path) -> bool:
+    """Whether the program's own file in its configuration directory names an account, which it would put
+    in the requests of its next start. A file that cannot be read may name one."""
+    try:
+        written = json.loads((config / ".claude.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError):
+        return True
+    return not isinstance(written, dict) or bool(written.get("oauthAccount"))
 
 
 def _records(directory: Path) -> dict[str, str]:
@@ -987,6 +1055,18 @@ def _remove_sessions(own: dict[str, Path | None], pid: int) -> None:
             _remove_session(session, projects)
 
 
+def _remove_config(path: str, pid: int) -> None:
+    """Remove a backend's own configuration directory, unless this process is a fork of `pid`, whose it is."""
+    if os.getpid() != pid:
+        return
+    try:
+        shutil.rmtree(path)
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        _logger.warning("a configuration directory of Claude Code stays: %s", e)
+
+
 @contextmanager
 def _system_file(system: str) -> Iterator[str | None]:
     """The path of a file that holds the system prompt and that this user alone can read, gone when the
@@ -1104,6 +1184,12 @@ def _child_env(env: dict[str, str] | None) -> dict[str, str]:
     return {name: os.environ[name] for name in _ENV_KEPT if name in os.environ}
 
 
+def _takes_own_config(env: dict[str, str] | None) -> bool:
+    """Whether the program is started in a configuration directory of the backend's own: the environment
+    given holds a login's token and names no directory."""
+    return env is not None and bool(env.get(_LOGIN)) and not env.get("CLAUDE_CONFIG_DIR")
+
+
 def _identity(cli: str) -> tuple[str, tuple[int, ...]]:
     """The file `cli` names with every link followed, and what tells it from a file put in its
     place: its device, inode, size and times. A program that is gone is refused."""
@@ -1164,6 +1250,8 @@ _CHECK_S = 120.0  # how long it has to answer the check of a release
 _CHECK_SERVER = "lionagi"
 _CHECK_SYSTEM = "Answer with the one word asked for."
 _CHECK_FILE = "release-check.txt"  # its prompt names this file, and no request may hold its text
+_LOGIN = "CLAUDE_CODE_OAUTH_TOKEN"  # the variable that holds a login's token (`claude setup-token`)
+_ADDRESS = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _CHECK_BOX = "check-of-claude-code-"  # and a random end: nothing kept beside it begins so
 # the flags of every call: the program's own tools off, no settings read, no MCP server but the turn's,
 # no skill

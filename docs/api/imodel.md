@@ -89,6 +89,30 @@ lionagi removes the files of the sessions it opened after the run, or when your 
 Branch and in its [store](storage.md). To leave the files for a tool that reads them, such as one that counts usage or
 shows transcripts, make the model with `keep_sessions=True`.
 
+Claude Code adds text of its own to every request. The model is told the directory it runs in and the operating system,
+and, on the machine's own sign-in, the email address of the account. It can repeat these in an answer, and Claude Code
+has no setting to leave the address out. Where other people read the answers, run on a token instead, which
+`claude setup-token` makes:
+
+```python
+import os
+
+from lionagi import iModel
+
+model = iModel(
+    provider="claude_code",
+    env={
+        "HOME": os.environ["HOME"],
+        "PATH": os.environ["PATH"],
+        "CLAUDE_CODE_OAUTH_TOKEN": os.environ.get("CLAUDE_CODE_OAUTH_TOKEN", ""),
+    },
+)
+```
+
+Each run then has an empty configuration directory of its own, which names no account and goes with the run. `env` is
+the whole environment of the program. With a `CLAUDE_CONFIG_DIR` in it that directory is used as it is, and
+`keep_sessions=True` asks for one.
+
 ## Limits
 
 A provider's refusal for its rate is waited out as the provider asks, and tried again. `concurrency_limit` bounds how

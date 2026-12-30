@@ -372,6 +372,37 @@ Two alternatives were left. Passing the program a `cleanupPeriodDays` would have
 of the user's, those of the user's own work too. Leaving the files to the host asks it to remove by a name it is
 not told.
 
+## Amendment 12 (2026-12-29): on a token, Claude Code runs in a configuration directory of the backend's own
+
+Claude Code puts text of its own in front of the conversation. Measured on release 2.1.358 from its own record of
+its requests, under the flags of D6: the email address of the signed-in account with a sentence asking the model
+to keep it private, and the working directory, platform, shell, operating system, model and date. No flag or
+variable its documentation names leaves the address out, and none tried did. A model that serves other people can
+repeat it to them, and being asked not to does not prevent that.
+
+The address comes from the account named in the program's configuration directory. Started in an empty one, with the
+login's token in its environment, the same release answered on the same account and sent no address, on a first start
+and on a second in the same directory.
+
+- **An environment that holds `CLAUDE_CODE_OAUTH_TOKEN` and no `CLAUDE_CONFIG_DIR` starts the program in an empty
+  directory** the backend makes for its first call, which this user alone can open. It lasts as long as the backend,
+  which is a run of a Branch, since a resumed session is read back from it. It is removed when the backend is let go
+  or the interpreter exits. A process that is killed leaves it.
+- **A directory the environment names is used as it is**, and so is the usual one with no token, on the machine's own
+  login. The address is then in every request, and the documentation of the model says so.
+- **What is to stay needs a directory with a name.** `keep_sessions` and a `session_id` the caller gives leave files
+  behind (Amendment 11), which a directory that goes with the run cannot. With a token and no directory named they are
+  refused.
+- **The check of a release (Amendment 9) covers it.** Where calls have a directory of the backend's own the check has
+  one too, and refuses a release that sends an email address from it, or writes an account into it, which the next
+  start would send.
+
+The check sees one short call. It does not show what a long session writes into its directory. The working directory
+and the operating system are still sent.
+
+Two alternatives were left. Removing the account from the user's own configuration file changes a file that is not
+lionagi's and signs their other work out. One directory for every run would hold whatever any run wrote there.
+
 ## Context
 
 The requirement this step answers: lionagi 2 has to reach the many backends and integrations its
