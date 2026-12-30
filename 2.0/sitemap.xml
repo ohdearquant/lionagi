@@ -2,386 +2,386 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/code-of-conduct/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/concepts/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/contributing/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/roadmap/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0001-element-identity-and-polymorphic-serialization-envelope/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0002-uuid-keyed-ordered-collection-model/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0003-in-process-event-execution-lifecycle/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0004-directed-graph-structural-invariants/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0006-conversational-message-envelope-and-ordered-history/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0007-canonical-turn-request-compilation-boundary/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0008-pre-turn-context-provider-execution-and-attribution/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0011-function-tool-descriptor-and-branch-registry/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0012-branch-action-execution-and-event-lifecycle/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0016-branch-conversation-aggregate-and-attachment-boundary/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0017-session-membership-and-coordination-boundary/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0018-turn-scoped-branch-execution-state/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0021-branch-operation-facade-and-turn-adapters/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0022-composed-branch-operation-pipeline/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0023-dependency-aware-operation-graph-execution-kernel/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0029-unified-request-admission-deadline-and-resilience-policy/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0033-operation-graph-orchestration-boundary/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0038-escalation-tier-routing/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0044-agent-prompt-directives-and-executable-permissions/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0047-hook-mechanism-scopes-and-canonical-ownership/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0050-foundational-utility-and-typed-adaptation-strata/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0052-supported-validation-and-testing-surfaces/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0086-local-tool-controls-and-session-authorization/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0087-evidence-backed-governed-execution/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0088-plugin-system/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0092-minimal-branch-and-session-memory-store/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0093-external-memory-adapter-fidelity-contract/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0112-mcp-tool-registration-naming-and-collisions/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0119-deterministic-declaration-and-configuration-substrate/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0120-interception-observation-and-durable-delivery-planes/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0121-authoritative-action-execution-and-native-agent-harness/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0122-feature-boundaries-and-optional-runtime-profiles/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0125-bringing-the-lion1-runtime-into-lionagi/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0127-prompt-cache-placement-for-prefix-caching-providers/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0129-ordering-multiplicity-and-holder-coordination/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0130-per-request-input-ceiling-and-context-management-past-it/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0136-moving-non-core-packages-into-lionhub/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0140-provider-discovery-contract/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0142-child-agent-credential-isolation/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0145-lionagi-2-0-0-compatibility/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0147-lionagi-2-on-the-lion1-kernel/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0148-the-actor-and-its-privileges/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0149-the-run/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0150-the-bounds/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0151-the-language/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0152-command-handling-the-bus-and-hooks/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0153-the-notification/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0154-the-record-the-view-and-the-notes/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0155-the-program/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0156-the-chat-loop-the-restore-and-the-flow-driver/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0157-backends-and-integrations-on-the-runtime/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0158-branch-and-session-over-the-runtime/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0159-the-operations-and-a-flow-over-the-runtime/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0160-delegation-between-actors/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0161-hooks-and-events-of-a-session/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0162-the-data-classes-and-what-leaves-with-the-old-machinery/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/TEMPLATE/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/api/branch/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/api/flow/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/api/imodel/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/api/run/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/api/session/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/api/storage/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/api/testing/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/api/tools/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/getting-started/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/governance/standards/deprecation-policy/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/governance/standards/release-notes/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/internals/agent-runtime/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/internals/ci/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/internals/core/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/internals/feature-boundaries/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/internals/plugin-runtime/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/internals/providers/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/internals/run-sync/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/internals/runtime/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/internals/support-libs/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/internals/time-and-identifiers/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/migration/1.x-to-2.0.0-code/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/migration/1.x-to-2.0.0-data/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/reference/agent-hooks/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/reference/troubleshooting/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/releases/v1.1.0/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/releases/v1.2.0/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/releases/v1.3.0/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/releases/v1.4.0/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/releases/v1.5.0/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/releases/v1.6.0/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/releases/v1.6.1/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/releases/v2.0.0/</loc>
-         <lastmod>2026-12-29</lastmod>
+         <lastmod>2026-12-30</lastmod>
     </url>
 </urlset>
