@@ -262,6 +262,33 @@ def test_sessions_that_cannot_be_looked_for_are_a_warning(tmp_path, monkeypatch,
     assert "may not be read" in caplog.text
 
 
+@pytest.mark.parametrize("elsewhere", [False, True], ids=["found-nowhere", "found-in-another"])
+def test_folders_that_cannot_be_looked_in_are_one_warning_unless_the_file_is_met(
+    tmp_path, monkeypatch, caplog, elsewhere
+):
+    session = str(uuid.uuid4())
+    for folder in ("closed-1", "closed-2", "open"):
+        (tmp_path / folder).mkdir()
+    (tmp_path / "a-file").write_text("")
+    kept = tmp_path / "open" / f"{session}.jsonl"
+    if elsewhere:
+        kept.write_text("")
+    lstat = os.lstat
+
+    def refused(path, **kw):
+        if "closed" in str(path) and str(path).endswith(".jsonl"):
+            raise PermissionError(13, "may not be looked in", str(path))
+        return lstat(path, **kw)
+
+    with caplog.at_level(logging.WARNING, logger=claude_code.__name__), monkeypatch.context() as m:
+        m.setattr(claude_code.os, "lstat", refused)
+        claude_code._remove_session(session, tmp_path)
+    assert ["may not be looked in" in r.getMessage() for r in caplog.records] == (
+        [] if elsewhere else [True]
+    )
+    assert not kept.exists()
+
+
 def test_a_fork_of_the_process_removes_none_of_its_sessions(cli):
     s = ClaudeCodeSession(cli=cli)
     _say(s, IN0)

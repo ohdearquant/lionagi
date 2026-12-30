@@ -954,19 +954,27 @@ def _remove_session(session: str, projects: Path) -> None:
     except OSError as e:
         _logger.warning("the file of a Claude Code session may stay: %s", e)
         return
+    met = False
+    refused: OSError | None = None
     for folder in folders:
         path = os.path.join(folder, name)
         try:
             if not stat.S_ISREG(os.lstat(path).st_mode):
                 continue
-        except OSError:  # not in this one, or this one is no folder
+        except (FileNotFoundError, NotADirectoryError):  # not in this one, or this one is no folder
             continue
+        except OSError as e:
+            refused = e
+            continue
+        met = True
         try:
             os.unlink(path)
         except FileNotFoundError:
             pass
         except OSError as e:
             _logger.warning("the file of a Claude Code session stays: %s", e)
+    if refused is not None and not met:  # it may be in the folder that could not be looked in
+        _logger.warning("the file of a Claude Code session may stay: %s", refused)
 
 
 def _remove_sessions(own: dict[str, Path | None], pid: int) -> None:
