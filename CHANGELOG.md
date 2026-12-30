@@ -86,7 +86,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 - `json_dumps`, `json_dumpb` and `json_lines_iter` write with Python's own `json`. `orjson.dumps` can overflow
   the heap on nested arrays (PYSEC-2026-4406), and no release fixes it. The text is the same, so a hash of a
-  saved value stays the same. `orjson` writes only what you name it for: an option such as
+  saved value stays the same, except for two values: with `allow_non_str_keys=True`, two keys with the same text
+  are written once, with the last value, and a `datetime.time` with fewer than 100,000 microseconds is written as
+  the right time. `orjson` writes only what you name it for: an option such as
   `OPT_SERIALIZE_NUMPY`, or an `orjson.Fragment`.
 
 ## [1.6.0] - 2026-12-29
