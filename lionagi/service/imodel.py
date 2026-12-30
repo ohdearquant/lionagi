@@ -693,7 +693,7 @@ class iModel:  # noqa: N801
             and "resume" not in kwargs
             and "session_id" not in kwargs
         ):
-            return self.endpoint._session_id_for(_conversation.get())
+            return self.endpoint._claim_session(_conversation.get())
         return None
 
     def _continuation(self, kwargs: dict) -> str | None:

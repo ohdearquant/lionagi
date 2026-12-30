@@ -135,12 +135,19 @@ class AgenticEndpoint(Endpoint):
         self._session_id_reported = value is not None
         self._session_owner = owner if value is not None else None
 
-    def _session_id_for(self, owner: Any) -> str | None:
-        """The id a call that is part of ``owner``'s conversation continues, or None."""
+    def _claim_session(self, owner: Any) -> str | None:
+        """The id a call that is part of ``owner``'s conversation continues, or None.
+
+        A session no branch owns yet becomes the asking branch's here, before its request is sent,
+        so another branch whose call overlaps this one does not continue it too.
+        """
         if isinstance(owner, _OneOff):
             return None
-        if owner is not None and self._session_owner not in (None, owner):
-            return None
+        if owner is not None and self._session_id:
+            if self._session_owner is None:
+                self._session_owner = owner
+            elif self._session_owner != owner:
+                return None
         return self._session_id or None
 
     def restore_session_id(self, value: Any) -> None:

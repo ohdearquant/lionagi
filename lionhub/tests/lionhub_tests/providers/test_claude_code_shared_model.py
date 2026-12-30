@@ -75,6 +75,24 @@ async def _say(branch: Branch, how: str, text: str) -> None:
         await branch.chat_and_record(text)
 
 
+async def _at_once(cli: _CLI, *turns) -> None:
+    """Run ``turns`` so that each has reached the CLI before any of them is answered."""
+    before = len(cli.resumed)
+    cli.wait = asyncio.Event()
+    calls = [asyncio.create_task(turn) for turn in turns]
+
+    async def all_reached() -> None:
+        while len(cli.resumed) < before + len(calls):
+            await asyncio.sleep(0)
+
+    try:
+        await asyncio.wait_for(all_reached(), timeout=10)
+    finally:
+        cli.wait.set()
+        await asyncio.gather(*calls)  # a turn that failed says why
+    cli.wait = None
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("how", ["run", "chat"])
 async def test_branches_sharing_a_cli_model_do_not_continue_each_others_session(cli, how):
@@ -102,16 +120,11 @@ async def test_branches_sharing_a_cli_model_do_not_continue_each_others_session(
 async def test_branches_calling_a_shared_cli_model_at_once_keep_their_sessions_apart(cli):
     model = _model()
     one, two = Branch(chat_model=model), Branch(chat_model=model)
-    cli.wait = asyncio.Event()
-    calls = [
-        asyncio.create_task(_say(one, "chat", "the first branch's question")),
-        asyncio.create_task(_say(two, "chat", "the second branch's question")),
-    ]
-    while len(cli.resumed) < 2:
-        await asyncio.sleep(0)
-    cli.wait.set()
-    await asyncio.gather(*calls)
-    cli.wait = None
+    await _at_once(
+        cli,
+        _say(one, "chat", "the first branch's question"),
+        _say(two, "chat", "the second branch's question"),
+    )
 
     # the model holds the session of whichever call ended last, and only its branch continues it
     held = model.endpoint.session_id
@@ -154,6 +167,32 @@ async def test_a_session_set_on_the_model_is_continued_by_the_first_branch_that_
     await _say(one, "chat", "one")
     await _say(two, "chat", "two")
     assert cli.resumed == ["set-by-the-caller", None]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("restored", [True, False])
+@pytest.mark.parametrize("how", ["run", "chat"])
+async def test_a_session_no_branch_owns_is_continued_by_one_of_two_that_call_at_once(
+    cli, how, restored
+):
+    model = _model()
+    held = "0b6f3c1e-5d0a-4f0e-9a51-7c2f4f9f3a10"
+    if restored:
+        model.endpoint.restore_session_id(held)
+    else:
+        model.endpoint.session_id = held
+    one, two = Branch(chat_model=model), Branch(chat_model=model)
+    await _at_once(
+        cli,
+        _say(one, how, "the first branch's question"),
+        _say(two, how, "the second branch's question"),
+    )
+    assert sorted(cli.resumed, key=str) == [held, None]
+    # whichever got it, the other never does
+    asked = cli.prompts[cli.resumed.index(held)]
+    other = two if "the first branch's question" in asked else one
+    await _say(other, how, "again")
+    assert cli.resumed[2] != held
 
 
 @pytest.mark.asyncio

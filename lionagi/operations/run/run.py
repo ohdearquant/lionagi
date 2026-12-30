@@ -544,10 +544,11 @@ def _continues_natively(endpoint) -> bool:
     return not isinstance(endpoint, AgenticEndpoint) or endpoint.continues_natively
 
 
-def _held_by_another(branch) -> bool:
-    """Whether the session ``branch``'s model holds was started by another branch sharing the model."""
+def _session_to_resume(branch, held: str) -> str | None:
+    """``held``, the session id ``branch``'s model holds, or None when that session is the one of
+    another branch sharing the model. One that is no branch's yet becomes this branch's."""
     endpoint = branch.chat_model.endpoint
-    return isinstance(endpoint, AgenticEndpoint) and endpoint._session_id_for(branch.id) is None
+    return endpoint._claim_session(branch.id) if isinstance(endpoint, AgenticEndpoint) else held
 
 
 # Result-chunk metadata fields some CLI providers (codex) emit as a per-turn
@@ -722,7 +723,7 @@ async def run(
             and "session_id" not in kw
         ):
             # Named as None, so that the model does not put the other branch's session in.
-            kw["resume"] = None if _held_by_another(branch) else held
+            kw["resume"] = _session_to_resume(branch, held)
 
         model = branch.chat_model
         endpoint = model.endpoint
