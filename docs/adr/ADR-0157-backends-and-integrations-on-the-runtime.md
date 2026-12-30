@@ -345,6 +345,33 @@ counts against the same limit as the command line. A space or another mark put b
 the words the model reads, and rests on how the program trims them. Sending every prompt as a transcript
 would change every conversation for the sake of the few that begin with a slash.
 
+## Amendment 11 (2026-12-29): Claude Code's files of a session go with the session
+
+The program keeps every session it runs that can be resumed: each prompt and each reply, in plain text, in
+`projects/<directory>/<session id>.jsonl` under its configuration directory. `ClaudeCodeSession` opens such
+sessions, one per call where it forks, and removed none of them. The program removes its own old sessions, and
+does not when it is started with `--setting-sources ''`, as D6 has it. So the files stayed for good, under ids
+nobody was told.
+
+- **The backend removes the file of a session it opened** once it can no longer go on from it: when a point is
+  dropped because its cache life is over, when a call failed or was cancelled, and when an acting session
+  starts over. The files of the others go when the backend is let go, which for a run of a Branch is after the
+  run, or when the interpreter exits. A process that is killed leaves its files.
+- **Only an id the backend made itself is looked for.** A session whose id the caller gave stays, whatever
+  becomes of the calls in it. The file is found by its name, the id, in the folders of `projects`; it is removed
+  when it is a regular file there, and no folder is. A folder that is a link, to another disk for one, is looked
+  in too, since the program writes through it: what is removed there bears an id the backend drew at random.
+- **`keep_sessions=True` leaves them all.** Programs that count usage or show transcripts read these files. The
+  setting is off unless it is given, on the backend or as an option of the model.
+- **A file that cannot be looked for or removed is a warning.** The call it belongs to was answered, and stands.
+
+Nothing is lost that is kept nowhere else: the messages and the tool calls of a run are on its record, and what a
+call cost is on the backend's `calls`.
+
+Two alternatives were left. Passing the program a `cleanupPeriodDays` would have it remove by age every session
+of the user's, those of the user's own work too. Leaving the files to the host asks it to remove by a name it is
+not told.
+
 ## Context
 
 The requirement this step answers: lionagi 2 has to reach the many backends and integrations its
