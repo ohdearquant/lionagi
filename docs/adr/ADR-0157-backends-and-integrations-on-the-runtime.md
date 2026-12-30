@@ -390,6 +390,8 @@ and on a second in the same directory.
   or the interpreter exits. A process that is killed leaves it.
 - **A directory the environment names is used as it is**, and so is the usual one with no token, on the machine's own
   login. The address is then in every request, and the documentation of the model says so.
+- **A token that is given and empty is refused** where no directory is named. The program would go on with the
+  machine's own login and send its address, where the caller asked for the token's.
 - **What is to stay needs a directory with a name.** `keep_sessions` and a `session_id` the caller gives leave files
   behind (Amendment 11), which a directory that goes with the run cannot. With a token and no directory named they are
   refused.

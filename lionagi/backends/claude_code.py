@@ -157,6 +157,7 @@ class ClaudeCode:
     _config: _Config = field(default_factory=lambda: _Config(), init=False, repr=False)
 
     def __post_init__(self) -> None:
+        _refuse_empty_login(self.env)
         self.cli = self.cli or shutil.which("claude")
         if not self.cli:
             raise ClaudeCodeError("claude CLI not found on PATH")
@@ -346,6 +347,7 @@ class ClaudeCodeSession:
     _config: _Config = field(default_factory=_Config, repr=False)  # where those sessions' files are
 
     def __post_init__(self) -> None:
+        _refuse_empty_login(self.env)
         stays = self.keep_sessions or (self.session_id and self.session_id not in self._sessions)
         if stays and _takes_own_config(self.env):
             raise ClaudeCodeError(
@@ -1188,6 +1190,16 @@ def _takes_own_config(env: dict[str, str] | None) -> bool:
     """Whether the program is started in a configuration directory of the backend's own: the environment
     given holds a login's token and names no directory."""
     return env is not None and bool(env.get(_LOGIN)) and not env.get("CLAUDE_CONFIG_DIR")
+
+
+def _refuse_empty_login(env: dict[str, str] | None) -> None:
+    """Refuse a token that is given and empty: the program would go on with the machine's own login, whose
+    address it sends, where the caller asked for the token's."""
+    if env is not None and env.get(_LOGIN) == "" and not env.get("CLAUDE_CONFIG_DIR"):
+        raise ClaudeCodeError(
+            f"{_LOGIN} is empty in env, and Claude Code would use the machine's own login: "
+            "give the token, or leave the variable out to use that login"
+        )
 
 
 def _identity(cli: str) -> tuple[str, tuple[int, ...]]:

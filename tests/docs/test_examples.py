@@ -61,6 +61,8 @@ async def test_an_example_runs(note, code, monkeypatch):
         return provider, model, script._base
 
     monkeypatch.setattr(iModel, "_resolve", scripted)
+    # an example reads it, and fails without
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "no token")
     if "asyncio.run(" in code:  # a whole program, with a loop of its own
         await asyncio.to_thread(exec, program, {"__name__": "__main__"})  # noqa: S102
     elif inspect.isawaitable(ran := eval(program, {"__name__": "example"})):  # noqa: S307
