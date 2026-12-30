@@ -141,6 +141,24 @@ def test_turn_one_opens_the_session_and_later_turns_resume_it_with_only_the_new_
     assert s.restarts == 0
 
 
+@pytest.mark.parametrize("text", ["/help is a line of text", "\n  /compact", "\ufeff/clear", "/"])
+def test_a_prompt_that_would_begin_with_a_slash_goes_as_a_transcript(monkeypatch, text):
+    """The program takes a prompt that begins with a slash for a command of its own, so none does, when
+    a session starts and when it goes on; a slash further in changes nothing."""
+    s, calls = _session(monkeypatch)
+    told = Message("user", text, name="in0")
+    asyncio.run(s([SYSTEM, told, SYS1]))
+    asyncio.run(s([SYSTEM, told, M2, replace(told, name="r3"), SYS4]))
+    first, second = calls
+    assert "--resume" not in first["args"] and "--resume" in second["args"] and s.restarts == 0
+    for call, notice in ((first, SYS1), (second, SYS4)):
+        assert call["prompt"] == (
+            f"<USER>\n{text}\n</USER>\n\n<SYSTEM>\n{notice.content}\n</SYSTEM>\n\n<ASSISTANT>"
+        )
+    assert claude_code._plain([IN0, told]) == f"[in0] go\n\n{text}"
+    assert claude_code._plain([Message("user", "a/b")]) == "a/b"
+
+
 def test_a_failed_context_directive_does_not_restart_the_session(monkeypatch, tmp_path):
     """A hide of a ref that does not exist fails and leaves the view as it was: its result renders
     with no spec, so the session goes on; the control is the same hide of a real ref, which does."""
@@ -1922,7 +1940,7 @@ def test_each_call_reads_the_release_of_the_file_its_path_names_now_and_starts_t
     link.symlink_to(new / "claude")
     with pytest.raises(ClaudeCodeError, match=r"Claude Code 1\.0\.0 is not started: .*no record"):
         asyncio.run(chat([IN0]))
-    assert [seen["prompt"] for seen in _argvs(new)] == ["Reply with OK."]
+    assert [seen["prompt"] for seen in _argvs(new)] == [claude_code._check_prompt()]
     assert [call.get("release_check") for call in chat.calls] == [None, None, "1.0.0"]
     link.unlink()
     link.symlink_to(first)
@@ -1941,8 +1959,8 @@ def test_a_program_given_no_environment_gets_the_hosts_home_and_no_credential(
 ):
     """With no `env` the child is handed `_ENV_KEPT` of this process's environment and nothing else:
     no provider key, and nothing that says another Claude Code started it. An `env` given is the
-    child's whole environment. Over either go the switches that turn off the advisor and tool search,
-    which no `env` can turn on again."""
+    child's whole environment. Over either go the switches that turn off the advisor, tool search, the
+    reading of files a prompt names and its effort word, which no `env` can turn on again."""
     monkeypatch.setattr(claude_code, "_version", _VERSION)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "from-the-host")
     monkeypatch.setenv("CLAUDECODE", "1")
@@ -1958,11 +1976,17 @@ def test_a_program_given_no_environment_gets_the_hosts_home_and_no_credential(
         "ANTHROPIC_API_KEY": "given",
         "ENABLE_TOOL_SEARCH": "true",
         "CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "0",
+        "CLAUDE_CODE_DISABLE_ATTACHMENTS": "0",
     }
     asyncio.run(ClaudeCode(cli=cli, env=env)([IN0]))
     asyncio.run(ClaudeCodeSession(cli=cli, env=env)([SYSTEM, IN0, SYS1]))
     kept, given, session = (seen["env"] for seen in _argvs(tmp_path / "p"))
-    off = {"CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "1", "ENABLE_TOOL_SEARCH": "false"}
+    off = {
+        "CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "1",
+        "ENABLE_TOOL_SEARCH": "false",
+        "CLAUDE_CODE_DISABLE_ATTACHMENTS": "1",
+        "CLAUDE_CODE_DISABLE_ULTRATHINK": "1",
+    }
     assert all(off.items() <= child.items() for child in (kept, given, session))
     assert env["ENABLE_TOOL_SEARCH"] == "true"  # the caller's own is not written to
     assert "ANTHROPIC_API_KEY" not in kept and "CLAUDECODE" not in kept
