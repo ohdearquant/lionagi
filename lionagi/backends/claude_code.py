@@ -216,18 +216,32 @@ class _Config:
     def __init__(self) -> None:
         self._path: str | None = None
 
-    def env(self, env: dict[str, str] | None) -> dict[str, str] | None:
-        """The environment to start the program with: `env`, and this directory where it is to have one. A
-        token that is given and empty is refused: the program would go on with the machine's own login,
-        whose address it sends, where the caller asked for the token's. Each call asks before it starts
-        anything, since the caller can change `env` in between."""
-        if env is not None and env.get(_LOGIN) == "" and not env.get("CLAUDE_CONFIG_DIR"):
+    def env(self, env: dict[str, str] | None, *, stays: bool = False) -> dict[str, str] | None:
+        """The environment to start the program with: `env`, and this directory where it is to have one.
+        Each call asks before it starts anything, since the caller can change `env` in between and the
+        program can write here. Refused are a token that is given and empty (the program would go on with
+        the machine's own login, whose address it sends, where the caller asked for the token's), a session
+        whose files are to stay (`stays`) in a directory that goes, and a directory the program wrote an
+        account into, which its next start would send."""
+        if env is not None and env.get(_LOGIN) == "" and not env.get(_CONFIG_DIR):
             raise ClaudeCodeError(
                 f"{_LOGIN} is empty in env, and Claude Code would use the machine's own login: "
                 "give the token, or leave the variable out to use that login"
             )
         if not _takes_own_config(env):
             return env
+        if stays:
+            raise ClaudeCodeError(
+                "keep_sessions, or a session_id given, leaves files in Claude Code's configuration "
+                f"directory, and with {_LOGIN} that is one of the backend's own, which goes with it: "
+                f"name the directory to keep them in as {_CONFIG_DIR} in env"
+            )
+        if self._path is not None and _names_account(Path(self._path)):
+            raise ClaudeCodeError(
+                "Claude Code wrote its account, or what cannot be read, into the backend's own "
+                "configuration directory, and would send the account's email address from its next start "
+                "on: go on with a new backend"
+            )
         if self._path is None:
             try:
                 self._path = tempfile.mkdtemp(prefix="lionagi-claude-")  # 0o700
@@ -236,7 +250,7 @@ class _Config:
                     f"Claude Code's configuration directory could not be made: {e}"
                 ) from None
             weakref.finalize(self, _remove_config, self._path, os.getpid())
-        return {**(env or {}), "CLAUDE_CONFIG_DIR": self._path}
+        return {**(env or {}), _CONFIG_DIR: self._path}
 
 
 class _Sessions:
@@ -353,15 +367,11 @@ class ClaudeCodeSession:
     _release: _Release = field(default_factory=_Release, repr=False)
     _sessions: _Sessions = field(default_factory=_Sessions, repr=False)
     _config: _Config = field(default_factory=_Config, repr=False)  # where those sessions' files are
+    _given: bool = field(default=False, repr=False)  # a caller gave a session's id
 
     def __post_init__(self) -> None:
-        stays = self.keep_sessions or (self.session_id and self.session_id not in self._sessions)
-        if stays and _takes_own_config(self.env):
-            raise ClaudeCodeError(
-                "keep_sessions, or a session_id given, leaves files in Claude Code's configuration "
-                f"directory, and with {_LOGIN} that is one of the backend's own, which goes with it: "
-                "name the directory to keep them in as CLAUDE_CONFIG_DIR in env"
-            )
+        if self.session_id and self.session_id not in self._sessions:
+            self._given = True
         self.session_id = self.session_id or self._sessions.new()
         if self.max_turns is None:
             self.max_turns = 0 if self.actor is not None else 1
@@ -376,7 +386,7 @@ class ClaudeCodeSession:
 
     async def __call__(self, messages: list[Message]) -> Reply:
         _refuse_images(messages, ClaudeCodeError)
-        env = self._config.env(self.env)
+        env = self._config.env(self.env, stays=self.keep_sessions or self._given)
         program = await self._release.check(self.cli, self.env, self.model, self.calls)
         system = messages[0].content if messages and messages[0].role == "system" else ""
         body = messages[1:] if system else messages
@@ -781,7 +791,7 @@ async def _offers(
         if _takes_own_config(env):
             config = box / "config"
             config.mkdir()
-            child["CLAUDE_CONFIG_DIR"] = str(config)
+            child[_CONFIG_DIR] = str(config)
         try:
             async with ToolServer(actor, run.id, run.turn, name=_CHECK_SERVER) as server:
                 _, envelope = await _exec(
@@ -1010,7 +1020,7 @@ def _projects(env: dict[str, str] | None, cwd: str | Path | None) -> Path | None
     """Where a program started with this environment and directory keeps its sessions, one folder in it
     for each directory it is started in; None when the environment names no home."""
     child = _child_env(env)
-    if own := child.get("CLAUDE_CONFIG_DIR"):
+    if own := child.get(_CONFIG_DIR):
         return Path(cwd or ".", own, "projects").absolute()
     if home := child.get("HOME"):
         return Path(cwd or ".", home, ".claude", "projects").absolute()
@@ -1196,7 +1206,7 @@ def _child_env(env: dict[str, str] | None) -> dict[str, str]:
 def _takes_own_config(env: dict[str, str] | None) -> bool:
     """Whether the program is started in a configuration directory of the backend's own: the environment
     given holds a login's token and names no directory."""
-    return env is not None and bool(env.get(_LOGIN)) and not env.get("CLAUDE_CONFIG_DIR")
+    return env is not None and bool(env.get(_LOGIN)) and not env.get(_CONFIG_DIR)
 
 
 def _identity(cli: str) -> tuple[str, tuple[int, ...]]:
@@ -1260,6 +1270,7 @@ _CHECK_SERVER = "lionagi"
 _CHECK_SYSTEM = "Answer with the one word asked for."
 _CHECK_FILE = "release-check.txt"  # its prompt names this file, and no request may hold its text
 _LOGIN = "CLAUDE_CODE_OAUTH_TOKEN"  # the variable that holds a login's token (`claude setup-token`)
+_CONFIG_DIR = "CLAUDE_CONFIG_DIR"  # and the one that names the program's configuration directory
 _ADDRESS = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _CHECK_BOX = "check-of-claude-code-"  # and a random end: nothing kept beside it begins so
 # the flags of every call: the program's own tools off, no settings read, no MCP server but the turn's,

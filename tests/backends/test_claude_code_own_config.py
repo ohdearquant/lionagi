@@ -186,8 +186,12 @@ def test_a_point_that_is_dropped_loses_its_file_in_that_directory_too(cli, monke
 @pytest.mark.parametrize("asked", [{"keep_sessions": True}, {"session_id": str(uuid.uuid4())}])
 def test_a_session_that_is_to_stay_asks_for_a_directory_by_name(cli, tmp_path, asked):
     env = _env(**{TOKEN: "t"})
-    with pytest.raises(ClaudeCodeError, match="CLAUDE_CONFIG_DIR in env"):
-        ClaudeCodeSession(cli=str(cli), env=env, **asked)
+    changed = ClaudeCodeSession(cli=str(cli), env=_env(), **asked)
+    changed.env[TOKEN] = "t"  # after it was made
+    for refused in (ClaudeCodeSession(cli=str(cli), env=env, **asked), changed):
+        with pytest.raises(ClaudeCodeError, match="CLAUDE_CONFIG_DIR in env"):
+            asyncio.run(refused([IN0]))
+    assert _starts(cli) == _starts(cli, check=True) == []
     s = ClaudeCodeSession(
         cli=str(cli), env={**env, "CLAUDE_CONFIG_DIR": str(tmp_path / "kept")}, **asked
     )
@@ -216,6 +220,18 @@ def test_a_release_that_names_the_account_there_is_refused(cli, file, holds, why
     assert ADDRESS not in str(refused.value) and _starts(cli) == []
     asyncio.run(ClaudeCode(cli=str(cli), env=_env())([IN0]))
     assert len(_starts(cli)) == 1
+
+
+@pytest.mark.parametrize("shape", [ClaudeCode, ClaudeCodeSession])
+@pytest.mark.parametrize("holds", [ACCOUNT, "{cut"])
+def test_no_call_starts_in_a_directory_an_earlier_one_wrote_the_account_into(cli, shape, holds):
+    backend = shape(cli=str(cli), env=_env(**{TOKEN: "t"}))
+    asyncio.run(backend([IN0]))
+    (first,) = _starts(cli)
+    Path(first["config"], ".claude.json").write_text(holds)
+    with pytest.raises(ClaudeCodeError, match="wrote its account") as refused:
+        asyncio.run(backend([IN0, M1, IN1]))
+    assert ADDRESS not in str(refused.value) and _starts(cli) == [first]
 
 
 def test_a_directory_that_cannot_be_made_or_removed(cli, monkeypatch, caplog):

@@ -399,8 +399,9 @@ and on a second in the same directory.
   one too, and refuses a release that sends an email address from it, or writes an account into it, which the next
   start would send.
 
-The check sees one short call. It does not show what a long session writes into its directory. The working directory
-and the operating system are still sent.
+The check sees one short call, and a longer one can write more into its directory. So the directory is looked at again
+before each later call, and once the program has written an account there no further call starts in it. What the call
+that writes it sends itself is not seen. The working directory and the operating system are still sent.
 
 Two alternatives were left. Removing the account from the user's own configuration file changes a file that is not
 lionagi's and signs their other work out. One directory for every run would hold whatever any run wrote there.
