@@ -320,9 +320,11 @@ async def test_cancelling_the_listing_reaps_the_child(profile, agy):
     task = asyncio.create_task(_probe_agy_model("Gemini Hydrogen (High)", {}))
     try:
         async with asyncio.timeout(5):
-            while not (agy / "launched").exists():
+            # the file is there before its pid is
+            path = agy / "launched"
+            while not path.exists() or not (written := path.read_text().strip()):
                 await asyncio.sleep(0.01)
-        pid = int((agy / "launched").read_text())
+        pid = int(written)
     finally:
         task.cancel()
         with pytest.raises(asyncio.CancelledError):

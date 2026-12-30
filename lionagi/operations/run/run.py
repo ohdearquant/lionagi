@@ -39,6 +39,7 @@ from lionagi.service.accounts._usage_shape import CACHE_WRITE_LIFETIMES, cache_w
 from lionagi.service.connections import AgenticEndpoint
 from lionagi.service.connections.agentic_endpoint import (
     _UNHELD_SESSION_TEXT,
+    _in_conversation,
     _turn_continuation,
 )
 from lionagi.service.types.stream_chunk import StreamChunk
@@ -543,6 +544,13 @@ def _continues_natively(endpoint) -> bool:
     return not isinstance(endpoint, AgenticEndpoint) or endpoint.continues_natively
 
 
+def _session_to_resume(branch, held: str) -> str | None:
+    """``held``, the session id ``branch``'s model holds, or None when that session is the one of
+    another branch sharing the model. One that is no branch's yet becomes this branch's."""
+    endpoint = branch.chat_model.endpoint
+    return endpoint._claim_session(branch.id) if isinstance(endpoint, AgenticEndpoint) else held
+
+
 # Result-chunk metadata fields some CLI providers (codex) emit as a per-turn
 # delta rather than a running total; providers emitting one result chunk per
 # call sum correctly here too since there's nothing else to add.
@@ -706,10 +714,16 @@ async def run(
 
         yield ins
 
-        if branch.chat_model.provider_session_id is not None and _continues_natively(
-            branch.chat_model.endpoint
+        held = branch.chat_model.provider_session_id
+        if (
+            held is not None
+            and _continues_natively(branch.chat_model.endpoint)
+            # a session the caller named is the one to resume
+            and "resume" not in kw
+            and "session_id" not in kw
         ):
-            kw["resume"] = branch.chat_model.provider_session_id
+            # Named as None, so that the model does not put the other branch's session in.
+            kw["resume"] = _session_to_resume(branch, held)
 
         model = branch.chat_model
         endpoint = model.endpoint
@@ -873,7 +887,8 @@ async def run(
                     match chunk.type:
                         case "system":
                             if sid := chunk.metadata.get("session_id"):
-                                endpoint.session_id = sid
+                                with _in_conversation(branch.id):
+                                    endpoint.session_id = sid
 
                         case "thinking":
                             if chunk.content:

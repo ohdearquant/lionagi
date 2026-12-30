@@ -4,6 +4,9 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any, ClassVar
 
 from .endpoint import Endpoint
@@ -22,6 +25,43 @@ _UNHELD_SESSION_TEXT = "no conversation found with session id"
 # The keys of a call's metadata that say how its turn continued the conversation and which
 # session or thread the CLI reported for it, copied onto the turn's response.
 _TURN_CONTINUATION_KEYS = ("continuation", "provider_session_id")
+
+
+class _OneOff:
+    """A call a branch makes that is no part of its conversation, such as a parse repair: it continues
+    no session, and the one it runs in is not kept."""
+
+    def __init__(self, branch: Any):
+        self.branch = branch
+
+
+# Whose conversation a CLI call is part of: the id of the branch that makes it, a ``_OneOff``, or None
+# for a call made outside a branch. An endpoint keeps it beside the session id, since branches that
+# share a model share the endpoint.
+_conversation: ContextVar[Any] = ContextVar("cli_conversation", default=None)
+
+
+@contextmanager
+def _in_conversation(owner: Any) -> Iterator[None]:
+    """Make the calls inside part of ``owner``'s conversation; a branch's one-off call stays one."""
+    held = _conversation.get()
+    if isinstance(held, _OneOff) and held.branch == owner:
+        yield
+        return
+    token = _conversation.set(owner)
+    try:
+        yield
+    finally:
+        _conversation.reset(token)
+
+
+def _conversation_of(endpoint: Any) -> Any:
+    """Whose conversation a call to ``endpoint`` made here is part of. A call made outside a branch goes
+    on in the session the endpoint holds, so it is part of that one's."""
+    owner = _conversation.get()
+    if owner is None and isinstance(endpoint, AgenticEndpoint):
+        return endpoint._session_owner
+    return owner
 
 
 def _turn_continuation(api_call: Any) -> dict[str, Any]:
@@ -65,6 +105,7 @@ class AgenticEndpoint(Endpoint):
         super().__init__(config=config, **kwargs)
         self._session_id: str | None = None
         self._session_id_reported = False
+        self._session_owner: Any = None
 
     def prepare_run_request(
         self, request_kwargs: dict[str, Any], *, stream_timeout: int | float | None
@@ -81,9 +122,33 @@ class AgenticEndpoint(Endpoint):
 
     @session_id.setter
     def session_id(self, value: str | None):
-        """Set the id the CLI reported in this process; None clears it."""
+        """Set the id the CLI reported in this process; None clears it.
+
+        Set during a branch's call, the session is that branch's, and no other branch's call
+        continues it; set outside one, it is continued by the first branch that calls. A call that
+        is no part of a conversation sets nothing.
+        """
+        owner = _conversation.get()
+        if isinstance(owner, _OneOff):
+            return
         self._session_id = value
         self._session_id_reported = value is not None
+        self._session_owner = owner if value is not None else None
+
+    def _claim_session(self, owner: Any) -> str | None:
+        """The id a call that is part of ``owner``'s conversation continues, or None.
+
+        A session no branch owns yet becomes the asking branch's here, before its request is sent,
+        so another branch whose call overlaps this one does not continue it too.
+        """
+        if isinstance(owner, _OneOff):
+            return None
+        if owner is not None and self._session_id:
+            if self._session_owner is None:
+                self._session_owner = owner
+            elif self._session_owner != owner:
+                return None
+        return self._session_id or None
 
     def restore_session_id(self, value: Any) -> None:
         """Set the id a snapshot stored, which the next request resumes.
@@ -102,6 +167,7 @@ class AgenticEndpoint(Endpoint):
         )
         self._session_id = value if is_id else None
         self._session_id_reported = False
+        self._session_owner = None
 
     @property
     def reported_session_id(self) -> str | None:

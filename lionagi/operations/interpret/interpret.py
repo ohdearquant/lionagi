@@ -3,6 +3,8 @@
 
 from typing import TYPE_CHECKING, Any
 
+from lionagi.service.connections.agentic_endpoint import _in_conversation, _OneOff
+
 from ..types import ChatParam, InterpretParam
 
 if TYPE_CHECKING:
@@ -66,6 +68,8 @@ async def interpret(
         turn_origin=turn_origin,
     )
 
-    _, res = await branch._turn(instruction, chat_param, defaults={"temperature": 0.1})
+    # The rewrite is not added to the branch, so its conversation does not go on from it.
+    with _in_conversation(_OneOff(branch.id)):
+        _, res = await branch._turn(instruction, chat_param, defaults={"temperature": 0.1})
 
     return str(res.response)

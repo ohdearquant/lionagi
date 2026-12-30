@@ -29,6 +29,7 @@ from .._prompt_cache import current_call as current_prompt_cache_call
 from ..hooks.hooked_event import HookedEvent
 from ..token_budget import lookup_context_window
 from ..types.stream_chunk import StreamChunk
+from .agentic_endpoint import _conversation_of, _in_conversation
 from .endpoint import Endpoint, _call_failure_detail
 
 logger = logging.getLogger(__name__)
@@ -124,10 +125,14 @@ class APICalling(HookedEvent):
     # The prompt-cache call open where this request was built; the send runs in the
     # processor's context, so the attempt is recorded on this object, not on the ambient one.
     _prompt_cache_call: PromptCacheCall | None = PrivateAttr(default=None)
+    # Whose conversation the call is part of, kept here for the same reason: a CLI endpoint sets
+    # its session id during the send.
+    _conversation: Any = PrivateAttr(default=None)
 
     @model_validator(mode="after")
     def _capture_prompt_cache_call(self) -> Self:
         self._prompt_cache_call = current_prompt_cache_call()
+        self._conversation = _conversation_of(self.endpoint)
         return self
 
     @model_validator(mode="after")
@@ -339,6 +344,7 @@ class APICalling(HookedEvent):
         with (
             activate_request(self._telemetry_frame),
             activate_call(self._prompt_cache_call),
+            _in_conversation(self._conversation),
             observe_cache_source() as source,
             _http_attempts._History(self).offer(self),
             _flow_attempt("provider"),
