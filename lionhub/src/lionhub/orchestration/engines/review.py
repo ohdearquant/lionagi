@@ -498,6 +498,43 @@ def _unaudited_note() -> str:
     )
 
 
+def _is_approval(verdict: str) -> bool:
+    return verdict.strip().upper().startswith("APPROVE")
+
+
+def _settle_proposals(proposals: list[ProposedVerdict]) -> tuple[ProposedVerdict | None, str]:
+    """One proposal to rule on, plus a note when the proposals disagree.
+
+    One reply can carry several proposals. Their order never chooses the verdict:
+    a disagreement refuses, and every blocking item is kept either way.
+    """
+    if len(proposals) < 2:
+        return (proposals[0] if proposals else None), ""
+    blocking = list(dict.fromkeys(b for p in proposals for b in p.blocking))
+    decisions = list(dict.fromkeys(p.verdict.strip().upper() for p in proposals))
+    if len(decisions) == 1:
+        last = proposals[-1]
+        return (
+            ProposedVerdict(verdict=last.verdict, rationale=last.rationale, blocking=blocking),
+            "",
+        )
+    note = (
+        "Approval withheld: synthesis proposed more than one decision "
+        f"({', '.join(d or 'blank' for d in decisions)}), and a pass cannot rest "
+        "on which of them came last."
+    )
+    rejected = any(d.startswith("REJECT") for d in decisions)
+    reasons = " ".join(p.rationale for p in proposals if p.rationale)
+    return (
+        ProposedVerdict(
+            verdict="REJECT" if rejected else "REQUEST-CHANGES",
+            rationale=f"{note} {reasons}".strip(),
+            blocking=blocking,
+        ),
+        note,
+    )
+
+
 def _cannot_attribute(run: EngineRun) -> bool:
     """True when the run's window holds another run's emissions and nothing records which is which."""
     return bool(getattr(run, "shares_session", False))
@@ -1372,14 +1409,13 @@ class ReviewEngine(Engine):
         unverified = self._unverified_findings(run)
         # The condition that spawned the audit, re-asked now: still true = it produced nothing.
         unaudited = bool(self.verify_clean) and not verifications
-        proposals = run.by_type(ProposedVerdict)
-        proposed = proposals[-1] if proposals else None
+        proposed, disagreement = _settle_proposals(run.by_type(ProposedVerdict))
         final = self._rule(proposed, unevidenced, unverified, text, unaudited=unaudited)
         final.served_model = served
         final.served_models = list(getattr(run, "stage_served", ()))
         await run.emit(final)
 
-        notes = []
+        notes = [disagreement] if disagreement else []
         if unevidenced:
             notes.append(_withheld_note(unevidenced))
         if unverified:
@@ -1450,7 +1486,7 @@ class ReviewEngine(Engine):
                 ),
                 blocking=blocking,
             )
-        if verdict.upper().startswith("APPROVE") and (unevidenced or unverified or unaudited):
+        if _is_approval(verdict) and (unevidenced or unverified or unaudited):
             notes = []
             if unevidenced:
                 notes.append(_withheld_note(unevidenced))

@@ -329,6 +329,81 @@ async def test_a_refusal_stands_even_when_coverage_was_partial():
     assert final[0].verdict == "REQUEST-CHANGES"
 
 
+async def _verdict_from(proposals):
+    """Run synthesis over full evidence, with a stand-in that emits *proposals* in order."""
+    eng = ReviewEngine(verify_clean=False)
+    run = eng.new_run()
+    await run.emit(DimensionClean(dimension="correctness", rationale="fine"))
+
+    class _Synth:
+        name = "verdict"
+
+        async def operate(self, *, instruction):
+            for proposal in proposals:
+                await run.emit(proposal)
+            return "synthesis text"
+
+    async def fake_make(role, **kw):
+        return _Synth()
+
+    run.make_agent = fake_make
+    out = await eng._verdict(run, "ART", ("correctness",))
+    (final,) = run.by_type(ReviewVerdict)
+    return final, out
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("decisions", "published"),
+    [
+        (("REQUEST-CHANGES", "APPROVE"), "REQUEST-CHANGES"),
+        (("APPROVE", "REQUEST-CHANGES"), "REQUEST-CHANGES"),
+        (("REJECT", "APPROVE"), "REJECT"),
+        (("REJECT", "REQUEST-CHANGES"), "REJECT"),
+        (("APPROVE", "APPROVE-WITH-FIXES"), "REQUEST-CHANGES"),
+        (("", "APPROVE"), "REQUEST-CHANGES"),
+    ],
+)
+async def test_proposals_that_disagree_never_publish_an_approval(decisions, published):
+    """One reply can carry several proposals; their order must not choose the verdict."""
+    final, out = await _verdict_from(
+        [
+            ProposedVerdict(verdict=d, rationale=f"reason {i}", blocking=[f"block {i}"])
+            for i, d in enumerate(decisions)
+        ]
+    )
+
+    assert final.verdict == published
+    assert final.blocking == ["block 0", "block 1"]
+    assert "more than one decision" in final.rationale
+    assert "reason 0" in final.rationale
+    assert "reason 1" in final.rationale
+    assert "more than one decision" in out
+
+
+@pytest.mark.asyncio
+async def test_proposals_that_agree_publish_their_decision_and_every_blocker():
+    """The other side of the rule: a repeated decision is not a disagreement."""
+    approved, out = await _verdict_from(
+        [
+            ProposedVerdict(verdict="APPROVE", rationale="first"),
+            ProposedVerdict(verdict=" approve ", rationale="second"),
+        ]
+    )
+    assert approved.verdict.upper() == "APPROVE"
+    assert approved.rationale == "second"
+    assert out == "synthesis text"
+
+    refused, _ = await _verdict_from(
+        [
+            ProposedVerdict(verdict="REQUEST-CHANGES", blocking=["a", "b"]),
+            ProposedVerdict(verdict="REQUEST-CHANGES", blocking=["b", "c"]),
+        ]
+    )
+    assert refused.verdict == "REQUEST-CHANGES"
+    assert refused.blocking == ["a", "b", "c"]
+
+
 @pytest.mark.asyncio
 async def test_a_previous_runs_evidence_does_not_cover_this_runs_dimension():
     """A second run over an injected Session must not inherit the first one's coverage."""
