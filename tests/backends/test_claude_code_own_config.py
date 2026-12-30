@@ -129,13 +129,18 @@ def test_any_other_start_is_in_the_directory_the_environment_names(cli, tmp_path
 @pytest.mark.parametrize("shape", [ClaudeCode, ClaudeCodeSession])
 def test_a_token_that_is_empty_is_no_start_on_the_machines_login(cli, tmp_path, shape):
     env = _env(**{TOKEN: ""})
-    with pytest.raises(ClaudeCodeError, match=f"{TOKEN} is empty in env"):
-        shape(cli=str(cli), env=env)
+    changed = shape(cli=str(cli), env=_env(**{TOKEN: "t"}))
+    changed.env[TOKEN] = ""  # after it was made
+    for backend in (shape(cli=str(cli), env=env), changed):
+        with pytest.raises(ClaudeCodeError, match=f"{TOKEN} is empty in env"):
+            asyncio.run(backend([IN0]))
     model = iModel(provider="claude_code", cli=str(cli), env=env)
     with pytest.raises(Exception, match=f"{TOKEN} is empty in env"):
         asyncio.run(Branch(chat_model=model).chat("go"))
     assert _starts(cli) == _starts(cli, check=True) == []
-    shape(cli=str(cli), env={**env, "CLAUDE_CONFIG_DIR": str(tmp_path)})  # the caller's own word
+    named = {**env, "CLAUDE_CONFIG_DIR": str(tmp_path)}  # the caller's own word
+    asyncio.run(shape(cli=str(cli), env=named)([IN0]))
+    assert [s["config"] for s in _starts(cli)] == [str(tmp_path)]
 
 
 def test_each_run_of_a_model_has_a_directory_of_its_own_and_the_release_is_checked_once(cli):

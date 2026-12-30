@@ -157,13 +157,13 @@ class ClaudeCode:
     _config: _Config = field(default_factory=lambda: _Config(), init=False, repr=False)
 
     def __post_init__(self) -> None:
-        _refuse_empty_login(self.env)
         self.cli = self.cli or shutil.which("claude")
         if not self.cli:
             raise ClaudeCodeError("claude CLI not found on PATH")
 
     async def __call__(self, messages: list[Message]) -> Reply:
         _refuse_images(messages, ClaudeCodeError)
+        env = self._config.env(self.env)
         program = await self._release.check(self.cli, self.env, self.model, self.calls)
         system = messages[0].content if messages and messages[0].role == "system" else ""
         prompt = _transcript(messages[1:] if system else messages)
@@ -177,7 +177,7 @@ class ClaudeCode:
                 prompt,
                 model=self.model,
                 timeout=self.timeout,
-                env=self._config.env(self.env),
+                env=env,
                 system=system,
             )
         except ClaudeCodeError as e:
@@ -217,7 +217,15 @@ class _Config:
         self._path: str | None = None
 
     def env(self, env: dict[str, str] | None) -> dict[str, str] | None:
-        """The environment to start the program with: `env`, and this directory where it is to have one."""
+        """The environment to start the program with: `env`, and this directory where it is to have one. A
+        token that is given and empty is refused: the program would go on with the machine's own login,
+        whose address it sends, where the caller asked for the token's. Each call asks before it starts
+        anything, since the caller can change `env` in between."""
+        if env is not None and env.get(_LOGIN) == "" and not env.get("CLAUDE_CONFIG_DIR"):
+            raise ClaudeCodeError(
+                f"{_LOGIN} is empty in env, and Claude Code would use the machine's own login: "
+                "give the token, or leave the variable out to use that login"
+            )
         if not _takes_own_config(env):
             return env
         if self._path is None:
@@ -347,7 +355,6 @@ class ClaudeCodeSession:
     _config: _Config = field(default_factory=_Config, repr=False)  # where those sessions' files are
 
     def __post_init__(self) -> None:
-        _refuse_empty_login(self.env)
         stays = self.keep_sessions or (self.session_id and self.session_id not in self._sessions)
         if stays and _takes_own_config(self.env):
             raise ClaudeCodeError(
@@ -369,8 +376,8 @@ class ClaudeCodeSession:
 
     async def __call__(self, messages: list[Message]) -> Reply:
         _refuse_images(messages, ClaudeCodeError)
-        program = await self._release.check(self.cli, self.env, self.model, self.calls)
         env = self._config.env(self.env)
+        program = await self._release.check(self.cli, self.env, self.model, self.calls)
         system = messages[0].content if messages and messages[0].role == "system" else ""
         body = messages[1:] if system else messages
         run = messages[0].run if messages else None
@@ -1190,16 +1197,6 @@ def _takes_own_config(env: dict[str, str] | None) -> bool:
     """Whether the program is started in a configuration directory of the backend's own: the environment
     given holds a login's token and names no directory."""
     return env is not None and bool(env.get(_LOGIN)) and not env.get("CLAUDE_CONFIG_DIR")
-
-
-def _refuse_empty_login(env: dict[str, str] | None) -> None:
-    """Refuse a token that is given and empty: the program would go on with the machine's own login, whose
-    address it sends, where the caller asked for the token's."""
-    if env is not None and env.get(_LOGIN) == "" and not env.get("CLAUDE_CONFIG_DIR"):
-        raise ClaudeCodeError(
-            f"{_LOGIN} is empty in env, and Claude Code would use the machine's own login: "
-            "give the token, or leave the variable out to use that login"
-        )
 
 
 def _identity(cli: str) -> tuple[str, tuple[int, ...]]:
