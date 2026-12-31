@@ -462,6 +462,9 @@ came in the conversation:
 - The view treats it as a result of the run. An opening over the view's budget has its oldest results out before the first
   turn, `context.show` brings one back, and a call may point at one.
 - The store keeps the row once, however many runs begin with it (ADR-0158 D5).
+- The system message is at the head of the first instruction, as in every request. When a result comes before that one, it is a
+  turn of its own before the result, so no tool's words are read ahead of it.
+- A call that the model gives the name of an earlier result is refused, as one is that takes the name of any other entry.
 - This holds whatever the size of the conversation. One form for a short one and another for a long one would change what a
   model reads at a size nobody chose.
 

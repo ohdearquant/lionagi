@@ -160,7 +160,7 @@ def compile_chat(
     `blocks` are what the context providers gathered for this call. They are shown before the guidance, or
     before the plain content of an instruction that has it. `model` says how much of a tool's
     result it is shown (`tool_result_max_chars`). `apart` leaves each result where it is in the conversation,
-    as a turn of its own.
+    as a turn of its own. When one comes before every instruction, the system message is a turn before it.
     """
     limit = getattr(model, "tool_result_max_chars", None)
     stored, system = branch.msgs, branch.msgs.system
@@ -206,8 +206,11 @@ def compile_chat(
     entries.append(current)
 
     block = "\n".join(blocks)
-    if system is not None:
-        head = next(entry for entry in entries if isinstance(entry, _Entry))
+    if system is not None and isinstance(entries[0], Turn):  # no result is read before it
+        if text := system.rendered.strip():
+            entries.insert(0, Turn("user", text, (str(system.id),)))
+    elif system is not None:
+        head = entries[0]
         if not isinstance(head.content, InstructionContent):
             raise ValueError("First message in progression must be an Instruction or System")
         text, guidance = system.rendered, _guidance(head.content)
