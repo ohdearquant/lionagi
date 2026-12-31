@@ -519,6 +519,9 @@ async with actor.work(profile, request) as run:  # the row is written, the run i
 
 ### D3: an operation sends what it sends in 1.x
 
+[ADR-0163](ADR-0163-one-spec-and-operable-and-the-operations-on-the-runtime.md) D5 and D6 propose to end this for `operate`, `communicate`,
+`parse` and `ReAct`. Until it is accepted and its measurement is in, this section holds.
+
 `operate`, `communicate`, `parse`, `interpret`, `ReAct` and `ReActStream` build the instruction, the
 schemas, the guidance and the tool descriptions as today, and a model answers in the JSON form it is
 asked for today. Each model turn runs under a plain profile (ADR-0158 D2). The new compile learns the

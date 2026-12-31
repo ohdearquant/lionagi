@@ -324,6 +324,7 @@ the final 2.0.0 waits.
 - `settings.yaml` alone, `settings.toml` alone, both and neither: each does what D7 says, and a plugin trusted in the YAML file is
   trusted after the conversion and at no time before it.
 - No module under `lionagi/runtime`, `lionagi/backends` or `lionagi/handlers` imports one of the three packages.
+  ([ADR-0163](ADR-0163-one-spec-and-operable-and-the-operations-on-the-runtime.md) D1 proposes one exception, `lionagi.ln.types`.)
 
 ## Consequences
 

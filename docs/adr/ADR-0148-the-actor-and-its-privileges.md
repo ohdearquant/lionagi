@@ -9,6 +9,9 @@
 
 > **Superseded in part by [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) D3.** The runtime keeps no notes; a host offers them as a tool. Where this record names a profile's note store, the note commands among the default handlers or the actor's note stores, it describes lion1's.
 
+> **[ADR-0163](ADR-0163-one-spec-and-operable-and-the-operations-on-the-runtime.md) proposes** that a Spec and an Operable are those of
+> `lionagi.ln.types` (its D1, D2), and that a profile may narrow a command (its D3).
+
 ## Context
 
 An agent is software that solves a problem on its own, and its harness is what lets it act on an
