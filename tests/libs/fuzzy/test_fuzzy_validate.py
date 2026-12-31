@@ -438,6 +438,31 @@ class TestFuzzyValidateEdgeCases:
         assert "name" in result
 
 
+class TestOrder:
+    """What a mapping becomes does not hang on the hash seed. Each test has so many keys that a set would fail it."""
+
+    def test_the_first_of_two_close_keys_takes_the_field(self):
+        for n in range(24):
+            found = fuzzy_validate_mapping(
+                {f"username_{n}x": "first", f"username_{n}y": "second"},
+                [f"username_{n}"],
+                handle_unmatched="force",
+            )
+            assert found == {f"username_{n}": "first"}
+
+    @pytest.mark.parametrize("handle_unmatched", ["fill", "force"])
+    def test_the_fields_left_out_keep_the_order_of_the_keys(self, handle_unmatched):
+        keys = [f"{n * 7919 % 1000:03d}" for n in range(24)]
+        found = fuzzy_validate_mapping({}, dict.fromkeys(keys), handle_unmatched=handle_unmatched)
+        assert list(found) == keys
+
+    @pytest.mark.parametrize("handle_unmatched", ["ignore", "fill"])
+    def test_the_keys_nothing_matches_keep_their_order(self, handle_unmatched):
+        given = {f"{n * 7919 % 1000:03d}": n for n in range(24)}
+        found = fuzzy_validate_mapping(given, ["zzz"], handle_unmatched=handle_unmatched)
+        assert [key for key in found if key != "zzz"] == list(given)
+
+
 class TestCoverageTargets:
     """Specific tests to hit missing coverage lines."""
 
