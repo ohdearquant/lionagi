@@ -77,25 +77,33 @@ async def test_all_success_skips_a_join_one_of_whose_dependencies_failed(reactiv
         }
 
 
+@pytest.mark.parametrize("needs_all_success", [False, True])
+@pytest.mark.parametrize("status", [EventStatus.CANCELLED, EventStatus.ABORTED])
 @pytest.mark.asyncio
-async def test_all_success_skips_a_node_whose_dependency_was_cancelled():
+async def test_an_operation_that_was_cancelled_before_the_flow_opens_no_way(
+    status, needs_all_success
+):
     log: list[str] = []
-    session = _session_with_ops(first=_op(log, "first"), second=_op(log, "second"))
+    session = _session_with_ops(**{name: _op(log, name) for name in ("gone", "done", "on", "join")})
     builder = Builder()
-    first = builder.add_operation("first", node_id="first", depends_on=[])
-    second = builder.add_operation("second", node_id="second", depends_on=[first])
-    graph = builder.get_graph()
-    # Restored as cancelled by an earlier run: terminal on arrival, so it never runs again.
-    graph[0].execution.status = EventStatus.CANCELLED
+    gone = builder.add_operation("gone", node_id="gone", depends_on=[])
+    done = builder.add_operation("done", node_id="done", depends_on=[])
+    on = builder.add_operation("on", node_id="on", depends_on=[gone])
+    join = builder.add_operation("join", node_id="join", depends_on=[gone, done])
+    operations = builder.get_graph()
+    # It is over on arrival, so it never runs again.
+    operations[0].execution.status = status
 
-    result = await session.flow(graph, needs_all_success=True)
+    result = await session.flow(operations, needs_all_success=needs_all_success)
 
-    assert log == []
-    assert result["operation_results"][second] == {
-        "skipped": True,
-        "reason_code": "upstream_failed",
-        "failed_operations": [{"id": str(first), "name": "first"}],
-    }
+    # The join has another way, which is enough unless all have to succeed.
+    assert log == (["run:done"] if needs_all_success else ["run:done", "run:join"])
+    for uid in (on, join) if needs_all_success else (on,):
+        assert result["operation_results"][uid] == {
+            "skipped": True,
+            "reason_code": "upstream_failed",
+            "failed_operations": [{"id": str(gone), "name": "gone"}],
+        }
 
 
 @pytest.mark.parametrize(("key", "expected"), [("context", {"k": 1}), ("found", {})])

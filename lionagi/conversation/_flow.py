@@ -390,15 +390,13 @@ class Flow:
         failed: list[dict[str, str]] = []
         is_open, is_closed = not before, False
         for source in before.values():
-            if source.status is EventStatus.FAILED or (
-                self._needs_all and source.status is EventStatus.CANCELLED
-            ):
-                origins = [{"id": str(source.id), "name": _name(source)}]
-            elif source.status is EventStatus.SKIPPED:
-                origins = (source.response or {}).get("failed_operations", [])
-            else:
+            if source.status is EventStatus.COMPLETED:
                 is_open = True
                 continue
+            if source.status is EventStatus.SKIPPED:
+                origins = (source.response or {}).get("failed_operations", [])
+            else:  # it failed, or was cancelled in an earlier flow
+                origins = [{"id": str(source.id), "name": _name(source)}]
             is_closed = True
             failed.extend(origin for origin in origins if origin not in failed)
         if (self._needs_all and is_closed) or (not is_open and failed):
