@@ -15,6 +15,18 @@
   and its D2 mapping and converter become the compatibility part of this plan, and its D5 to D7 are
   decided here.
 
+## Amendment 2 (2026-12-31): the stores of the package list their runs
+
+A store answers by id, and a program that opens a file of earlier runs has no id to ask for. D2 is added to as follows.
+
+- `MemoryStore` and `SqliteStore` have `runs(*, actor=None, since=None, before=None, limit=50)`. It gives the rows `result` gives, of runs and
+  flows alike, the one opened last first. `since` is a `datetime`. `before` is the id of a run and gives those opened before it, so the last id of
+  a page asks for the next, and a run opened meanwhile moves no page. An id the store does not hold is `not_found`.
+- It is no method of `RunStore`, as `calls` is none. A store written against the protocol stays one, and nothing in lionagi asks a store for a
+  list. A program that takes any store asks whether it has the method.
+- `SqliteStore` has an index on the time a run started. A file written without it is given one when it is opened.
+- What `Session.flow` returns has one more key, `run`: the id of the flow's row, under which `steps` has its operations.
+
 ## Amendment 1 (2026-12-19): step 2, the runtime moves into `lionagi`
 
 Step 2 (D6) is one change that moves the runtime into `lionagi` and removes `lion1/`. It is

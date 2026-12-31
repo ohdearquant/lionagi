@@ -687,6 +687,7 @@ class Flow:
             if op.is_gate and self._refusal(op) is not None
         ]
         result = {
+            "run": self._admission.run,
             "completed_operations": self._completed(),
             "operation_results": self._results,
             "final_context": self._context,

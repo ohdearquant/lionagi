@@ -99,7 +99,8 @@ This program and those of the documentation run unchanged. These stay with the m
 - `add_operation(operation, node_id, depends_on, inherit_context, is_gate, branch, **parameters)`, which returns the id. `depends_on` left out
   chains the operation after the one added before it, `[]` is no dependency, and an id the builder does not know is an `OperationError`.
 - `Session.flow`, `flow_stream`, `operation`, `register_operation` and `run_operation`.
-- What a flow returns, key by key, and `FlowEvent`.
+- What a flow returns, key by key, and `FlowEvent`. The key `run` is new
+  ([ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) Amendment 2).
 - `SpawnRequest` and `EscalationRequest`, returned by an operation of a reactive flow.
 - A second flow of the same builder runs what was added since the first. Results of the first are given to the new operations.
 - What came before an operation reaches the model as today: the `context` of its instruction has `<id>_result` for each operation it depends on
