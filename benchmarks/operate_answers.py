@@ -147,6 +147,7 @@ PLACES = (
     ("Dublin", "Ireland"),
     ("Athens", "Greece"),
 )
+OTHER_NAMES = {"Czechia": "Czech Republic"}  # as right as the first
 JOBS = ("baker", "pilot", "nurse", "mason", "teacher")
 GOODS = ("bread", "milk", "rope", "paint", "soap", "nails", "rice", "honey", "paper")
 
@@ -263,7 +264,8 @@ def _same(got: Any, right: Any) -> bool:
     if isinstance(right, float):
         return isinstance(got, int | float) and math.isclose(got, right, abs_tol=1e-6)
     if isinstance(right, str):
-        return isinstance(got, str) and got.strip(" .").casefold() == right.casefold()
+        names = {right.casefold(), OTHER_NAMES.get(right, right).casefold()}
+        return isinstance(got, str) and got.strip(" .").casefold() in names
     return type(got) is type(right) and got == right
 
 

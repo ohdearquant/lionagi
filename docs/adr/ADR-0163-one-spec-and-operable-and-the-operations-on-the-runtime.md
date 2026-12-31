@@ -268,7 +268,9 @@ What was still wrong, and what was repaired:
 
 - gpt-6-luna gave three wrong answers of ten where a result is needed: two of 0 in the turn of the call, and one without a call. Telling the model
   does not keep it from that every time.
-- The other three wrong answers are one task, asked of each model: the country of Prague. All three wrote "Czech Republic", which the check does not take.
+- The other three wrong answers are one task, asked of each model: the country of Prague. All three wrote "Czech Republic", which the check did not
+  take, and it refused the same name twice in the old form. The tables count as the check did then. It takes both names now, and with that the second run
+  has 210 right answers in the old form and 237 in the new one.
 - All nine repairs are of gpt-6-luna, and none was for a field left out. In four it gave two values one name. In four it wrote the parts of its reason as
   values of their own. In one it wrote its calls in square brackets. The next turn was right each time.
 

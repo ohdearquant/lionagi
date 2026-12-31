@@ -57,6 +57,12 @@ async def test_another_answer_is_wrong(task, changed):
     assert not await is_right(asked, replies(asked, **changed))
 
 
+async def test_a_country_is_right_under_its_other_name():
+    asked = compared.TASKS["two tools"](1)
+    assert asked.right["country"] == "Czechia"
+    assert await is_right(asked, replies(asked, country="Czech Republic"))
+
+
 @pytest.mark.parametrize("task", ["two tools", "needs a result"])
 async def test_an_answer_without_its_calls_is_wrong(task):
     asked = compared.TASKS[task](1)
