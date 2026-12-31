@@ -2,7 +2,7 @@
 
 - **Status**: Proposed
 - **Kind**: Aspirational
-- **Implementation-status**: partial: step 1 of D9 is done
+- **Implementation-status**: partial: steps 1 and 2 of D9 are done. A release of 1.x that warns of the names in D7 is still to come
 - **Area**: operations
 - **Date**: 2026-12-30
 - **Relations**: amends [ADR-0159](ADR-0159-the-operations-and-a-flow-over-the-runtime.md) D1, D2, D3, D10 and Amendment 11,
@@ -248,7 +248,29 @@ gpt-6-luna has six fewer, where four are allowed. It failed in two ways:
 - It gave six wrong answers of ten where a result is needed. In five it wrote a total of 0 in the turn of the call, and in one it made no
   call. The guidance said that a call beside an answer is made too, and not that the answer is then final.
 
-So the guidance is changed as D5 says now, in both places, and all of it is run again.
+So the guidance was changed as D5 says now, in both places, and all of it was run again.
+
+**The second run holds every bar**, on the same day, with the same models and the same eight tasks. The guidance was changed after the first run on
+these very tasks, so this run shows that the two failures are mended. It is no fresh test of the guidance on tasks it was not written for.
+
+| | Old form | New form |
+| --- | --- | --- |
+| Right answers, of 240 | 208 | 234 |
+| Right where a result is needed, of 30 | 0 | 27 |
+| claude-haiku-5.5, of 80 | 69 | 79 |
+| gemini-4-hydrogen, of 80 | 69 | 79 |
+| gpt-6-luna, of 80 | 70 | 76 |
+| Requests | 240 | 303 |
+| Tokens in, tokens out | 137,379 and 50,479 | 128,613 and 45,693 |
+| Turns repaired | 0 | 9 |
+
+What was still wrong, and what was repaired:
+
+- gpt-6-luna gave three wrong answers of ten where a result is needed: two of 0 in the turn of the call, and one without a call. Telling the model
+  does not keep it from that every time.
+- The other three wrong answers are one task, asked of each model: the country of Prague. All three wrote "Czech Republic", which the check does not take.
+- All nine repairs are of gpt-6-luna, and none was for a field left out. In four it gave two values one name. In four it wrote the parts of its reason as
+  values of their own. In one it wrote its calls in square brackets. The next turn was right each time.
 
 ### D9: order
 
