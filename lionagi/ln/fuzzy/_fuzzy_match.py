@@ -48,9 +48,9 @@ def fuzzy_match_keys(
         raise ValueError("similarity_threshold must be between 0.0 and 1.0")
 
     # Mapping types expose expected keys via .keys(); other Sequence types are iterable directly.
-    # Dicts and not sets: the order of a set of strings changes from one process to the next, and it would decide
-    # which of two close keys takes a field.
-    expected = dict.fromkeys(keys)
+    # The order of a set of strings changes from one process to the next, and it would decide which of two close
+    # keys takes a field. So keys given as a set are sorted, and any others keep their order.
+    expected = dict.fromkeys(sorted(keys, key=str) if isinstance(keys, set | frozenset) else keys)
     if not expected:
         return d_.copy()
 

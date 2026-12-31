@@ -456,6 +456,15 @@ class TestOrder:
         found = fuzzy_validate_mapping({}, dict.fromkeys(keys), handle_unmatched=handle_unmatched)
         assert list(found) == keys
 
+    @pytest.mark.parametrize("made", [set, frozenset])
+    def test_keys_given_as_a_set_are_read_in_sorted_order(self, made):
+        for n in range(24):
+            close = [f"username_{n}y", f"username_{n}x"]
+            found = fuzzy_validate_mapping({f"username_{n}": 1}, made(close))
+            assert found == {f"username_{n}x": 1}
+        keys = [f"{n * 7919 % 1000:03d}" for n in range(24)]
+        assert list(fuzzy_validate_mapping({}, made(keys), handle_unmatched="fill")) == sorted(keys)
+
     @pytest.mark.parametrize("handle_unmatched", ["ignore", "fill"])
     def test_the_keys_nothing_matches_keep_their_order(self, handle_unmatched):
         given = {f"{n * 7919 % 1000:03d}": n for n in range(24)}
