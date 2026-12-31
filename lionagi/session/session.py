@@ -28,6 +28,7 @@ from lionagi._deprecation import REMOVAL_RELEASE
 from lionagi._removed import (
     NEW_ON_BRANCH,
     check_call,
+    check_flow,
     check_observed,
     warn_method,
     warn_removed,
@@ -475,6 +476,8 @@ class Session(Node, Relational):
         """
         from lionagi.operations.flow import flow
 
+        check_flow("flow", locals())
+
         branch = default_branch or self.default_branch
         if isinstance(branch, str | UUID):
             branch = self.branches[branch]
@@ -521,6 +524,8 @@ class Session(Node, Relational):
     ):
         """Stream graph execution, yielding a FlowEvent per completed op."""
         from lionagi.operations.flow import flow_stream
+
+        check_flow("flow_stream", locals())
 
         branch = default_branch or self.default_branch
         if isinstance(branch, str | UUID):

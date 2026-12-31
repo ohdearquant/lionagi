@@ -544,6 +544,26 @@ _ALLOWLIST: dict[tuple[str, str, str, str], str] = {
         "class-dictionary-write",
         "Subscript(value=Attribute(value=Name(id='instance', ctx=Load()), attr='__dict__', ctx=Load()), slice=Attribute(value=Name(id='self', ctx=Load()), attr='name', ctx=Load()), ctx=Store())",
     ): "an instance attribute set by the descriptor of its own name",
+    (
+        "lionagi.protocols.graph.graph",
+        "_Held.__set__",
+        "class-dictionary-write",
+        "Subscript(value=Attribute(value=Name(id='graph', ctx=Load()), attr='__dict__', ctx=Load()), slice=Attribute(value=Name(id='self', ctx=Load()), attr='name', ctx=Load()), ctx=Store())",
+    ): "a field of one graph set by the descriptor of its own name",
+    # The graph's fields and public methods are put behind a warning of the same name, never
+    # a name with an underscore, so never ``__hash__``:
+    (
+        "lionagi.protocols.graph.graph",
+        "<module>",
+        "setattr-arguments",
+        "Call(func=Name(id='setattr', ctx=Load()), args=[Name(id='Graph', ctx=Load()), Name(id='_name', ctx=Load()), Call(func=Name(id='_Held', ctx=Load()), args=[Name(id='_name', ctx=Load())], keywords=[])], keywords=[])",
+    ): "a declared field of the graph put behind its warning",
+    (
+        "lionagi.protocols.graph.graph",
+        "<module>",
+        "setattr-arguments",
+        "Call(func=Name(id='setattr', ctx=Load()), args=[Name(id='Graph', ctx=Load()), Name(id='_name', ctx=Load()), Call(func=Name(id='_said', ctx=Load()), args=[Name(id='_value', ctx=Load())], keywords=[])], keywords=[])",
+    ): "a public method of the graph put behind its warning",
     # An attribute assignment whose owner is not a plain name; here each increments a
     # counter field on an object held in a dict slot:
     (

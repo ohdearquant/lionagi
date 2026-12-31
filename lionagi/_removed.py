@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import functools
 import inspect
+import os
 import sys
 import typing
 import warnings
@@ -35,8 +36,8 @@ __all__ = (
     "REMOVED",
     "OldAttribute",
     "check_call",
+    "check_flow",
     "check_in",
-    "check_loop",
     "check_logs",
     "check_model",
     "check_observed",
@@ -58,9 +59,7 @@ _MODEL_HOOKS = (
 )
 _COLLECTION = "keep the items in a dict by id, or in a list or a tuple"
 _IDS = "keep the ids in a list"
-_EXCHANGE = (
-    "give one Branch's answer to another as the context of its next call, or as an edge of a flow"
-)
+_EXCHANGE = "give one Branch's answer to another as the context of its next call, or make both operations of a flow"
 
 REMOVED: dict[str, tuple[str, str]] = {
     # ADR-0158 D9
@@ -262,9 +261,16 @@ REMOVED: dict[str, tuple[str, str]] = {
         "asking `in` of {name} with {what}",
         "in 2.0.0 the answer is False, with no error, because {name} is {kind}; {instead}",
     ),
-    "graph-loop": (
-        "looping over Graph.{name}",
-        "loop over Graph.{name}.values(), since in 2.0.0 it is a dict by id and looping over it gives the ids",
+    # ADR-0164 D7 and D8
+    "graph-use": (
+        "Graph.{name}",
+        "in 2.0.0 builder.get_graph() gives a list of the operations, and each has its id, name, status and "
+        "depends_on",
+    ),
+    "flow-argument": ("{name}= of Session.{operation}", "{instead}"),
+    "flow-environment": (
+        "LIONAGI_MAX_CONCURRENCY",
+        "give the number as max_concurrent=, where None is no limit in 2.0.0",
     ),
 }
 
@@ -317,7 +323,7 @@ _FIELD = (
 )
 _ADAPTER = REMOVED["adapt"][1]
 _GRANT = REMOVED["capabilities"][1]
-_EVENT = "an operation of a flow is an Operation, with the same execution, status and invoke"
+_EVENT = "an operation of a flow is an Operation, with the same execution and status"
 _EXECUTOR = "use asyncio.TaskGroup with an asyncio.Semaphore"
 _UNION = "use get_origin and get_args of typing"
 _QUEUE = "pass the items between two tasks with an asyncio.Queue, or give one Branch's answer to the next as the context of its call"
@@ -325,12 +331,24 @@ _MESSAGES = (
     "read and change the messages of a Branch through branch.msgs, which has get, add, remove, set_system and "
     "clear in 2.0.0"
 )
+_GRAPH = (
+    "add each operation with Builder.add_operation and name those it waits for in depends_on=; in 2.0.0 "
+    "builder.get_graph() gives a list of them"
+)
+_EDGE = (
+    "name the operations one waits for in depends_on= of Builder.add_operation; in 2.0.0 its when= takes the "
+    "place of a condition"
+)
+_ELEMENT = "make your class a subclass of Element, with a field content"
 # By the module a program takes it from, or a package that module is in, what to use instead of a name. `*` is any
 # other name there.
 LEFT: dict[str, dict[str, str]] = {
     "lionagi": {
+        "Edge": _EDGE,
         "Event": _EVENT,
         "FieldModel": _FIELD,
+        "Graph": _GRAPH,
+        "Node": _ELEMENT,
         "Pile": _COLLECTION,
         "Progression": _IDS,
         "Operable": _FORM,
@@ -393,9 +411,9 @@ LEFT: dict[str, dict[str, str]] = {
         "Pile": _COLLECTION,
         **dict.fromkeys(("Executor", "Processor"), _EXECUTOR),
         **dict.fromkeys(("Progression", "prog"), _IDS),
-        **_from("lionagi.protocols.graph.edge", "Edge", "EdgeCondition"),
-        **_from("lionagi.protocols.graph.graph", "Graph"),
-        **_from("lionagi.protocols.graph.node", "Node"),
+        **dict.fromkeys(("Edge", "EdgeCondition"), _EDGE),
+        "Graph": _GRAPH,
+        "Node": _ELEMENT,
         **_from("lionagi.protocols.ids", "canonical_id", "to_uuid"),
         **_from(
             "lionagi.protocols.memory", "InMemoryStore", "MemoryItem", "MemoryQuery", "MemoryStore"
@@ -501,7 +519,10 @@ _PROJECT = "2.0.0 reads the user's settings.toml, and no settings file of a proj
 _SIGNAL_HANDLERS = "use loop.add_signal_handler of asyncio"
 _CHECK = "write a function that takes the value and returns True or False"
 
-_NODE = "declare a subclass of Node with the fields you want, and set them"
+_NODE = "declare a subclass of Element with the fields you want, and set them"
+_LISTED = "in 2.0.0 builder.get_graph() gives a list of the operations, and each has its status"
+_DRAWN = "draw it in the program; the guide to 2.0.0 has a function that writes a Mermaid diagram"
+_ALONE = "call the method of the Branch, as await branch.communicate(...)"
 
 # What to use instead of each method and property that leaves a class which stays (ADR-0161, ADR-0162).
 METHODS: dict[str, str] = {
@@ -523,6 +544,20 @@ METHODS: dict[str, str] = {
     "Node.soft_delete": _NODE,
     "Node.restore": _NODE,
     "Node.rehash": _NODE,
+    "Operation.invoke": _ALONE,
+    "Operation.request": "read its parameters",
+    "Operation.graph_id": "leave it out: lionagi does not set it",
+    "Operation.completion_event": "await the flow, or subscribe to flow.operation. with session.on, which 2.0.0 has",
+    "EscalationRequest.blocking": "use its urgency, which is 'blocked' or 'fyi'",
+    "Builder.graph": "call builder.get_graph()",
+    "Builder.add_aggregation": "call add_operation with the ids of the operations it joins in depends_on=",
+    "Builder.expand_from_result": "call add_operation for each item in a loop, with depends_on=",
+    "Builder.add_conditional_branch": "add each operation with add_operation, whose when= in 2.0.0 is a function that says whether it runs",
+    "Builder.mark_executed": "leave it out: a second flow does not run again what has run",
+    "Builder.get_unexecuted_nodes": _LISTED,
+    "Builder.get_node_by_reference": "keep the id that add_operation returns",
+    "Builder.visualize": _DRAWN,
+    "Builder.visualize_state": _LISTED,
     "Event.assert_completed": "compare its status with EventStatus.COMPLETED",
     "Event.as_fresh_event": _STAYS,
     "TaskGroup.start": "call start_soon with an asyncio.Event that the function sets, and wait for the event",
@@ -530,6 +565,37 @@ METHODS: dict[str, str] = {
     "CapacityLimiter.acquire_on_behalf_of": "call acquire; in 2.0.0 any task may release",
     "CapacityLimiter.release_on_behalf_of": "call release; in 2.0.0 any task may release",
     "PluginRegistry.active_provider_targets": _STAYS,
+}
+_FLOW_EVENTS = "subscribe to flow.operation. with session.on, which 2.0.0 has"
+_BETWEEN = "make what has to happen between two operations an operation of its own"
+# The arguments of `Session.flow` that leave (ADR-0164 D7): the value of one that is not given, and what to use instead.
+FLOW_ARGUMENTS: dict[str, tuple[Any, str]] = {
+    "verbose": (False, _FLOW_EVENTS),
+    "on_progress": (None, _FLOW_EVENTS),
+    "on_op_complete": (None, _FLOW_EVENTS),
+    "on_branch_created": (None, _FLOW_EVENTS),
+    "on_operation_starting": (None, _BETWEEN),
+    "on_operation_ended": (None, _BETWEEN),
+    "spawn_branch_setup": (
+        None,
+        "subscribe to flow.operation.queued with session.on, which 2.0.0 has; the event names the Branch of an "
+        "operation before it starts",
+    ),
+    "spawn_type": (None, "leave it out, and make your class a subclass of SpawnRequest"),
+    "executor_ref": (
+        None,
+        "hold a flow back with a function given to session.before_model, which 2.0.0 has, and add an operation by "
+        "returning a SpawnRequest from one",
+    ),
+    "merge_response_context": (
+        True,
+        "leave it out, and return what the others are not to be given under another key than context",
+    ),
+    "alcall_params": (
+        None,
+        "say how many run at a time with max_concurrent=, and give a timeout and retries to the model or in the "
+        "operation",
+    ),
 }
 # What pydantic has in place of each method the forms of lionagi inherit from HashableModel.
 FORM_METHODS: dict[str, str] = {
@@ -606,7 +672,13 @@ LEFT["lionagi.protocols.generic"].update(
         "LogManagerConfig": "use DataLoggerConfig, of which it is another name",
     }
 )
-LEFT["lionagi.protocols.graph"] = dict.fromkeys(("NodeConfig", "create_node"), _STAYS)
+LEFT["lionagi.protocols.graph"] = {
+    **dict.fromkeys(("Edge", "EdgeCondition"), _EDGE),
+    "Graph": _GRAPH,
+    "Node": _ELEMENT,
+    **dict.fromkeys(("NodeConfig", "create_node"), _STAYS),
+}
+LEFT["lionagi._errors"] = {"RelationError": "catch OperationError, which a flow raises"}
 LEFT["lionagi.protocols.messages"].update(
     {
         **dict.fromkeys(("CustomParser", "CustomRenderer", "StructureFormat"), _STAYS),
@@ -821,6 +893,18 @@ LEFT["lionagi.operations"] = {
     "Step": "call Branch.operate with reason=, actions= and a pydantic class as response_format=",
     "Structure": "use JsonStructure of lionagi.operations.schema over a pydantic class that has the fields",
 }
+LEFT["lionagi.operations"].update(
+    {
+        **dict.fromkeys(
+            ("DependencyAwareExecutor", "ReactiveExecutor", "flow", "flow_stream"),
+            "call session.flow or session.flow_stream",
+        ),
+        "ExpansionStrategy": METHODS["Builder.expand_from_result"],
+        "OperationGraphBuilder": "import Builder from lionagi, which is the same class",
+        "cleanup_flow_results": "take what you want to keep out of operation_results of the result",
+        "create_operation": "use Operation of lionagi.operations, with the same operation= and parameters=",
+    }
+)
 LEFT["lionagi.settings"] = dict.fromkeys(
     (
         "check_project_settings_file",
@@ -1071,7 +1155,6 @@ _HELD_BY_ID = {
         "ask for the Branch itself, or look the id up with session.get_branch(id)",
     ),
 }
-_KEYED = {"Graph.internal_nodes": "a node", "Graph.internal_edges": "an edge"}
 
 
 def _is_element(item: Any) -> bool:
@@ -1080,28 +1163,21 @@ def _is_element(item: Any) -> bool:
 
 def check_in(name: str, item: Any) -> None:
     """Says `item in` the collection a program reads as `name`, where 2.0.0 answers False."""
-    if name in _HELD_BY_ID:
-        if _is_element(item):
-            return
-        what = "an id"
+    if name in _HELD_BY_ID and not _is_element(item):
         kind, instead = _HELD_BY_ID[name]
-    elif name in _KEYED:
-        if _is_element(item):
-            what, instead = _KEYED[name], "ask for its id"
-        elif isinstance(item, str):
-            what, instead = "an id as text", "ask for the id as a UUID"
-        else:
-            return
-        kind = "a dict by id"
-    else:
-        return
-    warn_removed("asked-in", skip=2, what=what, name=name, kind=kind, instead=instead)
+        warn_removed("asked-in", skip=2, what="an id", name=name, kind=kind, instead=instead)
 
 
-def check_loop(name: str) -> None:
-    """Says a loop over the collection a program reads as `name`, where 2.0.0 gives the ids."""
-    if name in _KEYED:
-        warn_removed("graph-loop", skip=2, name=name.removeprefix("Graph."))
+# ------ a flow (ADR-0164)
+
+
+def check_flow(operation: str, given: Mapping[str, Any]) -> None:
+    """Says each argument a program gives `Session.flow` or `flow_stream` that leaves."""
+    for name, (default, instead) in FLOW_ARGUMENTS.items():
+        if given.get(name, default) is not default:
+            warn_removed("flow-argument", skip=2, name=name, operation=operation, instead=instead)
+    if given["max_concurrent"] is None and "LIONAGI_MAX_CONCURRENCY" in os.environ:
+        warn_removed("flow-environment", skip=2)
 
 
 def _shown(names: Iterable[str]) -> str:

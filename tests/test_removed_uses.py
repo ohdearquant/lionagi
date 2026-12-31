@@ -49,6 +49,7 @@ from lionagi.operations.operate.step import Step
 from lionagi.plugins.registry import PluginRegistry
 from lionagi.protocols.action.manager import ActionManager
 from lionagi.protocols.action.tool import Tool
+from lionagi.protocols.flow_requests import EscalationRequest
 from lionagi.protocols.generic.element import Element
 from lionagi.protocols.generic.event import EventStatus
 from lionagi.protocols.generic.pile import Pile
@@ -1017,9 +1018,10 @@ with unwarned():
 
 def a_graph():
     graph, first, second = Graph(), Node(content=1), Node(content=2)
-    graph.add_node(first)
-    graph.add_node(second)
-    graph.add_edge(Edge(head=first, tail=second))
+    with unwarned():
+        graph.add_node(first)
+        graph.add_node(second)
+        graph.add_edge(Edge(head=first, tail=second))
     return graph, first
 
 
@@ -1273,36 +1275,54 @@ def an_id_asked_of_the_branches():
     assert session.default_branch.id in session.branches  # said
 
 
-@asked_in("Graph.internal_nodes", "a node", "a dict by id", "ask for its id")
-def a_node_asked_of_a_graph():
+@use("graph-use", name="internal_nodes")
+def reading_an_operation_of_a_graph():
     graph, node = a_graph()
-    assert node in graph.internal_nodes  # said
+    assert graph.internal_nodes[node.id] is node  # said
 
 
-@asked_in("Graph.internal_nodes", "an id as text", "a dict by id", "ask for the id as a UUID")
-def an_id_as_text_asked_of_a_graph():
-    graph, node = a_graph()
-    assert str(node.id) in graph.internal_nodes  # said
-
-
-@asked_in("Graph.internal_edges", "an edge", "a dict by id", "ask for its id")
-def an_edge_asked_of_a_graph():
-    graph, _ = a_graph()
-    [edge] = graph.internal_edges.values()
-    assert edge in graph.internal_edges  # said
-
-
-@use("graph-loop", name="internal_nodes")
-def looping_over_the_nodes_of_a_graph():
-    graph, _ = a_graph()
-    assert len(list(graph.internal_nodes)) == 2  # said
-
-
-@use("graph-loop", name="internal_edges")
+@use("graph-use", name="internal_edges")
 def looping_over_the_edges_of_a_graph():
     graph, _ = a_graph()
     for edge in graph.internal_edges:  # said
         assert edge.head
+
+
+@use("graph-use", name="topological_sort")
+def sorting_what_a_builder_made():
+    _, graph = a_noted_graph()
+    assert len(graph.topological_sort()) == 1  # said
+
+
+def flow_argument(operation, name):
+    instead = _removed.FLOW_ARGUMENTS[name][1]
+    return use("flow-argument", name=name, operation=operation, instead=instead)
+
+
+@flow_argument("flow", "on_progress")
+async def hearing_of_each_operation():
+    session, graph = a_noted_graph()
+    await session.flow(graph, on_progress=lambda *_: None)  # said
+
+
+@flow_argument("flow", "merge_response_context")
+async def keeping_what_an_operation_returns_out_of_the_context():
+    session, graph = a_noted_graph()
+    await session.flow(graph, merge_response_context=False)  # said
+
+
+@flow_argument("flow_stream", "verbose")
+async def a_wordy_stream():
+    session, graph = a_noted_graph()
+    async for _ in session.flow_stream(graph, verbose=True):  # said
+        pass
+
+
+@use("flow-environment")
+async def a_limit_from_the_environment():
+    session, graph = a_noted_graph()
+    with mock.patch.dict(os.environ, LIONAGI_MAX_CONCURRENCY="3"):
+        await session.flow(graph, max_concurrent=None)  # said
 
 
 @use(
@@ -1327,7 +1347,7 @@ SAID = [
     (
         the_mail_of_a_session,
         "Session.exchange: give one Branch's answer to another as the context of its next call, "
-        "or as an edge of a flow",
+        "or make both operations of a flow",
     ),
     (
         an_id_asked_of_the_messages,
@@ -1336,14 +1356,17 @@ SAID = [
         "id up with branch.msgs.get(id), which 2.0.0 has",
     ),
     (
-        a_node_asked_of_a_graph,
-        "asking `in` of Graph.internal_nodes with a node: in 2.0.0 the answer is False, with no "
-        "error, because Graph.internal_nodes is a dict by id; ask for its id",
+        reading_an_operation_of_a_graph,
+        "Graph.internal_nodes: in 2.0.0 builder.get_graph() gives a list of the operations, and each has its "
+        "id, name, status and depends_on",
     ),
     (
-        looping_over_the_nodes_of_a_graph,
-        "looping over Graph.internal_nodes: loop over Graph.internal_nodes.values(), since in 2.0.0 "
-        "it is a dict by id and looping over it gives the ids",
+        hearing_of_each_operation,
+        "on_progress= of Session.flow: subscribe to flow.operation. with session.on, which 2.0.0 has",
+    ),
+    (
+        a_limit_from_the_environment,
+        "LIONAGI_MAX_CONCURRENCY: give the number as max_concurrent=, where None is no limit in 2.0.0",
     ),
     (
         a_flow_from_where_it_was,
@@ -1358,6 +1381,121 @@ def test_what_a_program_reads_of_a_data_class(program, words):
     assert [str(w.message) for w in heard(program)] == [f"lionagi 2.0.0 removes {words}."]
 
 
+GRAPH_USES = {
+    "internal_nodes": lambda g, n: g.internal_nodes,
+    "internal_edges": lambda g, n: g.internal_edges,
+    "node_edge_mapping": lambda g, n: g.node_edge_mapping,
+    "add_node": lambda g, n: g.add_node(Node(content=3)),
+    "add_edge": lambda g, n: g.add_edge(Edge(head=n, tail=n)),
+    "remove_node": lambda g, n: g.remove_node(n),
+    "remove_edge": lambda g, n: g.remove_edge(g.__dict__["internal_edges"][0]),
+    "find_node_edge": lambda g, n: g.find_node_edge(n),
+    "get_heads": lambda g, n: g.get_heads(),
+    "get_tails": lambda g, n: g.get_tails(),
+    "get_predecessors": lambda g, n: g.get_predecessors(n),
+    "get_successors": lambda g, n: g.get_successors(n),
+    "predecessor_ids": lambda g, n: g.predecessor_ids(n),
+    "successor_ids": lambda g, n: g.successor_ids(n),
+    "get_predecessors_cached": lambda g, n: g.get_predecessors_cached(n),
+    "get_successors_cached": lambda g, n: g.get_successors_cached(n),
+    "to_networkx": lambda g, n: g.to_networkx(),
+    "display": lambda g, n: g.display(),
+    "is_acyclic": lambda g, n: g.is_acyclic(),
+    "topological_sort": lambda g, n: g.topological_sort(),
+    "find_path": lambda g, n: g.find_path(n, n),
+    "replace_node": lambda g, n: g.replace_node(n, Node(content=3)),
+    "splice_after": lambda g, n: g.splice_after(n, Node(content=3)),
+}
+
+
+def test_every_use_of_a_graph_has_a_program_here():
+    own = {*Graph.__annotations__, *(n for n, v in vars(Graph).items() if inspect.isfunction(v))}
+    assert {n for n in own if not n.startswith(("_", "model_"))} == GRAPH_USES.keys()
+
+
+@pytest.mark.parametrize("name", GRAPH_USES)
+def test_a_use_of_a_graph_is_said_once_where_a_program_makes_it(monkeypatch, name):
+    graph, node = a_graph()
+
+    async def program():
+        found = GRAPH_USES[name](graph, node)
+        if inspect.isawaitable(found):
+            await found
+
+    if name in (
+        "display",
+        "to_networkx",
+    ):  # as where networkx is not installed: it is said before that is asked
+        monkeypatch.setattr("lionagi.protocols.graph.graph._NETWORKX_AVAILABLE", False)
+        ask = program
+
+        async def program():
+            with pytest.raises(ImportError, match="networkx"):
+                await ask()
+
+    [warning] = heard(program)
+    assert f" removes Graph.{name}: " in str(warning.message)
+    assert warning.filename == __file__
+
+
+class Titled(Graph):
+    title: str = ""
+
+
+@pytest.mark.parametrize("name", ["Edge", "Graph", "Node"])
+def test_a_graph_class_of_lionagi_types_is_said_with_what_to_use(name):
+    [warning] = heard(lambda: getattr(lionagi.types, name) and None)
+    told = LEFT["lionagi"][name]
+    assert str(warning.message) == f"lionagi 2.0.0 removes {name} from lionagi.types: {told}."
+
+
+def test_a_graph_works_as_it_did():
+    """Also one of a class of the program's own, which pydantic makes from the fields of `Graph`."""
+
+    with unwarned():
+        for kind in (Titled, Graph):
+            graph, first, second = kind(), Node(content=1), Node(content=2)
+            assert (
+                len(graph.internal_nodes) == 0 and kind().internal_nodes is not graph.internal_nodes
+            )
+            graph.add_node(first)
+            graph.add_node(second)
+            graph.add_edge(Edge(head=first, tail=second))
+            again = kind.from_dict(graph.to_dict())
+            assert [n.content for n in again.topological_sort()] == [1, 2]
+            graph.internal_nodes = again.internal_nodes
+            assert graph.internal_nodes is again.internal_nodes
+    assert not hasattr(Graph, "internal_nodes")  # as for any field
+    assert len(Graph[Node]().__dict__["internal_nodes"]) == 0
+
+
+@pytest.mark.parametrize("name", _removed.FLOW_ARGUMENTS)
+def test_each_argument_of_a_flow_that_leaves_is_said_at_its_line(name):
+    left_out, instead = _removed.FLOW_ARGUMENTS[name]
+    given = {"verbose": True, "merge_response_context": False, "executor_ref": {}}.get(
+        name, object()
+    )
+
+    def program():
+        _removed.check_flow("flow", {"max_concurrent": 5, name: given})
+
+    session = Session(default_branch=a_branch())
+    assert name in inspect.signature(session.flow).parameters
+    assert inspect.signature(session.flow).parameters[name].default is left_out
+    # the program is one call further from the check in `Session.flow`
+    [warning] = heard(lambda: exec("call()", {"__name__": "program", "call": program}))
+    assert str(warning.message) == f"lionagi 2.0.0 removes {name}= of Session.flow: {instead}."
+    assert not heard(lambda: _removed.check_flow("flow", {"max_concurrent": None, name: left_out}))
+
+
+def test_an_urgency_a_program_gives_by_its_old_name_is_said():
+    [warning] = heard(lambda: EscalationRequest(reason="r", blocking=False) and None)
+    assert " removes EscalationRequest.blocking: " in str(warning.message)
+    assert warning.filename == __file__
+    ours = {"__name__": "lionagi.a_module", "Request": EscalationRequest}
+    assert heard(lambda: exec("Request(reason='r', blocking=False)", ours)) == []
+
+
 def test_a_pickled_pile_still_answers_in_and_loops():
     # A Graph, a Branch and a Session do not pickle in 1.x; a Pile does, the nodes of a graph included.
     graph, node = a_graph()
@@ -1367,9 +1505,7 @@ def test_a_pickled_pile_still_answers_in_and_loops():
     [element] = list(pile)
     assert element in pile
     assert node.id in nodes
-    assert len(list(nodes.values())) == 2
-    [said] = heard(lambda: list(nodes))
-    assert "looping over Graph.internal_nodes" in str(said.message)
+    assert len(list(nodes)) == 2
 
 
 def test_a_pile_saved_by_1_x_still_loads():
@@ -1619,6 +1755,45 @@ TOLD = [
     ("lionagi.protocols.action.manager", "load_mcp_tools", "import it from lionagi"),
     ("lionagi.protocols.generic.log", "LogManager", "use DataLogger, of which it is another name"),
     ("lionagi.protocols.graph", "create_node", "lionagi 1.x keeps it"),
+    *(
+        (module, "Node", "make your class a subclass of Element, with a field content")
+        for module in ("lionagi", "lionagi.protocols.types", "lionagi.protocols.graph.node")
+    ),
+    *(
+        (
+            module,
+            "Graph",
+            "add each operation with Builder.add_operation and name those it waits for in depends_on=; in 2.0.0 "
+            "builder.get_graph() gives a list of them",
+        )
+        for module in ("lionagi", "lionagi.protocols.types", "lionagi.protocols.graph")
+    ),
+    *(
+        (
+            module,
+            "Edge",
+            "name the operations one waits for in depends_on= of Builder.add_operation; in 2.0.0 its when= takes "
+            "the place of a condition",
+        )
+        for module in ("lionagi", "lionagi.protocols.types", "lionagi.protocols.graph.edge")
+    ),
+    ("lionagi._errors", "RelationError", "catch OperationError, which a flow raises"),
+    (
+        "lionagi.operations",
+        "OperationGraphBuilder",
+        "import Builder from lionagi, which is the same class",
+    ),
+    ("lionagi.operations.flow", "flow", "call session.flow or session.flow_stream"),
+    (
+        "lionagi.operations.node",
+        "create_operation",
+        "use Operation of lionagi.operations, with the same operation= and parameters=",
+    ),
+    (
+        "lionagi.operations.flow",
+        "cleanup_flow_results",
+        "take what you want to keep out of operation_results of the result",
+    ),
     ("lionagi.protocols.flow_requests", "SPAWN_ALLOWED_OPERATIONS", "lionagi 1.x keeps it"),
     (
         "lionagi.protocols.messages",
@@ -1912,7 +2087,27 @@ BEFORE = "check a tool call before it runs with session.before, which 2.0.0 has"
 REGISTER = "register the function with session.before, session.after or session.on, which 2.0.0 has"
 STORE = "subscribe with session.on, and read what each run did from the store of the Session, which 2.0.0 has"
 TELL = "tell an event of your own with branch.actor.bus.emit, which 2.0.0 has"
-FIELDS = "declare a subclass of Node with the fields you want, and set them"
+FIELDS = "declare a subclass of Element with the fields you want, and set them"
+
+
+LISTED = "in 2.0.0 builder.get_graph() gives a list of the operations, and each has its status"
+
+
+def a_builder():
+    builder = lionagi.Builder()
+    builder.add_operation("chat", instruction="go")
+    return builder
+
+
+def drawing(builder):
+    with mock.patch("lionagi.operations._visualize_graph.visualize_graph"):
+        builder.visualize()
+
+
+def an_operation_of(branch):
+    operation = Operation(operation="chat", parameters={"instruction": "go"})
+    operation._branch = branch
+    return operation
 
 
 class Kept(Node):
@@ -1971,6 +2166,50 @@ METHODS_THAT_LEAVE = {
     "Node.soft_delete": (lambda s, b: Kept(content=1).soft_delete(), FIELDS),
     "Node.restore": (lambda s, b: Kept(content=1).restore(), FIELDS),
     "Node.rehash": (lambda s, b: Kept(content=1).rehash(), FIELDS),
+    "Operation.invoke": (
+        lambda s, b: an_operation_of(b).invoke(),
+        "call the method of the Branch, as await branch.communicate(...)",
+    ),
+    "Operation.request": (lambda s, b: an_operation().request, "read its parameters"),
+    "Operation.graph_id": (
+        lambda s, b: an_operation().graph_id,
+        "leave it out: lionagi does not set it",
+    ),
+    "Operation.completion_event": (
+        lambda s, b: an_operation().completion_event and None,
+        "await the flow, or subscribe to flow.operation. with session.on, which 2.0.0 has",
+    ),
+    "EscalationRequest.blocking": (
+        lambda s, b: EscalationRequest(reason="r").blocking,
+        "use its urgency, which is 'blocked' or 'fyi'",
+    ),
+    "Builder.graph": (lambda s, b: a_builder().graph, "call builder.get_graph()"),
+    "Builder.add_aggregation": (
+        lambda s, b: a_builder().add_aggregation("chat"),
+        "call add_operation with the ids of the operations it joins in depends_on=",
+    ),
+    "Builder.expand_from_result": (
+        lambda s, b: (made := a_builder()).expand_from_result([1], made.last_operation_id, "chat"),
+        "call add_operation for each item in a loop, with depends_on=",
+    ),
+    "Builder.add_conditional_branch": (
+        lambda s, b: a_builder().add_conditional_branch("chat", "chat"),
+        "add each operation with add_operation, whose when= in 2.0.0 is a function that says whether it runs",
+    ),
+    "Builder.mark_executed": (
+        lambda s, b: a_builder().mark_executed([]),
+        "leave it out: a second flow does not run again what has run",
+    ),
+    "Builder.get_unexecuted_nodes": (lambda s, b: a_builder().get_unexecuted_nodes(), LISTED),
+    "Builder.get_node_by_reference": (
+        lambda s, b: a_builder().get_node_by_reference("one"),
+        "keep the id that add_operation returns",
+    ),
+    "Builder.visualize": (
+        lambda s, b: drawing(a_builder()),
+        "draw it in the program; the guide to 2.0.0 has a function that writes a Mermaid diagram",
+    ),
+    "Builder.visualize_state": (lambda s, b: a_builder().visualize_state(), LISTED),
     "Event.assert_completed": (
         lambda s, b: an_operation().assert_completed(),
         "compare its status with EventStatus.COMPLETED",
@@ -2196,10 +2435,6 @@ def asks_what_2_0_answers_alike():
     message = branch.messages[0]
     assert message in branch.messages and [message] == list(branch.messages)
     assert session.default_branch in session.branches and len(list(session.branches)) == 1
-    graph, node = a_graph()
-    assert node.id in graph.internal_nodes and graph.internal_nodes[node.id] is node
-    assert len(list(graph.internal_nodes.values())) == 2 and len(graph.internal_edges) == 1
-    assert set(graph.internal_nodes.keys()) == {n.id for n in graph.internal_nodes.values()}
 
 
 @kept(hub=True)
@@ -2228,7 +2463,7 @@ import asyncio
 
 from pydantic import BaseModel, create_model
 
-from lionagi import Branch, Builder, Node, Session, load_mcp_tools
+from lionagi import Branch, Builder, Element, Session, load_mcp_tools
 from lionagi.operations.fields import ActionRequestModel, ActionResponseModel, Instruct, Reason
 from lionagi.operations.schema import JsonStructure
 from lionagi.testing import TestBranch
@@ -2238,6 +2473,10 @@ class Answer(BaseModel):
     value: int
     reason: Reason | None = None
     steps: list[Instruct] = []
+
+
+class Kept(Element):
+    content: int
 
 
 def add(a: int, b: int) -> int:
@@ -2267,7 +2506,7 @@ async def main():
 asyncio.run(main())
 form = create_model("Form", value=(int, ...))
 assert form(value=1).value == 1
-assert Node.from_dict(Node(content=1).to_dict()).content == 1
+assert Kept.from_dict(Kept(content=1).to_dict()).content == 1
 print("done")
 """
 

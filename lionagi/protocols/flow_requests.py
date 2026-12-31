@@ -9,6 +9,8 @@ from typing import Any, Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from lionagi._removed import module_leaves, warn_method
+
 __all__ = (
     "EscalationRequest",
     "SpawnRequest",
@@ -51,6 +53,7 @@ class EscalationRequest(_EmissionModel):
     @classmethod
     def _map_legacy_blocking(cls, data: Any) -> Any:
         if isinstance(data, dict) and "blocking" in data:
+            warn_method("EscalationRequest.blocking")
             data = dict(data)
             legacy = data.pop("blocking")
             data.setdefault("urgency", "blocked" if legacy else "fyi")
@@ -59,6 +62,7 @@ class EscalationRequest(_EmissionModel):
     @property
     def blocking(self) -> bool:
         """Deprecated back-compat alias for ``urgency == "blocked"``. Read-only."""
+        warn_method("EscalationRequest.blocking")
         return self.urgency == "blocked"
 
 
@@ -87,8 +91,6 @@ class SpawnRequest(_EmissionModel):
         description="Why this work is needed now and why it fell outside the original plan.",
     )
 
-
-from lionagi._removed import module_leaves  # noqa: E402
 
 module_leaves(__name__)
 del module_leaves
