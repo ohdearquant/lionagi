@@ -23,8 +23,8 @@ program writes with `operate`, `ReAct`, `run` and `flow` does not change much. T
 project. This record says what follows from them.
 
 **P1. A graph is kept so that each operation can know what it waits for.** The builder makes a `Graph` of `Node`s and `Edge`s, and the flow
-asks it two things: which operations come before this one, and is there a cycle. Everything else `Graph` does (paths, sorting, replacing and
-splicing nodes, a cache of neighbours, drawing) has no reader in lionagi, except the splice, which P3 is about.
+asks it two things: which operations come before this one, over which edges, and is there a cycle. Everything else `Graph` does (paths,
+sorting, replacing and splicing nodes, a cache of neighbours, drawing) has no reader in lionagi, except the splice, which P3 is about.
 
 **P2. There are two executors and a layer between them and the runtime.** `DependencyAwareExecutor` and `ReactiveExecutor` have about 1,700
 of the 2,049 lines of `operations/flow.py`. `conversation/_flow.py` puts what they do on the record of the runtime, from outside. Much of the
@@ -43,17 +43,28 @@ operation looks at what came before it.
 | `add_conditional_branch` | both branches run, since its edges have no condition, and both fail on an argument given twice |
 | `add_aggregation` | works, and sends the provider two fields of its own, `aggregation_sources` and `aggregation_count` |
 | `add_operation(inherit_context=True)` without `depends_on` | the conversation is not inherited, and nothing says so |
-| `flow(verbose=True)` | shows nothing: what it says is written below the level the logger is set to |
+| `flow(verbose=True)` | shows no progress: only a failure is written at a level the logger is set to |
 
-**P5. `Session` and `Message` are graph nodes.** From `Node` they get `content`, `embedding` and the registration that lets saved data name a
-subclass. No code in lionagi reads `embedding`. A `Session` has no use for `content` either.
+**P5. `Session` and `Message` are graph nodes.** From `Node` they get `content`, `embedding` and a registration of every subclass by its full
+name. No code in lionagi reads `embedding`. A `Session` has no use for `content` either. The registration is needed for one case only, a class
+made inside a function or inside another class: any other is found by importing the module its name gives, as a subclass of `Element` is.
+
+**P6. Some of what a flow does is wrong or is not told.** Each of these was run with a scripted model:
+
+| Case | What happens |
+| --- | --- |
+| a condition raises | the operation counts as failed, but keeps the status `PENDING`, no event says that it is over, and the stream calls it completed |
+| an operation names a Branch the Session does not have | it runs on the flow's Branch, and a line at debug level says so |
+| a second flow of a builder whose first had an operation with `inherit_context` that ran on a clone | it is refused, for the operation that has already run |
+| a gate is tried again | the second try is no gate, so its refusal closes nothing |
+| a second reactive flow of a builder | what an operation asked for in the first is done again: it is tried again, and what it added is added and run once more |
 
 | Concern | Decision |
 | --- | --- |
 | What a program writes | D1: the builder, `flow` and `flow_stream` as they are |
 | What the builder gives the flow | D2: the operations; each names those it depends on |
 | A condition | D3: `when=` of the operation |
-| The classes | D4: `Graph`, `Edge`, `EdgeCondition` and `Node` leave; `Element` takes over what is used of `Node` |
+| The classes | D4: `Graph`, `Edge`, `EdgeCondition` and `Node` leave; `Session` and `Message` are `Element`s |
 | How a flow runs | D5: one implementation, in the Session, on the runtime's record |
 | An operation that is tried again | D6: before anything that depends on it goes on |
 | The arguments of `flow` | D7: eight stay |
@@ -90,11 +101,14 @@ This program and those of the documentation run unchanged. These stay with the m
 - What a flow returns, key by key, and `FlowEvent`.
 - `SpawnRequest` and `EscalationRequest`, returned by an operation of a reactive flow.
 - A second flow of the same builder runs what was added since the first. Results of the first are given to the new operations.
+- What came before an operation reaches the model as today: the `context` of its instruction has `<id>_result` for each operation it depends on
+  that succeeded, and what the flow shares. A failed or skipped one is left out.
 
 ### D2: the graph is its operations
 
-`get_graph()` returns a tuple of `Operation`s in the order they were added. `flow` takes any iterable of them. An `Operation` says itself what
-it depends on:
+`get_graph()` returns the builder's own list of `Operation`s, in the order they were added, so what is added later is in a list that a program
+already has, as it is in a `Graph` today. `flow` takes any iterable of them and reads it once, when it begins. An `Operation` says itself what it
+depends on:
 
 ```python
 class Operation(Element):
@@ -107,15 +121,21 @@ class Operation(Element):
     inherit_context: bool  # the conversation of the first of depends_on
     is_gate: bool
     execution: Execution  # with status and response, as today
+    retry: Operation | None  # the try that followed this one (D6)
 ```
 
 - A program that makes its operations by hand writes `Operation(operation="chat", parameters={...}, depends_on=(first.id,))`.
 - `parameters` also takes a pydantic object, whose fields are the arguments. Today such an operation fails.
-- The flow checks its operations before it starts one. An id in `depends_on` that is not among them, an id that comes twice and a cycle are
-  each an `OperationError` that names the operation. So is `inherit_context` on a Branch that is not the one to inherit from, as today.
+- The flow checks its operations before it starts one. An id in `depends_on` that is not among them, an id that comes twice, a cycle and a
+  `branch_id` the Session does not have are each an `OperationError` that names the operation. So is `inherit_context` on a Branch that is not the
+  one to inherit from, as today, but only of an operation that has not run.
 - An operation that is chained inherits from the one before it. The first of a chain has nothing to inherit, and that is no error.
 - What the flow needs is in fields. `metadata` is the program's own. The keys `reference_id`, `display_name`, `is_gate`, `inherit_context`,
-  `primary_dependency` and `branch_id` have no meaning in it any more.
+  `primary_dependency`, `branch_id`, `parent_id`, `escalated_from`, `aggregation` and `runs_on_any_outcome` have no meaning in it any more, and
+  the flow writes none. The last lets an operation run whatever became of those before it. Nothing in 2.0 sets it.
+- Why an operation was skipped is its `response`, the dictionary the flow returns for it. Today it is in `metadata`, under `skip_reason_` and
+  more. So a later flow knows of a gate that refused in an earlier one, as it does now. One skipped because `when` was false has none.
+- The flow writes the Branch an operation ran on to `branch_id`, as today. One that a later flow adds can so inherit from it.
 - The state of an operation stays on it, so it runs once, whichever flow it is given to.
 
 `Operation` stays at the path it has, and so does `Builder`, now under that name only.
@@ -134,19 +154,21 @@ builder.add_operation(
 ```
 
 - It is called with the results of the operations it depends on that succeeded, by id, and with the context the flow shares. It may be async.
+  The id is the one in `depends_on`, and of an operation that was tried again the result is that of the last try.
 - It is asked last: after a gate that refused, and after operations that failed or were skipped have closed the way. When it is false the
   operation is skipped, and what depends on that alone is skipped with it, as for an edge today.
-- An error in it is that operation's failure, as today.
+- An error in it is that operation's failure. It has the status `FAILED`, and its event and the stream say so. Today they do not (P6).
 - It is given the results as the flow returns them. A condition on an edge was given them turned into dictionaries.
 - An edge's condition closed one way of several. A program that used that writes the choice out in `when`, where it can see all of them.
 - A function of the program's own with a parameter called `when` is added with `Operation(parameters={"when": ...})`.
 
-### D4: what is used of `Node` moves to `Element`
+### D4: the graph classes leave, and `Node` with them
 
 - `Session` and `Message` are `Element`s, as `Branch` is. `Message` keeps `content`, with how it is read and saved.
-- A subclass of `Element` is registered under its full name when it is defined. Until now only a subclass of `Node` was. So data of a
-  program's own class loads by the name saved in it, and a program that had a subclass of `Node` makes it one of `Element` with a field
-  `content`.
+- No class is registered any more. Saved data has the full name of its class, and loading imports the module that name gives, as it does today
+  for a subclass of `Element`. A program that had a subclass of `Node` makes it one of `Element` with a field `content`.
+- One case is lost: an object of a subclass of `Node` that was made inside a function or inside another class loaded from its saved data in the
+  process that had made the class. It is an error now, which says that the class has to be at the top of a module.
 - A Session or a message that 1.x saved still loads. What it holds in `embedding`, and a Session in `content`, goes to its `metadata` under the
   same key when it is not empty.
 - A saved `Node`, `Edge` or `Graph` of the program's own is refused. The error names the guide, which shows how to read one with `json`.
@@ -160,12 +182,14 @@ the base classes `Condition` and `Relational`.
 between, and has no public name of its own.
 
 1. It checks the operations (D2), opens the flow's row in the Session's store and holds the flow's Branch.
-2. It gives each operation its Branch, before any starts. The rules are those of ADR-0145 Amendment 3 and do not change. A clone holds
-   the conversation as it was when the flow began.
+2. It gives each operation its Branch, before any starts. The rules are those of ADR-0145 Amendment 3 and do not change. The clone of an operation
+   that inherits is filled when it starts. Any other clone holds the conversation as it was when the flow began, and that of an operation
+   added later the conversation at that moment.
 3. Each operation is a task. It waits until all it depends on are over, decides whether it runs (gates, failures, `when`), waits for its turn
    on its Branch and for a place among `max_concurrent`, and runs as a step of the flow.
 4. A reactive flow, and `flow_stream`, then reads what it returned for requests. It adds the operations asked for, which depend on this one
-   unless they were asked for as independent, and tries again what asked for that (D6).
+   unless they were asked for as independent, and tries again what asked for that (D6). An added operation is checked as in D2. One that does not
+   pass is not run and is in `dropped_spawns` with the reason, as today; an id in `depends_on` that is not in the flow is a new reason.
 5. Only then is the operation over for those that wait on it.
 6. The row is closed with how the flow ended, and with the names of the operations that completed, failed and were skipped.
 
@@ -176,23 +200,44 @@ These stay as they are, and the tests that say so stay with them:
 - A gate that refuses closes everything after it. So does a gate that fails.
 - An operation that is cancelled ends the flow, and so does a store that does not take a write. Nothing more is started.
 - Every operation that was told as queued is told as over, however the flow ends.
-- What an operation returned under `context` is merged into the context the flow shares.
+- What an operation returned under `context` is merged into the context the flow shares. If it is not a mapping the operation has failed.
+- An added operation runs on a clone, also when it names a Branch, and may not ask for `inherit_context`.
 - Closing `flow_stream` early cancels what is under way and waits until it has stopped.
 
-Two things change. An operation that is added while the flow runs, without one it follows, is given a clone of the flow's Branch and not of
-the Session's default one. The operations a flow adds are not put into the program's builder.
+These change, beside what D2, D3 and D6 say:
+
+- An operation that is added while the flow runs, without one it follows, is given a clone of the flow's Branch and not of the Session's
+  default one.
+- The operations a flow adds are not put into the program's builder. An operation that has run is not asked again what it wants added or tried
+  again, whichever flow it is given to.
+- An event has the operation's name from beginning to end. Today it changes to the name of the Branch, when that has one, once the operation
+  starts. The Branch's id is in the event.
+- When a flow ends with an error of its own, what was told as queued is told as cancelled. Today a reactive one leaves it queued, unless it was
+  cancelled or the store refused a write.
 
 ### D6: trying again comes before going on
 
-An operation that returns an `EscalationRequest` with `urgency="blocked"` is tried again with the reason in its instruction, as today. The
-second try is an operation of its own, with an id, events and a step on the record. It runs before the first is over for those that wait
-(step 4 above). They are then given its result, and it closes the way to them if it failed. If the second try asks again, a third follows, up
-to `max_spawn`.
+An operation that returns an `EscalationRequest` with `urgency="blocked"` is tried again with the reason in its instruction, as today, and
+`context["route"]` of the request goes before the urgency, as today. The second try runs before the first is over for those that wait (step 4
+above), and is the first's `retry`. If it asks again, a third follows, up to `max_spawn`. Several such requests in one result give one try after
+the other.
 
-So nothing that waits has to be told of a replacement, and no operation is moved. The result under the first id stays the request, as today.
-An operation that a later flow adds behind the first is given the result of the last try as well. Today it is given the request.
+**The second try** is an operation of its own, with an id, a name, events and a step on the record:
 
-The second try waits for a place among `max_concurrent` like any other. The first has given its own back.
+- It waits for no operation. It does wait for a place among `max_concurrent` like any other. The first has given up its own, and its turn on its
+  Branch.
+- It runs on a clone of the first's Branch, made at that moment. So it has the tools of the first and no others, and its conversation.
+- It has the parameters of the first, with the context the first was given. The request is added to that as `<first id>_result`. This is as today.
+- It is a gate if the first is. Today it is not (P6).
+
+**What those that wait are given** is the last try. Everything D3 and D5 say of an operation one depends on is asked of its last try: whether it
+failed or was refused as a gate, and what its result is. The result has the first's id, in `when` and in the context, where it is
+`<first id>_result`. Today the context has it under the id of the last try, which the program does not know. An operation that inherits the
+conversation takes that of the last try. Today it takes that of the first.
+
+So nothing that waits has to be told of a replacement, and no operation is moved. In what the flow returns each try is under its own id, and the
+result under the first id is the request, as today. An operation that a later flow adds behind the first is given the last try as well, since
+`retry` is on the first. Today the later flow tries the first again and asks the model once more (P6).
 
 ### D7: the arguments of `flow`
 
@@ -200,13 +245,13 @@ The second try waits for a place among `max_concurrent` like any other. The firs
 | --- | --- |
 | `context`, `parallel`, `max_concurrent`, `default_branch`, `needs_all_success`, `reactive`, `node_builder`, `max_spawn` | stay; `flow_stream` has them all but `parallel` and `reactive`, and so gains `needs_all_success` |
 | `verbose` | leaves; `session.on("flow.operation.")` tells of each operation |
-| `on_progress`, `on_op_complete`, `on_branch_created` | leave; `session.on("flow.operation.")`, whose events name the operation, its state and its Branch |
-| `on_operation_starting`, `on_operation_ended` | leave; what has to happen between two operations is an operation of its own between them |
-| `spawn_branch_setup` | leaves; the event `flow.operation.queued` names the Branch of an added operation before it starts |
+| `on_progress`, `on_op_complete`, `on_branch_created` | leave; `session.on("flow.operation.")`, whose events name the operation, its state and its Branch. An error in one that listens is logged and stops nothing, and an async one is not waited for |
+| `on_operation_starting`, `on_operation_ended` | leave; what has to happen between two operations is an operation of its own between them. It is skipped when the one before it failed, and cannot be put around an operation that is added |
+| `spawn_branch_setup` | leaves; the event `flow.operation.queued` names the Branch of an added operation before it starts, with the same limits |
 | `spawn_type` | leaves; a subclass of `SpawnRequest` is found as one is |
 | `executor_ref`, with `pause`, `resume` and `inject` | leaves; a `before_model` hook of the Session that waits holds every request to a model back, and an operation adds others by returning a `SpawnRequest` |
 | `merge_response_context` | leaves; a result is merged only under the key `context`, so another key keeps it out |
-| `alcall_params` | leaves; `max_concurrent` says how many run at a time, and an operation's own retries are its own |
+| `alcall_params` | leaves; `max_concurrent` says how many run at a time. The timeout, retries and pace it gave each operation of a flow that is not reactive are written in the operation: `call_params` for tools, those of the model for requests, or a function of the program's own |
 
 `max_concurrent=None` is no limit. The variable `LIONAGI_MAX_CONCURRENCY`, read for that case, leaves.
 
@@ -228,7 +273,8 @@ put into the next instruction. It becomes an entry of the context like any other
 | `Builder.visualize`, `visualize_state`, `Graph.to_networkx`, `Graph.display` and the extra `graph` | the guide has a function that writes the operations as a Mermaid diagram |
 | `create_operation` | `Operation(...)` |
 | `Operation.invoke`, `request`, `graph_id`, `completion_event` | `branch.communicate(...)` and the others, or `session.run_operation(...)`, for one operation without a flow |
-| `flow`, `flow_stream`, `cleanup_flow_results`, `DependencyAwareExecutor`, `ReactiveExecutor` of `lionagi.operations` | `Session.flow` and `Session.flow_stream` |
+| `flow`, `flow_stream`, `DependencyAwareExecutor`, `ReactiveExecutor` of `lionagi.operations` | `Session.flow` and `Session.flow_stream` |
+| `cleanup_flow_results` | a comprehension over `operation_results` |
 | `EscalationRequest.blocking` | `urgency == "blocked"` |
 | `RelationError` | nothing raises it; a flow raises `OperationError` |
 
@@ -251,12 +297,21 @@ The warnings of 1.x are a change of their own on that line.
   change.
 - The same flows, run before and after with a scripted model, give the same results, requests, order of events and rows in the store. They cover
   a chain, two that join, a gate that refuses, a failed operation with and without `needs_all_success`, added operations, a second try, an
-  inherited conversation and two flows of one builder. A difference is one that this record names.
+  inherited conversation and two flows of one builder. They are run with `flow` and with `flow_stream`. Ids are compared by the order in which
+  operations were added, and the order of events for each operation and between operations that depend on each other. A difference is one that
+  this record names.
+- The same for these together, in one flow and across two flows of one builder: a second try before a join, a gate that is tried again and
+  refuses, a gate that refused in the first flow, an operation of the second that inherits from one of the first, and one behind an operation
+  that was tried again. The second flow adds and tries again nothing that the first did.
+- A test that holds a behaviour of D5 through `on_operation_ended` or another argument that leaves is written anew and not removed.
 - `when` that is false, that is async, that raises, and that reads two results. A cycle, an unknown id and an id given twice are refused before
   a model is asked.
-- What waits for an operation that is tried again starts after the last try, with `max_concurrent=1` too.
+- What waits for an operation that is tried again starts after the last try, with `max_concurrent=1` too, and the test reads what `when` and the
+  model were given: the result of the last try, under the first id.
+- An added operation with an id in `depends_on` that the flow does not have is dropped, and the flow ends.
 - A flow that is cancelled, or whose stream is closed, while an operation is being tried again leaves no task behind and closes its row.
-- A Session, a Branch and messages that 1.x saved load, one of them with an `embedding`. A program's subclass of `Element` loads by its name.
+- A Session, a Branch and messages that 1.x saved load, one of them with an `embedding`. A program's subclass of `Element`
+  loads by its name in a process that has not imported it, and one made inside a function is refused with the reason.
 - `import lionagi` loads no module it did not load before, and `networkx` is in no requirement.
 - The test of a large flow's time passes with the limit it has.
 
@@ -268,7 +323,8 @@ The warnings of 1.x are a change of their own on that line.
   same graph both ways.
 - **A program that pauses, steers or injects from outside loses that.** The guide shows the hook that waits and the operation that adds others.
   The hook holds back requests to a model, and not an operation that asks none.
-- `on_operation_ended` could stop a flow by raising. An operation in its place has to be a gate to do that.
+- **`on_operation_ended` and `on_branch_created` could stop a flow by raising. Nothing in their place does.** A gate closes what depends on it, and
+  the rest of the flow goes on. A program that has to stop all of it cancels the task that awaits `flow`, or closes `flow_stream`.
 - lionagi draws no picture of a flow.
 - Undoing step 1 before a release is a revert. After a release it means giving programs their graphs back.
 
