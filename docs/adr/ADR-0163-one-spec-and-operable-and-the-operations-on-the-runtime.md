@@ -63,7 +63,8 @@ Out of scope:
 ### D1: one pair, that of the runtime
 
 A `Spec` is a pydantic class: a command an actor takes, or an output a run gives. An `Operable` is the table of them by name. Both stay in
-`lionagi.runtime` with the meaning ADR-0148 C1 and C2 give them, and nothing in the runtime, the backends or the handlers changes.
+`lionagi.runtime` with the meaning ADR-0148 C1 and C2 give them. Keeping them changes nothing in the runtime, the backends or the handlers. The one
+addition this record makes there is `RunRequest.read`, and it belongs to D5.
 
 `Spec`, `Operable` and `CommonMeta` of `lionagi.ln.types` leave, with the module that makes a pydantic class of them. The sentinels, `Params`,
 `DataClass`, `Meta`, `ModelConfig` and `Enum` of that package stay.
@@ -169,7 +170,8 @@ instruction holds what the program wrote. The form and the tools are in the syst
 later one, as they are today for as long as the instruction is in the history. An answer is kept as the JSON of its class, so a later turn, on
 any model, reads a value and not the command language.
 
-Each turn is told to `on_turn`. The gate, `authorize` and the hooks around a call are those of ADR-0159 D4, unchanged.
+Each turn is told to `on_turn`. The hooks around a call and around a request, `before`, `after` and `before_model`, are those of
+[ADR-0161](ADR-0161-hooks-and-events-of-a-session.md) and do not change.
 
 ### D6: the other operations
 
@@ -208,8 +210,9 @@ this comparison is on its pull request:
   one of them small. That is 80 answers for each model and form.
 - **What is counted.** Right answers, requests, tokens in and out, and turns that had to be repaired.
 - **The bar.** Over all three models the new form has at least as many right answers as the old. On no model does it have more than four fewer
-  of the 80. The eighth task is counted by itself as well, because the old form answers before it has seen a result.
-- **A miss by one or two answers**, in the total or on a model, is within chance. The models it concerns are run again once with twenty of each
+  of the 80. The eighth task has a bar of its own, because the old form answers it before it has seen a result and this is what the change
+  is for: over the three models, 30 runs, the new form has at least as many right answers to it as the old. All three have to hold.
+- **A miss by one or two answers**, in the total, on a model or on the eighth task, is within chance. The models it concerns are run again once with twenty of each
   task, in both forms, and the larger sample is what counts, against the same share: eight fewer of 160. There is no third run.
 - **If it is missed**, step 2 does not land. What failed is written here, and either the guidance is changed and all of it is run again, or
   D5 is withdrawn. Step 1 stands without it.

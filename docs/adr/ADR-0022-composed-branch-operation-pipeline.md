@@ -196,6 +196,9 @@ truth; it is not evidence that two schema owners are desirable.
 
 ### D2 — One generated `Operative` separates model-request and runtime-response fields
 
+> **[ADR-0163](ADR-0163-one-spec-and-operable-and-the-operations-on-the-runtime.md) D5 and D7 propose** that `Operative` leaves and that the
+> action fields are filled from the calls a run made.
+
 The coordinator signature and schema factories are:
 
 ```python
