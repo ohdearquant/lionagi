@@ -1033,6 +1033,39 @@ def a_pile_from_its_saved_form():
     Pile.from_dict(PILE.to_dict())  # said
 
 
+class Job(Element):
+    title: str = ""
+
+
+class Invoice(Element):
+    total: int = 0
+
+
+@use("from-dict-other", named="Invoice", asked="Job")
+def loading_another_class_than_the_one_asked_for():
+    data = Invoice(total=3).to_dict()
+    assert type(Job.from_dict(data)) is Invoice  # said
+
+
+@use("from-dict-other", named="Invoice", asked="Job")
+def loading_another_class_from_json():
+    text = Invoice(total=3).to_json()
+    assert type(Job.from_json(text)) is Invoice  # said
+
+
+class LateInvoice(Invoice):
+    days: int = 0
+
+
+@kept
+def loading_the_class_asked_for_or_one_under_it():
+    late = LateInvoice(days=3).to_dict()
+    assert type(LateInvoice.from_dict(late)) is LateInvoice
+    assert type(Invoice.from_dict(late)) is LateInvoice
+    assert type(Element.from_dict(late)) is LateInvoice
+    assert type(Job.from_dict({"title": "a"})) is Job
+
+
 @use("progression", name="Progression")
 def making_a_progression():
     Progression(order=[])  # said

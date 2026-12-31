@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_valid
 
 from lionagi._class_registry import _cut, _quoted, get_class
 from lionagi._moved import resolve as _resolve_moved
+from lionagi._removed import warn_removed
 from lionagi.ln._json_dump import get_orjson_default, json_dumps
 from lionagi.ln._json_load import json_loads
 from lionagi.ln._utils import now_utc
@@ -194,6 +195,13 @@ class Element(BaseModel):
                 # schema. The class already restoring stops here: a from_dict of its own that calls
                 # super() into this one would otherwise run a second time for the same data.
                 if subcls_type is not cls:
+                    if subcls != cls.class_name(full=True) and not issubclass(subcls_type, cls):
+                        warn_removed(
+                            "from-dict-other",
+                            passed_on=True,
+                            named=subcls_type.__name__,
+                            asked=cls.__name__,
+                        )
                     data["metadata"] = metadata
                     return subcls_type.from_dict(data)
         data["metadata"] = metadata
