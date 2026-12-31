@@ -266,6 +266,11 @@ REMOVED: dict[str, tuple[str, str]] = {
         "looping over Graph.{name}",
         "loop over Graph.{name}.values(), since in 2.0.0 it is a dict by id and looping over it gives the ids",
     ),
+    # #6069
+    "from-dict-other": (
+        "loading saved data of a {named} with {asked}.from_dict",
+        "load it with Element.from_dict, or with its own class",
+    ),
 }
 
 # The names `Branch` gains in 2.0.0. It is asked for an operation before the functions that were registered.
