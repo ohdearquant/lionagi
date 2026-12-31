@@ -6,16 +6,16 @@ import logging
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
-from pydantic import BaseModel, create_model
+from pydantic import BaseModel, Field, create_model
 
 from lionagi._errors import ExecutionError
 from lionagi.libs.schema.as_readable import as_readable
 from lionagi.libs.validate.common_field_validators import validate_model_to_type
-from lionagi.ln.types import Spec
 from lionagi.protocols.messages._context import _react_context
 
+from .._answer import declared
 from .._defaults import STANDARD_REMOVED_KWARGS, make_parse_param
-from .._guards import reject_removed_kwargs
+from .._guards import refuse_operable, reject_removed_kwargs
 from ..fields import Instruct
 from ..types import ActionParam, ChatParam, HandleValidation, InterpretParam, ParseParam
 from .utils import Analysis, ReActAnalysis
@@ -199,6 +199,7 @@ def prepare_react_kw(  # noqa: N802
     )
 
     resp_ctx = dict(response_kwargs or {})
+    refuse_operable(response_format)  # now, and not when the rounds are over
     if response_format:
         resp_ctx["response_format"] = response_format
 
@@ -237,7 +238,7 @@ async def ReAct_v1(  # noqa: N802  # public name preserves the ReAct acronym
     resp_ctx: dict | None = None,
     reasoning_effort: Literal["low", "medium", "high"] | None = None,
     reason: bool = False,
-    field_models: list[Spec] | None = None,
+    field_models: list[type[BaseModel]] | None = None,
     handle_validation: HandleValidation = "raise",
     invoke_actions: bool = True,
     clear_messages=False,
@@ -276,15 +277,15 @@ async def ReAct_v1(  # noqa: N802  # public name preserves the ReAct acronym
 
 
 def handle_field_models(
-    field_models: list[Spec] | None,
+    field_models: list[type[BaseModel]] | None,
     intermediate_response_options: B | list[B] | None = None,
     intermediate_listable: bool = False,
     intermediate_nullable: bool = False,
-):
-    """The declared fields, then one for the intermediate responses when any is asked for."""
-    fields = [field_models] if isinstance(field_models, Spec) else list(field_models or ())
+) -> list[type[BaseModel]]:
+    """The classes given, then one with the field of the intermediate responses when any is asked for."""
+    added = list(declared(field_models))
     if not intermediate_response_options:
-        return fields
+        return added
 
     options = intermediate_response_options
     choices = {}
@@ -295,16 +296,16 @@ def handle_field_models(
             raise ValueError(f"Field '{name}' already exists")
         choices[name] = (type_ | None, ...)
 
-    spec = Spec(
-        create_model("IntermediateResponseOptions", **choices),
-        name="intermediate_response_options",
+    type_ = create_model("IntermediateResponseOptions", **choices)
+    if intermediate_listable:
+        type_ = list[type_]
+    if intermediate_nullable:
+        type_ = type_ | None
+    field = Field(
+        None if intermediate_nullable else ...,
         description="Intermediate deliverable outputs. fill as needed ",
     )
-    if intermediate_listable:
-        spec = spec.as_listable()
-    if intermediate_nullable:
-        spec = spec.as_nullable()
-    return [*fields, spec]
+    return [*added, create_model("Intermediate", intermediate_response_options=(type_, field))]
 
 
 async def ReActStream(  # noqa: N802  # public name preserves the ReAct acronym
@@ -317,7 +318,7 @@ async def ReActStream(  # noqa: N802  # public name preserves the ReAct acronym
     resp_ctx: dict | None = None,
     reasoning_effort: Literal["low", "medium", "high"] | None = None,
     reason: bool = False,
-    field_models: list[Spec] | None = None,
+    field_models: list[type[BaseModel]] | None = None,
     handle_validation: HandleValidation = "raise",
     invoke_actions: bool = True,
     clear_messages=False,

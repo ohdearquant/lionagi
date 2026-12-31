@@ -12,7 +12,7 @@ from uuid import UUID
 import pytest
 from pydantic import BaseModel, field_serializer
 
-from lionagi.ln.types import DataClass, Params, Spec, Unset
+from lionagi.ln.types import DataClass, Params, Unset
 
 
 class ProjectionColor(Enum):
@@ -65,7 +65,6 @@ class ProjectionParams(Params):
     path: Path
     timestamp: dt.datetime
     color: ProjectionColor
-    spec: Spec
     identifier: UUID
     decimal: Decimal
     date: dt.date
@@ -89,7 +88,6 @@ def _projection_params() -> ProjectionParams:
         path=Path("runs/current"),
         timestamp=dt.datetime(2026, 8, 16, 12, 30, 45),
         color=ProjectionColor.BLUE,
-        spec=Spec(name="label"),
         identifier=UUID("12345678-1234-5678-1234-567812345678"),
         decimal=Decimal("12.50"),
         date=dt.date(2026, 8, 16),
@@ -111,7 +109,6 @@ def test_python_mode_preserves_native_nested_values():
     assert projected["path"] == Path("runs/current")
     assert projected["timestamp"] == dt.datetime(2026, 8, 16, 12, 30, 45)
     assert projected["color"] is ProjectionColor.BLUE
-    assert projected["spec"] is value.spec
     assert projected["identifier"] == UUID("12345678-1234-5678-1234-567812345678")
     assert projected["decimal"] == Decimal("12.50")
     assert projected["date"] == dt.date(2026, 8, 16)
@@ -165,7 +162,6 @@ def test_json_mode_recurses_through_the_internal_serializer():
     assert projected["path"] == "runs/current"
     assert projected["timestamp"] == "2026-08-16T12:30:45"
     assert projected["color"] == "blue"
-    assert projected["spec"] == {"metadata": [{"key": "name", "value": "label"}]}
     assert projected["identifier"] == "12345678-1234-5678-1234-567812345678"
     assert projected["decimal"] == "12.50"
     assert projected["date"] == "2026-08-16"

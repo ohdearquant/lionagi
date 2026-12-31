@@ -21,7 +21,6 @@ from .fuzzy import (
     to_dict,
 )
 from .types import (
-    CommonMeta,
     DataClass,
     Enum,
     KeysDict,
@@ -31,10 +30,8 @@ from .types import (
     MaybeUnset,
     Meta,
     ModelConfig,
-    Operable,
     Params,
     SingletonType,
-    Spec,
     T,
     Undefined,
     UndefinedType,
@@ -143,9 +140,6 @@ __all__ = (
     "KeysDict",
     "KeysLike",
     "T",
-    "Spec",
-    "CommonMeta",
-    "Operable",
     # is_ssrf_safe, lazy_import
     "is_ssrf_safe",
     "LazyInit",

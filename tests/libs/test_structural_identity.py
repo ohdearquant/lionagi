@@ -26,7 +26,6 @@ from lionagi.ln.types import (
     Meta,
     ModelConfig,
     Params,
-    Spec,
     Undefined,
     UnhashableStructuralValueError,
     Unset,
@@ -78,7 +77,6 @@ def test_mapping_order_is_structural_but_mutable_values_are_not_hashable():
 
     pairs = (
         (Meta("config", first), Meta("config", reordered)),
-        (Spec(int, config=first), Spec(int, config=reordered)),
         (ValueParams(payload=first), ValueParams(payload=reordered)),
     )
 
@@ -107,7 +105,6 @@ def test_structural_atoms_are_type_sensitive():
 
     assert Meta("value", True) != Meta("value", 1)
     assert Meta("value", 1) != Meta("value", 1.0)
-    assert Spec(int, default=True) != Spec(int, default=1)
     assert ValueParams(payload=True) != ValueParams(payload=1)
     assert ValueParams(payload=1) != ValueParams(payload=1.0)
     assert ValueParams(payload={True: "value"}) != ValueParams(payload={1: "value"})
@@ -122,11 +119,10 @@ def test_structural_atoms_are_type_sensitive():
 def test_callable_typing_forms_are_immutable_structural_values(annotation):
     from lionagi.ln._structural import _try_stable_cache_key
 
-    spec = Spec(annotation, marker="callable")
+    value = Meta("annotation", annotation)
 
-    assert _try_stable_cache_key(spec) is not None
-    assert hash(spec) == hash(Spec(annotation, marker="callable"))
-    assert spec.annotated() is Spec(annotation, marker="callable").annotated()
+    assert _try_stable_cache_key(value) is not None
+    assert hash(value) == hash(Meta("annotation", annotation))
 
 
 @pytest.mark.parametrize("annotation", (list[Any], Callable[..., NoReturn]))
@@ -134,14 +130,6 @@ def test_public_typing_singletons_are_cache_stable_on_supported_runtimes(annotat
     from lionagi.ln._structural import _try_stable_cache_key
 
     assert _try_stable_cache_key(annotation) is not None
-    assert _try_stable_cache_key(Spec(annotation, marker="any")) is not None
-    assert (
-        Spec(annotation, marker="any").annotated()
-        is Spec(
-            annotation,
-            marker="any",
-        ).annotated()
-    )
 
 
 def test_path_values_are_immutable_structural_atoms():
@@ -1005,81 +993,6 @@ def test_singleton_cache_keys_subclasses_by_identity():
     assert type(beta) is BetaSingleton
 
 
-def test_spec_annotation_cache_is_type_sensitive_and_bypasses_typing_cache():
-    class Alpha(metaclass=_EqualType):
-        pass
-
-    class Beta(metaclass=_EqualType):
-        pass
-
-    alpha = Spec(Alpha, marker="same").annotated()
-    beta = Spec(Beta, marker="same").annotated()
-
-    assert alpha is not beta
-    assert alpha.__origin__ is Alpha
-    assert beta.__origin__ is Beta
-
-
-def test_nested_type_identity_survives_generic_nullable_materialization():
-    class Alpha(metaclass=_EqualType):
-        pass
-
-    class Beta(metaclass=_EqualType):
-        pass
-
-    alpha = Spec(list[Alpha], marker="generic").annotated()
-    beta = Spec(list[Beta], marker="generic").annotated()
-    nullable_alpha = Spec(Alpha, nullable=True).annotated()
-    nullable_beta = Spec(Beta, nullable=True).annotated()
-
-    assert alpha.__origin__.__args__[0] is Alpha
-    assert beta.__origin__.__args__[0] is Beta
-    assert nullable_alpha.__origin__.__args__[0] is Alpha
-    assert nullable_beta.__origin__.__args__[0] is Beta
-
-
-def test_stable_annotation_is_constructed_once_under_concurrency():
-    spec = Spec(int, marker="concurrent")
-
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        results = tuple(pool.map(lambda _: spec.annotated(), range(64)))
-
-    assert all(result is results[0] for result in results)
-
-
-def test_uncached_annotated_adapter_preserves_public_typing_reflection():
-    alias = Spec(int, marker="reflection").annotated()
-
-    assert get_origin(alias) is Annotated
-    assert get_args(alias)[0] is int
-    assert get_args(alias)[1].key == "marker"
-
-
-def test_spec_annotation_cache_distinguishes_bool_and_int_metadata():
-    boolean = Spec(int, cache_probe=True).annotated()
-    integer = Spec(int, cache_probe=1).annotated()
-
-    assert boolean is not integer
-    assert boolean.__metadata__[0].value is True
-    assert integer.__metadata__[0].value == 1
-    assert type(integer.__metadata__[0].value) is int
-
-
-def test_spec_annotation_cache_distinguishes_signed_zero_metadata():
-    positive = Spec(int, cache_probe=0.0).annotated()
-    negative = Spec(int, cache_probe=-0.0).annotated()
-
-    assert positive is not negative
-    assert math.copysign(1.0, positive.__metadata__[0].value) == 1.0
-    assert math.copysign(1.0, negative.__metadata__[0].value) == -1.0
-
-
-def test_mutable_spec_metadata_opts_out_of_annotation_cache():
-    spec = Spec(int, payload={"value": 1})
-
-    assert spec.annotated() is not spec.annotated()
-
-
 def test_a_pinning_declaration_is_not_admitted_to_the_stable_key_caches():
     """Identity is not a sound key for a callable that no name ever reached."""
     from lionagi.ln._structural import _try_stable_cache_key
@@ -1087,147 +1000,8 @@ def test_a_pinning_declaration_is_not_admitted_to_the_stable_key_caches():
     assert _try_stable_cache_key(_Payload(_dynamic_function(b"x" * 16))) is None
 
 
-class _Captured:
-    """A plain class, so the closure capture below can be weakly referenced."""
-
-
-def _annotation_capture_ref():
-    """A closure validator over a fresh payload, and a weak reference to that payload."""
-    captured = _Captured()
-
-    def validator(value, _held=captured):
-        return value
-
-    return validator, weakref.ref(captured)
-
-
-def test_a_materialized_annotation_does_not_retain_a_closure_capture():
-    from lionagi.ln.types._annotation import _materialize_annotation
-    from lionagi.ln.types.base import Meta
-
-    validator, captured_ref = _annotation_capture_ref()
-    metadata = (Meta(key="validator", value=validator),)
-    _materialize_annotation(
-        owner=("declaration", int, metadata),
-        base_type=int,
-        metadata=metadata,
-        sentinel_predicate=lambda _: False,
-    )
-    del validator, metadata
-    gc.collect()
-
-    assert captured_ref() is None
-
-
-def test_the_annotation_capture_probe_can_report_a_live_capture():
-    """Control: without this, the test above passes on a probe that never sees anything."""
-    validator, captured_ref = _annotation_capture_ref()
-    gc.collect()
-    assert captured_ref() is not None
-
-    del validator
-    gc.collect()
-    assert captured_ref() is None
-
-
-def _shared_caches() -> dict[str, Any]:
-    from lionagi.ln._structural import _stable_dataclass_keys
-    from lionagi.ln.types._annotation import _annotation_cache
-    from lionagi.ln.types._pydantic import _model_type_cache
-
-    return {
-        "annotation": _annotation_cache,
-        "model": _model_type_cache,
-        "projection": _stable_dataclass_keys,
-    }
-
-
-def _outlives_its_only_name(drive: Callable[[Spec], Any], keep: str) -> tuple[bool, int]:
-    """Whether a validator survives losing its only name, with one cache left holding.
-
-    Every other cache the drive touched is emptied before collection, so what survives
-    is attributable to `keep` and not to a layer the drive happened to warm.
-    """
-    caches = _shared_caches()
-    for cache in caches.values():
-        cache._cache.clear()
-
-    module = types.ModuleType("_withdrawn_validator_module")
-    exec("def validate(cls, value):\n    return value\n", module.__dict__)
-    sys.modules["_withdrawn_validator_module"] = module
-    validator = module.validate
-    ref = weakref.ref(validator)
-    try:
-        spec = Spec(int, name="checked", validator=validator)
-        drive(spec)
-        del spec
-    finally:
-        del module.validate, validator
-        sys.modules.pop("_withdrawn_validator_module", None)
-        del module
-
-    for name, cache in caches.items():
-        if name != keep:
-            cache._cache.clear()
-    stored = len(caches[keep]._cache)
-    for _ in range(3):
-        gc.collect()
-    try:
-        return ref() is not None, stored
-    finally:
-        for cache in caches.values():
-            cache._cache.clear()
-
-
-def _build_probe_model(spec: Spec) -> None:
-    from pydantic import BaseModel
-
-    from lionagi.ln.types import _pydantic
-    from lionagi.ln.types.operable import Operable
-
-    _pydantic.create_model(Operable((spec,), name="Probe"), "Probe", base_type=BaseModel)
-
-
-def test_the_annotation_cache_releases_a_validator_that_lost_its_only_name():
-    alive, stored = _outlives_its_only_name(lambda spec: spec.annotated(), keep="annotation")
-
-    assert stored == 1, "the annotation cache stored nothing, so this arm reports nothing"
-    assert alive is False
-
-
-def test_the_model_cache_releases_a_validator_that_lost_its_only_name():
-    alive, stored = _outlives_its_only_name(_build_probe_model, keep="model")
-
-    assert stored == 1, "the model cache stored nothing, so this arm reports nothing"
-    assert alive is False
-
-
-def test_the_projection_cache_releases_a_declaration_that_lost_its_only_name():
-    from lionagi.ln._structural import _try_stable_cache_key
-
-    alive, stored = _outlives_its_only_name(_try_stable_cache_key, keep="projection")
-
-    assert stored >= 1, "the projection cache stored nothing, so this arm reports nothing"
-    assert alive is False
-
-
-def test_the_withdrawn_name_probe_reports_a_validator_something_still_holds():
-    """Control: the three arms above pass on a probe that cannot see a live validator."""
-    held: list[Any] = []
-
-    def drive(spec: Spec) -> None:
-        held.append(spec.annotated())
-
-    alive, _ = _outlives_its_only_name(drive, keep="annotation")
-
-    assert alive is True
-
-
-def test_the_declaration_types_this_cache_keys_on_are_weakly_referenceable():
-    """The projection cache stores only a weakly-held key, so these must be able to be one."""
+def test_the_declaration_type_this_cache_keys_on_is_weakly_referenceable():
+    """The projection cache stores only a weakly-held key, so it must be able to be one."""
     from lionagi.ln._structural import _IdentityKey
-    from lionagi.ln.types.operable import Operable
 
-    spec = Spec(int, name="checked")
-    for declaration in (Meta(key="k", value=1), spec, Operable((spec,), name="Probe")):
-        assert _IdentityKey(declaration).holds_weakly, type(declaration).__name__
+    assert _IdentityKey(Meta(key="k", value=1)).holds_weakly

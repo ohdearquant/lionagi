@@ -14,7 +14,6 @@ from lionagi.ln.types import (
     DataClass,
     ModelConfig,
     Params,
-    Spec,
     Undefined,
     Unset,
     is_sentinel,
@@ -1248,13 +1247,3 @@ def test_batch_paths_preserve_the_custom_is_sentinel_override_seam():
     assert current.to_dict() == {"value": "present"}
     with pytest.raises(ValueError, match="Missing required parameter: derived"):
         current.with_updates(value="changed")
-
-
-def test_spec_omits_unresolved_base_type_through_the_explicit_json_projection():
-    spec = Spec()
-
-    assert spec.base_type is Undefined
-    assert spec.annotation is Any
-    assert spec.to_dict(mode="json") == {"metadata": []}
-    with pytest.raises(TypeError, match="UndefinedType"):
-        json_dumps(spec, as_loaded=True)

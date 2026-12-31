@@ -14,3 +14,13 @@ def reject_removed_kwargs(kwargs: dict, removed: dict[str, str], *, where: str) 
             f"{name!r} (use {removed[name]})" if removed[name] else repr(name) for name in hit
         )
         raise TypeError(f"{where}() no longer accepts {detail}")
+
+
+def refuse_operable(form: object) -> None:
+    """An `Operable` is the commands of an actor. 1.x took one of its own as a form and gave back the text."""
+    from lionagi.runtime import Operable
+
+    if isinstance(form, Operable):
+        raise TypeError(
+            "response_format takes a pydantic class or a dict, and an Operable is the commands of an actor"
+        )

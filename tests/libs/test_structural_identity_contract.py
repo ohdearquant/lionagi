@@ -12,7 +12,6 @@ _AUTHORITIES = frozenset(
     {
         "lionagi.ln.types.base.Params",
         "lionagi.ln.types.base.Meta",
-        "lionagi.ln.types.spec.Spec",
     }
 )
 _EXPECTED = frozenset(

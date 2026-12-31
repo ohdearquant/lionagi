@@ -7,24 +7,6 @@ from lionagi import Branch
 from lionagi.operations.operate.operate import prepare_operate_kw
 
 
-def test_prepare_operate_kw_rejects_invalid_field_model_entry():
-    """field_models containing something other than a Spec is passed through to
-    operate() where _specs_from_fields raises TypeError. prepare_operate_kw
-    no longer validates field_models itself (single-construction path is in
-    operate()). Verify the invalid entry is forwarded in the returned dict."""
-    branch = Branch()
-    result = prepare_operate_kw(branch, field_models=[object()])
-    # field_models is forwarded unchanged; error surfaces later in operate()
-    assert result["field_models"] is not None
-    assert len(result["field_models"]) == 1
-
-
-# Additional prepare_operate_kw coverage — field_models
-
-
-from lionagi.ln.types import Spec
-
-
 def test_prepare_operate_kw_instruct_as_dict():
     """instruct=dict is converted to Instruct (line 107)."""
     branch = Branch()
@@ -33,24 +15,10 @@ def test_prepare_operate_kw_instruct_as_dict():
 
 
 def test_prepare_operate_kw_reason_flag_sets_instruct_reason():
-    """reason=True is forwarded to operate() via the return dict (reason key)
-    so the single construction path in operate() can build the Operative.
-    prepare_operate_kw no longer constructs the Operative itself."""
+    """operate() makes the class of the answer, so reason=True is passed on to it."""
     branch = Branch()
     result = prepare_operate_kw(branch, reason=True)
-    # operative construction is deferred to operate(); reason is forwarded
     assert result["reason"] is True
-    assert result["operative"] is None
-
-
-def test_prepare_operate_kw_field_models_with_spec():
-    """Spec in field_models is forwarded unchanged to operate()."""
-    branch = Branch()
-    spec = Spec(str, name="label")
-    result = prepare_operate_kw(branch, field_models=[spec])
-    assert result["field_models"] == [spec]
-    assert spec.base_type is str
-    assert result["operative"] is None
 
 
 # operate() function direct tests — various branches
@@ -175,103 +143,17 @@ async def test_operate_dict_result_action_requests_dict_path():
 
 
 @pytest.mark.asyncio
-async def test_operate_with_field_models_builds_operative():
-    """operate() with field_models builds an operative (lines 286-314)."""
+async def test_operate_with_reason_alone_asks_for_the_reason():
+    """There is no response_format, no action and no added field, and the model is still asked for a form."""
     branch = Branch()
+    asked = []
 
-    class FakeResult(BaseModel):
-        label: str
-
-    async def fake_middle(b, ins, cctx, pctx, clear, **kw):
-        # Return a dict that can be parsed — skip_validation=True to avoid parse
-        return {"label": "test_value"}
-
-    fm = Spec(str, name="label")
-    chat_param = ChatParam(imodel=branch.chat_model)
-    result = await operate(
-        branch,
-        "test",
-        chat_param,
-        field_models=[fm],
-        skip_validation=True,
-        invoke_actions=False,
-        middle=fake_middle,
-    )
-    assert result == {"label": "test_value"}
-
-
-# TypeError raised at new boundary (_specs_from_fields) before model call.
-
-
-@pytest.mark.asyncio
-async def test_operate_invalid_field_models_raises_before_model_call():
-    """operate() raises TypeError('Expected Spec') for invalid
-    field_models entries at _specs_from_fields(), i.e. BEFORE
-    the middle/model layer is invoked.  A mock middle is injected that fails
-    loudly if called — ensuring a missed raise would be detected."""
-    branch = Branch()
-
-    async def _should_not_be_called(*args, **kwargs):
-        pytest.fail("middle was called — TypeError was NOT raised before the model call")
-
-    chat_param = ChatParam(imodel=branch.chat_model)
-
-    with pytest.raises(TypeError, match="Expected Spec"):
-        await operate(
-            branch,
-            "test_invalid_field_models",
-            chat_param,
-            field_models=[object()],  # invalid entry — not a Spec
-            skip_validation=False,
-            invoke_actions=False,
-            middle=_should_not_be_called,
-        )
-
-
-# Lock-in: reason=True alone (no response_format / actions / field_models)
-# takes the Operative-construction branch (operate.py:215).
-
-
-@pytest.mark.asyncio
-async def test_operate_reason_only_constructs_operative_with_reason_field():
-    """operate(..., reason=True) with no response_format/actions/field_models
-    must enter the Operative-construction branch (operate.py:215) and produce
-    a response_format that includes a 'reason' field.  The generated response
-    type is injected into _cctx before middle is called, so we capture it."""
-    branch = Branch()
-
-    captured_response_format = {}
-
-    async def capturing_middle(b, ins, cctx, pctx, clear, **kw):
-        # Capture the response_format that operate() materialised for this call.
-        captured_response_format["fmt"] = cctx.response_format
-        # Return a minimal instance of the captured model so downstream code
-        # does not raise on type checks.
-        if cctx.response_format is not None:
-            try:
-                return cctx.response_format()
-            except Exception:
-                pass
-        return {}
+    async def middle(b, ins, cctx, pctx, clear, **kw):
+        asked.append(cctx.response_format)
+        return cctx.response_format()
 
     chat_param = ChatParam(imodel=branch.chat_model)
     await operate(
-        branch,
-        "reason only test",
-        chat_param,
-        reason=True,
-        skip_validation=True,
-        invoke_actions=False,
-        middle=capturing_middle,
+        branch, "reason only", chat_param, reason=True, invoke_actions=False, middle=middle
     )
-
-    fmt = captured_response_format.get("fmt")
-    assert fmt is not None, (
-        "reason=True should have triggered Operative construction and set a "
-        "response_format on the chat context"
-    )
-    # The materialised model must have a 'reason' field.
-    assert "reason" in fmt.model_fields, (
-        f"'reason' field missing from generated response_format {fmt}; "
-        "Operative was not constructed or reason spec was dropped"
-    )
+    assert list(asked[0].model_fields) == ["reason"]

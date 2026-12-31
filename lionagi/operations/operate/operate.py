@@ -2,15 +2,15 @@
 # SPDX-License-Identifier: Apache-2.0
 
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Literal, Union
+from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, JsonValue
 
 from lionagi.ln import AlcallParams, is_pydantic_model_class
-from lionagi.ln.types import Spec
 from lionagi.protocols.generic import ID
 from lionagi.protocols.messages import Instruction, SenderRecipient
 
+from .._answer import declared, request_class, response_class
 from .._defaults import STANDARD_REMOVED_KWARGS, make_parse_param
 from ..fields import Instruct
 from ..types import (
@@ -26,20 +26,6 @@ from ..types import (
 if TYPE_CHECKING:
     from lionagi.conversation import Branch, iModel
     from lionagi.protocols.action.tool import ToolRef
-
-    from .operative import Operative
-
-
-def _specs_from_fields(field_models: list) -> dict | None:
-    if not field_models:
-        return None
-    fields_dict = {}
-    for fm in field_models:
-        if not isinstance(fm, Spec):
-            raise TypeError(f"Expected Spec, got {type(fm)}")
-        if fm.name:
-            fields_dict[fm.name] = fm
-    return fields_dict or None
 
 
 def prepare_operate_kw(
@@ -61,14 +47,13 @@ def prepare_operate_kw(
     skip_validation: bool = False,
     handle_validation: HandleValidation = "return_value",
     tools: "ToolRef | None" = None,
-    operative: "Operative | None" = None,
     response_format: type[BaseModel] | None = None,
     actions: bool = False,
     reason: bool = False,
     call_params: AlcallParams | None = None,
     action_strategy: Literal["sequential", "concurrent"] = "concurrent",
     verbose_action: bool = False,
-    field_models: list[Spec] | None = None,
+    field_models: list[type[BaseModel]] | None = None,
     clear_messages: bool = False,
     middle: Middle | None = None,
     **kwargs,
@@ -138,8 +123,6 @@ def prepare_operate_kw(
         "invoke_actions": invoke_actions,
         "skip_validation": skip_validation,
         "clear_messages": clear_messages,
-        # Branch.operate() always sets operative=None so the single-construction block in operate() owns it.
-        "operative": None,
         "middle": middle,
         "field_models": field_models,
         "reason": instruct.reason,
@@ -157,8 +140,7 @@ async def operate(
     skip_validation: bool = False,
     clear_messages: bool = False,
     reason: bool = False,
-    field_models: list[Spec] | None = None,
-    operative: Union["Operative", None] = None,
+    field_models: list[type[BaseModel]] | None = None,
     middle: Middle | None = None,
 ) -> BaseModel | dict | str | None:
     """Execute one branch turn via Middle, optionally parse structured output and invoke tool actions."""
@@ -191,23 +173,16 @@ async def operate(
         elif isinstance(chat_param.response_format, BaseModel):
             model_class = type(chat_param.response_format)
 
-    fields_dict = _specs_from_fields(field_models)
-
-    if not operative and (model_class or action_param or fields_dict or reason):
-        from .step import Step
-
-        operative = Step.request_operative(
-            base_type=model_class,
-            reason=reason,
-            actions=bool(action_param),
-            fields=fields_dict,
-        )
-        operative = Step.respond_operative(operative)
-
-        response_fmt = operative.response_type or model_class
-        if response_fmt:
-            _cctx = _cctx.with_updates(response_format=response_fmt)
-            _pctx = _pctx.with_updates(response_format=response_fmt)
+    answer = None
+    added = declared(field_models)
+    if model_class or action_param or added or reason:
+        # A model is shown the name in the title of the form, and 1.x called a form without a class this.
+        name = model_class.__name__ if model_class else "Operative"
+        actions = bool(action_param)
+        asked = request_class(name, model_class, reason=reason, actions=actions, added=added)
+        answer = response_class(name, asked, actions=actions)
+        _cctx = _cctx.with_updates(response_format=answer)
+        _pctx = _pctx.with_updates(response_format=answer)
 
     if middle is None:
         from ..communicate.communicate import communicate
@@ -255,7 +230,7 @@ async def operate(
         return result
 
     # Inspect ANY BaseModel result, not just model_class: actions=True with no caller response_format
-    # materializes an operative type while model_class stays None, so gating on model_class silently skips tools.
+    # still has a form to answer in while model_class stays None, so gating on model_class silently skips tools.
     if isinstance(result, BaseModel):
         requests = getattr(result, "action_requests", None)
         declared_strategy = getattr(result, "action_strategy", None)
@@ -311,10 +286,10 @@ async def operate(
     if branch._context_providers:
         await branch._context_providers.gather_writeback(branch, action_response_models)
 
-    if operative is not None and isinstance(result, BaseModel):
-        operative.response_model = result
-        operative.update_response_model(data={"action_responses": action_response_models})
-        return operative.response_model
+    if answer is not None and isinstance(result, BaseModel):
+        return answer.model_validate(
+            {**result.model_dump(), "action_responses": action_response_models}
+        )
 
     if isinstance(result, dict):
         result["action_responses"] = action_response_models

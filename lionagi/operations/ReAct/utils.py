@@ -61,7 +61,7 @@ class ReActAnalysis(BaseModel):
         ),
     )
 
-    # action_requests/action_responses are added dynamically by Step.request_operative()
+    # action_requests/action_responses are added by operate()
     # when actions=True — not defined here.
 
 

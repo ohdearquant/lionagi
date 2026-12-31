@@ -17,10 +17,11 @@ from lionagi.ln import (
 )
 from lionagi.ln.fuzzy import FuzzyMatchKeysParams
 from lionagi.ln.types import Undefined
-from lionagi.operations.schema.structure import Structure
+from lionagi.operations.schema.json_structure import JsonStructure
 from lionagi.protocols.messages import AssistantResponse
 
 from .._defaults import get_default_parse_call as get_default_call
+from .._guards import refuse_operable
 from ..types import (
     ExtractionError,
     HandleValidation,
@@ -32,7 +33,6 @@ from ..types import (
 
 if TYPE_CHECKING:
     from lionagi.conversation import Branch
-    from lionagi.ln.types import Operable
 
 
 logger = logging.getLogger(__name__)
@@ -101,8 +101,8 @@ class _ReformatAttempts:
 
 
 def _try_propagate_structure(content: Any, parse_param: "ParseParam") -> "ParseParam":
-    """If parse_param has no Structure yet, pull _structure_instance from instruction content."""
-    if not isinstance(parse_param.structure, Structure) and content is not None:
+    """If parse_param has no JsonStructure yet, pull _structure_instance from instruction content."""
+    if not isinstance(parse_param.structure, JsonStructure) and content is not None:
         si = getattr(content, "_structure_instance", None)
         if si is not None:
             return parse_param.with_updates(structure=si)
@@ -115,7 +115,6 @@ def prepare_parse_kws(
     handle_validation: HandleValidation = "return_value",
     max_retries: int = 3,
     request_type: type[BaseModel] | None = None,
-    operative=None,
     similarity_algo="jaro_winkler",
     similarity_threshold: float = 0.85,
     fuzzy_match: bool = True,
@@ -129,9 +128,10 @@ def prepare_parse_kws(
     return_res_message: bool = False,
     **kw,
 ):
-    response_format = operative.request_type if operative else response_format or request_type
+    refuse_operable(response_format)  # before the `or`: an empty one is false
+    response_format = response_format or request_type
     _alcall_params = get_default_call()
-    max_retries = operative.max_retries if operative else max_retries or 3
+    max_retries = max_retries or 3
 
     fuzzy_params = FuzzyMatchKeysParams(
         similarity_algo=similarity_algo,
@@ -176,7 +176,7 @@ async def parse(
     unparsed return value carries the last failure reason; schema rejections also expose the
     pydantic exception as ``validation_error``. A text that parses as it is is still used.
     """
-    structure = parse_param.structure if isinstance(parse_param.structure, Structure) else None
+    structure = parse_param.structure if isinstance(parse_param.structure, JsonStructure) else None
     attempts = _ReformatAttempts()
 
     if structure is not None:
@@ -315,26 +315,6 @@ async def parse(
     return (*result[0],) if return_res_message else result[0][0]
 
 
-def _is_lndl_operable(response_format: Any) -> bool:
-    """Return True when the caller opted into LNDL by passing an Operable."""
-    try:
-        from lionagi.ln.types import Operable
-
-        return isinstance(response_format, Operable)
-    except ImportError:
-        return False
-
-
-def _extract_lndl(text: str, operable: "Operable") -> Any:
-    """Route text through the LNDL Phase 1 extract path."""
-    from lionagi.libs.schema.extract_code_block import extract_fenced_blocks
-
-    blocks = extract_fenced_blocks(text, "lndl")
-    if blocks:
-        return "\n\n".join(blocks)
-    return text
-
-
 def _by_field(reply: Any, response_format: Any, params: dict[str, Any]) -> dict[str, Any]:
     """The reply under the names of the fields it is matched to.
 
@@ -359,9 +339,6 @@ def _validate_dict_or_model(
     response_format: type[BaseModel] | dict | Any,
     fuzzy_match_params: FuzzyMatchKeysParams | dict | None = None,
 ):
-    if _is_lndl_operable(response_format):
-        return _extract_lndl(text, response_format)
-
     try:
         if isinstance(fuzzy_match_params, dict):
             fuzzy_match_params = FuzzyMatchKeysParams(**fuzzy_match_params)
