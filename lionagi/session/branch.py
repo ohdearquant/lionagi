@@ -851,6 +851,11 @@ class Branch(Element, Relational):
             dict_[key] = data
         return dict_
 
+    def to_json(self, decode: bool = True, **kw) -> str:
+        """The Branch's own fields as JSON text, without its messages, logs and models."""
+        warn_removed("branch-to-json")
+        return super().to_json(decode=decode, **kw)
+
     @classmethod
     def from_dict(
         cls,

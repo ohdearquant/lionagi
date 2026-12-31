@@ -92,6 +92,14 @@ USES: list = []
 KEPT: list = []
 
 
+@pytest.fixture(autouse=True)
+def _no_variable_of_an_agent(monkeypatch):
+    """What the machine that runs the tests has set is not said in them."""
+    for names in (*_removed._AGENT_VARIABLES.values(), _removed._NETWORK_VARIABLES):
+        for name in names:
+            monkeypatch.delenv(name, raising=False)
+
+
 def use(key, *, hub=False, **names):
     """A program whose line marked `# said` uses what `REMOVED[key]` says, with `names` filled in."""
 
@@ -388,6 +396,51 @@ def a_retry_policy_of_an_agent():
 @use("agent-setting", hub=True, names="api_key=", provider="claude_code")
 def a_key_for_an_agent():
     iModel(**CLAUDE, api_key=KEY)  # said
+
+
+@use("agent-environment", hub=True, names="CLAUDE_CONFIG_DIR, HTTPS_PROXY", provider="claude_code")
+def an_agent_that_inherits_its_login():
+    theirs = {"CODEX_HOME": "there"}  # of another agent
+    with mock.patch.dict(os.environ, CLAUDE_CONFIG_DIR="here", HTTPS_PROXY=HERE, **theirs):
+        iModel(**CLAUDE)  # said
+
+
+@use("agent-environment", hub=True, names="CODEX_HOME", provider="codex")
+def an_agent_with_a_home_of_its_own():
+    theirs = {"CLAUDE_CONFIG_DIR": "there"}
+    with mock.patch.dict(os.environ, CODEX_HOME="here", **theirs):
+        iModel(provider="codex", model="m")  # said
+
+
+@kept(hub=True)
+def an_agent_given_its_environment():
+    with mock.patch.dict(os.environ, CLAUDE_CONFIG_DIR="here"):
+        iModel(**CLAUDE, env={"HOME": "/", "PATH": "/bin", "CLAUDE_CONFIG_DIR": "here"})
+
+
+@kept(hub=True)
+def an_agent_that_inherits_nothing_it_signs_in_with():
+    with mock.patch.dict(os.environ, CLAUDE_CONFIG_DIR="", CODEX_HOME="there", OPENAI_API_KEY=KEY):
+        iModel(**CLAUDE)
+
+
+@kept(hub=True)
+def a_model_that_is_no_agent():
+    with mock.patch.dict(os.environ, HTTPS_PROXY=HERE):
+        iModel(**OPENAI)
+
+
+@use("branch-to-json")
+def a_branch_as_text():
+    a_branch().to_json()  # said
+
+
+@kept
+def a_branch_as_a_dict_or_its_fields_as_text():
+    branch = a_branch()
+    branch.to_dict(mode="json")
+    branch.to_dict(mode="db")
+    branch.model_dump_json()
 
 
 @use("imodel-attribute", name="endpoint")
