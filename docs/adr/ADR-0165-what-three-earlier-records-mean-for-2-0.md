@@ -1,6 +1,6 @@
 # ADR-0165: What the declaration, dispatch and action records mean for 2.0
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Kind**: Aspirational
 - **Implementation-status**: implemented: it asks for no code
 - **Area**: governance
