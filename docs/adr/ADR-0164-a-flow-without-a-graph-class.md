@@ -178,7 +178,7 @@ builder.add_operation(
   process that had made the class. It is an error now, which says that the class has to be at the top of a module.
   `from_dict` of that class itself still loads it, since no name has to be looked for.
 - A Session or a message that 1.x saved still loads. What it holds in `embedding`, and a Session in `content`, goes to its `metadata` under the
-  same key when it is not empty.
+  same key when it is not empty, and under that key with `_1x` after it where the program's own metadata has the key.
 - A saved `Node`, `Edge` or `Graph` of the program's own is refused. The error names the guide, which shows how to read one with `json`.
 
 `Graph`, `Edge`, `EdgeCondition`, `Node` and the package `lionagi.protocols.graph` leave, with `RelationError`, which only they raised, and

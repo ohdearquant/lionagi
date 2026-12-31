@@ -11,7 +11,7 @@ from lionagi import ln
 from lionagi.ln.types import DataClass, ModelConfig
 
 from .._concepts import Sendable
-from ..generic.element import Element, _set_aside
+from ..generic.element import Element
 from .base import (
     MessageRole,
     SenderRecipient,
@@ -229,6 +229,7 @@ class Message(Element, Sendable):
 
     _role: ClassVar[MessageRole] = MessageRole.UNSET
     _content_type: ClassVar[type] = MessageContent
+    _FIELDS_IN_1X: ClassVar[tuple[str, ...]] = ("embedding",)
 
     content: Any = None
     _render_cache: dict[str, tuple[Any, int | tuple, Any]] = PrivateAttr(default={})
@@ -290,11 +291,6 @@ class Message(Element, Sendable):
         if kwargs.get("template", ...) is None and "template" not in type(self).model_fields:
             kwargs.pop("template")
         super().__init__(**kwargs)
-
-    @classmethod
-    def from_dict(cls, data: dict) -> "Message":
-        """The message `to_dict` wrote, by this version or by lionagi 1.x, whose messages had an `embedding`."""
-        return super().from_dict(_set_aside(cls, data, "embedding"))
 
     sender: SenderRecipient | None = MessageRole.UNSET
     recipient: SenderRecipient | None = MessageRole.UNSET

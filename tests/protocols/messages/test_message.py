@@ -270,9 +270,22 @@ class _Embedded(Message):
     embedding: list[float] | None = None
 
 
-def test_a_message_class_with_an_embedding_of_its_own_keeps_it():
-    read = Element.from_dict(_Embedded(content="text", embedding=[0.5]).to_dict())
+@pytest.mark.parametrize("through", [Element, Message, _Embedded])
+def test_a_message_class_with_an_embedding_of_its_own_keeps_it(through):
+    read = through.from_dict(_Embedded(content="text", embedding=[0.5]).to_dict())
     assert type(read) is _Embedded and read.embedding == [0.5] and read.metadata == {}
+
+
+@pytest.mark.parametrize("key", ["metadata", "node_metadata"])
+def test_metadata_of_the_same_name_as_a_1x_field_stays_as_it_is(key):
+    saved = {"content": "text", "embedding": [0.5], key: {"embedding": "mine"}}
+    assert Message.from_dict(saved).metadata == {"embedding": "mine", "embedding_1x": [0.5]}
+    saved[key]["embedding_1x"] = "mine too"
+    assert Message.from_dict(saved).metadata == saved[key] | {"embedding_1x_1x": [0.5]}
+    assert set(saved[key]) == {
+        "embedding",
+        "embedding_1x",
+    }  # the dict it was read from is as it was
 
 
 def test_roled_message_content_always_message_content():

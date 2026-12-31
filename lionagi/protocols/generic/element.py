@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import datetime as dt
 from collections.abc import Mapping, Sequence
-from typing import Any, Generic, Literal, TypeAlias, TypeVar
+from typing import Any, ClassVar, Generic, Literal, TypeAlias, TypeVar
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator
@@ -39,6 +39,9 @@ class Element(BaseModel):
         populate_by_name=True,
         extra="forbid",
     )
+
+    # The fields a class had in lionagi 1.x and has not now, for `_without_1x_fields`.
+    _FIELDS_IN_1X: ClassVar[tuple[str, ...]] = ()
 
     id: UUID = Field(
         default_factory=uuid4,
@@ -173,16 +176,16 @@ class Element(BaseModel):
         metadata = {}
 
         if "node_metadata" in data:
-            metadata = dict(data.pop("node_metadata") or {})
+            metadata = _mapping(data.pop("node_metadata"))
         elif "metadata" in data:
-            metadata = dict(data.pop("metadata") or {})
+            metadata = _mapping(data.pop("metadata"))
         if "lion_class" in metadata:
             subcls: str = metadata.pop("lion_class")
             if subcls not in (Element.class_name(full=True), cls.class_name(full=True)):
                 # get_class resolves both fully-qualified names and legacy
                 # short names (data persisted before full-name adoption), and
                 # imports a module only under an allowed prefix, with its parents.
-                subcls_type = _lion_class_type(subcls)
+                subcls_type = _lion_class_type(subcls, cls)
                 # Another class restores through its own from_dict, a staticmethod included, or
                 # through this one again with itself as cls, so that model_validate applies its
                 # schema. The class already restoring stops here: a from_dict of its own that calls
@@ -191,7 +194,23 @@ class Element(BaseModel):
                     data["metadata"] = metadata
                     return subcls_type.from_dict(data)
         data["metadata"] = metadata
-        return cls.model_validate(data)
+        return cls.model_validate(cls._without_1x_fields(data))
+
+    @classmethod
+    def _without_1x_fields(cls, data: dict[str, Any]) -> dict[str, Any]:
+        """Saved `data`, a dict of the caller's own, without the fields that only lionagi 1.x had. What one held is
+        in the metadata under its name, or under `<name>_1x` where the metadata has that name already."""
+        for name in cls._FIELDS_IN_1X:
+            if name not in data or name in cls.model_fields:
+                continue
+            value = data.pop(name)
+            if value is None or (isinstance(value, str | list | dict) and not value):
+                continue
+            data["metadata"] = metadata = _mapping(data.get("metadata"))
+            while name in metadata:
+                name += "_1x"
+            metadata[name] = value
+        return data
 
     def to_json(self, decode: bool = True, **kw) -> str:
         """Serialize to JSON string.
@@ -215,11 +234,11 @@ class Element(BaseModel):
         return cls.from_dict(json_loads(json_str))
 
 
-def _lion_class_type(lion_class: Any) -> type[Element]:
-    """Resolve a ``lion_class`` from serialized metadata to an Element subclass.
+def _lion_class_type(lion_class: Any, asked: type[Element]) -> type[Element]:
+    """Resolve a ``lion_class`` from serialized metadata to ``asked`` or a class under it.
 
     Raises ValueError for a name that is not a string, that resolves to nothing
-    lionagi may load, or that names a type outside the Element hierarchy.
+    lionagi may load, or that names any other type (ADR-0166 D2).
     """
     if not isinstance(lion_class, str):
         shown = _cut(type(lion_class).__name__)
@@ -232,23 +251,21 @@ def _lion_class_type(lion_class: Any) -> type[Element]:
         raise ValueError(f"metadata lion_class cannot be loaded: {exc}") from exc
     if not (isinstance(resolved, type) and issubclass(resolved, Element)):
         raise ValueError(f"metadata lion_class {_quoted(lion_class)} is not an Element subclass")
+    if not issubclass(resolved, asked):
+        raise ValueError(
+            f"metadata lion_class {_quoted(lion_class)} is not {asked.class_name()} or a subclass of it; "
+            "load it with Element.from_dict, or with its own class"
+        )
     return resolved
 
 
-def _set_aside(cls: type[Element], data: Mapping[str, Any], *names: str) -> dict[str, Any]:
-    """A copy of saved `data` without the fields `names`, which lionagi 1.x had and `cls` has not. What one
-    held is in the metadata, under the same name."""
-    data = dict(data)
-    gone = {name: data.pop(name, None) for name in names if name not in cls.model_fields}
-    held = {
-        name: value
-        for name, value in gone.items()
-        if value is not None and not (isinstance(value, str | list | dict) and not value)
-    }
-    if held:
-        key = "node_metadata" if "node_metadata" in data else "metadata"
-        data[key] = {**(data.get(key) or {}), **held}
-    return data
+def _mapping(metadata: Any) -> dict[str, Any]:
+    """A copy of saved metadata, `{}` where there is none."""
+    if metadata is None:
+        return {}
+    if not isinstance(metadata, Mapping):
+        raise ValueError(f"saved metadata must be a mapping, got {_cut(type(metadata).__name__)}")
+    return dict(metadata)
 
 
 DEFAULT_ELEMENT_SERIALIZER = get_json_default(

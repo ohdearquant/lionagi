@@ -89,6 +89,8 @@ its area block.
   holder-side coordination for collections (sequential number; see Numbering)
 - [ADR-0162](ADR-0162-the-data-classes-and-what-leaves-with-the-old-machinery.md) — The data classes that
   stay, and the old machinery that leaves (sequential number)
+- [ADR-0166](ADR-0166-what-class-a-saved-element-may-become.md) — What class a saved element may become
+  (sequential number; see Numbering)
 
 ### messages-context (0006-0010)
 
