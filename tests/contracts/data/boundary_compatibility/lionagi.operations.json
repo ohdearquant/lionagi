@@ -6,6 +6,7 @@
   },
   "package_exports": {
     "lionagi/operations/__init__.py": [
+      "from lionagi._removed import module_leaves",
       "from .builder import ExpansionStrategy, OperationGraphBuilder",
       "from .flow import (\n    DependencyAwareExecutor,\n    FlowEvent,\n    ReactiveExecutor,\n    flow,\n    flow_stream,\n)",
       "from .node import BranchOperations, Operation",

@@ -15,6 +15,7 @@ def __getattr__(name: str):
     instead = (
         LEFT["lionagi.protocols.types"].get(name)
         or LEFT["lionagi.models"].get(name)
+        or LEFT["lionagi.operations"].get(name)
         or "import it from lionagi.operations.fields"
     )
     warn_removed_name("name", name=name, module="lionagi.types", instead=instead)
