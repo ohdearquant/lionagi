@@ -11,6 +11,7 @@ import sqlite3
 import subprocess
 import sys
 from contextlib import asynccontextmanager, closing
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
@@ -29,6 +30,7 @@ from lionagi.runtime import (
     SqliteStore,
     StoreError,
     Success,
+    runstore,
 )
 from lionagi.runtime.record import Record
 from lionagi.runtime.runstore import _TableStore, message_row
@@ -412,6 +414,50 @@ def test_a_flows_steps_are_rows_closed_with_their_runs(store):
     with pytest.raises(StoreError) as e:
         asyncio.run(store.close_flow(ended.id, "finished", None))
     assert e.value.kind == "invalid"
+
+
+@pytest.fixture
+def five(store, monkeypatch):
+    """Runs `a` to `e`, of two actors, opened in that order and stamped 1000, 2000, 2000, 2000 and 1500 ms."""
+    for name, at in zip("abcde", (1000, 2000, 2000, 2000, 1500), strict=True):
+        monkeypatch.setattr(runstore, "_now", lambda at=at: at)
+        run = fake_run(name)
+        run.actor.name = "clerk" if name in "ace" else "writer"
+        asyncio.run(store.open(run))
+    return store
+
+
+def listed(store, **asked):
+    return "".join(row["id"] for row in asyncio.run(store.runs(**asked)))
+
+
+def test_the_runs_of_a_store_are_listed_from_the_newest_on(five):
+    assert listed(five) == "edcba"
+    assert asyncio.run(five.runs())[0] == asyncio.run(five.result("e"))
+    assert listed(five, actor="clerk") == "eca" and listed(five, actor="nobody") == ""
+    assert listed(five, since=datetime.fromtimestamp(1.5, UTC)) == "edcb"
+    assert listed(five, since=datetime.fromtimestamp(1.5)) == "edcb"  # the machine's own time
+    assert listed(five, since=datetime.fromtimestamp(1.501, UTC), actor="clerk") == "c"
+
+
+def test_a_run_opened_meanwhile_is_in_no_page_that_follows(five, monkeypatch):
+    assert listed(five, limit=2) == "ed"
+    # stamped before any run of that page: the clock went back, or another open took its time first
+    monkeypatch.setattr(runstore, "_now", lambda: 1200)
+    asyncio.run(five.open_flow("f", "late", "clerk"))
+    assert listed(five, limit=2, before="d") == "cb"
+    assert listed(five, limit=2, before="b") == "a"
+    assert listed(five, before="a") == ""
+    assert listed(five, before="e", actor="clerk", limit=1) == "c"
+    assert listed(five, limit=1) == "f"
+
+
+def test_a_page_of_no_runs_or_from_a_run_not_held_is_refused(five):
+    with pytest.raises(ValueError, match="one or more, not 0"):
+        listed(five, limit=0)
+    with pytest.raises(StoreError, match="gone") as e:
+        listed(five, before="gone")
+    assert e.value.kind == "not_found"
 
 
 def test_a_message_row_is_the_entry_whole():

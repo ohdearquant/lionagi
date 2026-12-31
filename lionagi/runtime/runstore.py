@@ -31,6 +31,8 @@ import sqlite3
 import threading
 import time
 from collections.abc import Callable
+from datetime import datetime
+from itertools import dropwhile, islice
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol, TypeVar, get_args, runtime_checkable
 
@@ -173,6 +175,9 @@ class _Rows(Protocol):
     """One transaction's view of the four tables. Rows go in and come out as plain dicts."""
 
     def run(self, run_id: str) -> dict | None: ...
+    def runs(
+        self, actor: str | None, since: int | None, before: str | None, limit: int
+    ) -> list[dict]: ...
     def put_run(self, row: dict) -> None: ...
     def set_run(self, run_id: str, cols: dict) -> None: ...
     def message(self, session_id: str, seq: int) -> dict | None: ...
@@ -568,6 +573,29 @@ class _TableStore:
         """A run's call rows, by turn and attempt. Not part of the protocol: a reading aid."""
         return await self._tx(lambda t: t.calls(run_id), write=False)
 
+    async def runs(
+        self,
+        *,
+        actor: str | None = None,
+        since: datetime | None = None,
+        before: str | None = None,
+        limit: int = 50,
+    ) -> list[dict]:
+        """The rows of the runs and flows here, the one that reached the store last first, at most `limit`. `actor`
+        keeps those of one actor and `since` those that started then or later. `before` is the id of a run, and gives
+        those the store had before it: with the last id of a page, the next page, whatever was opened meanwhile. Not
+        part of the protocol: a reading aid."""
+        if limit < 1:
+            raise ValueError(f"a page of runs holds one or more, not {limit}")
+        at = None if since is None else math.floor(since.timestamp() * 1000)
+
+        def read(t: _Rows) -> list[dict]:
+            if before is not None:
+                _held_run(t, before)
+            return t.runs(actor, at, before, limit)
+
+        return await self._tx(read, write=False)
+
 
 class _MemoryRows:
     def __init__(self, store: MemoryStore):
@@ -576,6 +604,19 @@ class _MemoryRows:
     def run(self, run_id: str) -> dict | None:
         held = self.s._runs.get(run_id)
         return dict(held) if held is not None else None
+
+    def runs(
+        self, actor: str | None, since: int | None, before: str | None, limit: int
+    ) -> list[dict]:
+        rows = reversed(self.s._runs.values())
+        if before is not None:
+            rows = islice(dropwhile(lambda r: r["id"] != before, rows), 1, None)
+        kept = (
+            r
+            for r in rows
+            if (actor is None or r["actor"] == actor) and (since is None or r["started"] >= since)
+        )
+        return [dict(r) for r in islice(kept, limit)]
 
     def put_run(self, row: dict) -> None:
         self.s._runs[row["id"]] = dict(row)
@@ -707,6 +748,19 @@ class _SqliteRows:
 
     def run(self, run_id: str) -> dict | None:
         return self._one("SELECT * FROM runs WHERE id = ?", run_id)
+
+    def runs(
+        self, actor: str | None, since: int | None, before: str | None, limit: int
+    ) -> list[dict]:
+        asked = {
+            "actor = ?": actor,
+            "started >= ?": since,
+            "rowid < (SELECT rowid FROM runs WHERE id = ?)": before,
+        }
+        given = {part: value for part, value in asked.items() if value is not None}
+        where = f"WHERE {' AND '.join(given)} " if given else ""
+        sql = f"SELECT * FROM runs {where}ORDER BY rowid DESC LIMIT ?"  # noqa: S608 -- literals
+        return self._all(sql, *given.values(), limit)
 
     def put_run(self, row: dict) -> None:
         self._insert("runs", row)

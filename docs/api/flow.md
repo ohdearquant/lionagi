@@ -83,6 +83,7 @@ verdict is the reason in the results of those.
 | `failed_operations`, `skipped_operations` | ids |
 | `final_context` | the context the operations shared |
 | `operation_branches` | the Branch each one ran on |
+| `run` | the id of the flow in the Session's store: `await session.store.steps(result["run"])` gives its operations |
 
 An operation that fails does not end the flow. Its result is `{"error": "..."}` and its id is in
 `failed_operations`. An operation that depends on it runs as long as something else it depends on succeeded, and is

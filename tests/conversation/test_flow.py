@@ -42,7 +42,7 @@ class SaysFlows:
             for step in await self.steps(self.flows[which])
         ]
 
-    async def runs(self, which=0):
+    async def by_name(self, which=0):
         steps = await self.steps(self.flows[which])
         return {step["name"]: await self.result(step["run_id"]) for step in steps}
 
@@ -110,15 +110,24 @@ async def test_a_flow_is_a_run_and_each_operation_a_step_of_it(kept, tmp_path):
             ("three", ["one", "two"], "success"),
         ]
         # what an operation asks a model is a step of the operation
-        for run in (await store.runs()).values():
+        for run in (await store.by_name()).values():
             assert run["profile"] == "operation.communicate"
             assert [step["name"] for step in await store.steps(run["id"])] == ["chat"]
+
+
+async def test_a_flow_returns_the_id_of_its_run():
+    session = Session(default_branch=Branch(chat_model=echo), name="work")
+    first = await session.flow(graph(one=asks("one"), two=asks("two", "one")))
+    second = await session.flow([], reactive=True)
+    assert [step["name"] for step in await session.store.steps(first["run"])] == ["one", "two"]
+    flows = await session.store.runs(actor=f"session-{session.id}")
+    assert [row["id"] for row in flows] == [second["run"], first["run"]]
 
 
 async def test_a_chat_is_an_operation_without_steps():
     session, store = a_session()
     await session.flow(graph(one=asks("one", kind="chat"), two=asks("two", "one", kind="chat")))
-    runs = await store.runs()
+    runs = await store.by_name()
     assert [run["profile"] for run in runs.values()] == ["chat", "chat"]
     assert [await store.steps(run["id"]) for run in runs.values()] == [[], []]
 
@@ -225,7 +234,7 @@ async def test_a_branch_the_program_made_tells_it_and_a_clones_words_are_in_the_
     named = session.new_branch(chat_model=echo, on_turn=there.append)
     work = graph(one=asks("one"), two=asks("two", "one"), three=asks("three", on=named))
     await session.flow(work)
-    (step,) = await store.steps((await store.runs())["two"]["id"])
+    (step,) = await store.steps((await store.by_name())["two"]["id"])
     asked, answered, *_ = [m["text"] for m in await store.messages(step["run_id"])]
     assert [turn.text for turn in heard] == ["one", "re: one"]
     assert [turn.text for turn in there] == ["three", "re: three"]
@@ -588,7 +597,7 @@ async def test_a_program_of_its_own_is_one_run_however_often_it_asks(registered)
 
     await session.flow(graph(look=calls("research", topic="cats")))
     assert await store.told() == [("look", [], "success")]
-    run = (await store.runs())["look"]
+    run = (await store.by_name())["look"]
     assert (run["profile"], run["output"]) == ("operation.research", json.dumps(twice_said("cats")))
     assert [m["text"] for m in await store.messages(run["id"])][0] == '{"topic": "cats"}'
     assert [step["name"] for step in await store.steps(run["id"])] == ["chat", "chat"]
