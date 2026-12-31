@@ -51,7 +51,8 @@ def fuzzy_match_keys(
     # The order of a set of strings changes from one process to the next, and it would decide which of two close
     # keys takes a field. So keys given as a set are sorted, and any others keep their order.
     if isinstance(keys, set | frozenset):
-        keys = sorted(keys, key=lambda key: (str(key), repr(key)))
+        # by what the string is: a subclass may print two different ones the same
+        keys = sorted(keys, key=lambda k: str.__str__(k) if isinstance(k, str) else str(k))
     expected = dict.fromkeys(keys)
     if not expected:
         return d_.copy()

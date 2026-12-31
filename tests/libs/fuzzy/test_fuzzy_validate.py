@@ -470,6 +470,8 @@ class TestOrder:
             def __str__(self):
                 return "the same"
 
+            __repr__ = __str__
+
         keys = [f"{n * 7919 % 1000:03d}" for n in range(24)]
         found = fuzzy_validate_mapping({}, set(map(Alike, keys)), handle_unmatched="fill")
         assert list(found) == sorted(keys)
