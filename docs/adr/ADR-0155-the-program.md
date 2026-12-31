@@ -83,9 +83,10 @@ settled nodes settled: the check refuses, it does not roll back.
   repaired message that still does not compile runs.
 
 A program that does not read as written is read again with a fixed list of repairs, in this order:
-missing closers, line breaks inside a string, a missing comma. Each is tried alone, then two together,
-then all three, and the first that reads is taken: so the fewest repairs are applied, and between as
-many the order of the list decides. One that no repair makes readable is refused as it was written. The
+missing closers, line breaks inside a string, a missing comma. Seven readings are tried, in this order:
+closers; line breaks; comma; closers and line breaks; closers and comma; line breaks and comma; all
+three. Within one reading the repairs are applied in the order of the list. The first that reads is
+taken, so the fewest repairs are applied. One that no repair makes readable is refused as it was written. The
 line a repair changed rides the next notification as it was read
 ([ADR-0153/C2](ADR-0153-the-notification.md)), so a model that meant something else can say so.
 
@@ -336,11 +337,18 @@ computation binds its failure.
   `test_the_same_walk_without_the_grant_is_cut_at_the_deadline_it_began_with` and
   `test_a_walk_a_grant_reached_in_time_names_the_raised_budget_when_it_runs_out` pin it.
 - **S11**: The deadline lands at the walk's next yield. An output field that runs on past it commits
-  nothing, and the turn is refused as the budget spent (S7).
+  nothing, and the turn is refused as the budget spent (S7). An output whose field still waits for a
+  command at the deadline is cut with its turn, and no refusal is counted.
+  `test_an_output_field_that_runs_past_the_deadline_between_two_yields_commits_nothing` and
+  `test_an_output_the_deadline_finds_is_refused_and_counted_or_cut_with_its_turn` pin it.
 - **S12**: A command the settlement's deadline cuts is a cancelled result, and no refusal of the turn. A
   grant landing after the cut, or as it fires, moves no deadline. A synchronous grant that holds the
-  loop past the deadline lands late, and the walk is cut.
-  `test_a_command_the_settlement_cut_is_a_cancelled_result_and_not_a_refusal_of_the_turn` and
+  loop past the deadline lands late, and the walk is cut. A command that would start after the cut is
+  refused before its handler runs, and one that joined while the turn settled is cut with the rest.
+  `test_a_command_the_settlement_cut_is_a_cancelled_result_and_not_a_refusal_of_the_turn`,
+  `test_a_command_launched_after_the_deadline_cut_the_turn_never_runs_and_is_seen_through`,
+  `test_a_command_a_value_launched_while_the_turn_settled_is_cut_at_the_deadline_with_the_rest`,
+  `test_a_settle_sees_through_a_task_that_joined_its_list_after_the_cut` and
   `test_a_grant_whose_callback_held_the_loop_past_the_deadline_lands_late_and_cuts_the_walk` pin it.
 - **S13**: A command gets its own copy of the stored list or dict a pointer names (ADR-0154/C1), so
   it changes no part of a list, dict, comprehension or `OUT{}` counted before it: each part counts

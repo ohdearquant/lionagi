@@ -53,7 +53,7 @@ Source: `Actor._dispatch`, `Actor._perform`, `Actor._execute`, `Context` and `Ha
 | #  | statement                                                                  | source                                                                                                              | if false                                                  |
 | -- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
 | A1 | A failed command is worth one turn of the model's reading, never the run. | on the bench, 4 edit errors in one harness and 8 in another were all followed by a corrected turn (lion1 ADR-0012, the bench)        | C1's failed-RESULT rule should end the run on some errors |
-| A2 | Commands in one turn are independent enough to run concurrently.          | measured once: two edits to one file in one turn, the second saw the first's change (`test_two_edits_to_one_file_in_one_turn_both_land`); the order was the scheduler's then, and C6 fixes it now | the dispatcher must order commands within a turn |
+| A2 | Commands in one turn are independent enough to run concurrently.          | measured once in lion1: two edits to one file in one turn, the second saw the first's change; the order was the scheduler's then, and C6 fixes it now | the dispatcher must order commands within a turn |
 | A3 | A hook's verdict fits an exit code and a line of stdout.                   | the tools people already use (git hooks, editor hooks)                                                              | a JSON verdict on stdout, the exit code kept              |
 | A4 | Thirty seconds bounds a hook; a slower one is a job, not a hook.           | the default timeout, per hook in the file                                                                           | the file sets `timeout`                                   |
 
@@ -257,6 +257,8 @@ Serves C2. One class, three operations: `subscribe`, `emit`, `drain`; a bounded 
 
 ### D3: `hub/hooks/`: `hooks.toml`, shell commands, JSON on stdin, the exit code as the verdict ^d3
 
+> **Not moved here ([ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) A3).** This section describes lion1's.
+
 Serves C4, C5, C7 to C10 for a person. Three array tables, `before`, `after` and `turn`, each row
 with `run`, optional `name`, `match` (fnmatch over the command name) and `timeout`. Exit 0 lets a
 command run, a JSON object on stdout replacing its arguments and other stdout a log line; exit 2
@@ -313,8 +315,7 @@ runs under `-I` with lion's own interpreter (C7).
   `-c`, `--git-dir`, `--work-tree` and `--` before the subcommand (C8).
 - **S5**: A directory's `hooks.toml` is executable configuration: `lion chat` runs what the
   directory holds, so opening a directory is trusting its hooks, as with any tool that reads a local
-  config. A table that names no event is refused by name, so a misspelled one never loads as nothing
-  (`test_a_slow_before_hook_refuses_at_its_timeout_and_a_bad_file_says_which_table`).
+  config. A table that names no event is refused by name, so a misspelled one never loads as nothing.
 - **S6**: `Context.get` reads only what is settled: an alias's value, a record name or a note. A
   pending alias raises `KeyError` at once, as an unknown name does, so no handler waits on another
   through `get`; a value a handler needs from a pending command reaches it as a pointer in its call,
