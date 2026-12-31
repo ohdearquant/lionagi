@@ -1,0 +1,270 @@
+# ADR-0163: One `Spec` and `Operable`, and the operations on the runtime
+
+- **Status**: Proposed
+- **Kind**: Aspirational
+- **Implementation-status**: partial: step 1 of D9 is done
+- **Area**: operations
+- **Date**: 2026-12-30
+- **Relations**: amends [ADR-0159](ADR-0159-the-operations-and-a-flow-over-the-runtime.md) D1, D2, D3, D10 and Amendment 11,
+  [ADR-0119](ADR-0119-deterministic-declaration-and-configuration-substrate.md) D5,
+  [ADR-0162](ADR-0162-the-data-classes-and-what-leaves-with-the-old-machinery.md) D6 (the names `lionagi` exports) and
+  [ADR-0022](ADR-0022-composed-branch-operation-pipeline.md) D2; keeps
+  [ADR-0148](ADR-0148-the-actor-and-its-privileges.md) C1 and C2 as they are
+
+## Context
+
+The facts below were read, and the small ones run, at commit `19c1796f370a49fc493c3cefdadf6de7bd0505a7`.
+
+**P1. Two pairs of classes have one name.**
+
+| | `lionagi.ln.types` | `lionagi.runtime` |
+| --- | --- | --- |
+| `Spec` | one field: a type, a name, a default, validators, words for the model | a pydantic class: a command, or an output |
+| `Operable` | an ordered, immutable set of `Spec`s, which makes a pydantic class of all or some of them | the table of an actor's commands by name |
+| used by | `field_models=` of `operate` and `ReAct`, `Operative`, `Step`, `Structure`; exported from `lionagi` | the actor, its profiles, the tool server of a command-line agent |
+
+A reader who follows `Spec` from `operate` to the actor changes its meaning on the way.
+
+**P2. The first pair declares what pydantic declares.** A field has a type, a default, validators and a description in both. The pair is
+turned into a pydantic class before anything reads it, and nothing else is made of it: ADR-0159 Amendment 12 removed the adapters, of
+which pydantic was the only one.
+
+**P3. `operate` has a machine of its own under it.** The runtime offers tools as commands, validates an output, tells the model
+what was wrong and asks again, and keeps all of it on one record. `operate` does each of these again: it asks for calls as JSON
+fields of the answer (`action_required`, `action_requests`), reads them back, repairs a wrong answer with a prompt of its own that
+shows the text again, and merges the results into the model it returns. ADR-0159 D3 kept this so that
+a program sends what it sent in 1.x, and left the change to a record of its own. The maintainer has since decided that the calls a
+program writes stay and that what is under them follows the runtime. This is that record.
+
+**P4. Three classes build the same form.** `Step`, `Operative` and `Structure` each put `reason` and the three action fields into an
+`Operable` of the first pair, and make a class for the request and one for the response.
+
+| Concern | Decision |
+| --- | --- |
+| Which pair stays | D1: that of `lionagi.runtime`; the one of `lionagi.ln.types` goes |
+| Declaring a field of an answer | D2: with a pydantic class, in `field_models=` too |
+| A command with fewer fields | D3: a class of its own; the runtime gains nothing for it |
+| What a program writes | D4: `operate`, `ReAct`, `communicate`, `parse` and `run` stay, with three exceptions named there |
+| How `operate` works | D5: one run of the runtime, with tools as commands and the answer as its output |
+| The other operations | D6: `communicate` and `parse` on the same run; `ReAct` keeps its rounds |
+| What leaves | D7: the pair of `ln.types`, `Operative`, `Step` and `Structure` |
+| Whether models do as well | D8: measured before it lands, against a bar set here |
+| Order | D9: two changes |
+
+Out of scope:
+
+- `Session.flow`, the builder and `Graph`. The maintainer has said that the idea of a graph has moved on from lionagi to another project.
+  Whether the class `Graph` leaves, and what the flow keeps in its place, is another record.
+- Where `lionagi.operations` and `lionagi.protocols` live in the end.
+- The command language (ADR-0151) and the prompts of the runtime.
+
+## Decision
+
+### D1: one pair, that of the runtime
+
+A `Spec` is a pydantic class: a command an actor takes, or an output a run gives. An `Operable` is the table of them by name. Both stay in
+`lionagi.runtime` with the meaning ADR-0148 C1 and C2 give them. Keeping them changes nothing in the runtime, the backends or the handlers. The one
+addition this record makes there is `RunRequest.read`, and it belongs to D5.
+
+`Spec`, `Operable` and `CommonMeta` of `lionagi.ln.types` leave, with the module that makes a pydantic class of them. The sentinels, `Params`,
+`DataClass`, `Meta`, `ModelConfig` and `Enum` of that package stay.
+
+`lionagi.Spec` and `lionagi.Operable` leave as well. They do not come to mean the runtime's pair: a program from 1.x that imports the name
+should fail at the import, and not later with a class that does something else. `lionagi.runtime.Spec` and `lionagi.runtime.Operable` are the
+way to the pair that stays.
+
+### D2: a field is declared with a pydantic class
+
+`field_models=` of `operate` and `ReAct` takes pydantic classes. The fields of each are added to the answer:
+
+```python
+class Mood(BaseModel):
+    mood: str = Field(description="one word")
+    sure: float = Field(default=0.5, ge=0, le=1)
+
+
+await branch.operate(
+    instruction="...", response_format=Report, field_models=[Mood]
+)
+# a Report, with .mood and .sure beside its own fields
+```
+
+- The validators of an added class run on its fields.
+- A field that `response_format` has itself stays as it is there, as today.
+- The settings (`model_config`) of the answer are those of `response_format`. Those of an added class are not taken over: with plain
+  inheritance an added class that forbids unknown keys would make the whole answer refuse them.
+- Anything that is no pydantic class is a `TypeError` before a model is called, as today. The error says what to write.
+- What `reason=` and `actions=` add is declared the same way. `lionagi.operations.fields` keeps the forms (`Instruct`, `Reason`,
+  `ActionRequestModel`, `ActionResponseModel`). `get_default_field` and the constants made with it leave, because what they return is a
+  `Spec` of the pair that goes.
+
+### D3: a command with fewer fields is a class of its own
+
+A profile names the commands a model may use, whole or not at all. To offer `delete` without its `force`, a program writes a second class and a
+second handler. This stays. No program has asked for more, and a class says plainly what a model may write.
+
+### D4: what a program writes stays
+
+`operate(instruction=, guidance=, context=, ...)`, `ReAct`, `communicate`, `parse` and `run` keep the arguments they have, what they return
+and what they raise. `Branch.operate` returns an instance of the class given as `response_format`, with `reason`, the declared fields and
+the action fields beside its own when they were asked for.
+
+Three things are excepted. Each has a row in the guide, and a release of 1.x warns of it first (D7):
+
+| Argument | In 1.x | In 2.0 |
+| --- | --- | --- |
+| `field_models=` | `Spec`s | pydantic classes (D2) |
+| `operative=` of `parse` | an `Operative` | leaves; `response_format=` |
+| `response_format=` with an `Operable` | the text of the reply is returned | a `TypeError`; the reader for it went to 1.x with the hub |
+
+`action_required`, `action_requests` and `action_responses` are no longer asked of the model once D5 holds. They are filled from the calls it
+made.
+
+### D5: `operate` is one run of the runtime
+
+| Part | Until now | After |
+| --- | --- | --- |
+| the tools | JSON schemas in the instruction | commands of the run, as `Branch.run(tools=...)` offers them |
+| a call | an entry of `action_requests` in the answer | a command, or a native call where the model was made with `native_tools=True` |
+| the answer | one JSON object | the run's output, `OUT{}`, validated by its class |
+| an answer that does not fit | a new request, "reformat text into specified model" | the next turn of the same run, which says what was wrong |
+| the record | the operation, a step for each request | the same; the model's turns are one step |
+
+**What the model does in a turn, and what follows:**
+
+- *Calls and an answer.* This is what `operate` asks for today. The calls are run, all of them are waited for, and the answer is returned
+  with their results. The runtime by itself waits only for the calls an output points at and cancels the others, so `operate` accepts the
+  output (`RunRequest.accept`) only once every call of the turn has ended.
+- *An answer.* It is returned.
+- *Calls and no answer.* The model reads the results and has another turn. Until now such a reply was a wrong answer.
+- *Neither.* If the text holds a JSON object that fits the class, that is the answer. Many models answer in JSON whatever they are told, and
+  the reader of `parse` takes such an answer today. Otherwise the model is told that it gave none and has another turn.
+
+`RunRequest` gains the field that the last case needs:
+
+```python
+read: Callable[[str], dict[str, Any] | None] | None = None
+# a turn with neither a command nor OUT{}: the outputs its text holds, by name, or None. They are
+# validated and pass the hooks and `accept` as OUT{} does
+```
+
+**The bound is five turns.** Until now `operate` sent at most five requests: one, and four to repair it. A program that wants a model to
+work through many calls has `run` and `ReAct`. After the fifth turn without an answer, `handle_validation` decides as today: the text of the
+last turn as an `UnparsedResponse`, `None`, or the error, with the reason. The other bounds of a run apply as they do in `Branch.run`.
+
+**What each argument means there:**
+
+| Argument | On the run |
+| --- | --- |
+| `tools`, `actions` | which commands are offered; without `actions` none is |
+| `invoke_actions=False` | the commands are offered, a call is kept and not run, and the result has it in `action_requests` |
+| `action_strategy` | `concurrent`: the calls of one turn start together; `sequential`: one after the other, in the order asked. As today |
+| `call_params` | the timeout, retries and concurrency of the calls, as today |
+| `parse_model` | when given, an answer that does not fit goes to `parse` with that model, as today. When left out, the run asks its own model again |
+| `skip_validation` | one plain chat, with the form shown as JSON; its text is returned |
+| `middle` | takes the place of the run, with the arguments it is given today. What it returns is validated by the class |
+| `tool_schemas`, `images`, `progression`, `sender`, `recipient`, `clear_messages` | as today |
+
+**What the Branch records** is what `run` records: the instruction, each turn's text, and a request and a response for each call. The
+instruction holds what the program wrote. The form and the tools are in the system part of that one request and are not repeated in every
+later one, as they are today for as long as the instruction is in the history. An answer is kept as the JSON of its class, so a later turn, on
+any model, reads a value and not the command language.
+
+Each turn is told to `on_turn`. The hooks around a call and around a request, `before`, `after` and `before_model`, are those of
+[ADR-0161](ADR-0161-hooks-and-events-of-a-session.md) and do not change.
+
+### D6: the other operations
+
+- **`communicate`** with a form is the run of D5 without tools, with `num_parse_retries` in place of the bound: that many repairs and one,
+  as today. Without a form it is a chat.
+- **`parse`** reads the text first and asks no model when it fits, as today. Else it is a run whose input is the text and whose output is the
+  class, with one turn more than `max_retries`, as today.
+- **`ReAct`** keeps its rounds, its limits, the analyses it gives between them and its last answer. Each round calls `operate` and so
+  runs as D5 says. Making one long run of the rounds would take away the analysis between them, which programs read.
+- **`interpret`** has no form and does not change.
+- **`chat(response_format=...)`** returns text and still shows the form as JSON.
+- **`run`** does not change.
+
+### D7: what leaves
+
+| Name | Use instead |
+| --- | --- |
+| `Spec` of `lionagi` and `lionagi.ln.types`, `CommonMeta` | a pydantic class with the field, and pydantic's `Field` |
+| `Operable` of `lionagi` and `lionagi.ln.types` | a pydantic class, or `pydantic.create_model` for one made while the program runs |
+| `get_default_field` and the field constants of `lionagi.operations.fields` | the forms of the same module |
+| `lionagi.operations.operate.operative.Operative`, and `operative=` of `parse` | a pydantic class; `response_format=` |
+| `lionagi.operations.operate.step.Step` | `operate(reason=, actions=, field_models=)` |
+| `lionagi.operations.schema.Structure` | `JsonStructure`, which keeps the JSON form a chat shows and `parse` reads, and loses `specs=` and `with_specs` |
+
+Each has a row in the guide, and a release of 1.x warns of it before the final 2.0.0 (ADR-0145 D3). The prompt that asked a model to
+reformat a text leaves with D5.
+
+### D8: what is measured before `operate` changes
+
+ADR-0159 rejected this change because nobody had measured how well models do under each form. So the change of step 2 does not land before
+this comparison is on its pull request:
+
+- **The tasks.** Eight with an answer that a program can check: a flat form, a nested one, a list of objects, numbers with bounds, a form with
+  `reason`, one tool, two tools whose order does not matter, and an answer that needs what a tool returned.
+- **The runs.** Each task ten times, with the old form and with the new, in the same order for both, on three models of different providers,
+  one of them small. That is 80 answers for each model and form.
+- **What is counted.** Right answers, requests, tokens in and out, and turns that had to be repaired.
+- **The bar.** Over all three models the new form has at least as many right answers as the old. On no model does it have more than four fewer
+  of the 80. The eighth task has a bar of its own, because the old form answers it before it has seen a result and this is what the change
+  is for: over the three models, 30 runs, the new form has at least as many right answers to it as the old. All three have to hold.
+- **A miss by one or two answers** is within chance and is run again once, with twenty of each task in both forms: that one model if the miss
+  is on a model, all three if it is in the total or on the eighth task. The new runs take the place of the old ones, and all three bars are
+  judged again. The total has at least as many right answers as the old form. A model that was run again has no more than eight fewer of its
+  160. The eighth task has at least as many as the old form over the three models, which is 60 runs when all three were run again. A gain
+  elsewhere does not make up for a miss on any of them. There is no third run.
+- **If it is missed**, step 2 does not land. What failed is written here, and either the guidance is changed and all of it is run again, or
+  D5 is withdrawn. Step 1 stands without it.
+
+The costs are reported and have no bar.
+
+### D9: order
+
+1. D1, D2 and D7: one pair, and the names that leave. The request a model is sent stays the same, byte for byte.
+2. D5 and D6: `operate`, `communicate` and `parse` on the run, after D8.
+
+## Required checks
+
+- Step 1: what `operate`, `ReAct`, `communicate` and `parse` send a model is equal before and after, for a plain form, `reason=`, `actions=`, an
+  added field and the intermediate answers of `ReAct`. An added class with a default, a bound and a validator gives the model the
+  same text as the `Spec` that said the same.
+- An added class that forbids unknown keys does not make the answer refuse them, and a field that `response_format` has as well keeps its
+  default from there.
+- `from lionagi import Spec` fails, and `import lionagi` loads no module it did not load before.
+- Step 2: the tests that `operate`, `communicate`, `parse` and `ReAct` have for their results and their errors pass. A test of the exact text of a
+  request changes, and the pull request lists each. ADR-0159 D10 item 1 holds from then on for `chat` and `interpret` only.
+- A call that is slower than the answer beside it is not cancelled, and its result is in `action_responses`.
+- For each row of the table in D5, one test that fails when the argument is ignored.
+- A Branch saved by 1.x, with instructions that hold a form and tool schemas, loads, and the next `operate` on it works.
+- The live suite passes on every backend it covers.
+
+## Consequences
+
+- `Spec` means one thing in lionagi, and there is one way to declare a form: a pydantic class.
+- **A program that uses `Spec` or `Operable` of 1.x has to write a class instead.** It fails at the import, and the guide
+  shows each case.
+- A tool call is made, checked and recorded in one way, whichever operation asked for it.
+- **A prompt of `operate` is no longer that of 1.x.** A program that compares prompts, or has a cache keyed by them, sees a difference. The
+  guide says so at its top.
+- A model that calls a tool and waits for the result gets it. That answer can cost a turn more than it did.
+- `operate` depends on how well a model writes the command language. D8 is there for this, and `read` keeps JSON as a way to answer.
+- Undoing step 1 before a release costs a revert. Undoing step 2 after a release means changing every program's prompts a second time.
+
+## Alternatives considered
+
+- **Keep the pair of `ln.types` and drop the runtime's.** Programs of 1.x keep their imports, and a form can be narrowed with
+  `create_model(exclude={"force"})`. The runtime would then wrap every class in a `Spec` to give it a name it already has, and there would be two
+  ways to write a form, one of which is turned into the other before it is used.
+- **Keep both pairs and rename one.** It ends the confusion of P1 at the least cost. P2 stays: a second way to declare a field, kept for no
+  other reader.
+- **Give `lionagi.Spec` the runtime's meaning.** The import would go on working and the first call would fail, with an error about something else.
+- **Leave `operate` as it is.** ADR-0159 chose this for the first beta. Every change to calls, repairs or records is then made twice, and models that
+  want to see a tool's result before they answer cannot.
+- **Move `ReAct` onto one long run as well.** It is the runtime's own shape and would be the shorter code. It gives up the analysis of each round.
+  DEFERRED until programs that read those analyses have another way to get them.
+- **Give `operate` no JSON reader.** One form of answer, simpler to explain. A model that answers in JSON would then lose a turn every time, and the
+  small ones do it most.

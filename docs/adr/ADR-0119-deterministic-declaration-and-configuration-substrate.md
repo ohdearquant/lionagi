@@ -484,6 +484,9 @@ identifiers; changing a mutable value after admission cannot repair container me
 
 ### D5 — `Spec` and `Operable` are the only neutral declaration vocabulary
 
+> **[ADR-0163](ADR-0163-one-spec-and-operable-and-the-operations-on-the-runtime.md) D1 proposes** that both leave, and that a form is
+> declared with a pydantic class.
+
 `Spec` continues to describe one logical field:
 
 ```python

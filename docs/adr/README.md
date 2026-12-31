@@ -143,6 +143,8 @@ its area block.
 - 0025-0026 — unused (intentional gaps)
 - [ADR-0159](ADR-0159-the-operations-and-a-flow-over-the-runtime.md) — The operations and a flow
   over the runtime (sequential number; see Numbering)
+- [ADR-0163](ADR-0163-one-spec-and-operable-and-the-operations-on-the-runtime.md) — One `Spec` and
+  `Operable`, and the operations on the runtime (sequential number; see Numbering)
 
 ### service-providers (0027-0032)
 
