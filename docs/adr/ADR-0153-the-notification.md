@@ -148,8 +148,7 @@ diagnostics on the record (ADR-0149/C4).
   change not yet started over for still counted (lion1 ADR-0009/C4). A new
   session with no count yet keeps the view's estimate. After a restart it is an estimate for one
   turn; the next reported count corrects it.
-- **S4**: A section has no timeout: one that hangs holds the turn, where a hook is cut at its
-  `timeout` (ADR-0152/A4).
+- **S4**: A section has no timeout: one that hangs holds the turn, as a hook that is a function does.
 - **S5**: A `still running:` line, for a command pending at the notification, was in this list and
   went with the code that wrote it. None is ever pending: each turn gathers every command it
   dispatched before the next notification ([ADR-0152/C2](ADR-0152-command-handling-the-bus-and-hooks.md)), and a
@@ -165,4 +164,4 @@ diagnostics on the record (ADR-0149/C4).
   run, and a resumed chat saw a consumed RESULT whole and could not name a value of that turn.
   `test_a_run_that_ends_by_an_outcome_closes_its_record_with_the_outcome`, one per outcome, and
   `test_a_run_that_aborts_appends_no_closure` pin it;
-  `test_the_closure_rides_the_log_and_a_resumed_chat_folds_it_into_its_first_view` pins the resume.
+  `test_a_replay_binds_and_hides_what_a_last_turn_left_on_the_closure` pins what a resumed run reads of it.

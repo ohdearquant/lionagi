@@ -1,6 +1,6 @@
 # ADR-0151: The language
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Kind**: Retrospective
 - **Implementation-status**: implemented; lion1 recorded it as operating (the refusal of a mixed response and the DeepSeek markup read in the backend are pinned by tests)
 - **Area**: utilities
@@ -17,9 +17,9 @@ costs.
 
 A message is what the model wrote in a turn ([ADR-0149](ADR-0149-the-run.md)); its commands go to
 dispatch ([ADR-0152](ADR-0152-command-handling-the-bus-and-hooks.md)) and its reading errors to the notification
-([ADR-0153](ADR-0153-the-notification.md)). `DO`, `if`, `DEF` and the semantic operators of the
-symbolic LNDL design are not part of this runtime; the program form is
-[ADR-0155](ADR-0155-the-program.md). Source: `lionagi/runtime/lndl.py` and the reading half of `Actor.run`
+([ADR-0153](ADR-0153-the-notification.md)). This is the tag form. `DO` and `if` of the symbolic LNDL
+design belong to the program form, [ADR-0155](ADR-0155-the-program.md); `DEF` and its semantic operators
+are not part of this runtime. Source: `lionagi/runtime/lndl.py` and the reading half of `Actor.run`
 in `lionagi/runtime/actor.py`; a provider's own formats are read in the backend
 (lion1 ADR-0009).
 
@@ -30,8 +30,8 @@ in `lionagi/runtime/actor.py`; a provider's own formats are read in the backend
 - **value declaration**: `<lvar>`: names a value under an alias; with `spec.field` before the alias
   it fills one output field.
 - **command**: a request dispatched to a handler: a `<lact>`, naming one Spec with its arguments, or
-  `OUT{}`, lowered to the `out` command once [ADR-0150/D3](ADR-0150-the-bounds.md) lands; today
-  the loop assembles it itself.
+  `OUT{}`, whose fields the loop assembles and hands to the `out` command
+  ([ADR-0150/D3](ADR-0150-the-bounds.md)).
 - **`OUT{}`**: the declaration of done: names the aliases and literals that fill the output's
   fields.
 - **alias**: the name the model gives a value or a command's result.
@@ -166,15 +166,15 @@ line break escaped in a string is counted and carries no note.
 Serves C4. The backend adapts a provider's output before `parse` reads it, so `lionagi/runtime/lndl.py`
 reads LNDL and knows no provider. `tool_calls_text` is applied by the OpenRouter backend when the
 message content is empty (lion1 ADR-0009/D1). `normalize`, which reads DeepSeek
-markup and closes a swallowed closer, lives in `hub/backend/markup.py` and runs in that backend. A
+markup and closes a swallowed closer, lives in `lionagi/backends/markup.py` and runs in that backend. A
 mixed response returns a `Reply` carrying `refused`: a retry, its reason kept on the turn's entry so
 a resumed run declares nothing from it.
 
-- **Landing evidence**: `tests/test_openrouter.py`:
+- **Landing evidence**: `tests/backends/test_openrouter.py`:
   `test_a_native_tool_call_answer_is_the_models_turn_as_text_and_is_not_retried`,
   `test_a_native_tool_call_beside_text_refuses_the_turn_whole_and_the_model_is_told`,
   `test_the_backend_rewrites_native_markup_and_a_swallowed_closer_before_the_parser`; the markup
-  cases in `tests/test_backend_markup.py`.
+  cases in `tests/backends/test_markup.py`.
 
 ### D3: The guidance text names the heredoc first ^d3
 
