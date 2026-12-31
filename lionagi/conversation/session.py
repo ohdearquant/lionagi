@@ -21,9 +21,8 @@ from lionagi._errors import ItemNotFoundError
 from lionagi.ln import is_coro_func
 from lionagi.ln._utils import quick_factory
 from lionagi.ln.concurrency import Lock
-from lionagi.protocols._concepts import Relational
 from lionagi.protocols.generic import ID
-from lionagi.protocols.graph.node import Node
+from lionagi.protocols.generic.element import Element, _set_aside
 from lionagi.protocols.messages import RoledMessage, SenderRecipient, System
 
 from ._saved import made, stored
@@ -84,7 +83,7 @@ def _settle(branch: Branch) -> None:
             branch._actor.store = store_of(branch)
 
 
-class Session(Node, Relational):
+class Session(Element):
     """Branches that work together, one of them the default.
 
     Every Branch in a Session has the Session's hooks, `before`, `after` and `before_model`, is heard on its
@@ -483,7 +482,8 @@ class Session(Node, Relational):
         Each Branch is read as `Branch.from_dict` reads it. The hooks, the events, the memory, the
         store and the registered operations are not stored.
         """
-        known = stored(cls, data, _1X)
+        # a Session of 1.x had these two fields and no use for them
+        known = _set_aside(cls, stored(cls, data, _1X), "content", "embedding")
         if (held := known.get("branches")) is not None:
             known["branches"] = branches = _read_branches(held)
             if isinstance(default := known.get("default_branch"), str | UUID):

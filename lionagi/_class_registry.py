@@ -3,21 +3,16 @@
 
 import sys
 import types
-from typing import TypeVar
 
 from lionagi import ln
 from lionagi.ln import _utils as _ln_utils
 from lionagi.ln._utils import load_type_from_string
 
-T = TypeVar("T")
-LION_CLASS_REGISTRY: dict[str, type[T]] = {}
-
-# Built-in modules that define Element/Node subclasses.
+# Where lionagi defines its Elements.
 # See docs/internals/support-libs.md#_class_registry-_builtin_modules
 _BUILTIN_MODULES = (
     "lionagi.protocols.generic.element",
     "lionagi.protocols.generic.log",
-    "lionagi.protocols.graph.node",
     "lionagi.protocols.messages.action_request",
     "lionagi.protocols.messages.action_response",
     "lionagi.protocols.messages.assistant_response",
@@ -29,18 +24,12 @@ _BUILTIN_MODULES = (
     "lionagi.conversation.session",
 )
 
-__all__ = (
-    "get_class",
-    "LION_CLASS_REGISTRY",
-)
+__all__ = ("get_class",)
 
 _NOT_FOUND = "Unable to find class {}: {}"
 # What would make the name resolve differs by its shape.
 _MALFORMED = "it is not a dotted class path or a class name"
-_BARE = (
-    "a bare name resolves only to a class in lionagi's built-in modules or in "
-    "LION_CLASS_REGISTRY; give its dotted path"
-)
+_BARE = "a bare name resolves only to a class of lionagi's own; give its dotted path"
 _MOVED = "if the class has moved, give its current dotted path"
 _UNDER_PREFIX = f"no class of that name loads from that module path; {_MOVED}"
 _IMPORTED = f"its module is imported and holds no class of that name; {_MOVED}"
@@ -51,8 +40,14 @@ _LAZY = (
     'trailing dot ("mypkg.")'
 )
 _NESTED = (
-    "its path runs through a class, which a dotted path does not reach into; register "
-    "the class under this dotted name in LION_CLASS_REGISTRY"
+    "it was made inside a function or another class, which a dotted path does not reach "
+    "into; a class that is saved has to be at the top of a module"
+)
+# What 1.x saved and 2.0.0 has no class for.
+_LEFT = frozenset(("Edge", "Graph", "Node"))
+_GONE = (
+    "lionagi 2.0.0 has no such class; docs/migration/1.x-to-2.0.0-data.md in its repository "
+    "shows how to read a saved one with json"
 )
 _OUTSIDE = (
     "its module is outside the allowed prefixes; import that module first, allow its "
@@ -71,9 +66,11 @@ def _cut(text: str) -> str:
 
 
 def _nested(class_name: str) -> bool:
-    """Whether the name runs through a class held by an imported module, as the
-    path of a class nested in another class does."""
+    """Whether the name runs through a function, or through a class held by an
+    imported module, as the path of a class made inside one does."""
     parts = class_name.split(".")
+    if "<locals>" in parts:
+        return True
     # No imported module has more parts than the deepest name in sys.modules, so only
     # that many leading parts are tried: a name of many parts costs one pass, not one per part.
     deepest = max((name.count(".") for name in list(sys.modules)), default=0) + 1
@@ -93,24 +90,15 @@ def get_class(class_name: str) -> type:
     gives are described once, in docs/internals/support-libs.md.
     """
     if not class_name:
-        # Reject empty names here: the suffix-match fallback below would
-        # otherwise match any registry key ending in a bare ".".
         raise ValueError(_NOT_FOUND.format(_quoted(class_name), _MALFORMED))
-
-    if class_name in LION_CLASS_REGISTRY:
-        return LION_CLASS_REGISTRY[class_name]
 
     name = class_name
     # Why loading a dotted name failed, kept for the error raised when no later
     # step resolves it either.
     load_error: Exception | None = None
-    # The module prefixes a short-name match must be defined under: lionagi for
-    # a bare name, narrowed below to a dotted name's own allowed prefix.
-    prefixes: tuple[str, ...] = ("lionagi.",)
     if "." in class_name:
         mod, _, name = class_name.rpartition(".")
-        # An empty part (".Foo", "pkg..Foo", "pkg.") names no module or class, and an
-        # empty short name would match every registry key ending in ".".
+        # An empty part (".Foo", "pkg..Foo", "pkg.") names no module or class.
         if not name or "" in mod.split("."):
             raise ValueError(_NOT_FOUND.format(_quoted(class_name), _MALFORMED))
         module = sys.modules.get(mod)
@@ -124,13 +112,7 @@ def get_class(class_name: str) -> type:
             return load_type_from_string(class_name)
         except Exception as exc:  # noqa: BLE001 — normalize import failure to lookup failure
             load_error = exc
-        # Only a lionagi class (or one under a registered prefix) whose module
-        # has moved falls back to its short name, and only to a class defined
-        # under that same prefix; any other dotted name would resolve to
-        # whichever built-in or registered class shares that name.
-        allowed = _ln_utils._ALLOWED_MODULE_PREFIXES
-        prefixes = tuple(p for p in allowed if class_name.startswith(p))
-        if not prefixes:
+        if not class_name.startswith(tuple(_ln_utils._ALLOWED_MODULE_PREFIXES)):
             if isinstance(module, types.ModuleType):
                 hint = _LAZY if "__getattr__" in vars(module) else _IMPORTED
             else:
@@ -138,30 +120,22 @@ def get_class(class_name: str) -> type:
             shown = _quoted(class_name)
             raise ValueError(_NOT_FOUND.format(shown, hint)) from load_error
 
-    for mod_name in _BUILTIN_MODULES:
+    # A bare name, or a dotted one of lionagi's whose module has moved. Any other dotted
+    # name would resolve to whichever class of lionagi's shares its last part.
+    ours = "." not in class_name or class_name.startswith("lionagi.")
+    for mod_name in _BUILTIN_MODULES if ours else ():
         try:
             module = ln.import_module(mod_name)
         except ImportError:
             continue
         cls = getattr(module, name, None)
-        # A built-in module's namespace also holds what it imports (Path,
-        # BaseModel, UUID); only a class defined under the prefix counts.
-        if isinstance(cls, type) and f"{getattr(cls, '__module__', None)}.".startswith(prefixes):
+        # The module's namespace also holds what it imports (Path, BaseModel, UUID).
+        if isinstance(cls, type) and f"{getattr(cls, '__module__', None)}.".startswith("lionagi."):
             return cls
 
-    # Importing the built-in modules above may have registered additional
-    # Node subclasses under their full-qualified names; check by suffix. A
-    # short name matches any of them; a dotted name only one defined under an
-    # allowed prefix that the name itself starts with. The class's own module
-    # decides, not the key it was registered under: a key records the module a
-    # class had when it was registered, which need not be where it is defined now.
-    for key, cls in LION_CLASS_REGISTRY.items():
-        if key == name or key.endswith(f".{name}"):
-            defined_in = getattr(cls, "__module__", None)
-            if "." not in class_name or f"{defined_in}.".startswith(prefixes):
-                return cls
-
-    if "." not in class_name:
+    if ours and name in _LEFT:
+        hint, load_error = _GONE, None
+    elif "." not in class_name:
         hint = _BARE
     else:
         hint = _NESTED if _nested(class_name) else _UNDER_PREFIX

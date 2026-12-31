@@ -1,6 +1,6 @@
 # ADR-0162: The data classes that stay, and the old machinery that leaves
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Kind**: Aspirational
 - **Implementation-status**: partial: steps 2 and 3 of D8 are done. `Messages` replaces `MessageManager` and the tools of a
   Branch stand alone without `ActionManager` (D3); `FunctionCalling` is a record and `Event` leaves (D3, D4); the messages

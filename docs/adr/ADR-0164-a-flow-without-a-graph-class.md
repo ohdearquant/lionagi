@@ -2,7 +2,7 @@
 
 - **Status**: Proposed
 - **Kind**: Aspirational
-- **Implementation-status**: partial: step 1 of D9 is done. Step 2 and a release of 1.x that warns of the names in D8 are still to come
+- **Implementation-status**: partial: both steps of D9 are done. A release of 1.x that warns of the names in D7 and D8 is still to come
 - **Area**: operations
 - **Date**: 2026-12-31
 - **Relations**: amends [ADR-0159](ADR-0159-the-operations-and-a-flow-over-the-runtime.md) D7 with Amendments 3 and 13,
@@ -176,6 +176,7 @@ builder.add_operation(
   is refused too. This is the rule of ADR-0001 Amendment 1, and it holds today.
 - One case is lost: an object of a subclass of `Node` that was made inside a function or inside another class loaded from its saved data in the
   process that had made the class. It is an error now, which says that the class has to be at the top of a module.
+  `from_dict` of that class itself still loads it, since no name has to be looked for.
 - A Session or a message that 1.x saved still loads. What it holds in `embedding`, and a Session in `content`, goes to its `metadata` under the
   same key when it is not empty.
 - A saved `Node`, `Edge` or `Graph` of the program's own is refused. The error names the guide, which shows how to read one with `json`.

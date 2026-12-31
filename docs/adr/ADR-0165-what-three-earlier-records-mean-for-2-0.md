@@ -1,6 +1,6 @@
 # ADR-0165: What the declaration, dispatch and action records mean for 2.0
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Kind**: Aspirational
 - **Implementation-status**: implemented: it asks for no code
 - **Area**: governance
@@ -63,9 +63,8 @@ What D6 was to prevent is that importing a module, or making something in one pa
 | plugins | `PluginRegistry`, one for the process ([ADR-0088](ADR-0088-plugin-system.md)) | everyone, once the machine's user has trusted the plugin |
 | classes that may be loaded | allowed prefixes, one set for the process | everyone, after a call of `register_type_prefix()` |
 
-- **The rule.** Importing a module of lionagi registers nothing, but for the name of a subclass of `Node`, which is registered when the
-  class is made and so by the import of its module. That exception goes with `Node`, in step 2 of
-  [ADR-0164](ADR-0164-a-flow-without-a-graph-class.md) D9. A new kind of registration is kept on the object it is for. One that has to be
+- **The rule.** Importing a module of lionagi registers nothing. The one exception was the name of a subclass of `Node`, and it left with
+  `Node` ([ADR-0164](ADR-0164-a-flow-without-a-graph-class.md) D4). A new kind of registration is kept on the object it is for. One that has to be
   kept for the process is filled when the program asks for it, never by an import, and its record says why.
 - **What holds it.** `tests/test_import_registers_nothing.py` imports every module of lionagi and finds the allowed prefixes and the plugins
   as they were. A registry that someone adds for the process is not known to that test: that it gets a record, and a line there, is held by

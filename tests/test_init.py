@@ -43,7 +43,8 @@ class TestMainImports:
         [
             ("lionagi", "Graph"),
             ("lionagi", "Edge"),
-            ("lionagi.protocols.graph", "Graph"),
+            ("lionagi", "Node"),
+            ("lionagi.protocols", "graph"),
             ("lionagi.operations", "OperationGraphBuilder"),
             ("lionagi.operations", "flow_stream"),
             ("lionagi.operations.flow", "flow"),
@@ -103,10 +104,10 @@ class TestLazyLoadingBehavior:
         assert obj1 is obj2 is obj3
 
     def test_all_protocol_types_importable(self):
-        from lionagi import Element, Node
+        from lionagi import Element, Message
 
         assert Element is not None
-        assert Node is not None
+        assert Message is not None
 
     def test_all_operation_types_importable(self):
         from lionagi import Builder, Operation, load_mcp_tools

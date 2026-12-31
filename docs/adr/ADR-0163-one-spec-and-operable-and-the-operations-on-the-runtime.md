@@ -1,8 +1,8 @@
 # ADR-0163: One `Spec` and `Operable`, and the operations on the runtime
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Kind**: Aspirational
-- **Implementation-status**: partial: steps 1 and 2 of D9 are done. A release of 1.x that warns of the names in D7 is still to come
+- **Implementation-status**: implemented; the branch `release/1.x` warns of the names in D7
 - **Area**: operations
 - **Date**: 2026-12-30
 - **Relations**: amends [ADR-0159](ADR-0159-the-operations-and-a-flow-over-the-runtime.md) D1, D2, D3, D10 and Amendment 11,

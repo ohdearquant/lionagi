@@ -15,7 +15,6 @@ from pydantic import Field as _Field
 from lionagi.ln import move_on_after
 from lionagi.protocols.generic.element import UUID, Element
 from lionagi.protocols.generic.event import EventStatus
-from lionagi.protocols.graph.node import Node
 
 T = TypeVar("T")
 
@@ -109,11 +108,6 @@ class ValidationHelpers:
     ) -> None:
         if expected_type:
             assert isinstance(node, expected_type), f"Expected {expected_type}, got {type(node)}"
-        if not isinstance(node, Node):
-            if check_id:
-                assert hasattr(node, "id"), "Object missing 'id' field"
-        else:
-            assert isinstance(node, Node), f"Expected Node subclass, got {type(node)}"
         if check_id:
             assert hasattr(node, "id"), "Object missing 'id' field"
             assert node.id is not None, "Object 'id' field is None"
