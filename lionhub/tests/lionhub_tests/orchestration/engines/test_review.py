@@ -579,11 +579,45 @@ async def test_verify_arrival_accepts_paraphrased_issue_via_ref():
 def test_verify_instruction_names_the_ref_field():
     issue = IssueFound(dimension="security", description="sqli", severity="critical")
     ref = _verify_ref(issue)
-    text = _verify_instruction(issue, ref)
+    text = _verify_instruction(issue, ref, "ARTIFACT-BODY")
     assert f"ref='{ref}'" in text
     assert "claim: sqli" in text
+    assert text.endswith("# Artifact\nARTIFACT-BODY")
+    assert "You have no tools in this turn" not in text
+    without = _verify_instruction(issue, ref, "ARTIFACT-BODY", can_execute=False)
+    assert "You have no tools in this turn" in without and "ARTIFACT-BODY" in without
     # Deterministic: the same issue always gets the same token.
     assert _verify_ref(issue) == ref
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("is_cli", [False, True])
+async def test_a_verifier_is_shown_the_artifact_its_issue_is_about(is_cli):
+    from types import SimpleNamespace
+
+    dims = ("correctness",)
+    eng = ReviewEngine(dimensions=dims)
+    run = eng.new_run()
+    issue = IssueFound(dimension="correctness", description="off by one", severity="major")
+    emits = {
+        "review-correctness": issue,
+        "verify-correctness": VerifyResult(issue="off by one", ref=_verify_ref(issue), holds=True),
+    }
+    made: list = []
+    emitters: dict = {}
+    inner = _counting_make(run, emits, made, emitters)
+
+    async def make(role, *, name=None, **kw):
+        agent = await inner(role, name=name, **kw)
+        if name == "verify-correctness":
+            agent.chat_model = SimpleNamespace(is_cli=is_cli)
+        return agent
+
+    run.make_agent = make
+    await eng._run(run, "ARTIFACT-BODY")
+    asked = emitters["verify-correctness"].calls
+    assert len(asked) == 1 and "claim: off by one" in asked[0] and "ARTIFACT-BODY" in asked[0]
+    assert ("You have no tools in this turn" in asked[0]) is not is_cli
 
 
 # -- clean-verdict audit ------------------------------------------------------
