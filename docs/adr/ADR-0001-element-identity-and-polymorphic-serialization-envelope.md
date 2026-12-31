@@ -322,6 +322,9 @@ and trust model, which is retained as a delta rather than described as ideal.
 
 ### D4 — Node adds content and a compatibility embedding field
 
+> **[ADR-0164](ADR-0164-a-flow-without-a-graph-class.md) D4 proposes**, for the 2.0 line, that `Node` leaves and that no
+> class is registered: loading imports the module that the saved name gives.
+
 `Node` is the graph-addressable specialization of Element.
 
 **The contract** (`lionagi/protocols/graph/node.py`):

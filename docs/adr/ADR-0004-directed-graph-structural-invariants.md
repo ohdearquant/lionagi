@@ -6,6 +6,9 @@
 - **Date**: 2026-07-09
 - **Relations**: extends ADR-0003
 
+> **[ADR-0164](ADR-0164-a-flow-without-a-graph-class.md) proposes**, for the 2.0 line, that a flow has no graph class
+> and one implementation. Until it is accepted, and for 1.x after it, this record holds.
+
 ## Context
 
 LionAGI represents relationships and dependency-aware work with a mutable directed graph. The
