@@ -21,10 +21,10 @@
 
 ## Amendment 1 (2026-12-26): what comparing the two classes found
 
-D9's rows came from reading the code. For the warnings a test compares the classes themselves
-(`tests/conversation/test_removed_uses.py`): every public name and argument, every provider and endpoint of the
-1.x catalog, every option of a command-line agent, and the kinds of address a program may give. It fails when
-2.0.0 refuses something and 1.x does not say so, and when 1.x warns of something 2.0.0 takes. It found the losses
+D9's rows came from reading the code. For the warnings a test, which left with
+the 1.x classes, compared the classes themselves: every public name and argument, every provider and endpoint of the
+1.x catalog, every option of a command-line agent, and the kinds of address a program may give. It failed when
+2.0.0 refused something and 1.x did not say so, and when 1.x warned of something 2.0.0 takes. It found the losses
 below, which are added to D9 on the same terms: 1.6.0, the next 1.x release, warns of each before 2.0.0 is out.
 
 | Removed in 2.0.0 | Use instead | 1.6.0 warns |

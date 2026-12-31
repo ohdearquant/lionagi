@@ -359,7 +359,7 @@ it would clobber it.
   requires `note.read`, checked before the handler reads anything, and reads the store the actor
   keeps under that profile's name, never one a profile brought. A name with neither a store nor a
   file reads as no note, and the read keeps no store for it. A profile lacking the privilege is
-  refused with nothing read: `test_note_read_reads_another_profiles_note_only_under_its_privilege`.
+  refused with nothing read.
 - **S7**: A fold event makes the provider re-read, once, what stays in view after the first entry it
   hides, and spares every later turn the hidden tokens. Folding to half the budget keeps that
   re-read no larger than about what was hidden, so the event pays for itself within about r turns, r
