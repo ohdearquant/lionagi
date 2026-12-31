@@ -1,15 +1,38 @@
 # Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
-"""The keys of a reply, matched to the fields of a form."""
+"""The JSON of a text, read into a form."""
 
 from typing import Any
 
-from lionagi.ln import fuzzy_validate_mapping, is_pydantic_model_class
+from pydantic import ValidationError
+
+from lionagi.ln import extract_json, fuzzy_validate_mapping, is_pydantic_model_class, to_list
 from lionagi.ln.fuzzy import FuzzyMatchKeysParams
 from lionagi.ln.types import Undefined
 
-__all__ = ("read_fields",)
+from .types import ExtractionError, ParseError, SchemaRejectedError
+
+__all__ = ("in_form", "read_fields")
+
+
+def in_form(text: str, form: Any, params: FuzzyMatchKeysParams | dict | None = None) -> Any:
+    """What `text` holds, as an instance of the class `form` or, with keys for a form, as a dict. A `ParseError` says
+    why it holds none."""
+    try:
+        found = extract_json(text, fuzzy_parse=True, return_one_if_single=False)
+        found = to_list(found, flatten=True)[0] if found else None
+        found = read_fields(found, form, params)
+        if not is_pydantic_model_class(form):
+            return found
+        try:
+            return form.model_validate(found)
+        except ValidationError as e:  # there was JSON, and the class refuses what it says
+            raise SchemaRejectedError(f"Failed to parse text: {e}", validation_error=e) from e
+    except ParseError:
+        raise
+    except Exception as e:
+        raise ExtractionError(f"Failed to parse text: {e}") from e
 
 
 def read_fields(

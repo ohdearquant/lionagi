@@ -15,7 +15,8 @@ from lionagi.protocols.messages.action_request import (
 def _tools(*tools):
     """The tools of a new Branch, holding these."""
     made = Branch()._action_manager
-    made.register_tools(list(tools))
+    for tool in tools:
+        made.register_tool(tool)
     return made
 
 
@@ -223,23 +224,11 @@ class TestActionManagerRegisterTool:
             action_manager.register_tool(123)  # not a callable, Tool, or dict
 
 
-class TestActionManagerRegisterTools:
-    def test_register_list_of_two(self, action_manager):
-        action_manager.register_tools([add, multiply])
-        assert "add" in action_manager.registry
-        assert "multiply" in action_manager.registry
-
-    def test_register_list_of_three(self, action_manager):
-        action_manager.register_tools([add, multiply, greet])
-        assert len(action_manager.registry) == 3
-
-    def test_register_single_item_list(self, action_manager):
-        action_manager.register_tools([add])
-        assert "add" in action_manager.registry
-
-    def test_register_single_non_list(self, action_manager):
-        action_manager.register_tools(add)
-        assert "add" in action_manager.registry
+@pytest.mark.parametrize("tools", [[add, multiply, greet], [add], add])
+def test_a_branch_registers_one_tool_or_several(tools):
+    branch = Branch()
+    branch.register_tools(tools)
+    assert len(branch.tools) == len(tools if isinstance(tools, list) else [tools])
 
 
 class TestActionManagerContains:

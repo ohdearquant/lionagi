@@ -15,7 +15,8 @@ from lionagi.protocols.action.tool import Tool
 def _tools(*tools):
     """The tools of a new Branch, holding these."""
     made = Branch()._action_manager
-    made.register_tools(list(tools))
+    for tool in tools:
+        made.register_tool(tool)
     return made
 
 

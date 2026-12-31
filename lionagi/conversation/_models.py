@@ -36,16 +36,8 @@ class Models:
     def parse(self) -> iModel | Backend:
         return self._made("chat" if self._held["parse"] is None else "parse")
 
-    @property
-    def registry(self) -> dict[str, Any]:
-        """Every model by its name, each of them made."""
-        return {role: self.parse if role == "parse" else self._made(role) for role in self._held}
-
     def register_imodel(self, name: str, model: Model | None) -> None:
         self._held[name] = named(model)
-
-    async def shutdown(self, *, per_model_timeout: float = 10.0) -> None:
-        """Nothing is held open between calls, so there is nothing to close."""
 
     def copy(self) -> Models:
         """The models of a clone. A command-line agent is copied, so the clone's calls count against a limit

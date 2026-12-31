@@ -11,24 +11,24 @@ from operator import itemgetter
 from typing import TYPE_CHECKING, Any
 
 from lionagi._errors import InputTokenCapError
+from lionagi.conversation._chat import Admission, opening
+from lionagi.conversation._turns import called
 from lionagi.protocols.messages import ActionRequest
 from lionagi.runtime import lndl
 from lionagi.runtime.actor import Exhausted, Prepared, Run, Stopped, Success
 from lionagi.runtime.spec import spec_name
 
-from ._chat import Admission, opening
-from ._run import ToolError, _Acting, _offered
-from ._turns import called
+from .act import _act, _refused
+from .fields import ActionRequestModel, ActionResponseModel
+from .run import ToolError, _Acting, _offered
 
 if TYPE_CHECKING:
     from pydantic import BaseModel, ValidationError
 
+    from lionagi.conversation.branch import Branch
     from lionagi.ln import AlcallParams
-    from lionagi.operations.fields import ActionRequestModel, ActionResponseModel
     from lionagi.protocols.action.tool import Tool
     from lionagi.protocols.messages import ActionResponse, AssistantResponse, Instruction
-
-    from .branch import Branch
 
 __all__ = ("Answer", "Calls", "answer_in", "kept_as")
 
@@ -274,8 +274,6 @@ class _Answering(_Acting):
         return self._pacing.get("max_concurrent") or _ANY
 
     async def _call(self, tool: Tool, request: Any, _: Any) -> Any:
-        from lionagi.operations.fields import ActionRequestModel
-
         place = next(self._asked)
         asked = ActionRequestModel(function=tool.function, arguments=request._given)
         if not self._how.run:
@@ -302,8 +300,6 @@ class _Answering(_Acting):
         self, tool: Tool, asked: ActionRequestModel
     ) -> tuple[ActionResponse | None, ActionResponseModel | None]:
         """One call under the program's `call_params`. The message is None for one that they gave another result."""
-        from lionagi.operations.act.act import _act
-
         branch, how, stopped = self._branch, self._how, []
         self._begin()
         message = ActionRequest(
@@ -331,9 +327,6 @@ class _Answering(_Acting):
             await asyncio.sleep(start - now)
 
     async def _refusals(self) -> None:
-        from lionagi.operations.act.act import _refused
-        from lionagi.operations.fields import ActionRequestModel, ActionResponseModel
-
         while self._unmade:
             name, arguments, why = self._unmade.pop(0)
             place = next(self._asked)

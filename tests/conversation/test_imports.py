@@ -18,13 +18,10 @@ LEAVE = (
     "lionagi.service",
     "lionagi._runs",
     "lionagi.operations.chat",
-    "lionagi.operations.run",
     "lionagi.session",
 )
 # and these only inside a function, so that loading a Branch loads none of them
-LATER = ("lionagi.operations", "lionagi.conversation._flow")
-# loaded by a flow alone, and so free to import what is loaded later
-BY_A_FLOW = "_flow.py"
+LATER = ("lionagi.operations",)
 
 
 def imported(tree: ast.AST, package: str = "lionagi.conversation", inside: bool = False):
@@ -47,27 +44,25 @@ def within(module: str, names: tuple[str, ...]) -> bool:
     return any(module == n or module.startswith(n + ".") for n in names)
 
 
-def refused(source: str, later: tuple[str, ...] = LATER) -> list[str]:
+def refused(source: str) -> list[str]:
     return [
         module
         for module, inside in imported(ast.parse(source))
-        if within(module, LEAVE) or (within(module, later) and not inside)
+        if within(module, LEAVE) or (within(module, LATER) and not inside)
     ]
 
 
 @pytest.mark.parametrize("path", SOURCES, ids=lambda p: p.name)
 def test_nothing_that_leaves_with_1x_is_imported(path):
-    later = () if path.name == BY_A_FLOW else LATER
-    assert refused(path.read_text(), later) == []
+    assert refused(path.read_text()) == []
 
 
 def test_the_reading_above_finds_each_kind_of_import():
-    assert {"branch.py", "model.py", "_chat.py", BY_A_FLOW} <= {p.name for p in SOURCES}
+    assert {"branch.py", "model.py", "_chat.py"} <= {p.name for p in SOURCES}
     source = """
 import lionagi.service
 from lionagi import _runs
 from lionagi.operations.fields import Instruct
-from ._flow import Flow
 if TYPE_CHECKING:
     from lionagi.service import iModel
 class A:
@@ -81,7 +76,6 @@ class A:
         "lionagi.service",
         "lionagi._runs",
         "lionagi.operations.fields.Instruct",
-        "lionagi.conversation._flow.Flow",
         "lionagi.operations.chat.chat.chat",
         "lionagi.session.branch",
     ]

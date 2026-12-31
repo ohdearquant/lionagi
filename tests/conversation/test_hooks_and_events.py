@@ -237,7 +237,7 @@ async def test_what_on_turn_raises_at_a_prompt_keeps_the_model_from_being_asked(
     assert made.sent == [] and told(session, "model.") == []
 
 
-@pytest.mark.parametrize("way", ["chat", "interpret", "parse", "rewriting", "clone"])
+@pytest.mark.parametrize("way", ["chat", "parse", "clone"])
 async def test_what_on_turn_is_not_asked_about(way):
     """The ways a prompt reaches a model past it. A function as the model hears them all."""
     heard = []
@@ -252,17 +252,12 @@ async def test_what_on_turn_is_not_asked_about(way):
     branch = Branch(chat_model=model, on_turn=told_of)
     if way == "chat":
         await branch.chat("Tell me.")
-    elif way == "interpret":
-        await branch.interpret("Tell me.")
     elif way == "parse":
         await branch.parse(
             "Tell me.", response_format=Answer, max_retries=1, handle_validation="return_none"
         )
-    elif way == "clone":
-        await branch.clone().communicate("Tell me.")
     else:
-        with pytest.raises(PermissionError):
-            await branch.ReAct({"instruction": "Tell me."}, interpret=True)
+        await branch.clone().communicate("Tell me.")
     assert len(heard) == 1 and "Tell me." in heard[0]
 
 
@@ -295,7 +290,6 @@ WAYS = {
     "communicate": lambda b: b.communicate("Tell me."),
     "operate": lambda b: b.operate(instruction="Tell me.", response_format=Answer),
     "parse": lambda b: b.parse("Tell me.", response_format=Answer),
-    "interpret": lambda b: b.interpret("Tell me."),
     "run": lambda b: everything(b.run("Tell me.")),
     "run with tools": lambda b: everything(b.run("Tell me.", tools=True)),
     "clone": lambda b: b.clone().communicate("Tell me."),
@@ -396,21 +390,18 @@ async def test_the_request_after_an_answer_that_cannot_be_used_is_asked_about_to
     assert asked == [len(sent) for sent in made.sent] and len(asked) == 2
 
 
-@pytest.mark.parametrize("interpret", [True, False])
-async def test_react_stops_at_a_refused_request(interpret):
-    """The rewriting of the instruction is a request of its own."""
+async def test_react_stops_at_a_refused_request():
     files, seen = Deletes(), []
-    answers = ["Do tidy."] * interpret + [says("look", request()), DONE]
-    made = New(*answers, tools=[files.tool()])
+    made = New(says("look", request()), DONE, tools=[files.tool()])
 
     @made.branch.before_model
     def few(run, model, messages):
         seen.append(1)
-        return "enough" if len(seen) == len(answers) else None
+        return "enough" if len(seen) == 2 else None
 
     with pytest.raises(RequestRefusedError, match="^enough$"):
-        await made.branch.ReAct({"instruction": "tidy"}, tools=True, interpret=interpret)
-    assert len(made.sent) == len(answers) - 1 and files.gone == ["notes.txt"]
+        await made.branch.ReAct({"instruction": "tidy"}, tools=True)
+    assert len(made.sent) == 1 and files.gone == ["notes.txt"]
 
 
 @pytest.mark.parametrize("handling", ["raise", "return_none", "return_value"])

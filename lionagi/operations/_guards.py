@@ -1,19 +1,52 @@
-# Copyright (c) 2023-2025, HaiyangLi <quantocean.li at gmail dot com>
+# Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
-"""Guards for operation entry points — reject removed kwargs that would otherwise be silently forwarded."""
+"""What an operation of 1.x took and one of lionagi 2 does not. It is refused by its name, and not sent to a provider
+as an option of the request."""
 
 from __future__ import annotations
 
+from typing import Any
 
-def reject_removed_kwargs(kwargs: dict, removed: dict[str, str], *, where: str) -> None:
-    """Raise ``TypeError`` if any removed parameter appears in ``kwargs``; ``removed`` maps name → replacement hint."""
-    hit = [name for name in removed if name in kwargs]
-    if hit:
-        detail = ", ".join(
-            f"{name!r} (use {removed[name]})" if removed[name] else repr(name) for name in hit
-        )
-        raise TypeError(f"{where}() no longer accepts {detail}")
+__all__ = ("refuse_operable", "refuse_removed")
+
+_STORED = "the Branch's store keeps the record of every call"
+_FORM = "name the form as response_format"
+_CLEARER = "ask for a clearer prompt with `chat`, and give that as the instruction"
+_REMOVED = {
+    "request_model": _FORM,
+    "operative_model": _FORM,
+    "operative": f"1.x made its own and did not use the one given; {_FORM}",
+    "exclude_fields": f"1.x left no field out for it; {_FORM}",
+    "imodel": "it is chat_model=",
+    "stream_persist": _STORED,
+    "persist_dir": _STORED,
+    "snapshot_dir": _STORED,
+    "include_token_usage_to_model": (
+        "a count in the request changes it at every call, so the provider's cache never applies"
+    ),
+    "verbose_analysis": "it is verbose=",
+    "middle": "register a function that takes the turn with `Session.register_operation`",
+    **dict.fromkeys(
+        (
+            "interpret",
+            "interpret_domain",
+            "interpret_style",
+            "interpret_sample",
+            "interpret_model",
+            "interpret_kwargs",
+        ),
+        _CLEARER,
+    ),
+}
+
+
+def refuse_removed(where: str, options: dict[str, Any], **more: str) -> None:
+    """Raises for an argument in `options` that is gone. One that asks for nothing, such as a None, is taken out.
+    `more` are others that `where` does not take, each with the reason."""
+    for name, why in (_REMOVED | more).items():
+        if options.pop(name, None):
+            raise TypeError(f"{where}() no longer accepts {name!r}: {why}")
 
 
 def refuse_operable(form: object) -> None:

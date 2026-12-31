@@ -9,7 +9,8 @@ from lionagi.protocols.action.tool import Tool
 def _tools(*tools):
     """The tools of a new Branch, holding these."""
     made = Branch()._action_manager
-    made.register_tools(list(tools))
+    for tool in tools:
+        made.register_tool(tool)
     return made
 
 
@@ -38,7 +39,8 @@ def test_overlapping_batch_keeps_the_prefix_and_stops_at_the_existing_name():
     manager = _tools(original)
 
     with pytest.raises(ValueError, match="echo is already registered"):
-        manager.register_tools([first, _echo("duplicate"), last])
+        for tool in (first, _echo("duplicate"), last):
+            manager.register_tool(tool)
 
     assert list(manager.registry) == ["echo", "first"]
     assert manager.registry["echo"] is original

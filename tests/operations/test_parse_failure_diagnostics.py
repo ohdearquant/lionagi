@@ -17,15 +17,13 @@ import pytest
 from pydantic import BaseModel
 
 from lionagi import Branch
-from lionagi.operations._defaults import make_parse_param
-from lionagi.operations.parse import (
+from lionagi.ln.fuzzy import FuzzyMatchKeysParams
+from lionagi.operations._matching import in_form
+from lionagi.operations.types import (
     ExtractionError,
     SchemaRejectedError,
     UnparsedResponse,
 )
-from lionagi.operations.parse.parse import _validate_dict_or_model
-from lionagi.operations.parse.parse import parse as _parse
-from lionagi.operations.types import ParseParam
 
 
 class Course(BaseModel):
@@ -58,21 +56,17 @@ FENCED_CONFORMANT = FENCED_SCHEMA_VIOLATION.replace('"name": null', '"name": "Th
 NOTHING_PARSEABLE = "I'm sorry, I can't read that image clearly enough to extract a transcript."
 
 
-def _fmp():
-    return make_parse_param(Transcript, None).fuzzy_match_params
-
-
 async def _parse_returning(body: str, **kw):
     """Parse a text with a model that writes the same text again."""
     branch = Branch(chat_model=lambda view: body)
-    return await _parse(branch, body, make_parse_param(Transcript, None, **kw))
+    return await branch.parse(body, response_format=Transcript, **kw)
 
 
 class TestFencedExtraction:
     """The fenced block itself extracts fine; only the schema rejects it."""
 
     def test_preamble_plus_fenced_block_validates_when_conformant(self):
-        result = _validate_dict_or_model(FENCED_CONFORMANT, Transcript, _fmp())
+        result = in_form(FENCED_CONFORMANT, Transcript, FuzzyMatchKeysParams())
 
         assert isinstance(result, Transcript)
         assert [c.name for c in result.courses] == [
@@ -84,7 +78,7 @@ class TestFencedExtraction:
     def test_schema_violation_reaches_validation_not_extraction(self):
         """The JSON is recovered whole; pydantic is what refuses it."""
         with pytest.raises(SchemaRejectedError) as exc_info:
-            _validate_dict_or_model(FENCED_SCHEMA_VIOLATION, Transcript, _fmp())
+            in_form(FENCED_SCHEMA_VIOLATION, Transcript, FuzzyMatchKeysParams())
 
         underlying = exc_info.value.validation_error
         assert underlying is not None
@@ -147,8 +141,8 @@ class TestReformatRequestsVary:
             seen.append("\n".join(message.content for message in view[1:]))
             return FENCED_SCHEMA_VIOLATION
 
-        param = make_parse_param(Transcript, None, num_retries=3)
-        await _parse(Branch(chat_model=model), FENCED_SCHEMA_VIOLATION, param)
+        branch = Branch(chat_model=model)
+        await branch.parse(FENCED_SCHEMA_VIOLATION, response_format=Transcript, max_retries=3)
 
         assert len(seen) == 4, "expected 1 attempt plus 3 retries"
         assert len(set(seen)) == len(seen), "retries reissued an identical request"
@@ -225,8 +219,8 @@ class TestEmptyText:
     @pytest.mark.parametrize("body", ["", "  \n\t"])
     async def test_no_reformat_turn_is_sent_for_an_empty_reply(self, body):
         sent = []
-        param = make_parse_param(Transcript, None)
-        result = await _parse(Branch(chat_model=sent.append), body, param)
+        branch = Branch(chat_model=sent.append)
+        result = await branch.parse(body, response_format=Transcript)
 
         assert sent == []
         assert isinstance(result, UnparsedResponse)
@@ -236,9 +230,9 @@ class TestEmptyText:
     @pytest.mark.asyncio
     async def test_an_empty_reply_raises_an_extraction_error_when_asked_to(self):
         sent = []
-        param = make_parse_param(Transcript, None, handle_validation="raise")
+        branch = Branch(chat_model=sent.append)
         with pytest.raises(ExtractionError, match="no text to parse"):
-            await _parse(Branch(chat_model=sent.append), "", param)
+            await branch.parse("", response_format=Transcript, handle_validation="raise")
         assert sent == []
 
     @pytest.mark.asyncio
@@ -250,16 +244,14 @@ class TestEmptyText:
         class Count(BaseModel):
             n: int
 
-        def param(mode):
-            if fuzzy:
-                return make_parse_param(Count, None, handle_validation=mode)
-            return ParseParam(response_format=Count, handle_validation=mode)
-
         sent = []
-        branch = Branch(chat_model=sent.append)
+        branch, how = (
+            Branch(chat_model=sent.append),
+            {"response_format": Count, "fuzzy_match": fuzzy},
+        )
         with pytest.raises(ExtractionError, match="no text to parse") as raised:
-            await _parse(branch, body, param("raise"))
-        unparsed = await _parse(branch, body, param("return_value"))
+            await branch.parse(body, handle_validation="raise", **how)
+        unparsed = await branch.parse(body, **how)
 
         assert sent == []
         assert type(raised.value) is ExtractionError

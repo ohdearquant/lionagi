@@ -40,6 +40,7 @@ class Search(LionTool):
 def test_every_name_of_the_1x_branch_is_here_or_known_to_be_missing():
     new = {name for name in dir(Branch) if not name.startswith("_")} - set(dir(Element))
     assert {*of_1x("said_by_1x")["Branch"]} - new == {
+        "aclone",
         "acts",
         "adump_logs",
         "attach_hook_bus",
@@ -51,6 +52,7 @@ def test_every_name_of_the_1x_branch_is_here_or_known_to_be_missing():
         "emit",
         "emit_and_log",
         "grant_capabilities",
+        "interpret",
         "logs",
         "on_message_added",
         "revoke_capabilities",
@@ -99,13 +101,13 @@ def test_a_directive_is_read_once_and_the_last_one_stands():
 # how much of the model's window is taken
 
 
-def test_a_budget_counts_what_1x_counts():
+def test_a_budget_counts_the_messages():
     branch = New(system="Be brief.").branch
     branch.msgs.add(_instruction_of(instruction="one two three", sender="user", recipient="user"))
     branch.msgs.add(
         AssistantResponse(content={"assistant_response": "four"}, sender="user", recipient="user")
     )
-    assert (branch.token_budget.used, branch.token_budget.limit) == (68, 128_000)
+    assert (branch.token_budget.used, branch.token_budget.limit) == (66, 128_000)
 
 
 def test_a_budget_leaves_out_what_the_view_hides():
@@ -182,11 +184,10 @@ def test_the_messages_as_a_table():
 async def test_the_models_of_a_branch():
     chat, other = iModel(model="openai/m"), iModel(model="openai/n")
     branch = Branch(chat_model=chat)
-    assert branch.mdls.registry == {"chat": chat, "parse": chat}
+    assert branch.chat_model is branch.parse_model is chat
     branch.mdls.register_imodel("judge", other)
     branch.parse_model = other
-    assert branch.mdls.registry == {"chat": chat, "parse": other, "judge": other}
-    await branch.mdls.shutdown()
+    assert branch.mdls._held == {"chat": chat, "parse": other, "judge": other}
     assert json.dumps(branch.mdls.described())
     with pytest.raises(TypeError, match="a model is an iModel"):
         branch.mdls.register_imodel("judge", 3)

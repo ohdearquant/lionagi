@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """``EventStatus`` (``lionagi.protocols.generic.event``) and a flow's ``FlowEvent``
-(``lionagi.operations.flow``) keep their shape: a field renamed or removed, or an enum member
+(``lionagi.operations.node``) keep their shape: a field renamed or removed, or an enum member
 dropped, is a deliberate edit of the tables here (ADR-0003)."""
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ import dataclasses
 import pytest
 
 from lionagi import Operation, Session
-from lionagi.operations.flow import FlowEvent
+from lionagi.operations.node import FlowEvent
 from lionagi.protocols.generic.event import EventStatus
 
 # 1. EventStatus vocabulary + transition invariants (ADR-0003)

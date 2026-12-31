@@ -246,8 +246,7 @@ not asked to answer.
 
 That is less than `prompt.submit` did, and a guard that moves to `on_turn` has to know where it is not asked:
 
-- `chat`, `interpret` and `parse` keep nothing on the Branch, so what they ask is no turn.
-- `ReAct(interpret=True)` has a model rewrite the instruction first. That call has the user's text, and it is made before the turn.
+- `chat` and `parse` keep nothing on the Branch, so what they ask is no turn.
 - A clone has no `on_turn`, and a flow runs operations on clones.
 
 What every request passes is a model. A function given as one is called with the messages of each request to it, on a clone too, and can

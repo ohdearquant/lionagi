@@ -5,7 +5,7 @@
 
 import json
 
-from lionagi.operations.ReAct.utils import ReActAnalysis
+from lionagi.operations.react import ReActAnalysis
 from lionagi.runtime.spec import spec_name
 from lionagi.testing import TestBranch
 from tests.conversation._programs import command, out

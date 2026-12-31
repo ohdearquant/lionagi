@@ -11,7 +11,8 @@ from lionagi.protocols.messages.action_request import ActionRequest
 def _tools(*tools):
     """The tools of a new Branch, holding these."""
     made = Branch()._action_manager
-    made.register_tools(list(tools))
+    for tool in tools:
+        made.register_tool(tool)
     return made
 
 
@@ -31,9 +32,7 @@ def action_manager():
 
 @pytest.fixture
 def populated_manager():
-    manager = _tools()
-    manager.register_tools([helper_func, another_helper_func])
-    return manager
+    return _tools(helper_func, another_helper_func)
 
 
 def test_action_manager_init():
@@ -72,11 +71,6 @@ def test_tool_registration_validation(action_manager):
     # Test invalid tool type
     with pytest.raises(TypeError):
         action_manager.register_tool("not_a_tool")
-
-    # Test registering multiple tools
-    tools = [helper_func, another_helper_func]
-    action_manager.register_tools(tools)
-    assert all(func.__name__ in action_manager.registry for func in tools)
 
 
 def test_contains_check(populated_manager):

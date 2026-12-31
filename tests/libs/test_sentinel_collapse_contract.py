@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from lionagi.ln import json_dumps
+from lionagi.ln import AlcallParams, json_dumps
 from lionagi.ln.types import (
     DataClass,
     ModelConfig,
@@ -23,7 +23,6 @@ from lionagi.ln.types._sentinel import (
     LEGACY_SENTINEL_COLLAPSE_ALLOWLIST,
     _compat_is_sentinel,
 )
-from lionagi.operations.types import MorphParam
 from lionagi.protocols.messages.action_response import ActionResponseContent
 
 _EXPECTED_ALLOWLIST = frozenset(
@@ -31,7 +30,6 @@ _EXPECTED_ALLOWLIST = frozenset(
         ("lionagi.ln._async_call.AlcallParams._config", "none"),
         ("lionagi.operations.fields.Instruct.handle", "none"),
         ("lionagi.operations.fields.Instruct.handle", "empty"),
-        ("lionagi.operations.types.MorphParam._config", "none"),
         ("lionagi.protocols.messages.instruction.InstructionContent._config", "none"),
         ("lionagi.protocols.messages.instruction.InstructionContent._config", "empty"),
         ("lionagi.protocols.messages.message.MessageContent._config", "none"),
@@ -1013,7 +1011,7 @@ def test_static_contract_rejects_gateway_shape_mutation():
     mutations = (
         source.replace(
             'site=f"{owner.__module__}.{owner.__qualname__}._config"',
-            'site="lionagi.operations.types.MorphParam._config"',
+            'site="lionagi.ln._async_call.AlcallParams._config"',
             1,
         ),
         source.replace(
@@ -1128,8 +1126,8 @@ class Rogue(Params):
 
 flags = {'none_as_sentinel': True}
 Rogue._config = replace(Rogue._config, **flags)
-Rogue.__module__ = 'lionagi.operations.types'
-Rogue.__qualname__ = 'MorphParam'
+Rogue.__module__ = 'lionagi.ln._async_call'
+Rogue.__qualname__ = 'AlcallParams'
 """
     _, violations = _inspect_module(source, module="lionagi.synthetic")
     assert sum("unsupported" in violation for violation in violations) == 3
@@ -1147,8 +1145,8 @@ class Rogue(Params):
             cls._config,
             **{'none_as_sentinel': True},
         )
-        setattr(cls, '__module__', 'lionagi.operations.types')
-        setattr(cls, '__qualname__', 'MorphParam')
+        setattr(cls, '__module__', 'lionagi.ln._async_call')
+        setattr(cls, '__qualname__', 'AlcallParams')
 """
     _, violations = _inspect_module(source, module="lionagi.synthetic")
     assert sum("unsupported" in violation for violation in violations) == 3
@@ -1179,8 +1177,8 @@ def test_legacy_empty_collapse_never_absorbs_false_or_zero():
 
 
 def test_inherited_configs_resolve_the_declaring_allowlisted_owner():
-    assert MorphParam._is_sentinel(None)
-    assert not MorphParam._is_sentinel("")
+    assert AlcallParams._is_sentinel(None)
+    assert not AlcallParams._is_sentinel("")
     assert ActionResponseContent._is_sentinel(None)
 
 
@@ -1196,11 +1194,11 @@ def test_compiled_policy_revalidates_when_the_effective_config_object_changes():
 
 
 def test_compiled_policy_revalidates_when_same_object_gets_a_nearer_owner():
-    class RuntimeReownedParams(MorphParam):
+    class RuntimeReownedParams(AlcallParams):
         pass
 
     assert RuntimeReownedParams._is_sentinel(None)
-    RuntimeReownedParams._config = MorphParam._config
+    RuntimeReownedParams._config = AlcallParams._config
 
     with pytest.raises(ValueError, match="not allowlisted"):
         RuntimeReownedParams._is_sentinel(None)
