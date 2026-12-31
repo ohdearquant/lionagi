@@ -20,7 +20,7 @@ from pydantic import BaseModel, JsonValue, PrivateAttr, field_serializer
 
 from lionagi._deprecation import KEPT_USE_REMOVAL_RELEASE
 from lionagi.config import settings
-from lionagi.ln import is_coro_func
+from lionagi.ln import is_coro_func, json_dumps, json_loads
 from lionagi.ln._utils import quick_factory
 from lionagi.protocols.generic import (
     ID,
@@ -457,7 +457,12 @@ class Branch(Element):
         """The Branch as data: its messages, its logs and a description of its models, with no key in it. Its
         tools and its runs are not in it; a `store` keeps those. A model's description holds its options and
         its concurrency limit always, so the two arguments that ask 1.x for them change nothing."""
-        data = super().to_dict(mode=mode, db_meta_key=db_meta_key, **kw)
+        if mode in ("json", "db"):  # the fields alone: `to_json` of a Branch writes all of this
+            data = json_loads(super().to_json(decode=False, **kw))
+        else:
+            data = super().to_dict(mode=mode, **kw)
+        if mode == "db":
+            data[db_meta_key or "node_metadata"] = data.pop("metadata", {})
         data["messages"] = self._messages.saved(mode=mode)
         if include_logs and self.logs:
             data["logs"] = self._log_manager.to_dict(mode=mode)
@@ -466,6 +471,11 @@ class Branch(Element):
         if include_log_config:
             data["log_config"] = self._log_manager._config.model_dump()
         return data | self._models.described()
+
+    def to_json(self, decode: bool = True, **kw: Any) -> str:
+        """What `to_dict` writes, as text, or as bytes with `decode=False`."""
+        kw.pop("mode", None)
+        return json_dumps(self.to_dict(mode="json", **kw), decode=decode, check_non_finite=True)
 
     @classmethod
     def from_dict(

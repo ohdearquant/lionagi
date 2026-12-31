@@ -89,6 +89,11 @@ lionagi removes the files of the sessions it opened after the run, or when your 
 Branch and in its [store](storage.md). To leave the files for a tool that reads them, such as one that counts usage or
 shows transcripts, make the model with `keep_sessions=True`.
 
+Of your program's environment the agent's program is given `HOME`, `USER`, `LOGNAME`, `PATH`, `SHELL`, `TMPDIR`, `LANG`,
+`LC_ALL`, `LC_CTYPE` and `TZ`, and nothing else. A key, a proxy or certificate setting, `CLAUDE_CONFIG_DIR` and
+`CODEX_HOME` do not reach it by being set: give an `env` that holds them, and the names above that it needs. That
+program, and any command it starts, can read all that `env` holds, so put in it only what the agent needs.
+
 Claude Code adds text of its own to every request. The model is told the directory it runs in and the operating system,
 and, on the machine's own sign-in, the email address of the account. It can repeat these in an answer, and Claude Code
 has no setting to leave the address out. Where other people read the answers, run on a token instead, which

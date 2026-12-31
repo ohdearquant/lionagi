@@ -122,7 +122,7 @@ assert len(again.messages) == 2
 ```
 
 What `to_dict` writes holds the messages, the logs and a description of the models, and no key. Tools are not in it:
-register them again. Read back only data you trust.
+register them again. `to_json` writes the same as text, which `Branch.from_json` reads. Read back only data you trust.
 
 ## Reference
 
