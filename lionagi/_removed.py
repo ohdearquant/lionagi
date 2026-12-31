@@ -310,8 +310,11 @@ def _from(module: str, *names: str) -> dict[str, str]:
     return dict.fromkeys(names, f"import it from {module}")
 
 
-_FIELD = "declare a field with Spec of lionagi.ln.types"
-_FORM = "use pydantic.create_model, or Operable of lionagi.ln.types over some Specs"
+_FORM = "write a pydantic class, or make one with pydantic.create_model"
+_FIELD = (
+    "declare the field in a pydantic class and pass the class as response_format=; in 2.0.0 field_models= "
+    "takes such a class too"
+)
 _ADAPTER = REMOVED["adapt"][1]
 _GRANT = REMOVED["capabilities"][1]
 _EVENT = "an operation of a flow is an Operation, with the same execution, status and invoke"
@@ -330,7 +333,9 @@ LEFT: dict[str, dict[str, str]] = {
         "FieldModel": _FIELD,
         "Pile": _COLLECTION,
         "Progression": _IDS,
+        "Operable": _FORM,
         "OperableModel": _FORM,
+        "Spec": _FIELD,
         **dict.fromkeys(
             (
                 "Adaptable",
@@ -346,7 +351,7 @@ LEFT: dict[str, dict[str, str]] = {
         ),
     },
     "lionagi.adapters": {
-        "PydanticSpecAdapter": "call create_model of the Operable",
+        "PydanticSpecAdapter": _FORM,
         "*": _ADAPTER,
     },
     "lionagi.config": {
@@ -378,7 +383,7 @@ LEFT: dict[str, dict[str, str]] = {
         "Note": "use a dict, with nget, nset and npop of lionagi.libs.nested for a nested path",
         "OperableModel": _FORM,
         "SchemaModel": "use pydantic.BaseModel",
-        "*": f"{_FIELD} and a form with pydantic.BaseModel",
+        "*": _FORM,
     },
     "lionagi.protocols.types": {
         **_from("lionagi.protocols.generic.element", "Element", "ID", "validate_order"),
@@ -644,6 +649,10 @@ LEFT["lionagi.ln"].update(
             ),
             _STAYS,
         ),
+        # ADR-0163 D7
+        "CommonMeta": "give the default and the constraints to Field of pydantic, and write int | None or list[int] as the type",
+        "Operable": _FORM,
+        "Spec": _FIELD,
         "ToListParams": "call to_list of lionagi.ln with the same arguments",
         **dict.fromkeys(
             (
@@ -792,6 +801,25 @@ LEFT["lionagi.libs"] = {
     ),
     "MinimalDumper": "use a dumper of PyYAML",
     "NumericType": "write a typing.TypeVar of your own",
+}
+# ADR-0163 D7: the ready-made fields, by the class of `lionagi.operations.fields` each one is a field of, and what
+# built a form out of fields.
+LEFT["lionagi.operations"] = {
+    **{
+        name: f"write {declared} in a pydantic class"
+        for name, declared in {
+            "ACTION_REQUESTS_FIELD": "action_requests: list[ActionRequestModel]",
+            "ACTION_REQUIRED_FIELD": "action_required: bool",
+            "ACTION_RESPONSES_FIELD": "action_responses: list[ActionResponseModel]",
+            "INSTRUCT_FIELD": "instruct: Instruct",
+            "LIST_INSTRUCT_FIELD_MODEL": "instruct: list[Instruct]",
+            "REASON_FIELD": "reason: Reason",
+            "get_default_field": "a field of Reason, ActionRequestModel, ActionResponseModel or Instruct",
+        }.items()
+    },
+    "Operative": "pass a pydantic class as response_format=",
+    "Step": "call Branch.operate with reason=, actions= and a pydantic class as response_format=",
+    "Structure": "use JsonStructure of lionagi.operations.schema over a pydantic class that has the fields",
 }
 LEFT["lionagi.settings"] = dict.fromkeys(
     (

@@ -919,6 +919,21 @@ def a_form_read_from_types():
     lionagi.types.Instruct  # said
 
 
+@use(
+    "name",
+    name="ACTION_REQUESTS_FIELD",
+    module="lionagi.types",
+    instead="write action_requests: list[ActionRequestModel] in a pydantic class",
+)
+def a_ready_made_field_read_from_types():
+    lionagi.types.ACTION_REQUESTS_FIELD  # said
+
+
+@left("lionagi", "Spec")
+def a_spec_read_from_the_root():
+    lionagi.Spec  # said
+
+
 @use("adapt", name="Pile.adapt_to")
 def a_pile_through_an_adapter():
     with unwarned():
@@ -1543,6 +1558,11 @@ def test_what_stays_beside_the_data_classes_is_not_said():
     assert not heard(program)
 
 
+A_FIELD = (
+    "declare the field in a pydantic class and pass the class as response_format=; in 2.0.0 field_models= "
+    "takes such a class too"
+)
+A_FORM = "write a pydantic class, or make one with pydantic.create_model"
 # What a program is told for each kind of name that leaves with the hook bus, the signals and the observer, the helpers
 # nothing in 2.0.0 calls, and the settings of a project directory: one text of each, written out.
 TOLD = [
@@ -1662,6 +1682,44 @@ TOLD = [
         "load_settings",
         "2.0.0 reads the user's settings.toml, and no settings file of a project directory",
     ),
+    *((module, "Spec", A_FIELD) for module in ("lionagi", "lionagi.ln", "lionagi.ln.types")),
+    *((module, "Operable", A_FORM) for module in ("lionagi", "lionagi.ln", "lionagi.ln.types")),
+    ("lionagi.ln.types.spec", "Spec", A_FIELD),
+    ("lionagi.ln.types.operable", "Operable", A_FORM),
+    (
+        "lionagi.ln.types",
+        "CommonMeta",
+        "give the default and the constraints to Field of pydantic, and write int | None or list[int] as the type",
+    ),
+    ("lionagi", "FieldModel", A_FIELD),
+    ("lionagi.models", "OperableModel", A_FORM),
+    ("lionagi.adapters.spec_adapters.pydantic_field", "PydanticSpecAdapter", A_FORM),
+    ("lionagi.operations.fields", "REASON_FIELD", "write reason: Reason in a pydantic class"),
+    (
+        "lionagi.operations.fields",
+        "LIST_INSTRUCT_FIELD_MODEL",
+        "write instruct: list[Instruct] in a pydantic class",
+    ),
+    (
+        "lionagi.operations.fields",
+        "get_default_field",
+        "write a field of Reason, ActionRequestModel, ActionResponseModel or Instruct in a pydantic class",
+    ),
+    (
+        "lionagi.operations.operate.operative",
+        "Operative",
+        "pass a pydantic class as response_format=",
+    ),
+    (
+        "lionagi.operations.operate.step",
+        "Step",
+        "call Branch.operate with reason=, actions= and a pydantic class as response_format=",
+    ),
+    (
+        "lionagi.operations.schema",
+        "Structure",
+        "use JsonStructure of lionagi.operations.schema over a pydantic class that has the fields",
+    ),
 ]
 
 
@@ -1703,6 +1761,7 @@ _WITH_THE_HOOK_BUS = (
     "lionagi.hooks",
     "lionagi.libs",
     "lionagi.ln",
+    "lionagi.operations",
     "lionagi.protocols.action.gate",
     "lionagi.protocols.action.tool_hooks",
     "lionagi.protocols.flow_requests",
@@ -2167,14 +2226,18 @@ def test_a_program_that_uses_none_hears_nothing(program):
 A_PROGRAM_OF_BOTH = """
 import asyncio
 
-from pydantic import BaseModel
+from pydantic import BaseModel, create_model
 
-from lionagi import Branch, Builder, Node, Operable, Session, Spec, load_mcp_tools
+from lionagi import Branch, Builder, Node, Session, load_mcp_tools
+from lionagi.operations.fields import ActionRequestModel, ActionResponseModel, Instruct, Reason
+from lionagi.operations.schema import JsonStructure
 from lionagi.testing import TestBranch
 
 
 class Answer(BaseModel):
     value: int
+    reason: Reason | None = None
+    steps: list[Instruct] = []
 
 
 def add(a: int, b: int) -> int:
@@ -2202,7 +2265,7 @@ async def main():
 
 
 asyncio.run(main())
-form = Operable([Spec(int, name="value")]).create_model(model_name="Form")
+form = create_model("Form", value=(int, ...))
 assert form(value=1).value == 1
 assert Node.from_dict(Node(content=1).to_dict()).content == 1
 print("done")

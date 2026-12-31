@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 from . import ln as ln
 from ._moved import install as _install_moved
 from .ln._lazy_init import lazy_import
-from .ln.types import DataClass, Operable, Params, Spec, Undefined, Unset
+from .ln.types import DataClass, Params, Undefined, Unset
 from .version import __version__
 
 _install_moved()
@@ -60,6 +60,8 @@ _LAZY_MAP: dict[str, tuple[str, str | None]] = {
     "MCPSecurityConfig": ("protocols.action.mcp_config", "MCPSecurityConfig"),
     "FieldModel": ("models.field_model", "FieldModel"),
     "OperableModel": ("models.operable_model", "OperableModel"),
+    "Operable": ("ln.types", "Operable"),
+    "Spec": ("ln.types", "Spec"),
     "Element": ("protocols.generic.element", "Element"),
     "Pile": ("protocols.generic.pile", "Pile"),
     "Progression": ("protocols.generic.progression", "Progression"),

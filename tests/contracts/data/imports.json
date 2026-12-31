@@ -402,7 +402,7 @@
       }
     }
   },
-  "lazy_map_key_count": 49,
+  "lazy_map_key_count": 52,
   "lazy_map_keys": [
     "Adaptable",
     "AdapterError",
@@ -435,12 +435,14 @@
     "MissingFieldError",
     "MissingLvarError",
     "Node",
+    "Operable",
     "OperableModel",
     "Operation",
     "Pile",
     "Progression",
     "ProviderReport",
     "Session",
+    "Spec",
     "TomlAdapter",
     "TypeMismatchError",
     "alcall",
