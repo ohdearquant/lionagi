@@ -27,6 +27,7 @@ from typing_extensions import Self
 from lionagi._deprecation import REMOVAL_RELEASE
 from lionagi._removed import (
     NEW_ON_BRANCH,
+    check_branch,
     check_call,
     check_observed,
     warn_method,
@@ -300,6 +301,7 @@ class Session(Node, Relational):
             for k, v in locals().items()
             if k not in ("self", "as_default_branch", "kwargs") and v is not None
         }
+        check_branch(kwargs)
         branch = Branch(**params, **kwargs)  # type: ignore
         self.include_branches(branch)
         if as_default_branch:

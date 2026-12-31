@@ -9,7 +9,15 @@ from typing import TYPE_CHECKING, Any, Literal, overload
 from pydantic import BaseModel, JsonValue, PrivateAttr, field_serializer
 
 from lionagi._deprecation import KEPT_USE_REMOVAL_RELEASE
-from lionagi._removed import check_call, check_logs, check_tool, unwarned, warn_method, warn_removed
+from lionagi._removed import (
+    check_branch,
+    check_call,
+    check_log_settings,
+    check_tool,
+    unwarned,
+    warn_method,
+    warn_removed,
+)
 from lionagi.config import settings
 from lionagi.ln import AlcallParams
 from lionagi.ln._utils import quick_factory
@@ -165,6 +173,13 @@ class Branch(Element, Relational):
         **kwargs,
     ):
         super().__init__(user=user, name=name, **kwargs)
+        check_branch(
+            {
+                "log_config": log_config,
+                "logs": logs,
+                "use_lion_system_message": use_lion_system_message,
+            }
+        )
 
         self._memory = memory
 
@@ -230,6 +245,7 @@ class Branch(Element, Relational):
                 log_config = DataLoggerConfig(**log_config)
             self._log_manager = DataLogger.from_config(log_config, logs=logs)
         else:
+            check_log_settings()
             self._log_manager = DataLogger(**settings.LOG_CONFIG, logs=logs)
 
         self._operation_manager = OperationManager()
@@ -277,7 +293,7 @@ class Branch(Element, Relational):
 
     @property
     def logs(self) -> Pile[Log]:
-        check_logs(self._log_manager.logs)
+        warn_method("Branch.logs")
         return self._log_manager.logs
 
     @property
@@ -588,6 +604,7 @@ class Branch(Element, Relational):
         return sys_msg.content.system_message or ""
 
     async def aclone(self, sender: ID.Ref = None) -> "Branch":
+        warn_method("Branch.aclone")
         async with self.msgs.messages:
             return self.clone(sender)
 
@@ -822,6 +839,14 @@ class Branch(Element, Relational):
         include_processor_config: bool = False,
         **kw,
     ) -> dict:
+        given = {
+            "include_request_options": include_request_options,
+            "include_logs": not include_logs,
+            "include_log_config": include_log_config,
+            "include_processor_config": include_processor_config,
+        }
+        if names := [f"{name}=" for name, changed in given.items() if changed]:
+            warn_removed("branch-to-dict", names=", ".join(names))
         dict_ = super().to_dict(mode=mode, db_meta_key=db_meta_key, **kw)
         dict_["messages"] = (
             self.messages.to_dict(mode=mode)
@@ -951,14 +976,15 @@ class Branch(Element, Relational):
         )
 
     def dump_logs(self, clear: bool = True, persist_path=None):
-        check_logs(self._log_manager.logs)
+        warn_method("Branch.dump_logs")
         self._log_manager.dump(clear=clear, persist_path=persist_path)
 
     async def adump_logs(self, clear: bool = True, persist_path=None):
-        check_logs(self._log_manager.logs)
+        warn_method("Branch.adump_logs")
         await self._log_manager.adump(clear=clear, persist_path=persist_path)
 
     async def __aenter__(self):
+        warn_method("async with Branch")
         return self
 
     async def __aexit__(self, exc_type, exc_val, exc_tb):
@@ -1316,6 +1342,11 @@ class Branch(Element, Relational):
             "ReAct",
             kwargs,
             analysis_model=analysis_model,
+            interpret=interpret,
+            interpret_domain=interpret_domain,
+            interpret_style=interpret_style,
+            interpret_sample=interpret_sample,
+            interpret_model=interpret_model,
             interpret_kwargs=interpret_kwargs,
             response_kwargs=response_kwargs,
             include_token_usage_to_model=include_token_usage_to_model,
@@ -1371,6 +1402,11 @@ class Branch(Element, Relational):
             "ReActStream",
             kwargs,
             analysis_model=analysis_model,
+            interpret=interpret,
+            interpret_domain=interpret_domain,
+            interpret_style=interpret_style,
+            interpret_sample=interpret_sample,
+            interpret_model=interpret_model,
             interpret_kwargs=interpret_kwargs,
             response_kwargs=response_kwargs,
             include_token_usage_to_model=include_token_usage_to_model,

@@ -27,6 +27,11 @@ def _leaves(name: str) -> type[LionAGIMockFactory]:
     return LionAGIMockFactory
 
 
+def _own(name: str) -> None:
+    """Says that 2.0.0 does not have the fixture `name`, which any test can have of its own."""
+    warn_removed("testing-fixture", passed_on=True, name=name)
+
+
 @pytest.fixture
 def mock_factory() -> type[LionAGIMockFactory]:
     """Legacy mock factory class — for tests that already use it."""
@@ -35,21 +40,25 @@ def mock_factory() -> type[LionAGIMockFactory]:
 
 @pytest.fixture
 def async_helpers() -> type[AsyncTestHelpers]:
+    _own("async_helpers")
     return AsyncTestHelpers
 
 
 @pytest.fixture
 def validation_helpers() -> type[ValidationHelpers]:
+    _own("validation_helpers")
     return ValidationHelpers
 
 
 @pytest.fixture
 def test_data_helpers() -> type[TestDataHelpers]:
+    _own("test_data_helpers")
     return TestDataHelpers
 
 
 @pytest.fixture
 def test_data_loader() -> TestDataLoader:
+    _own("test_data_loader")
     return TestDataLoader()
 
 
@@ -58,16 +67,19 @@ def test_data_loader() -> TestDataLoader:
 
 @pytest.fixture
 def sample_conversation_data(test_data_loader: TestDataLoader) -> dict[str, Any]:
+    _own("sample_conversation_data")
     return test_data_loader.get_conversation_data("basic_chat")
 
 
 @pytest.fixture
 def sample_api_responses(test_data_loader: TestDataLoader) -> dict[str, Any]:
+    _own("sample_api_responses")
     return test_data_loader.load_json("api_responses")
 
 
 @pytest.fixture
 def sample_error_scenarios(test_data_loader: TestDataLoader) -> dict[str, Any]:
+    _own("sample_error_scenarios")
     return test_data_loader.load_json("error_scenarios")
 
 
@@ -98,11 +110,13 @@ def mocked_error_branch():
 
 @pytest.fixture
 def test_messages(test_data_helpers):
+    _own("test_messages")
     return test_data_helpers.create_test_messages()
 
 
 @pytest.fixture
 def test_payload(test_data_helpers):
+    _own("test_payload")
     return test_data_helpers.create_test_payload()
 
 
@@ -143,6 +157,7 @@ def scripted_endpoint_for(scripted_branch_factory) -> Callable[..., ScriptedEndp
 @pytest.fixture(scope="session")
 def performance_benchmark():
     """Session-scoped benchmark recorder used by perf-tagged tests."""
+    _own("performance_benchmark")
     benchmarks: dict[str, dict[str, float | None]] = {}
 
     def record_benchmark(test_name: str, duration: float, memory_usage: float | None = None):

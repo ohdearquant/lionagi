@@ -119,3 +119,8 @@ def __getattr__(name: str) -> Any:
 
     warn_removed_name("testing-name", name=name)
     return getattr(import_module(f".{_REMOVED[name]}", __name__), name)
+
+
+from lionagi._removed import module_leaves  # noqa: E402
+
+module_leaves(__name__)
