@@ -57,8 +57,8 @@ answer = await branch.operate(instruction="What is 2 + 3? Use the tool.", action
 assert answer.action_responses[0].output == 5
 ```
 
-`reason=True` also asks for the model's reasoning, and `field_models` for more fields. The model does not see what a
-tool gave until the next operation: use `run` when it should go on from there.
+`reason=True` also asks for the model's reasoning, and `field_models=[Mood]` for the fields of a
+pydantic class beside those of the answer. The model does not see what a tool gave until the next operation: use `run` when it should go on from there.
 
 ## Work in rounds
 

@@ -3,11 +3,12 @@
 
 """Characterize the synchronous intermediate response declaration boundary."""
 
+from typing import get_args, get_origin
+
 import pytest
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, ValidationError, create_model
 from pydantic_core import PydanticUndefined
 
-from lionagi.ln.types import Spec, _pydantic
 from lionagi.operations.ReAct.ReAct import handle_field_models
 
 
@@ -28,11 +29,15 @@ def test_intermediate_fields_are_ordered_required_nullable_models(nullable, list
     )
 
     assert len(fields) == 1
-    field = fields[0]
-    assert field.name == "intermediate_response_options"
-    assert field.is_nullable is nullable
-    assert field.is_listable is listable
-    inner = field.base_type
+    ((name, info),) = fields[0].model_fields.items()
+    assert name == "intermediate_response_options"
+    inner = info.annotation
+    if nullable:
+        inner, none = get_args(inner)
+        assert none is type(None)
+    if listable:
+        assert get_origin(inner) is list
+        (inner,) = get_args(inner)
     assert inner.__name__ == "IntermediateResponseOptions"
     assert tuple(inner.model_fields) == ("beta", "alpha")
     assert inner.model_fields["beta"].annotation == Beta | None
@@ -48,7 +53,6 @@ def test_intermediate_fields_are_ordered_required_nullable_models(nullable, list
         (("beta",), "missing"),
         (("alpha",), "missing"),
     ]
-    info = _pydantic.create_field(field)
     assert info.is_required() is (not nullable)
     assert info.default is (None if nullable else PydanticUndefined)
 
@@ -57,8 +61,8 @@ def test_the_callers_list_is_left_as_it_was():
     class Alpha(BaseModel):
         value: int
 
-    mine = [Spec(str, name="mood")]
-    assert [f.name for f in handle_field_models(mine, Alpha)] == [
+    mine = [create_model("Mood", mood=str)]
+    assert [name for one in handle_field_models(mine, Alpha) for name in one.model_fields] == [
         "mood",
         "intermediate_response_options",
     ]
@@ -70,3 +74,9 @@ def test_two_options_of_one_name_are_refused():
     second = type("ALPHA", (BaseModel,), {})
     with pytest.raises(ValueError, match="Field 'alpha' already exists"):
         handle_field_models(None, [first, second])
+
+
+def test_without_options_the_fields_are_the_callers():
+    mine = [create_model("Mood", mood=str)]
+    assert handle_field_models(mine, None) == mine
+    assert handle_field_models(None, None) == []

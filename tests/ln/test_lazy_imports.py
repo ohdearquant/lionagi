@@ -143,15 +143,6 @@ def test_lcall_does_not_eagerly_load_to_list_module():
     assert out == "False"
 
 
-def test_spec_module_does_not_eagerly_load_concurrency():
-    """lionagi.ln.types.spec must not pull in .concurrency at import time."""
-    code = (
-        "import sys\nimport lionagi.ln.types.spec\nprint('lionagi.ln.concurrency' in sys.modules)\n"
-    )
-    out = _run_and_report(code)
-    assert out == "False"
-
-
 def test_lightweight_types_do_not_pull_in_target_or_composition_layers():
     code = (
         "import sys\n"
@@ -178,14 +169,3 @@ def test_to_list_functional_through_lazy_attribute():
 def test_alcall_params_class_definition_intact():
     params = ln.AlcallParams(retry_attempts=2)
     assert params.retry_attempts == 2
-
-
-def test_spec_default_factory_async_warning_still_fires():
-    """Spec.__init__'s async-default-factory warning must still fire correctly
-    now that is_coro_func is imported lazily inside the module."""
-
-    async def _factory():
-        return 1
-
-    with pytest.warns(UserWarning, match="Async default factories"):
-        ln.Spec(int, default_factory=_factory)

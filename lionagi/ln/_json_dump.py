@@ -338,11 +338,11 @@ def _enter_json_projection(obj: Any, active: set[int]) -> int:
 
 def _to_json_value(obj: Any) -> Any:
     """Return a JSON-compatible value: written as JSON and read back by ``json_loads``."""
-    from .types import DataClass, Params, Spec
+    from .types import DataClass, Params
 
     projected = _project_json_value(
         obj,
-        (Params, DataClass, Spec),
+        (Params, DataClass),
         set(),
         "$",
     )

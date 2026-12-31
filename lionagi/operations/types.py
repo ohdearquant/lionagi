@@ -9,10 +9,12 @@ from pydantic import BaseModel, JsonValue
 from lionagi.ln import AlcallParams
 from lionagi.ln.fuzzy import FuzzyMatchKeysParams
 from lionagi.ln.types import ModelConfig, Params
-from lionagi.operations.schema.structure import Structure
+from lionagi.operations.schema.json_structure import JsonStructure
 from lionagi.protocols.action.tool import ToolRef
 from lionagi.protocols.generic.element import ID
 from lionagi.protocols.messages import SenderRecipient
+
+from ._guards import refuse_operable
 
 if TYPE_CHECKING:
     from lionagi.conversation import Branch, iModel
@@ -106,7 +108,7 @@ class ChatParam(MorphParam):
     sender: SenderRecipient = None
     recipient: SenderRecipient = None
     response_format: type[BaseModel] | dict = None
-    structure: type[Structure] | str | None = None
+    structure: type[JsonStructure] | str | None = None
     progression: ID.RefSeq = None
     tool_schemas: list[dict] = None
     images: list = None
@@ -114,6 +116,10 @@ class ChatParam(MorphParam):
     plain_content: str = None
     imodel: "iModel" = None
     imodel_kw: dict = None
+
+    def _validate(self) -> None:
+        MorphParam._validate(self)
+        refuse_operable(self.response_format)
 
     @classmethod
     def from_branch(cls, branch: "Branch", **overrides) -> "ChatParam":
@@ -146,12 +152,16 @@ class ParseParam(MorphParam):
     """Parameters for the parse morphism (response format, fuzzy matching, error handling)."""
 
     response_format: type[BaseModel] | dict = None
-    structure: Structure | None = None
+    structure: JsonStructure | None = None
     fuzzy_match_params: FuzzyMatchKeysParams | dict = None
     handle_validation: HandleValidation = "raise"
     alcall_params: AlcallParams | dict = None
     imodel: "iModel" = None
     imodel_kw: dict = None
+
+    def _validate(self) -> None:
+        MorphParam._validate(self)
+        refuse_operable(self.response_format)
 
 
 @dataclass(slots=True, frozen=True, init=False, eq=False)

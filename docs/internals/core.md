@@ -67,11 +67,14 @@ predecessor whose sibling path is open is not required; a node with no open
 path is. A dependent with another valid incoming path therefore still runs,
 without the failed operation's result.
 
-**`operate/step.py`** — `Step.request_operative` / `respond_operative`:
-identically-constructed Operatives may share one request/response model
-**type** (a process-wide cache); instances and their state stay per-call.
-Never mutate a returned model class. `LIONAGI_OPERATIVE_MODEL_CACHE_SIZE=0`
-restores per-call classes (disables sharing). The cache is in `ln/types/_pydantic.py`, below.
+**`_answer.py`** — the class an answer is read into: `request_class` is what a
+model is asked for, `response_class` adds what is filled in afterwards. The same
+form with the same added fields gives the same class, so never mutate one. The
+key holds the classes themselves, so two of one name and shape stay apart, and an
+entry leaves with the last user of its class.
+`LIONAGI_OPERATIVE_MODEL_CACHE_SIZE=0` makes a new class each time. Each class
+declares every field again, because the example a model is shown is read off the
+annotations of the class itself.
 
 ## `session/`
 
@@ -90,16 +93,6 @@ model's commands go to a bus of their own, and `_Acting._heard` passes on what t
 `act` of a call does not tell itself, so a call is told once.
 
 ## `ln/`
-
-**`types/_pydantic.py`** — the pydantic field, validators and model a `Spec` or an
-`Operable` declares. It loads with the first `Operable.create_model`, so a
-declaration alone does not import pydantic. `_model_type_cache` shares a model class
-across identical constructions: a caller must not mutate one, because every later
-identical construction sees the change. The key holds the base class by **object
-identity**, so two classes of one name and shape stay apart. An entry holds its
-model weakly and leaves with the last user of the class. `_build_model` is
-deliberately **uncached**: a `FieldInfo` and a validator can be mutable, and a
-declaration that holds a mutable value gets no key and a new class each time.
 
 **`_ssrf.py`** — `_CANONICAL_LOCAL_HOSTS`: only the exact strings
 `"localhost"`, `"127.0.0.1"`, `"::1"` are accepted for `allow_local=True`.

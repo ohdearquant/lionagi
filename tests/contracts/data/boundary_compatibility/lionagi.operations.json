@@ -11,6 +11,9 @@
       "from .node import BranchOperations, Operation",
       "__all__ = (\n    \"ExpansionStrategy\",\n    \"OperationGraphBuilder\",\n    \"flow\",\n    \"flow_stream\",\n    \"FlowEvent\",\n    \"DependencyAwareExecutor\",\n    \"ReactiveExecutor\",\n    \"BranchOperations\",\n    \"Operation\",\n    \"Builder\",\n)"
     ],
+    "lionagi/operations/_answer.py": [
+      "__all__ = (\"declared\", \"request_class\", \"response_class\")"
+    ],
     "lionagi/operations/_unrecorded.py": [
       "__all__ = (\"unrecorded\", \"unrecorded_in\")"
     ],
@@ -18,13 +21,7 @@
       "__all__ = (\n    \"OperationGraphBuilder\",\n    \"ExpansionStrategy\",\n)"
     ],
     "lionagi/operations/fields.py": [
-      "__all__ = (\n    \"ACTION_REQUESTS_FIELD\",\n    \"ACTION_RESPONSES_FIELD\",\n    \"ACTION_REQUIRED_FIELD\",\n    \"INSTRUCT_FIELD\",\n    \"LIST_INSTRUCT_FIELD_MODEL\",\n    \"REASON_FIELD\",\n    \"ActionRequestModel\",\n    \"ActionResponseModel\",\n    \"Instruct\",\n    \"Reason\",\n    \"get_default_field\",\n)"
-    ],
-    "lionagi/operations/operate/operative.py": [
-      "__all__ = (\"Operative\",)"
-    ],
-    "lionagi/operations/operate/step.py": [
-      "__all__ = (\"Step\",)"
+      "__all__ = (\n    \"ActionRequestModel\",\n    \"ActionResponseModel\",\n    \"Instruct\",\n    \"Reason\",\n)"
     ],
     "lionagi/operations/parse/__init__.py": [
       "from ..types import (\n    ExtractionError,\n    ParseError,\n    ParseFailureKind,\n    SchemaRejectedError,\n    UnparsedResponse,\n)",
@@ -32,14 +29,10 @@
     ],
     "lionagi/operations/schema/__init__.py": [
       "from .json_structure import JsonStructure",
-      "from .structure import Structure",
-      "__all__ = (\"JsonStructure\", \"Structure\")"
+      "__all__ = (\"JsonStructure\",)"
     ],
     "lionagi/operations/schema/json_structure.py": [
       "__all__ = (\"JsonStructure\",)"
-    ],
-    "lionagi/operations/schema/structure.py": [
-      "__all__ = (\"Structure\",)"
     ]
   },
   "public_definitions": {
@@ -54,12 +47,18 @@
       "Analysis",
       "ReActAnalysis"
     ],
+    "lionagi/operations/_answer.py": [
+      "declared",
+      "request_class",
+      "response_class"
+    ],
     "lionagi/operations/_defaults.py": [
       "get_default_action_call",
       "get_default_parse_call",
       "make_parse_param"
     ],
     "lionagi/operations/_guards.py": [
+      "refuse_operable",
       "reject_removed_kwargs"
     ],
     "lionagi/operations/_unrecorded.py": [
@@ -85,8 +84,7 @@
       "ActionRequestModel",
       "ActionResponseModel",
       "Instruct",
-      "Reason",
-      "get_default_field"
+      "Reason"
     ],
     "lionagi/operations/flow.py": [
       "DependencyAwareExecutor",
@@ -108,21 +106,12 @@
       "operate",
       "prepare_operate_kw"
     ],
-    "lionagi/operations/operate/operative.py": [
-      "Operative"
-    ],
-    "lionagi/operations/operate/step.py": [
-      "Step"
-    ],
     "lionagi/operations/parse/parse.py": [
       "parse",
       "prepare_parse_kws"
     ],
     "lionagi/operations/schema/json_structure.py": [
       "JsonStructure"
-    ],
-    "lionagi/operations/schema/structure.py": [
-      "Structure"
     ],
     "lionagi/operations/types.py": [
       "ActionParam",
