@@ -1,8 +1,8 @@
 # ADR-0155: The program
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Kind**: Retrospective
-- **Implementation-status**: partial; lion1 recorded it as operating (the normalised program on the TEXT entry, the tag form lowered to the same nodes and the name repairs with their bench measurement are owed)
+- **Implementation-status**: implemented; lion1 recorded it as operating (what it still owed is withdrawn, S18)
 - **Area**: utilities
 - **Date**: 2026-09-23
 - **Relations**: migrated whole from lion1's record 0008 by [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) Amendment 1 A7; extends [ADR-0151](ADR-0151-the-language.md), [ADR-0152](ADR-0152-command-handling-the-bus-and-hooks.md), [ADR-0154](ADR-0154-the-record-the-view-and-the-notes.md)
@@ -79,19 +79,16 @@ settled nodes settled: the check refuses, it does not roll back.
 ### C2: Fuzzy reading is a normalisation pass with a closed catalogue, and every repair is named _(enforced: mechanical)_ ^c2
 
 - **Subject**: every message before compilation.
-- **Violated when**: a repair outside the catalogue is applied, an ambiguous repair is applied, a
-  repair is applied silently, or a repaired message that still does not compile runs.
+- **Violated when**: a repair outside the catalogue is applied, a repair is applied silently, or a
+  repaired message that still does not compile runs.
 
-Before compilation the reader applies a fixed list of repairs, each recorded: missing closers, a
-missing comma, line breaks inside a string, a swallowed closing tag, invented tag shapes (`{lact
-x}`, `Note.`), whitespace or case in an `OUT{}` key. Also a command, field or alias name matched to
-one known name by string similarity: Jaro-Winkler, a threshold per kind; two candidates within 0.05
-is ambiguous.
+A message that does not read as written is read again with a fixed list of repairs: missing closers,
+line breaks inside a string, a missing comma. The fewest that make it read are applied, and one no
+repair makes readable is refused as it was written. Every applied repair rides the next notification
+([ADR-0153/C2](ADR-0153-the-notification.md)).
 
-A repair applies only when it is unique and the repaired message compiles; an ambiguous one refuses
-the message naming the candidates. The name repairs start off, because the nearest known name is not
-the meant one when that is absent from the subset; D2's measurement turns each on by kind. Every
-applied repair rides the next notification ([ADR-0153/C2](ADR-0153-the-notification.md)).
+A name is never repaired: the nearest known name is not the meant one when that is absent from the
+subset. An unknown name refuses the message and is measured against the nearest known one (D2).
 
 ### C3: Expressions over values are evaluated at execution, not by the model _(enforced: mechanical)_ ^c3
 
@@ -160,10 +157,12 @@ reaches it ([ADR-0149/C1](ADR-0149-the-run.md)); one inside an `if` only when it
 that escapes is bound outside by the inline `if`. Inside, what is written runs or is refused; a
 value costs nothing until dereferenced.
 
-The tag form of [ADR-0151/C1](ADR-0151-the-language.md) compiles to the same graph under its own
+The tag form of [ADR-0151/C1](ADR-0151-the-language.md) is read by a reader of its own, under its own
 admission: an unknown name or a taken alias refuses that command, not the message
-([ADR-0152/C1](ADR-0152-command-handling-the-bus-and-hooks.md)); C1's check is the program's. A profile names its
-language, `core` (default) or `program`, and sees only its guidance.
+([ADR-0152/C1](ADR-0152-command-handling-the-bus-and-hooks.md)); C1's check is the program's. From dispatch on, a
+command of either form takes the one path. A profile names its language, `core` (default), `program`, or
+`plain` for no language at all ([ADR-0158](ADR-0158-branch-and-session-over-the-runtime.md) D2), and sees
+only its guidance.
 
 ### C7: A block finishes with a control result, and only Continue runs its suffix _(enforced: mechanical)_ ^c7
 
@@ -182,9 +181,9 @@ cycle over reference and control edges and refuses the message (C1).
 
 ### D1: A compiler in `lionagi/runtime/lndl.py`, its graph handed to the existing dispatcher ^d1
 
-Serves C1, C3, C6 and C7. `read` normalises (C2), the parser builds the AST, and `compile` lowers it
-to the graph, an `if` becoming a conditional node whose control result gates its suffix (C7).
-`check` validates it over reference, control and effect edges, and the nodes are dispatched as
+Serves C1, C3, C6 and C7. `read` parses the block with Python's own parser, repairs it when it must
+(C2), and lowers the AST to the graph, an `if` becoming a conditional node whose control result gates
+its suffix (C7). `check` validates it over reference, control and effect edges, and the nodes are dispatched as
 commands are, the evaluator called at dereference. The consumed mark is a directive dated at the
 consumption, on the next notification or the closure ([ADR-0154/D2](ADR-0154-the-record-the-view-and-the-notes.md)), so a
 resumed chat folds it and recompiles nothing; the record keeps four kinds
@@ -212,8 +211,8 @@ resumed chat folds it and recompiles nothing; the record keeps four kinds
 
 ### D2: The repair catalogue is data, and each repair is counted ^d2
 
-Serves C2. A table of repairs with a name, a matcher and a rewrite; the four readings of
-[ADR-0151/C3](ADR-0151-the-language.md) are its first entries. The notification names the repair
+Serves C2. A table of repairs, each a name and a rewrite: those of the readings of
+[ADR-0151/C3](ADR-0151-the-language.md). The notification names the repair
 as "<line>: read as X; if that is not what you meant, write it again", and the run counts repairs by
 name so the bench can say which slips models make.
 
@@ -221,11 +220,8 @@ name so the bench can say which slips models make.
   `test_the_tag_form_counts_every_repair_one_call_needed`,
   `test_a_repair_is_counted_when_the_check_then_refuses_the_program`,
   `test_an_unknown_name_is_measured_against_the_nearest_known_name_in_both_forms`,
-  `test_every_unknown_command_in_a_message_is_named_and_measured_not_only_the_first`, and in
-  `tests/test_swe_solve.py`
-  `test_the_row_counts_the_repairs_by_name_and_measures_each_unknown_name`: the bench row carries
-  `repairs` by name and `unknown_names` as name, nearest known name and Levenshtein distance. Owed:
-  a bench run taking the measurement, and the name repairs it turns on.
+  `test_every_unknown_command_in_a_message_is_named_and_measured_not_only_the_first`. A run keeps
+  `repairs` by name, and `misnamed` as name, nearest known name and Levenshtein distance.
 
 ### D3: Note assignment and view curation in the dispatcher's settle ^d3
 
@@ -281,7 +277,7 @@ computation binds its failure.
 | Run the readable commands of a broken message        | the same partial state, plus a model that learns half its message ran; a syntax error refuses whole (C1)     |
 | A general expression language (Python subset)     | `eval` is a second runtime with its own attack surface; the closed set covers select, join and filter     |
 | A model call to filter or summarise results       | a second model on the data path costs a call and reads the whole result; the filter runs in the runtime   |
-| `DEF` and `while` now                             | `DEF` is a token the symbolic parser does not yet read; named sub-programs are the next record; no unbounded loop |
+| `DEF` and `while`                                 | no message of a model has asked for a named sub-program (S18); no unbounded loop |
 | "Only what `OUT{}` names runs" (the scratch rule)  | told three times its edit had not run, a model rewrote the same message; every top-level command runs (C6)  |
 | Rebinding a name across branches | not specified here: a name is bound once, and the inline `if` selects between aliases |
 | A terminal `OUT{}` as the only exit | a model with its answer inside a branch must copy it out through the inline `if`; the control result costs one edge per block (C7) |
@@ -294,14 +290,12 @@ computation binds its failure.
 - **S2**: A refused message costs a turn as today; the fuzzy pass is expected to make refusals
   rarer, and its counts say by how much.
 - **S3**: The symbolic grammar gains what it lacks today: an evaluator, an executor (the dispatcher)
-  and a consumer. `DEF` and the remaining semantic operators land in the next record, same profile
-  option.
+  and a consumer.
 - **S4**: A resumed chat replays programs by folding, as it replays directives; the long-running
   agent's continuous run has a checkpoint (lion1 ADR-0013/C7), no other run
   does.
-- **S5**: The raw message is what the model wrote; the normalised program and the repairs applied
-  ride the TEXT entry's `meta`, so the admitted reading can be audited after the catalogue changes.
-  A version stamp names a parser and keeps nothing.
+- **S5**: The raw message on the TEXT entry is what the model wrote. What a repair made of it is the
+  line the next notification quotes, so it is on the record too, but for a run's last turn.
 - **S6**: A list or dict stops at the part that takes it past the size limit: no later part runs,
   and the part that crossed it has run. A key a dict writes twice counts by its value at the time,
   so a dict that passes the limit on the way is refused though the key's last value would fit. The
@@ -413,3 +407,9 @@ computation binds its failure.
   `test_a_late_launch_outliving_every_command_the_settle_began_with_is_cut_at_the_deadline`,
   `test_a_command_launched_after_the_deadline_cut_the_turn_never_runs_and_is_seen_through` and
   `test_a_settle_sees_through_a_task_that_joined_its_list_after_the_cut` pin it.
+- **S18**: Amended 2026-12-31. Four things this record owed are withdrawn, and nothing here waits on
+  them. The tag form lowered to the program's nodes: the two readers meet at dispatch, and one graph
+  above it would change nothing a run does. The repair of names: it waited on a measurement by a bench
+  that is no longer in the repository, and a wrong guess runs a command nobody asked for. The
+  normalised program on the TEXT entry (S5). `DEF` and the other semantic operators. Each would be a
+  record of its own, with the case that asks for it.

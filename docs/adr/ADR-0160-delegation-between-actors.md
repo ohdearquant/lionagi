@@ -1,6 +1,6 @@
 # ADR-0160: Delegation between actors
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Kind**: Retrospective
 - **Implementation-status**: implemented; lion1 recorded it as operating (the round trip, a peer ending without answering, a peer whose backend raises, an answer landing early, the ask dropped once read and a request no run took are pinned by tests; no bench exercises the path)
 - **Area**: orchestration
@@ -163,17 +163,19 @@ long-running agent is the something outside the loop that runs the actor.
   In-process peers are a test and bench convenience; the long-running agent's mail is the
   process-side form (lion1 ADR-0013/C2).
 - **S6**: An answer whose origin actor is not in the registry is dropped with no event; a reply to
-  an actor that never runs again waits on its inbox for the process's life.
-- **S7**: The ask stays on the table until read. A handler that yields after starting the peer gets
-  its handle back as the value; the early-answer test pins this behavior.
+  an actor that never runs again waits on its inbox for as long as something holds that actor. The
+  registry holds none: an actor nobody else holds leaves it.
+- **S7**: The ask stays on the table until read, so a handler that yields after starting the peer, and
+  lets the answer land before it returns its handle, is settled by that answer:
+  `test_an_answer_that_lands_before_the_handler_returns_its_handle_still_settles_the_ask`.
 - **S8**: The peer's end in C2 is the end of the run that took the request. A peer run that ends
   before its first turn, at `max_turns` 0 or with its time budget already spent, never took it, and
   the request stays on the peer's inbox with its ask open. The asking command waits, and its turn
   with it, until the next run of that actor takes the request.
   `test_a_request_no_peer_run_took_waits_on_the_peers_inbox_for_its_next_run` pins both bounds.
-- **S9**: A run's id is eight hex digits drawn at random, and D1 draws again while a live run of the
+- **S9**: A run's id is 32 hex digits drawn at random, and D1 draws again while a live run of the
   same actor holds the draw, so two live runs never share one
-  (`test_two_live_runs_of_one_actor_never_share_an_id` in `tests/runtime/test_actor_edges.py`). Ids of runs
-  that have ended may repeat. A late answer for an ended run then reaches a new run under its id
-  only if its handle also matches one of that run's open asks, a second eight-hex draw; otherwise it
-  goes to the actor's inbox as C3 says.
+  (`test_two_live_runs_of_one_actor_never_share_an_id` in `tests/runtime/test_actor_edges.py`). The id of a
+  run that has ended is not kept from being drawn again. A late answer would then reach the new run
+  only if its handle, eight hex digits, also matched one of that run's open asks; otherwise it goes to
+  the actor's inbox as C3 says.

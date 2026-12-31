@@ -148,8 +148,7 @@ diagnostics on the record (ADR-0149/C4).
   change not yet started over for still counted (lion1 ADR-0009/C4). A new
   session with no count yet keeps the view's estimate. After a restart it is an estimate for one
   turn; the next reported count corrects it.
-- **S4**: A section has no timeout: one that hangs holds the turn, where a hook is cut at its
-  `timeout` (ADR-0152/A4).
+- **S4**: A section has no timeout: one that hangs holds the turn, as a hook that is a function does.
 - **S5**: A `still running:` line, for a command pending at the notification, was in this list and
   went with the code that wrote it. None is ever pending: each turn gathers every command it
   dispatched before the next notification ([ADR-0152/C2](ADR-0152-command-handling-the-bus-and-hooks.md)), and a

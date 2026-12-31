@@ -1,6 +1,6 @@
 # ADR-0148: The actor and its privileges
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Kind**: Retrospective
 - **Implementation-status**: implemented; lion1 recorded it as operating (the profile's `defaults` and the `run.more` handler landed with ADR-0150)
 - **Area**: agent-roles
@@ -82,7 +82,9 @@ in the Operable does not exist in the model's world.
 
 `Actor.check` refuses, with `ProfileError`, one whose Specs are not in the Operable or whose
 privileges are not a subset of the actor's; the check runs before any turn. A profile whose `specs`
-is None presents the actor's whole Operable, so only its privileges are checked.
+is None presents the actor's whole Operable, so only its privileges are checked. One whose language is
+`plain` is told of no command, so it presents none
+([ADR-0158](ADR-0158-branch-and-session-over-the-runtime.md) D2).
 
 The profile has no address, no credentials and no model; the backend is the caller's argument to
 `run`. Two profiles running at once are two concurrent runs of one actor: they share its registry,
@@ -126,9 +128,9 @@ profiles before any turn.
 
 - **Landing evidence**: `tests/runtime/test_spec.py`,
   `test_a_second_class_under_a_taken_name_is_refused_and_the_first_stays`,
-  `test_a_subset_holds_the_named_specs_in_the_order_asked`, `test_a_subset_reads_a_generator_once`.
-  Owed with the actor: a test that a profile naming a Spec outside the Operable, or a privilege
-  beyond the actor, raises `ProfileError` before any turn.
+  `test_a_subset_holds_the_named_specs_in_the_order_asked`, `test_a_subset_reads_a_generator_once`,
+  and in `tests/runtime/test_actor_edges.py`
+  `test_a_profile_asking_beyond_its_actor_is_refused_before_the_run_starts`.
 
 ### D2: The system prompt is generated in four parts ^d2
 

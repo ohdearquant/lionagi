@@ -169,6 +169,23 @@ def test_accept_gate_refuses_then_lets_a_later_turn_through(store):
     assert any("OUT{} refused: not yet" in c for c in sys_entries)
 
 
+def test_a_retried_turn_is_an_event_that_names_its_error(store):
+    actor = Actor("t-retry-event", store=store)
+    heard: list[dict] = []
+    actor.bus.subscribe("turn.retry", lambda event: heard.append(event.payload))
+    request = RunRequest(inputs=("go",), emits=(Done,), max_turns=4, accept=lambda run, out: "no")
+    turns = (
+        "<system turn=9/9>",  # cannot be read
+        'OUT{nope: "x"}',  # does not assemble
+        'OUT{done: {summary: "s", files: []}}',  # refused by accept
+        "hm",
+    )
+    run = asyncio.run(actor.run(Profile("p"), request, scripted(*turns)))
+    assert [(h["run"], h["turn"]) for h in heard] == [(run.id, 1), (run.id, 2), (run.id, 3)]
+    notices = [e.content for e in run.record if e.kind is Kind.SYSTEM]
+    assert all(h["error"] in notices[h["turn"]] for h in heard) and heard[2]["error"] == "no"
+
+
 def test_unreadable_turn_is_a_retry_not_an_end(store):
     # a call written with a positional argument cannot be read: the turn is refused whole and retried
     actor = Actor("t3", store=store)
@@ -621,6 +638,31 @@ def test_a_boolean_is_not_a_prompt_count():
         _big_actor("t7h").run(Profile("p"), RunRequest(inputs=("go",), max_turns=3), flagged)
     )
     assert len(seen) == 3 and all(figure == view for figure, view in seen), seen
+
+
+def test_hidden_results_in_a_row_are_one_placeholder_that_names_each():
+    turns = iter(
+        (
+            '<lact a1>echo(text="one")</lact><lact a2>echo(text="two")</lact>',
+            '<lact h1>context.hide(refs=["a1", "a2"])</lact>',
+            "hm",
+        )
+    )
+    sent: list[list[str]] = []
+
+    async def backend(messages: list[Message]) -> str:
+        sent.append([m.content for m in messages])
+        return next(turns)
+
+    asyncio.run(
+        _echo_actor("t-hidden-row").run(
+            Profile("p"), RunRequest(inputs=("go",), max_turns=3), backend
+        )
+    )
+    (line,) = [text for text in sent[-1] if text.startswith("[hidden")]
+    assert line == (
+        "[hidden; *name or context.show reopens: _r3 a1 echo ~4 tokens, _r4 a2 echo ~4 tokens]"
+    )
 
 
 def test_a_hidden_result_is_a_placeholder_and_a_summarized_one_is_not():
