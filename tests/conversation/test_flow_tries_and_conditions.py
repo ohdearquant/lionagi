@@ -213,6 +213,62 @@ async def test_an_operation_is_in_one_flow_at_a_time():
     assert gate.asked == ["one"]
 
 
+async def test_an_operation_that_is_tried_again_is_in_its_flow_until_the_last_try_is_over():
+    """By its own status it is over, and its last try is not."""
+    work, again, rest = Work(), asyncio.Event(), asyncio.Event()
+
+    @work.session.operation()
+    async def slow(instruction="", context=None):
+        if "[escalation]" not in instruction:
+            return EscalationRequest(reason="too hard")
+        await again.wait()
+        return "done"
+
+    @work.session.operation()
+    async def last():
+        await rest.wait()
+
+    hard = Operation(operation="slow", name="hard")
+    end = Operation(operation="last")
+    first = asyncio.create_task(work.session.flow([hard, end], reactive=True))
+    await settle()
+    assert hard.status is EventStatus.COMPLETED and hard.retry.status is EventStatus.PROCESSING
+    after = Operation(operation="told", depends_on=(hard.id,))
+    for _ in range(2):  # a flow that is refused takes nothing from the one that has it
+        with pytest.raises(OperationError, match=r"hard \(.*not over yet"):
+            await work.session.flow([hard, after])
+    assert work.called == []
+
+    again.set()
+    await settle()
+    assert not first.done()  # and still another flow may have it now, for its last answer
+    other = Work()
+    await other.session.flow([hard, after])
+    assert other.called == [("", {f"{hard.id}_result": "done"})]
+    rest.set()
+    await first
+
+
+async def test_after_a_try_that_was_cancelled_nothing_runs_on_the_request():
+    work = Work()
+
+    @work.session.operation()
+    async def slow(instruction="", context=None):
+        if "[escalation]" not in instruction:
+            return EscalationRequest(reason="too hard")
+        await asyncio.Event().wait()
+
+    hard = Operation(operation="slow")
+    first = asyncio.create_task(work.session.flow([hard], reactive=True))
+    await settle()
+    first.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    after = Operation(operation="told", depends_on=(hard.id,))
+    got = await work.session.flow([hard, after])
+    assert got["skipped_operations"] == [after.id] and work.called == []
+
+
 async def test_an_operation_that_a_running_flow_holds_is_not_added_to_another():
     gate = Gate()
     work = Work(gate)
@@ -228,6 +284,23 @@ async def test_an_operation_that_a_running_flow_holds_is_not_added_to_another():
 
 
 # --- the operations -------------------------------------------------------------------------------
+
+
+async def test_a_flow_of_nothing_is_over_at_once():
+    work = Work()
+    got = await work.session.flow([])
+    assert got["operation_results"] == {} and got["completed_operations"] == []
+    assert [event async for event in work.session.flow_stream([])] == []
+
+
+async def test_results_of_an_earlier_flow_come_before_those_of_this_one():
+    work = Work()
+    old = Operation(operation="told", parameters={"instruction": "old"})
+    await work.session.flow([old])
+    new = Operation(operation="told", parameters={"instruction": "new"})
+    got = await work.session.flow([new, old])
+    assert list(got["operation_results"].items()) == [(old.id, "old"), (new.id, "new")]
+    assert got["completed_operations"] == [old.id, new.id]
 
 
 async def test_the_arguments_may_be_a_pydantic_object_and_are_left_as_they_were():
@@ -330,6 +403,21 @@ async def test_a_write_the_store_did_not_take_starts_nothing_more():
         await work.session.flow(graph, max_concurrent=1)
     assert work.called == []
     assert work.events(graph[1].id) == ["queued", "cancelled"]
+
+
+async def test_a_stream_raises_a_write_the_store_did_not_take_and_gives_no_event_of_it():
+    work, seen = Work(), []
+
+    @work.session.operation()
+    async def unrecorded():
+        raise StoreError("the disk is full", "invalid")
+
+    it = Operation(operation="unrecorded")
+    with pytest.raises(StoreError, match="the disk is full"):
+        async for event in work.session.flow_stream([it]):
+            seen.append(event)
+    assert seen == []
+    assert work.events(it.id) == ["queued", "started", "failed"]
 
 
 async def test_the_first_of_two_errors_is_the_one_that_is_raised():

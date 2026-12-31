@@ -9,59 +9,6 @@ import lionagi
 
 
 class TestMainImports:
-    # All exports from lionagi.__all__ (dunders first, then alphabetical).
-    EXPECTED_EXPORTS = (
-        "__version__",
-        "BaseModel",
-        "Branch",
-        "Broadcaster",
-        "Builder",
-        "ContextProvider",
-        "ContextProviderRegistry",
-        "DataClass",
-        "Edge",
-        "Element",
-        "Field",
-        "Graph",
-        "HookRegistry",
-        "HookedEvent",
-        "InMemoryStore",
-        "InvalidConstructorError",
-        "LNDLError",
-        "LNDLOutput",
-        "MCPSecurityConfig",
-        "MemoryItem",
-        "MemoryQuery",
-        "MemoryStore",
-        "Message",
-        "MissingFieldError",
-        "MissingLvarError",
-        "Node",
-        "Operable",
-        "Operation",
-        "Params",
-        "ProviderReport",
-        "Session",
-        "Spec",
-        "TypeMismatchError",
-        "Undefined",
-        "Unset",
-        "alcall",
-        "create_message",
-        "extract_lndl_blocks",
-        "get_lndl_system_prompt",
-        "iModel",
-        "json_dumps",
-        "lcall",
-        "ln",
-        "load_mcp_tools",
-        "logger",
-        "normalize_lndl_text",
-        "to_dict",
-        "to_list",
-        "types",
-    )
-
     def test_all_exports_alphabetically_sorted(self):
         dunder_names = [name for name in lionagi.__all__ if name.startswith("__")]
         regular_names = [name for name in lionagi.__all__ if not name.startswith("__")]
@@ -90,6 +37,21 @@ class TestMainImports:
     def test_invalid_import_raises_attribute_error(self):
         with pytest.raises(AttributeError, match="has no attribute"):
             _ = lionagi.NonExistentAttribute
+
+    @pytest.mark.parametrize(
+        "module, name",
+        [
+            ("lionagi", "Graph"),
+            ("lionagi", "Edge"),
+            ("lionagi.protocols.graph", "Graph"),
+            ("lionagi.operations", "OperationGraphBuilder"),
+            ("lionagi.operations", "flow_stream"),
+            ("lionagi.operations.flow", "flow"),
+        ],
+    )
+    def test_what_a_flow_no_longer_needs_cannot_be_imported(self, module, name):
+        with pytest.raises(ImportError, match=name):
+            exec(f"from {module} import {name}", {})
 
     def test_pydantic_imports(self):
         from pydantic import BaseModel, Field

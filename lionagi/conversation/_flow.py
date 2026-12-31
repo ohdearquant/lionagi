@@ -139,7 +139,7 @@ class Flow:
                 result = self._result()
         finally:
             for operation in self._operations.values():
-                operation._flow = None
+                self._let_go(operation)
         # once the Branch is free: a handler may use it
         await self._session.bus.drain()
         return result
@@ -154,13 +154,13 @@ class Flow:
                 raise OperationError(f"a flow takes Operations, not a {type(operation).__name__}")
             if operation.id in known:
                 raise OperationError(f"operation {_label(operation)} is given twice")
-            known[operation.id] = operation
-        left = {uid: op for uid, op in known.items() if op.status not in _OVER}
-        for operation in left.values():
-            if operation._flow is not None:
+            if operation._flow is not None:  # one that is tried again there is over by its status
                 raise OperationError(
                     f"operation {_label(operation)} is in a flow that is not over yet"
                 )
+            known[operation.id] = operation
+        left = {uid: op for uid, op in known.items() if op.status not in _OVER}
+        for operation in left.values():
             if unknown := [str(uid) for uid in operation.depends_on if uid not in known]:
                 raise OperationError(
                     f"operation {_label(operation)} depends on what is not in this flow: "
@@ -193,6 +193,10 @@ class Flow:
                 self._branches[uid] = named
             if uid in left:
                 operation._flow = self
+
+    def _let_go(self, operation: Operation) -> None:
+        if operation._flow is self:
+            operation._flow = None
 
     def _cannot_inherit(self, operation: Operation, known: dict[UUID, Operation]) -> str | None:
         """An operation would lose the conversation it asks for on a Branch other than that of the one it
@@ -333,9 +337,6 @@ class Flow:
         """The operation and every other try of it, until it is over for those that wait for it."""
         tries = [operation]
         if operation.status in _OVER:  # it ran in an earlier flow
-            told = operation.status is EventStatus.FAILED and operation.response is not None
-            if told or operation.status is EventStatus.COMPLETED:
-                self._results[operation.id] = operation.response
             self._settled(operation)
         else:
             await self._attempt(operation)
@@ -346,6 +347,7 @@ class Flow:
                 tries.append(again)
                 left.extend(self._asked(again))
         for ended in tries:
+            self._let_go(ended)
             self._over[ended.id].set()
 
     async def _attempt(self, operation: Operation) -> None:
@@ -360,11 +362,12 @@ class Flow:
             execution.add_error(error)
             execution.status = EventStatus.FAILED
             self._results[operation.id] = {"error": str(error)}
-            self._settled(operation)
             if (refusal := unrecorded_in(error)) is not None:
                 # a write the store did not take stops the flow and not one operation alone (ADR-0159 D7)
                 self._ending = True
+                self._tell_over(operation)
                 raise refusal  # noqa: B904 -- raised as found, keeping its own cause
+            self._settled(operation)
             return
         except BaseException as error:
             self._ending = True
@@ -395,7 +398,7 @@ class Flow:
                 continue
             if source.status is EventStatus.SKIPPED:
                 origins = (source.response or {}).get("failed_operations", [])
-            else:  # it failed, or was cancelled in an earlier flow
+            else:  # it failed, or an earlier flow left it cancelled or aborted
                 origins = [{"id": str(source.id), "name": _name(source)}]
             is_closed = True
             failed.extend(origin for origin in origins if origin not in failed)
@@ -633,6 +636,9 @@ class Flow:
         )
 
     def _queued(self, operation: Operation) -> None:
+        told = operation.status is EventStatus.FAILED and operation.response is not None
+        if told or operation.status is EventStatus.COMPLETED:  # it ran in an earlier flow
+            self._results[operation.id] = operation.response
         self._unsettled[operation.id] = operation
         self._tell_state("queued", operation)
 

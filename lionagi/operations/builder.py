@@ -1,3 +1,6 @@
+# Copyright (c) 2023-2025, HaiyangLi <quantocean.li at gmail dot com>
+# SPDX-License-Identifier: Apache-2.0
+
 """The operations of a flow, added one after the other (ADR-0164 D1, D2)."""
 
 from __future__ import annotations
@@ -20,7 +23,7 @@ __all__ = ("Builder",)
 class Builder:
     """Makes the operations of a flow. More may be added once a flow of them is over: the next one runs those."""
 
-    def __init__(self, name: str = "DynamicGraph") -> None:
+    def __init__(self, name: str = "flow") -> None:
         self.name = name
         self.last_operation_id: UUID | None = None
         self._operations: list[Operation] = []

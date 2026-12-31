@@ -16,7 +16,7 @@ from ..generic.element import Element
 
 
 class Node(Element, Relational):
-    """Graph node with content and an optional embedding."""
+    """An element with content and an optional embedding."""
 
     content: Any = None
     embedding: list[float] | None = None

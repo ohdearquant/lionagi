@@ -12,7 +12,7 @@ class TestBuilderBasics:
     def test_builder_initialization(self):
         """Test Builder initialization."""
         builder = Builder()
-        assert builder.name == "DynamicGraph"
+        assert builder.name == "flow"
         assert builder.get_graph() == []
         assert builder.last_operation_id is None
 
