@@ -215,7 +215,7 @@ async def test_a_run_is_shown_an_earlier_result_by_itself_under_its_call():
             raise LookupError("no such page")
         return {"page": request.n}
 
-    model = Model("done", "<lact c1>look(n=*earlier4)</lact>", "done")
+    model = Model("done", "<lact c1>look(n=*earlier5)</lact>", "done")
     branch = Branch(system="Be brief.", chat_model=model, tools=[Handler(Look, look)])
     await branch.act({"function": "look", "arguments": {"n": 1}})  # before anything is asked
     await branch.chat_and_record("One")
@@ -226,15 +226,31 @@ async def test_a_run_is_shown_an_earlier_result_by_itself_under_its_call():
     await everything(branch.run("Two", tools=True))
     view = model.shown[1]
     results = [c for c in view if c.startswith("[_r")]
-    assert results[0] == '[_r0 earlier0 look(n=1)] {"page": 1}'
+    assert results[0] == '[_r1 earlier1 look(n=1)] {"page": 1}'
     assert (
-        results[1].startswith("[_r3 earlier3 look(n=2)] error: ") and "no such page" in results[1]
+        results[1].startswith("[_r4 earlier4 look(n=2)] error: ") and "no such page" in results[1]
     )
-    assert results[2].startswith('[_r4 earlier4 find(q="é\\né') and results[2].endswith("…)] 7")
+    assert results[2].startswith('[_r5 earlier5 find(q="é\\né') and results[2].endswith("…)] 7")
     assert len(results[2]) < 120
     asked = [c for c in view if c.startswith("[_in")]
-    assert "Be brief." in asked[0] and "page" not in "".join(asked)
+    assert view.index("[_in0] Be brief.") < view.index(results[0])
+    assert "Be brief." not in "".join(asked[1:]) and "page" not in "".join(asked)
     assert asked_for == [1, 2, 7]  # a call may point at one, as at a result of the run
+
+
+async def test_a_call_named_as_an_earlier_result_is_refused_and_the_result_stays():
+    asked_for = []
+
+    async def look(request, _):
+        asked_for.append(request.n)
+        return request.n + 1
+
+    model = Model("<lact earlier0>look(n=5)</lact>", "<lact c1>look(n=*earlier0)</lact>", "done")
+    branch = Branch(chat_model=model, tools=[Handler(Look, look)])
+    await branch.act({"function": "look", "arguments": {"n": 1}})
+    await everything(branch.run("Go", tools=True))
+    assert asked_for == [1, 2]
+    assert "'earlier0' already names _r0" in str(model.shown[1])
 
 
 async def test_a_results_words_are_cut_for_a_run_as_for_a_chat():

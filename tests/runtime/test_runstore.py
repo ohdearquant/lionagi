@@ -437,6 +437,8 @@ def test_the_runs_of_a_store_are_listed_from_the_newest_on(five):
     assert listed(five, actor="clerk") == "eca" and listed(five, actor="nobody") == ""
     assert listed(five, since=datetime.fromtimestamp(1.5, UTC)) == "edcb"
     assert listed(five, since=datetime.fromtimestamp(1.5)) == "edcb"  # the machine's own time
+    # a time within the millisecond of `e`, which may have started after it: it is given
+    assert listed(five, since=datetime.fromtimestamp(1.5004, UTC)) == "edcb"
     assert listed(five, since=datetime.fromtimestamp(1.501, UTC), actor="clerk") == "c"
 
 

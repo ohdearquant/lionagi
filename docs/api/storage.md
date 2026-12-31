@@ -48,7 +48,8 @@ assert len(page) == 3 and len(next_page) == 1
 Each is the row that `result` gives. There are four here, as `communicate` is a run and its request to the model another.
 `before` takes the id of the last run of a page and gives the next one, which a run opened meanwhile does not change.
 `since` is a `datetime` and keeps the runs that started then or later; one without a time zone is read in the machine's
-own. `actor` keeps those of one actor: `branch-` and the id of a Branch, with `-run` after it for the steps of a run with
+own. A start is kept to the millisecond, so a run of the same millisecond as `since` is among them.
+`actor` keeps those of one actor: `branch-` and the id of a Branch, with `-run` after it for the steps of a run with
 tools, or `session-` and the id of a Session for its flows.
 
 A Session's store keeps each flow and its steps. It also keeps the runs of the Branches the Session makes, those a flow

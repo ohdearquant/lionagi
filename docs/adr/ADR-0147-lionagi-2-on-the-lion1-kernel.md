@@ -20,7 +20,8 @@
 A store answers by id, and a program that opens a file of earlier runs has no id to ask for. D2 is added to as follows.
 
 - `MemoryStore` and `SqliteStore` have `runs(*, actor=None, since=None, before=None, limit=50)`. It gives the rows `result` gives, of runs and
-  flows alike, the one that reached the store last first. `since` is a `datetime`, compared with the time a run started. `before` is the id of
+  flows alike, the one that reached the store last first. `since` is a `datetime`, compared with the time a run started, which a row has to the
+  millisecond: a run of the same millisecond is given, so a caller who took the time and then began a run finds it. `before` is the id of
   a run and gives those the store had before it, so the last id of a page asks for the next, and a run opened meanwhile moves no page. In the
   order of their start times it could: two opened together may reach the store in the other order, and a clock may go back. An id the
   store does not hold is `not_found`.

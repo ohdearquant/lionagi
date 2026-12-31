@@ -32,7 +32,7 @@ import threading
 import time
 from collections.abc import Callable
 from datetime import datetime
-from itertools import dropwhile, islice
+from itertools import islice
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol, TypeVar, get_args, runtime_checkable
 
@@ -608,9 +608,9 @@ class _MemoryRows:
     def runs(
         self, actor: str | None, since: int | None, before: str | None, limit: int
     ) -> list[dict]:
-        rows = reversed(self.s._runs.values())
-        if before is not None:
-            rows = islice(dropwhile(lambda r: r["id"] != before, rows), 1, None)
+        held = self.s._arrived
+        end = len(held) if before is None else self.s._places[before]
+        rows = (held[i] for i in range(end - 1, -1, -1))
         kept = (
             r
             for r in rows
@@ -619,7 +619,9 @@ class _MemoryRows:
         return [dict(r) for r in islice(kept, limit)]
 
     def put_run(self, row: dict) -> None:
-        self.s._runs[row["id"]] = dict(row)
+        held = self.s._runs[row["id"]] = dict(row)
+        self.s._places[row["id"]] = len(self.s._arrived)
+        self.s._arrived.append(held)
 
     def set_run(self, run_id: str, cols: dict) -> None:
         self.s._runs[run_id].update(cols)
@@ -687,6 +689,9 @@ class MemoryStore(_TableStore):
             tuple[str, int], str
         ] = {}  # a turn's newest call: attempts only go up
         self._steps: dict[str, dict[int, dict]] = {}
+        # the runs as they arrived, and where each stands, so a page of them starts at its place
+        self._arrived: list[dict] = []
+        self._places: dict[str, int] = {}
         # the same rows found by their run, so a run's open and close read no other run's
         self._calls_of: dict[str, list[dict]] = {}
         self._steps_of: dict[str, list[dict]] = {}
