@@ -4,31 +4,17 @@
 from __future__ import annotations
 
 import re
-from collections.abc import AsyncGenerator, Callable, Mapping
+from collections.abc import AsyncGenerator, Callable, Iterable, Mapping
 from dataclasses import replace
 from functools import partial
 from itertools import count
 from operator import itemgetter
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, PrivateAttr, create_model, model_validator
 
 from lionagi._errors import ExecutionError, InputTokenCapError
-from lionagi.protocols.messages import ActionRequest
-from lionagi.runtime import lndl
-from lionagi.runtime.actor import (
-    DEFAULT_HANDLERS,
-    Actor,
-    Handler,
-    Message,
-    Prepared,
-    Profile,
-    Run,
-    RunRequest,
-    Success,
-)
-
-from ._chat import (
+from lionagi.conversation._chat import (
     Admission,
     Watched,
     actor_of,
@@ -43,25 +29,46 @@ from ._chat import (
     opening,
     over_tokens,
 )
-from ._control import LoopBreak, LoopDirective
-from ._notices import Notices
-from ._operation import Feed, given
-from ._tools import _why
-from ._turns import ToolCall, Turn, called, over, tell, turn_of
-from .model import iModel
+from lionagi.conversation._control import LoopBreak, LoopDirective
+from lionagi.conversation._messages import _instruction_of
+from lionagi.conversation._models import named
+from lionagi.conversation._notices import Notices
+from lionagi.conversation._operation import Feed, given
+from lionagi.conversation._tools import _why
+from lionagi.conversation._turns import ToolCall, Turn, called, over, tell, turn_of
+from lionagi.conversation.model import iModel
+from lionagi.protocols.messages import ActionRequest
+from lionagi.runtime import lndl
+from lionagi.runtime.actor import (
+    DEFAULT_HANDLERS,
+    Actor,
+    Handler,
+    Message,
+    Prepared,
+    Profile,
+    Run,
+    RunRequest,
+    Success,
+)
+
+from ._guards import refuse_operable, refuse_removed
+from .act import _act, _refused
 
 if TYPE_CHECKING:
+    from pydantic import JsonValue
+
+    from lionagi.conversation._models import Model
+    from lionagi.conversation.branch import Branch
     from lionagi.protocols.action.tool import Tool
     from lionagi.protocols.messages import (
         ActionResponse,
         AssistantResponse,
         Instruction,
         RoledMessage,
+        SenderRecipient,
     )
     from lionagi.runtime.bus import Event
     from lionagi.runtime.spec import Spec
-
-    from .branch import Branch
 
 __all__ = ("run",)
 
@@ -83,24 +90,37 @@ class ToolError(Exception):
 
 def run(
     branch: Branch,
-    instruction: Callable[[], Instruction],
+    instruction: Instruction | JsonValue = "",
     *,
-    tools: Any = None,
-    model: Any = None,
+    tools: str | Iterable[str] | bool | None = None,
+    max_turns: int | None = None,
+    time_budget: float | None = None,
+    cost_budget: float | None = None,
+    chat_model: Model | None = None,
+    guidance: JsonValue = None,
+    context: JsonValue = None,
+    sender: SenderRecipient | None = None,
+    recipient: SenderRecipient | None = None,
+    images: list[Any] | None = None,
+    image_detail: Literal["low", "high", "auto"] | None = None,
+    response_format: type[BaseModel] | BaseModel | None = None,
     options: Mapping[str, Any] | None = None,
-    **bounds: float | None,
 ) -> AsyncGenerator[RoledMessage, None]:
-    """The messages of one run, each recorded before it is given. `bounds` are fields of a `RunRequest`.
+    """`Branch.run`: the messages of one run, each recorded before it is given.
 
     An order left with `Branch.control` is read before a message is given, a call is made and the model is
     asked. CANCEL ends the run there as closing it does, and BREAK raises `LoopBreak`."""
+    options = dict(options or {})
+    refuse_removed("run", options)
+    refuse_operable(response_format)
     feed, offered = Feed(), _offered(branch, tools)
-    model = branch.chat_model if model is None else model
-    if offered and bounds.get("max_turns") is not None and getattr(model, "is_cli", False):
+    model = branch.chat_model if chat_model is None else named(chat_model, made=True)
+    if offered and max_turns is not None and getattr(model, "is_cli", False):
         raise ValueError(
             f"max_turns cannot hold {model.provider}: a command-line agent calls the tools inside one turn, "
             "as often as it asks for them. Leave it out; the model's timeout bounds that turn"
         )
+    bounds = {"max_turns": max_turns, "time_budget": time_budget, "cost_budget": cost_budget}
     acting = _Acting(branch, feed, offered, model, options, bounds) if offered else None
     close = feed.close if acting is None else acting.close
     broken: LoopBreak | None = None
@@ -116,17 +136,24 @@ def run(
 
     feed.heed = heed
 
-    async def call() -> None:
-        if acting is None:
-            await chat(branch, instruction(), model=model, options=options, record=True, feed=feed)
-        else:
-            await acting(instruction())
-        if broken is not None:
-            raise broken
-
     async def work() -> None:
         async with admitted(branch):
-            await call()
+            asked = _instruction_of(
+                instruction,
+                guidance=guidance,
+                context=context,
+                sender=sender or branch.user or "user",
+                recipient=recipient or branch.id,
+                response_format=response_format,
+                images=images or None,
+                image_detail=image_detail or ("auto" if images else None),
+            )
+            if acting is None:
+                await chat(branch, asked, model=model, options=options, record=True, feed=feed)
+            else:
+                await acting(asked)
+            if broken is not None:
+                raise broken
 
     return given(feed, work, close=close)
 
@@ -355,8 +382,6 @@ class _Acting:
     async def _act(self, tool: Tool, arguments: dict[str, Any]) -> ActionResponse | None:
         """The program is given the request before the call is made, so that it can end the run instead. None
         when it did."""
-        from lionagi.operations.act.act import _act
-
         branch, feed = self._branch, self._feed
         unmade: str | None = "cancelled"  # why the call is not made, until it is
         try:
@@ -412,8 +437,6 @@ class _Acting:
 
     async def _refusals(self) -> None:
         """Records them as any call that is not made: a request, and a response that says why."""
-        from lionagi.operations.act.act import _refused
-
         while self._unmade:
             answer = await _refused(self._branch, *self._unmade.pop(0))
             self._feed.put(self._branch.msgs.get(answer.content.action_request_id))

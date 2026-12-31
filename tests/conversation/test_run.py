@@ -14,11 +14,11 @@ from lionagi.conversation import (
     LoopDirective,
     Session,
     _chat,
-    _run,
     iModel,
 )
 from lionagi.conversation._messages import _instruction_of, _system_of
-from lionagi.conversation._operation import Feed
+from lionagi.conversation._operation import Feed, operation
+from lionagi.operations.run import _Acting, _offered
 from lionagi.protocols.action.tool import Tool
 from lionagi.protocols.messages import (
     ActionRequest,
@@ -123,8 +123,8 @@ async def test_an_acting_run_closed_before_it_begins_asks_nothing():
     store = Kept()
     program = New(store=store, tools=[add])
     branch = program.branch
-    offered = _run._offered(branch, True)
-    acting = _run._Acting(branch, Feed(), offered, branch.chat_model, None, {})
+    offered = _offered(branch, True)
+    acting = _Acting(branch, Feed(), offered, branch.chat_model, None, {})
     acting.close()
     await acting(_instruction_of(instruction="Hello"))
     assert program.sent == [] and await store.outcomes() == ["stopped"]
@@ -189,7 +189,7 @@ async def test_what_the_program_does_with_the_instruction_the_model_is_shown():
 
 async def test_an_argument_1x_took_is_refused():
     for name in ("stream_persist", "persist_dir", "snapshot_dir"):
-        with pytest.raises(TypeError, match=f"run takes no {name} in lionagi 2"):
+        with pytest.raises(TypeError, match=f"run.. no longer accepts '{name}'"):
             await everything(New().branch.run("Hello", **{name: True}))
     with pytest.raises(TypeError, match="temperature: a backend given as the model"):
         await everything(New().branch.run("Hello", temperature=0))
@@ -467,13 +467,13 @@ async def test_a_run_made_inside_an_operation_is_a_step_of_it():
     store = Kept()
     program = New(ADDS, "It is 5.", "unused", tools=[add], store=store)
 
-    async def middle(branch, instruction, *_, **__):
-        *_, last = await everything(branch.run(instruction, tools=["add"]))
+    async def asked():
+        *_, last = await everything(program.branch.run("What is 1 + 4?", tools=["add"]))
         return last.response
 
-    assert await program.branch.operate(instruction="What is 1 + 4?", middle=middle) == "It is 5."
-    operation, run, act = store.opened
-    assert [s["run_id"] for s in await store.steps(operation)] == [run]
+    assert await operation(program.branch, "outer", "one", asked) == "It is 5."
+    outer, run, act = store.opened
+    assert [s["run_id"] for s in await store.steps(outer)] == [run]
     assert [s["run_id"] for s in await store.steps(run)] == [act]
 
 

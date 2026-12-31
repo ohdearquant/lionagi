@@ -93,10 +93,6 @@
       "layer": "sdk",
       "owner": "conversation"
     },
-    "lionagi.conversation._answering": {
-      "layer": "sdk",
-      "owner": "conversation"
-    },
     "lionagi.conversation._budget": {
       "layer": "sdk",
       "owner": "conversation"
@@ -121,10 +117,6 @@
       "layer": "sdk",
       "owner": "conversation"
     },
-    "lionagi.conversation._flow": {
-      "layer": "sdk",
-      "owner": "conversation"
-    },
     "lionagi.conversation._mcp": {
       "layer": "sdk",
       "owner": "conversation"
@@ -142,10 +134,6 @@
       "owner": "conversation"
     },
     "lionagi.conversation._operation": {
-      "layer": "sdk",
-      "owner": "conversation"
-    },
-    "lionagi.conversation._run": {
       "layer": "sdk",
       "owner": "conversation"
     },
@@ -385,23 +373,11 @@
       "layer": "foundation",
       "owner": "compatibility"
     },
-    "lionagi.operations.ReAct.ReAct": {
-      "layer": "sdk",
-      "owner": "operations"
-    },
-    "lionagi.operations.ReAct": {
-      "layer": "sdk",
-      "owner": "operations"
-    },
-    "lionagi.operations.ReAct.utils": {
-      "layer": "sdk",
-      "owner": "operations"
-    },
     "lionagi.operations": {
       "layer": "sdk",
       "owner": "operations"
     },
-    "lionagi.operations._answer": {
+    "lionagi.operations._answering": {
       "layer": "sdk",
       "owner": "operations"
     },
@@ -409,7 +385,7 @@
       "layer": "sdk",
       "owner": "operations"
     },
-    "lionagi.operations._defaults": {
+    "lionagi.operations._forms": {
       "layer": "sdk",
       "owner": "operations"
     },
@@ -429,19 +405,11 @@
       "layer": "sdk",
       "owner": "operations"
     },
-    "lionagi.operations.act.act": {
-      "layer": "sdk",
-      "owner": "operations"
-    },
     "lionagi.operations.builder": {
       "layer": "sdk",
       "owner": "operations"
     },
     "lionagi.operations.communicate": {
-      "layer": "sdk",
-      "owner": "operations"
-    },
-    "lionagi.operations.communicate.communicate": {
       "layer": "sdk",
       "owner": "operations"
     },
@@ -453,14 +421,6 @@
       "layer": "sdk",
       "owner": "operations"
     },
-    "lionagi.operations.interpret": {
-      "layer": "sdk",
-      "owner": "operations"
-    },
-    "lionagi.operations.interpret.interpret": {
-      "layer": "sdk",
-      "owner": "operations"
-    },
     "lionagi.operations.node": {
       "layer": "sdk",
       "owner": "operations"
@@ -469,23 +429,19 @@
       "layer": "sdk",
       "owner": "operations"
     },
-    "lionagi.operations.operate.operate": {
-      "layer": "sdk",
-      "owner": "operations"
-    },
     "lionagi.operations.parse": {
       "layer": "sdk",
       "owner": "operations"
     },
-    "lionagi.operations.parse.parse": {
+    "lionagi.operations.react": {
+      "layer": "sdk",
+      "owner": "operations"
+    },
+    "lionagi.operations.run": {
       "layer": "sdk",
       "owner": "operations"
     },
     "lionagi.operations.schema": {
-      "layer": "sdk",
-      "owner": "operations"
-    },
-    "lionagi.operations.schema.json_structure": {
       "layer": "sdk",
       "owner": "operations"
     },

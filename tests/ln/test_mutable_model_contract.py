@@ -21,8 +21,8 @@ from lionagi.libs.schema.function_to_schema import FunctionSchema
 from lionagi.ln import to_list
 from lionagi.ln.types import DataClass, Meta, Params
 from lionagi.operations import fields
-from lionagi.operations._answer import _listed
-from lionagi.operations.ReAct.utils import Analysis, ReActAnalysis
+from lionagi.operations._forms import _listed
+from lionagi.operations.react import Analysis, ReActAnalysis
 from lionagi.protocols.messages.action_request import ActionRequestContent
 from lionagi.protocols.messages.action_response import ActionResponseContent
 from lionagi.protocols.messages.assistant_response import AssistantResponseContent

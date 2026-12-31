@@ -87,12 +87,6 @@ def test_a_clone_may_be_from_another_sender():
         branch.clone(sender="nobody")
 
 
-async def test_a_clone_waits_for_who_has_the_messages():
-    branch = New(system="Be brief.").branch
-    made = await branch.aclone()
-    assert held(made) == held(branch) and made.metadata["clone_from"] is branch
-
-
 def test_a_clone_has_the_same_tools_and_models():
     chat, agent = iModel(model="openai/m", api_key=KEY), iModel(model="codex/m")
     made = Branch(chat_model=chat, parse_model=agent, tools=[read_file]).clone()
@@ -185,13 +179,11 @@ def test_the_settings_of_a_model_are_always_written():
     branch = Branch(chat_model="openai/m", parse_model="openai/other")
     data = branch.to_dict()
     assert Branch.from_dict(data).parse_model.model == "other"
-    asked = branch.to_dict(include_request_options=True, include_processor_config=True)
-    assert asked["chat_model"] == data["chat_model"]
 
 
-@pytest.mark.parametrize("gone", ["include_logs", "include_log_config"])
+@pytest.mark.parametrize("gone", ["include_logs", "include_log_config", "include_request_options"])
 @pytest.mark.parametrize("mode", ["python", "json", "db"])
-def test_the_logs_cannot_be_asked_for(mode, gone):
+def test_what_1x_let_a_program_choose_is_no_argument(mode, gone):
     branch = Branch(chat_model="openai/m")
     with pytest.raises(TypeError, match=rf"unexpected keyword argument '{gone}'"):
         branch.to_dict(mode=mode, **{gone: True})

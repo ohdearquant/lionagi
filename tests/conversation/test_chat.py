@@ -513,7 +513,7 @@ async def test_a_backend_takes_no_options_from_a_chat():
 async def test_the_token_count_is_not_put_into_a_request():
     b = Branch(chat_model=echo)
     assert await b.chat("Hi", include_token_usage_to_model=False) == "re: Hi"
-    with pytest.raises(TypeError, match="include_token_usage_to_model is not in lionagi 2"):
+    with pytest.raises(TypeError, match="no longer accepts 'include_token_usage_to_model'"):
         await b.chat("Hi", include_token_usage_to_model=True)
 
 

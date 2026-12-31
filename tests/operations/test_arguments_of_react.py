@@ -1,0 +1,59 @@
+# Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
+# SPDX-License-Identifier: Apache-2.0
+
+"""What `ReAct` and `ReActStream` do with the arguments they declare."""
+
+import inspect
+
+import pytest
+
+from lionagi import Branch
+from lionagi.operations import react
+from lionagi.operations.fields import Instruct
+from lionagi.testing import TestBranch
+
+ROUND = '{"analysis": "a", "extension_needed": false}'
+ANSWER = '{"answer": "done"}'
+
+
+def a_branch():
+    return TestBranch.from_responses([{"type": "text", "content": one} for one in (ROUND, ANSWER)])
+
+
+@pytest.mark.parametrize("kind", [Instruct, dict])
+async def test_an_instruct_is_what_the_model_is_asked(kind):
+    given = kind(instruction="count the ships", guidance="be exact", context={"port": "Oslo"})
+    branch = a_branch()
+    assert await branch.ReAct(instruct=given) == "done"
+    first, last = (str(call.payload["messages"]) for call in TestBranch.calls(branch))
+    assert "count the ships" in first and "be exact" in first and "Oslo" in first
+    assert "count the ships" in last
+
+    branch = a_branch()
+    said = [one async for one in branch.ReActStream(instruct=given)]
+    assert said[-1].answer == "done"
+    assert "count the ships" in branch.messages[0].content.instruction
+
+
+async def test_the_answer_may_skip_its_validation():
+    said = await a_branch().ReAct(instruction="go", response_kwargs={"skip_validation": True})
+    assert said == ANSWER
+
+
+async def test_react_gives_its_stream_every_argument_it_declares(monkeypatch):
+    got = {}
+
+    async def stream(branch, **given):
+        got.update(given)
+        yield "said"
+
+    monkeypatch.setattr(react, "ReActStream", stream)
+    declared = [
+        name
+        for name, one in inspect.signature(Branch.ReAct).parameters.items()
+        if one.kind is not one.VAR_KEYWORD and name not in ("self", "return_analysis")
+    ]
+    given = {name: object() for name in declared}
+    assert await Branch().ReAct(**given, seed=1) == "said"
+    assert {"intermediate_listable", "display_as", "verbose_length", "verbose"} <= set(declared)
+    assert got == given | {"options": {"seed": 1}}

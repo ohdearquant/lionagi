@@ -27,7 +27,7 @@ asks it two things: which operations come before this one, over which edges, and
 sorting, replacing and splicing nodes, a cache of neighbours, drawing) has no reader in lionagi, except the splice, which P3 is about.
 
 **P2. There are two executors and a layer between them and the runtime.** `DependencyAwareExecutor` and `ReactiveExecutor` have about 1,700
-of the 2,049 lines of `operations/flow.py`. `conversation/_flow.py` puts what they do on the record of the runtime, from outside. Much of the
+of the 2,049 lines of `operations/flow.py`. The flow over the runtime puts what they do on the record of the runtime, from outside. Much of the
 first serves the command line of 1.x, which 2.0 does not have: a flow restored half done, a flow that a person pauses and steers, a
 result kept for a command that failed.
 

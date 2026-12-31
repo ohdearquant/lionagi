@@ -840,8 +840,8 @@ def test_sentinel_policy_cache_cannot_cross_equal_metaclasses():
     class Denied(Params, metaclass=_EqualType):
         _config = shared_config
 
-    Allowed.__module__ = "lionagi.operations.types"
-    Allowed.__qualname__ = "MorphParam"
+    Allowed.__module__ = "lionagi.ln._async_call"
+    Allowed.__qualname__ = "AlcallParams"
 
     assert Allowed._is_sentinel(None)
     with pytest.raises(ValueError, match="not allowlisted"):

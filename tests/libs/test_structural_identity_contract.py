@@ -19,11 +19,6 @@ _EXPECTED = frozenset(
         *_AUTHORITIES,
         "lionagi.ln._async_call.AlcallParams",
         "lionagi.ln.fuzzy._fuzzy_match.FuzzyMatchKeysParams",
-        "lionagi.operations.types.MorphParam",
-        "lionagi.operations.types.ChatParam",
-        "lionagi.operations.types.InterpretParam",
-        "lionagi.operations.types.ParseParam",
-        "lionagi.operations.types.ActionParam",
     }
 )
 
@@ -282,68 +277,70 @@ def test_production_structural_identity_owners_are_closed():
 
 
 def test_contract_rejects_generated_dataclass_equality():
-    module = "lionagi.operations.types"
+    module = "lionagi.ln.fuzzy._fuzzy_match"
     source = _source(module).replace(
-        "@dataclass(slots=True, frozen=True, init=False, eq=False)\nclass MorphParam",
-        "@dataclass(slots=True, frozen=True, init=False, eq=True)\nclass MorphParam",
+        "@dataclass(slots=True, init=False, frozen=True, eq=False)\nclass FuzzyMatchKeysParams",
+        "@dataclass(slots=True, init=False, frozen=True, eq=True)\nclass FuzzyMatchKeysParams",
         1,
     )
     assert any(
-        "MorphParam: dataclass must declare eq=False" in item
+        "FuzzyMatchKeysParams: dataclass must declare eq=False" in item
         for item in _violations({module: source})
     )
 
 
 def test_contract_rejects_generated_unsafe_hash():
-    module = "lionagi.operations.types"
+    module = "lionagi.ln.fuzzy._fuzzy_match"
     source = _source(module).replace(
-        "@dataclass(slots=True, frozen=True, init=False, eq=False)\nclass MorphParam",
-        "@dataclass(slots=True, frozen=True, init=False, eq=False, unsafe_hash=True)\n"
-        "class MorphParam",
+        "@dataclass(slots=True, init=False, frozen=True, eq=False)\nclass FuzzyMatchKeysParams",
+        "@dataclass(slots=True, init=False, frozen=True, eq=False, unsafe_hash=True)\n"
+        "class FuzzyMatchKeysParams",
         1,
     )
     assert any(
-        "MorphParam: dataclass must declare eq=False" in item
+        "FuzzyMatchKeysParams: dataclass must declare eq=False" in item
         for item in _violations({module: source})
     )
 
 
 def test_contract_rejects_undeclared_equality_authority():
-    module = "lionagi.operations.types"
+    module = "lionagi.ln.fuzzy._fuzzy_match"
     source = _source(module).replace(
-        'class MorphParam(Params):\n    """',
-        'class MorphParam(Params):\n    def __eq__(self, other):\n        return True\n\n    """',
+        "class FuzzyMatchKeysParams(Params):\n    _func",
+        "class FuzzyMatchKeysParams(Params):\n    def __eq__(self, other):\n        return True\n\n    _func",
         1,
     )
     assert any(
-        "MorphParam: custom equality authority ['__eq__']" in item
+        "FuzzyMatchKeysParams: custom equality authority ['__eq__']" in item
         for item in _violations({module: source})
     )
 
 
 def test_contract_rejects_assigned_hash_authority():
-    module = "lionagi.operations.types"
+    module = "lionagi.ln.fuzzy._fuzzy_match"
     source = _source(module).replace(
-        'class MorphParam(Params):\n    """',
-        'class MorphParam(Params):\n    __hash__ = object.__hash__\n\n    """',
+        "class FuzzyMatchKeysParams(Params):\n    _func",
+        "class FuzzyMatchKeysParams(Params):\n    __hash__ = object.__hash__\n\n    _func",
         1,
     )
     assert any(
-        "MorphParam: custom equality authority ['__hash__']" in item
+        "FuzzyMatchKeysParams: custom equality authority ['__hash__']" in item
         for item in _violations({module: source})
     )
 
 
 def test_contract_rejects_an_unregistered_substrate_subclass():
-    module = "lionagi.operations.types"
+    module = "lionagi.ln.fuzzy._fuzzy_match"
     source = _source(module) + "\n\nclass RogueParam(Params):\n    pass\n"
     violations = _violations({module: source})
-    assert any("unexpected=['lionagi.operations.types.RogueParam']" in item for item in violations)
+    assert any(
+        "unexpected=['lionagi.ln.fuzzy._fuzzy_match.RogueParam']" in item for item in violations
+    )
     assert any("RogueParam: dataclass must declare eq=False" in item for item in violations)
 
 
 def test_contract_follows_a_module_level_base_alias():
-    module = "lionagi.operations.types"
+    module = "lionagi.ln.fuzzy._fuzzy_match"
     source = (
         _source(module)
         + "\n\n_ParamsAlias = Params\n"
@@ -352,13 +349,14 @@ def test_contract_follows_a_module_level_base_alias():
     )
     violations = _violations({module: source})
     assert any(
-        "unexpected=['lionagi.operations.types.AliasRogueParam']" in item for item in violations
+        "unexpected=['lionagi.ln.fuzzy._fuzzy_match.AliasRogueParam']" in item
+        for item in violations
     )
     assert any("AliasRogueParam: dataclass must declare eq=False" in item for item in violations)
 
 
 def test_contract_rejects_a_nested_substrate_subclass():
-    module = "lionagi.operations.types"
+    module = "lionagi.ln.fuzzy._fuzzy_match"
     source = (
         _source(module)
         + "\n\ndef make_param():\n"
@@ -373,7 +371,7 @@ def test_contract_rejects_a_nested_substrate_subclass():
 
 
 def test_contract_follows_imported_parameterized_and_attribute_bases():
-    module = "lionagi.operations.types"
+    module = "lionagi.ln.fuzzy._fuzzy_match"
     for declaration in (
         "from lionagi.ln.types import Params as P\nclass Rogue(P[int]): pass\n",
         "from lionagi.ln.types.base import Params as P\nAlias = P[int]\nclass Rogue(Alias): pass\n",

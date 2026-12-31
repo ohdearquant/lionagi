@@ -14,11 +14,14 @@ from lionagi.protocols.generic.event import EventStatus
 from lionagi.protocols.messages import ActionRequest, ActionResponse
 from lionagi.settings import SettingsError
 
-from .._defaults import get_default_action_call as _get_default_call_params
-from ..fields import ActionResponseModel
-from ..types import ActionParam
+from ._unrecorded import unrecorded
+from .fields import ActionResponseModel
+
+__all__ = ("act",)
 
 logger = logging.getLogger(__name__)
+
+CALL_PARAMS = AlcallParams(output_dropna=True)  # how calls are made when the program does not say
 
 if TYPE_CHECKING:
     from lionagi.conversation import Branch
@@ -179,8 +182,6 @@ async def _act(
             raise failure
 
     except Exception as e:
-        from .._unrecorded import unrecorded
-
         # The call may have run, so it is not told to the model as one that failed.
         if unrecorded(e):
             raise
@@ -196,7 +197,7 @@ async def _act(
         if captured_failure or suppress_errors:
             error_msg = f"Error invoking action '{_request['function']}': {e}"
             if suppress_errors:
-                logging.error(error_msg)
+                logger.error(error_msg)
 
             # Surface the failure in chat history so subsequent rounds
             # (ReAct, LNDL retries) see the error and can self-correct.
@@ -258,55 +259,35 @@ async def _act(
     )
 
 
-def prepare_act_kw(
+async def act(
     branch: "Branch",
     action_request: list | ActionRequest | BaseModel | dict,
     *,
     strategy: Literal["concurrent", "sequential"] = "concurrent",
     verbose_action: bool = False,
     suppress_errors: bool = True,
-    call_params: AlcallParams = None,
-):
-    action_param = ActionParam(
-        action_call_params=call_params or _get_default_call_params(),
-        tools=None,
-        strategy=strategy,
-        suppress_errors=suppress_errors,
-        verbose_action=verbose_action,
-    )
-    return {
-        "action_request": action_request,
-        "action_param": action_param,
-    }
-
-
-async def act(
-    branch: "Branch",
-    action_request: list | ActionRequest | BaseModel | dict,
-    action_param: ActionParam,
-) -> list[ActionResponse]:
-    """Execute action requests with ActionParam."""
-    match action_param.strategy:
-        case "concurrent":
-            results = await _concurrent_act(
-                branch,
-                action_request,
-                action_param.action_call_params,
-                suppress_errors=action_param.suppress_errors,
-                verbose_action=action_param.verbose_action,
-                offered=action_param.offered,
-            )
-        case "sequential":
-            results = await _sequential_act(
-                branch,
-                action_request,
-                suppress_errors=action_param.suppress_errors,
-                verbose_action=action_param.verbose_action,
-                offered=action_param.offered,
-            )
-        case _:
-            raise ConfigurationError("Invalid strategy. Choose 'concurrent' or 'sequential'.")
-    return results
+    call_params: AlcallParams | None = None,
+    offered: frozenset[str] | None = None,
+) -> list[ActionResponseModel]:
+    """`Branch.act`. With `offered` a call for a tool of any other name is refused."""
+    if strategy == "concurrent":
+        return await _concurrent_act(
+            branch,
+            action_request,
+            call_params or CALL_PARAMS,
+            suppress_errors=suppress_errors,
+            verbose_action=verbose_action,
+            offered=offered,
+        )
+    if strategy == "sequential":
+        return await _sequential_act(
+            branch,
+            action_request,
+            suppress_errors=suppress_errors,
+            verbose_action=verbose_action,
+            offered=offered,
+        )
+    raise ConfigurationError("Invalid strategy. Choose 'concurrent' or 'sequential'.")
 
 
 async def _concurrent_act(

@@ -316,15 +316,11 @@ How the ones with a counterpart in the runtime are carried:
 
 - **Tools.** A function or a pydantic model given to `tools=` or `register_tools` becomes a handler of
   the Branch's actor (ADR-0157 Amendment 3). `chat` offers none of them, as today.
-- **Logs.** (**[ADR-0162](ADR-0162-the-data-classes-and-what-leaves-with-the-old-machinery.md) Amendment 4**: the logs leave, and the store's record of a call
-  takes their place.) `logs` holds one `Log` per model call. Its content is the call's envelope, which is what the
-  backend reports of the reply: the model, the usage, the cost and how the call ended, with the ids of
-  the run and the call. It holds none of the messages sent. Those are in the run's record, which the
-  ids lead to, so a log does not grow with the conversation. A log is complete without that record.
-  Removing a run (D5) changes and removes none of its logs. Their ids then name a run the store answers
-  `not_found` for, and never another one, because an id is not used twice. A host that has to show later
-  what was sent keeps the run. `log_config` keeps its meaning: the last 50 calls are kept unless it says
-  otherwise, and `dump_logs` writes them where it says.
+- **Logs.** **Replaced by [ADR-0162](ADR-0162-the-data-classes-and-what-leaves-with-the-old-machinery.md) Amendment 4:** the logs leave, and
+  the store's record of a call takes their place. Until then, `logs` held one `Log` per model call. Its content was the call's envelope, which is what the
+  backend reported of the reply: the model, the usage, the cost and how the call ended, with the ids of
+  the run and the call, and none of the messages sent, which are in the run's record.
+  A host that has to show later what was sent keeps the run.
 - **Hooks and signals.** A hook bus attached to a Branch hears the points it hears today around a chat.
   `emit`, `authorize` and the capabilities keep their rules (**ADR-0159 Amendment 12**: the capabilities leave), and `Session.observe`, `route` and `gate`
   theirs. The runtime's bus stays the actor's own and is not the Session's. **Replaced by

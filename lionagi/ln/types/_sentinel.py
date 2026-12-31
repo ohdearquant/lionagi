@@ -108,7 +108,6 @@ LEGACY_SENTINEL_COLLAPSE_ALLOWLIST: Final[frozenset[tuple[str, _CollapseAxis]]] 
         ("lionagi.ln._async_call.AlcallParams._config", "none"),
         ("lionagi.operations.fields.Instruct.handle", "none"),
         ("lionagi.operations.fields.Instruct.handle", "empty"),
-        ("lionagi.operations.types.MorphParam._config", "none"),
         ("lionagi.protocols.messages.instruction.InstructionContent._config", "none"),
         ("lionagi.protocols.messages.instruction.InstructionContent._config", "empty"),
         ("lionagi.protocols.messages.message.MessageContent._config", "none"),

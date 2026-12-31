@@ -9,7 +9,7 @@ path. Inline comments stay short; the full contract lives here.
 **`node.py`** and **`builder.py`** (ADR-0164) — an `Operation` says itself what it waits for, in `depends_on`, and a `Builder`
 is a list of them. What a flow needs is in fields, and `metadata` is the program's own.
 
-**`lionagi/conversation/_flow.py`** (ADR-0164) — the one implementation behind `Session.flow` and `Session.flow_stream`. Every
+**`flow.py`** (ADR-0164) — the one implementation behind `Session.flow` and `Session.flow_stream`. Every
 operation is a task of its own. It waits for those it depends on, decides whether it runs, takes the turn of its Branch and
 then a place among `max_concurrent`, and runs as a step of the flow's record.
 
@@ -34,7 +34,7 @@ traces back to. One that `when` skipped has no response.
 The reasons in `dropped_spawns` are `builder_error`, `null_child`, `duplicate`, `max_spawn_exceeded`, `inherit_context`,
 `depends_on` and `branch`.
 
-**`_answer.py`** — the class an answer is read into: `request_class` is what a
+**`_forms.py`** — the class an answer is read into: `request_class` is what a
 model is asked for, `response_class` adds what is filled in afterwards. The same
 form with the same added fields gives the same class, so never mutate one. The
 key holds the classes themselves, so two of one name and shape stay apart, and an

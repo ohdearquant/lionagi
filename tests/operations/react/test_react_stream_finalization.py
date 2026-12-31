@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from lionagi.operations.ReAct.utils import ReActAnalysis
+from lionagi.operations.react import ReActAnalysis
 from lionagi.protocols.messages import ActionResponse
 from lionagi.testing import TestBranch as ScriptedBranch
 
@@ -42,7 +42,7 @@ async def test_invalid_tool_response_handling():
     """A call that came to nothing is left out of the results."""
     request = {"function": "multiply", "arguments": {"a": 6, "b": 7}}
     branch = tool_branch([{"action_requests": [request]}], [multiply], "Handled error")
-    with patch("lionagi.operations.act.act._act", new=AsyncMock(return_value=None)) as mock_act:
+    with patch("lionagi.operations._answering._act", new=AsyncMock(return_value=None)) as mock_act:
         result = await branch.ReAct(
             instruction="Test invalid action response",
             tools=True,

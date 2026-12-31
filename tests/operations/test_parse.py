@@ -5,10 +5,8 @@
 import pytest
 from pydantic import BaseModel, Field
 
-from lionagi.operations.parse.parse import (
-    _validate_dict_or_model,
-)
-from lionagi.operations.schema.json_structure import JsonStructure
+from lionagi.operations._matching import in_form
+from lionagi.operations.schema import JsonStructure
 from lionagi.operations.types import SchemaRejectedError
 
 
@@ -48,18 +46,18 @@ class TestAFieldTheReplyLeavesOut:
     )
     def test_a_reply_that_does_not_fit_is_still_refused(self, text, response_format):
         with pytest.raises(SchemaRejectedError):
-            _validate_dict_or_model(text, response_format, True)
+            in_form(text, response_format, True)
 
     def test_a_value_named_to_fill_with_is_used(self):
         params = {"handle_unmatched": "force", "fill_value": "9", "fill_mapping": {"level": "high"}}
-        got = _validate_dict_or_model('{"name": "a", "tags": []}', Settings, params)
+        got = in_form('{"name": "a", "tags": []}', Settings, params)
         assert (got.note, got.retries, got.level) == ("9", 9, "high")
 
-        got = _validate_dict_or_model('{"name": "a"}', Settings, {**params, "fill_value": None})
+        got = in_form('{"name": "a"}', Settings, {**params, "fill_value": None})
         assert (got.retries, got.level) == (3, "high")
 
     def test_the_keys_of_a_dict_format_are_filled(self):
-        assert _validate_dict_or_model('{"a": 1}', {"a": int, "b": int}, True) == {
+        assert in_form('{"a": 1}', {"a": int, "b": int}, True) == {
             "a": 1,
             "b": None,
         }
@@ -72,8 +70,7 @@ class TestAdvancedFeatures:
     """P1: Advanced features and parameters."""
 
     @pytest.mark.asyncio
-    async def test_validate_dict_or_model_fuzzy_params_as_dict(self):
-        """Test _validate_dict_or_model handles fuzzy_match_params as dict."""
+    async def test_the_settings_of_the_matching_may_be_a_dict(self):
         text = '{"usr_name": "Charlie"}'
         response_format = {"name": str}
         fuzzy_params_dict = {
@@ -82,7 +79,7 @@ class TestAdvancedFeatures:
             "handle_unmatched": "ignore",
         }
 
-        result = _validate_dict_or_model(text, response_format, fuzzy_params_dict)
+        result = in_form(text, response_format, fuzzy_params_dict)
 
         assert isinstance(result, dict)
         # Fuzzy matching should map usr_name → name

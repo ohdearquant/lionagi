@@ -11,7 +11,8 @@ from pydantic import BaseModel
 from lionagi.ln import json_dumps
 from lionagi.ln.fuzzy import FuzzyMatchKeysParams
 
-from .._answer import request_class, response_class
+from ._forms import request_class, response_class
+from ._matching import in_form
 
 logger = logging.getLogger(__name__)
 
@@ -150,7 +151,7 @@ class JsonStructure:
         *,
         fuzzy_match_params: FuzzyMatchKeysParams | dict | None = None,
     ) -> BaseModel | dict:
-        return self._validate_dict_or_model(
+        return in_form(
             text if isinstance(text, str) else str(text),
             self.response_schema(),
             fuzzy_match_params or _DEFAULT_FUZZY,
@@ -174,13 +175,3 @@ class JsonStructure:
             "Do not put triple backticks inside JSON string values. "
             "Escape quotes and special characters inside JSON strings."
         ).strip()
-
-    @staticmethod
-    def _validate_dict_or_model(
-        text: str,
-        response_format: type[BaseModel] | dict | Any,
-        fuzzy_match_params: FuzzyMatchKeysParams | dict = None,
-    ):
-        from lionagi.operations.parse.parse import _validate_dict_or_model
-
-        return _validate_dict_or_model(text, response_format, fuzzy_match_params)

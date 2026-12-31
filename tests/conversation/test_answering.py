@@ -196,6 +196,48 @@ async def test_a_model_given_to_parse_with_is_asked_in_place_of_a_second_turn():
     assert (last.response, last.metadata["original_text"]) == ('{"total":3}', PROSE)
 
 
+async def test_a_model_given_to_parse_with_is_asked_when_a_reason_is_wanted_too():
+    made, other = New(PROSE), New('{"total": 3, "reason": {"content": "one and two"}}')
+    asked = {"instruction": "one", "response_format": Sum, "reason": True}
+    got = await made.branch.operate(**asked, parse_model=other)
+    assert (got.total, got.reason.content) == (3, "one and two")
+    assert len(made.sent) == len(other.sent) == 1
+
+
+@pytest.mark.parametrize("more", [{"reason": True}, {"actions": True}])
+async def test_operate_asks_its_own_model_again_and_not_the_parse_model_of_the_branch(more):
+    fits = out("sum", total=3, reason={"content": "one and two"})
+    made, other = New(PROSE, fits, tools=[add]), New()
+    made.branch.parse_model = other
+    got = await made.branch.operate(instruction="one", response_format=Sum, **more)
+    assert got.total == 3 and len(made.sent) == 2 and other.sent == []
+
+
+async def test_a_dict_as_the_form_keeps_what_the_program_says_of_an_answer_that_does_not_fit():
+    ways = {"instruction": "one", "response_format": {"total": "the sum"}}
+    assert await New(*[PROSE] * 5).branch.operate(**ways, handle_validation="return_none") is None
+    with pytest.raises(ExtractionError):
+        await New(*[PROSE] * 5).branch.operate(**ways, handle_validation="raise")
+
+
+async def test_operate_takes_an_instruction_that_is_not_a_text():
+    made = New("an answer")
+    assert await made.branch.operate(instruction={"who": "Tom"}) == "an answer"
+    assert "Tom" in str(made.sent)
+
+
+async def test_parse_takes_an_instance_for_its_class():
+    assert await New().branch.parse('{"total": 3}', response_format=Sum(total=1)) == Sum(total=3)
+
+
+async def test_communicate_leaves_the_settings_it_is_given_as_they_are():
+    settings = {"similarity_threshold": 0.9, "handle_validation": "return_none"}
+    given = dict(settings)
+    made = New(*[PROSE] * 5).branch
+    assert await made.communicate("one", response_format=Sum, fuzzy_match_kwargs=given) is None
+    assert given == settings
+
+
 async def test_an_error_of_a_later_turn_is_raised_and_what_was_said_stays():
     made = New(call(), RuntimeError("down"), tools=[add])
     with pytest.raises(ExecutionError, match="down"):

@@ -1,7 +1,7 @@
 # Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for lionagi.operations.act.act — _act, act, prepare_act_kw, strategies."""
+"""`Branch.act`: one call, several, and what the history holds of a call that failed."""
 
 from typing import ClassVar
 from unittest.mock import AsyncMock, patch
@@ -9,15 +9,8 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from lionagi import Branch
-from lionagi.operations.act.act import (
-    _act,
-    _get_default_call_params,
-    _sequential_act,
-    act,
-    prepare_act_kw,
-)
+from lionagi.operations.act import _act, _sequential_act, act
 from lionagi.operations.fields import ActionResponseModel
-from lionagi.operations.types import ActionParam
 from lionagi.protocols.messages import ActionRequest
 
 # Helpers
@@ -179,6 +172,12 @@ async def test_act_suppress_errors_with_action_request_instance():
     responses = [m for m in branch.messages if isinstance(m, ActionResponse)]
     assert len(requests) == 1
     assert len(responses) == 1
+
+
+async def test_a_tool_the_branch_does_not_have_is_answered_with_the_reason():
+    asked = {"function": "subtract", "arguments": {"a": 10, "b": 3}}
+    (answer,) = await Branch().act(asked, suppress_errors=True)
+    assert answer.function == "subtract" and "subtract" in answer.output["error"]
 
 
 @pytest.mark.asyncio
@@ -345,10 +344,10 @@ async def test_a_call_for_a_tool_that_was_not_offered_is_answered_and_not_run(st
 
     branch = OverTheRuntime()
     branch.register_tools([add, drop])
-    given = {"action_call_params": _get_default_call_params(), "tools": True, "strategy": strategy}
+    how = {"strategy": strategy, "offered": frozenset({"add"})}
     asked = [{"function": name, "arguments": {"a": 1}} for name in ("drop", "add")]
 
-    refused, answered = await act(branch, asked, ActionParam(**given, offered=frozenset({"add"})))
+    refused, answered = await act(branch, asked, **how)
     said = "drop is not a tool this turn was offered; the tools are: add"
     assert ran == [("add", 1)] and answered.output == 1
     assert (refused.function, refused.arguments) == ("drop", {"a": 1})
@@ -368,16 +367,15 @@ async def test_a_call_for_a_tool_that_was_not_offered_is_answered_and_not_run(st
         def _never(self):
             raise RuntimeError("not to be read")
 
-    only = ActionParam(**given, offered=frozenset({"add"}))
     for arguments, kept in ((Given(a=1), {"a": 1}), (Unread(a=1), {}), ("a=1", {})):
-        (refused,) = await act(branch, {"function": "drop", "arguments": arguments}, only)
+        (refused,) = await act(branch, {"function": "drop", "arguments": arguments}, **how)
         assert (refused.arguments, refused.output) == (kept, {"error": said})
 
-    none = ActionParam(**given, offered=frozenset(), suppress_errors=False)
+    none = {**how, "offered": frozenset(), "suppress_errors": False}
     with pytest.raises(ValueError, match="the tools are: none$"):
-        await act(branch, asked[1], none)
+        await act(branch, asked[1], **none)
     ran.clear()
-    await act(branch, asked, ActionParam(**given))  # nothing said of what was offered
+    await act(branch, asked, strategy=strategy)  # nothing said of what was offered
     assert sorted(ran) == [("add", 1), ("drop", 1)]
 
 
@@ -391,13 +389,8 @@ async def test_act_batch_with_a_nameless_call_still_runs_the_named_call():
         ActionRequestModel(function=None, arguments={"path": "out/P09-messaging.md"}),
         ActionRequestModel(function="add", arguments={"a": 2, "b": 3}),
     ]
-    action_param = ActionParam(
-        action_call_params=_get_default_call_params(),
-        tools=None,
-        strategy="concurrent",
-    )
 
-    results = await act(branch, requests, action_param)
+    results = await act(branch, requests)
 
     by_name = {r.function: r.output for r in results}
     assert by_name["add"] == 5
@@ -411,7 +404,7 @@ async def test_act_verbose_logging(caplog):
 
     branch = _make_branch_with_tool()
     req = {"function": "add", "arguments": {"a": 2, "b": 3}}
-    with caplog.at_level(logging.DEBUG, logger="lionagi.operations.act.act"):
+    with caplog.at_level(logging.DEBUG, logger="lionagi.operations.act"):
         result = await _act(branch, req, verbose_action=True)
     assert isinstance(result, ActionResponseModel)
     assert result.output == 5
@@ -428,12 +421,7 @@ async def test_act_concurrent_strategy():
         {"function": "add", "arguments": {"a": 1, "b": 1}},
         {"function": "add", "arguments": {"a": 2, "b": 2}},
     ]
-    action_param = ActionParam(
-        action_call_params=_get_default_call_params(),
-        tools=None,
-        strategy="concurrent",
-    )
-    results = await act(branch, requests, action_param)
+    results = await act(branch, requests, strategy="concurrent")
     assert len(results) == 2
     assert all(isinstance(r, ActionResponseModel) for r in results)
     outputs = {r.output for r in results}
@@ -457,12 +445,7 @@ async def test_act_sequential_strategy():
         {"function": "tracked_add", "arguments": {"a": 10, "b": 0}},
         {"function": "tracked_add", "arguments": {"a": 20, "b": 0}},
     ]
-    action_param = ActionParam(
-        action_call_params=_get_default_call_params(),
-        tools=None,
-        strategy="sequential",
-    )
-    results = await act(branch, requests, action_param)
+    results = await act(branch, requests, strategy="sequential")
     assert len(results) == 2
     assert order == [10, 20], "Sequential: must run in order"
 
@@ -471,36 +454,8 @@ async def test_act_sequential_strategy():
 async def test_act_invalid_strategy_raises():
     """act() with unsupported strategy raises ValueError (line 155)."""
     branch = Branch()
-    action_param = ActionParam(
-        action_call_params=_get_default_call_params(),
-        tools=None,
-        strategy="bogus",  # type: ignore[arg-type]
-    )
     with pytest.raises(ValueError, match="Invalid strategy"):
-        await act(branch, {"function": "x", "arguments": {}}, action_param)
-
-
-# prepare_act_kw
-
-
-def test_prepare_act_kw_returns_correct_structure():
-    """prepare_act_kw returns dict with action_request and action_param (lines 118-125)."""
-    branch = Branch()
-    req = {"function": "add", "arguments": {"a": 1, "b": 2}}
-    kw = prepare_act_kw(branch, req, strategy="sequential", suppress_errors=False)
-    assert "action_request" in kw
-    assert "action_param" in kw
-    assert kw["action_param"].strategy == "sequential"
-    assert kw["action_param"].suppress_errors is False
-
-
-def test_prepare_act_kw_defaults():
-    """prepare_act_kw with defaults has strategy=concurrent and suppress_errors=True."""
-    branch = Branch()
-    req = {"function": "fn", "arguments": {}}
-    kw = prepare_act_kw(branch, req)
-    assert kw["action_param"].strategy == "concurrent"
-    assert kw["action_param"].suppress_errors is True
+        await act(branch, {"function": "x", "arguments": {}}, strategy="bogus")
 
 
 # _sequential_act() directly

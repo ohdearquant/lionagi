@@ -1,24 +1,18 @@
 # Copyright (c) 2023-2025, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, ClassVar, Literal, Protocol
+"""Why an answer is not in the form that was asked for."""
 
-from pydantic import BaseModel, JsonValue
+from typing import Any, ClassVar, Literal
 
-from lionagi.ln import AlcallParams
-from lionagi.ln.fuzzy import FuzzyMatchKeysParams
-from lionagi.ln.types import ModelConfig, Params
-from lionagi.operations.schema.json_structure import JsonStructure
-from lionagi.protocols.action.tool import ToolRef
-from lionagi.protocols.generic.element import ID
-from lionagi.protocols.messages import SenderRecipient
-
-from ._guards import refuse_operable
-
-if TYPE_CHECKING:
-    from lionagi.conversation import Branch, iModel
-    from lionagi.protocols.messages.instruction import Instruction
+__all__ = (
+    "ExtractionError",
+    "HandleValidation",
+    "ParseError",
+    "ParseFailureKind",
+    "SchemaRejectedError",
+    "UnparsedResponse",
+)
 
 HandleValidation = Literal["raise", "return_value", "return_none"]
 
@@ -90,102 +84,3 @@ class UnparsedResponse(str):
             "validation_error": self.validation_error,
             "reason": self.reason,
         }
-
-
-@dataclass(slots=True, frozen=True, init=False, eq=False)
-class MorphParam(Params):
-    """Shallow-frozen morphism parameters; hashable only when recursively immutable."""
-
-    _config: ClassVar[ModelConfig] = ModelConfig(none_as_sentinel=True)
-
-
-@dataclass(slots=True, frozen=True, init=False, eq=False)
-class ChatParam(MorphParam):
-    """Parameters for the chat/communicate morphism (guidance, context, response format, tool schemas)."""
-
-    guidance: JsonValue = None
-    context: JsonValue = None
-    sender: SenderRecipient = None
-    recipient: SenderRecipient = None
-    response_format: type[BaseModel] | dict = None
-    structure: type[JsonStructure] | str | None = None
-    progression: ID.RefSeq = None
-    tool_schemas: list[dict] = None
-    images: list = None
-    image_detail: Literal["low", "high", "auto"] = None
-    plain_content: str = None
-    imodel: "iModel" = None
-    imodel_kw: dict = None
-
-    def _validate(self) -> None:
-        MorphParam._validate(self)
-        refuse_operable(self.response_format)
-
-    @classmethod
-    def from_branch(cls, branch: "Branch", **overrides) -> "ChatParam":
-        defaults = dict(
-            sender=branch.user or "user",
-            recipient=branch.id,
-            images=[],
-            image_detail="auto",
-            plain_content="",
-            imodel=branch.chat_model,
-            imodel_kw={},
-        )
-        defaults.update(overrides)
-        return cls(**defaults)
-
-
-@dataclass(slots=True, frozen=True, init=False, eq=False)
-class InterpretParam(MorphParam):
-    """Parameters for the interpret morphism (style, domain, sample writing)."""
-
-    domain: str = None
-    style: str = None
-    sample_writing: str = None
-    imodel: "iModel" = None
-    imodel_kw: dict = None
-
-
-@dataclass(slots=True, frozen=True, init=False, eq=False)
-class ParseParam(MorphParam):
-    """Parameters for the parse morphism (response format, fuzzy matching, error handling)."""
-
-    response_format: type[BaseModel] | dict = None
-    structure: JsonStructure | None = None
-    fuzzy_match_params: FuzzyMatchKeysParams | dict = None
-    handle_validation: HandleValidation = "raise"
-    alcall_params: AlcallParams | dict = None
-    imodel: "iModel" = None
-    imodel_kw: dict = None
-
-    def _validate(self) -> None:
-        MorphParam._validate(self)
-        refuse_operable(self.response_format)
-
-
-@dataclass(slots=True, frozen=True, init=False, eq=False)
-class ActionParam(MorphParam):
-    """Parameters for the action/tool execution morphism (strategy, error handling, verbosity)."""
-
-    action_call_params: AlcallParams = None
-    tools: ToolRef = None
-    strategy: Literal["concurrent", "sequential"] = "concurrent"
-    suppress_errors: bool = True
-    verbose_action: bool = False
-    # The names a model was offered, of which it may ask for no other. None when it is not said.
-    offered: frozenset[str] | None = None
-
-
-class Middle(Protocol):
-    """Callable protocol advancing a branch by one assistant turn; ``communicate`` is the one used by default."""
-
-    async def __call__(
-        self,
-        branch: "Branch",
-        instruction: "JsonValue | Instruction",
-        chat_param: ChatParam,
-        parse_param: ParseParam | None = None,
-        clear_messages: bool = False,
-        skip_validation: bool = False,
-    ) -> Any: ...

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass
 from typing import Any, Literal, NoReturn
 from uuid import UUID
 
@@ -11,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_serializer
 from lionagi.protocols.generic.element import Element
 from lionagi.protocols.generic.event import EventStatus, Execution
 
-__all__ = ("BranchOperations", "Operation")
+__all__ = ("BranchOperations", "FlowEvent", "Operation")
 
 BranchOperations = Literal[
     "chat",
@@ -19,12 +20,26 @@ BranchOperations = Literal[
     "communicate",
     "parse",
     "ReAct",
-    "interpret",
     "act",
     "ReActStream",
     "run",
     "chat_and_record",
 ]
+
+
+@dataclass(slots=True)
+class FlowEvent:
+    """One operation of a flow, once it is over, as `Session.flow_stream` tells of it."""
+
+    operation_id: str
+    name: str
+    status: str  # "completed" | "failed" | "skipped" | "cancelled"
+    result: Any
+    spawned: bool = False  # whether the flow added it
+
+    @property
+    def ok(self) -> bool:
+        return self.status == "completed"
 
 
 class Operation(Element):

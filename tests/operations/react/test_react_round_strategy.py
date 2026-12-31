@@ -12,11 +12,7 @@ import pytest
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from lionagi.ln import AlcallParams
-from lionagi.operations._defaults import make_parse_param
-from lionagi.operations.act.act import _get_default_call_params
-from lionagi.operations.ReAct.ReAct import ReActStream
-from lionagi.operations.ReAct.utils import ReActAnalysis
-from lionagi.operations.types import ActionParam, ChatParam
+from lionagi.operations.react import ReActAnalysis
 from lionagi.testing import TestBranch
 
 from ._tool_trace import said, tool_branch
@@ -152,7 +148,7 @@ async def test_a_round_declaring_nothing_does_not_inherit_the_round_before_it():
 
 @pytest.mark.asyncio
 async def test_a_callers_sequential_strategy_holds_on_every_round():
-    """A caller's own sequential ActionParam governs extension rounds as well as the first."""
+    """It governs extension rounds as well as the first."""
     trace = []
     branch = TestBranch.from_text(
         [
@@ -174,25 +170,10 @@ async def test_a_callers_sequential_strategy_holds_on_every_round():
         ],
         tools=traced_tools(trace),
     )
-    action_param = ActionParam(
-        action_call_params=_get_default_call_params(),
-        tools=True,
-        strategy="sequential",
-        suppress_errors=True,
-        verbose_action=False,
+    rounds = branch.ReActStream(
+        instruction="run", tools=True, max_extensions=1, action_strategy="sequential"
     )
-
-    async for _ in ReActStream(
-        branch=branch,
-        instruction="run",
-        chat_param=ChatParam.from_branch(branch),
-        action_param=action_param,
-        parse_param=make_parse_param(
-            ReActAnalysis, branch.chat_model, handle_validation="return_value"
-        ),
-        max_extensions=1,
-        handle_validation="return_value",
-    ):
+    async for _ in rounds:
         pass
 
     assert trace == one_at_a_time(("left", 1), ("right", 2), ("left", 3), ("right", 4))

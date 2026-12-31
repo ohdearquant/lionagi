@@ -41,7 +41,6 @@ if TYPE_CHECKING:
 
     from lionagi.ln import AlcallParams
     from lionagi.operations.fields import ActionResponseModel, Instruct
-    from lionagi.operations.types import ChatParam, Middle
     from lionagi.protocols.action.lion_tool import LionTool
     from lionagi.protocols.action.tool import FuncTool, Tool, ToolRef
     from lionagi.protocols.context_providers import ContextProviderRegistry, ProviderReport
@@ -65,7 +64,7 @@ _RUNS_KEPT = 4  # earlier runs a chat looks for the beginning of its conversatio
 _1X = "lionagi.session.branch.Branch"  # the class a Branch saved by lionagi 1.x names
 # what `get_operation` finds here, each with a run of its own
 _OPERATIONS = frozenset(
-    "chat chat_and_record communicate parse interpret run act operate ReAct ReActStream".split()
+    "chat chat_and_record communicate parse run act operate ReAct ReActStream".split()
 )
 # what a saved Branch holds beside its fields
 _SAVED = ("messages", "system", "chat_model", "parse_model")
@@ -248,7 +247,8 @@ class Branch(Element):
 
     @property
     def parse_model(self) -> iModel | Backend:
-        """The model a structured answer is repaired with: the chat model unless one was given."""
+        """The model `parse` asks, and `communicate` for an answer that has not the form: the chat model unless
+        one was given. `operate` takes its own as `parse_model=`."""
         return self._models.parse
 
     @parse_model.setter
@@ -387,10 +387,6 @@ class Branch(Element):
 
         return cloned(self, sender)
 
-    async def aclone(self, sender: ID.Ref | None = None) -> Branch:
-        """`clone`. Adding a message awaits nothing, so no other task changes the messages while it copies them."""
-        return self.clone(sender)
-
     def to_df(self, *, progression: Iterable[UUID | str] | None = None) -> DataFrame:
         """The messages as a table: all of them, or those of `progression`."""
         import pandas as pd
@@ -406,13 +402,10 @@ class Branch(Element):
         self,
         mode: Literal["python", "json", "db"] = "python",
         db_meta_key: str | None = None,
-        include_request_options: bool = False,
-        include_processor_config: bool = False,
         **kw: Any,
     ) -> dict[str, Any]:
         """The Branch as data: its messages and a description of its models, with no key in it. Its tools and
-        its runs are not in it; a `store` keeps the runs. A model's description holds its options and its
-        concurrency limit always, so the two arguments that ask 1.x for them change nothing."""
+        its runs are not in it; a `store` keeps the runs."""
         if mode in ("json", "db"):  # the fields alone: `to_json` of a Branch writes all of this
             data = json_loads(super().to_json(decode=False, **kw))
         else:
@@ -567,12 +560,12 @@ class Branch(Element):
         is shown inside the first instruction of a conversation, so one that has `plain_content` is sent without
         it. What a context provider adds is put before the plain content.
         """
-        from lionagi.operations._guards import refuse_operable
+        from lionagi.operations._guards import refuse_operable, refuse_removed
 
         from ._chat import admitted, chat
 
         refuse_operable(response_format)
-        _count_shown(kwargs.pop("include_token_usage_to_model", False))
+        refuse_removed("chat", kwargs)
         record = kwargs.pop("_record", False)
         async with admitted(self):
             asked = _instruction_of(
@@ -626,46 +619,6 @@ class Branch(Element):
         _, answer = await self.chat(instruction, **kwargs)
         return answer.response
 
-    async def _turn(
-        self,
-        instruction: Instruction | JsonValue,
-        param: ChatParam,
-        *,
-        record: bool = False,
-        defaults: Mapping[str, Any] | None = None,
-    ) -> tuple[Instruction, AssistantResponse]:
-        """One model turn of an operation (ADR-0159 D1): what was asked and the answer, which are the Branch's
-        next two messages with `record`. `defaults` are options for a model that takes any."""
-        from ._chat import chat, iModel
-
-        asked, given = self._request(instruction, param)
-        if isinstance(given["model"], iModel):
-            given["options"] = {**(defaults or {}), **given["options"]}
-        shown = given.pop("shown")
-        return asked, await chat(self, asked, progression=shown, record=record, **given)
-
-    def _request(
-        self, instruction: Instruction | JsonValue, param: ChatParam, *, form: bool = True
-    ) -> tuple[Instruction, dict[str, Any]]:
-        """What an operation asks, and the model, the options and the messages shown it asks with. The
-        instruction holds the form of the answer unless `form` is false."""
-        given = param.to_dict()
-        _count_shown(given.pop("include_token_usage_to_model", False))
-        asks = {
-            "shown": given.pop("progression", None),
-            "model": given.pop("imodel", None) or self.chat_model,
-            "options": given.pop("imodel_kw", None) or {},
-        }
-        if not form:
-            given = {k: v for k, v in given.items() if k not in ("response_format", "structure")}
-        if not given.get("images") and given.get("image_detail") == "auto":
-            del given["image_detail"]
-        # an empty value is nothing the caller gave, and would erase what an Instruction holds
-        asked = _instruction_of(instruction, **{k: v for k, v in given.items() if v})
-        if not form and asked.content.response_format is not None:
-            asked.content = asked.content.with_updates(response_format=None, structure=None)
-        return asked, asks
-
     # --- operations --------------------------------------------------------------------------
 
     async def communicate(
@@ -693,35 +646,13 @@ class Branch(Element):
         `response_format` or `request_fields`. A model whose answer does not have the form is told what is
         wrong with it and answers again, `num_parse_retries` + 1 times at most. No tool is offered. Any other
         keyword is an option of the request."""
-        from lionagi.operations.communicate.communicate import communicate, prepare_communicate_kw
+        given = _arguments(locals())
+        from lionagi.operations.communicate import communicate
 
         from ._operation import operation
 
-        async def call() -> Any:
-            prepared = prepare_communicate_kw(
-                self,
-                instruction,
-                guidance=guidance,
-                context=context,
-                plain_content=plain_content,
-                sender=sender,
-                recipient=recipient,
-                progression=progression,
-                response_format=response_format,
-                request_fields=request_fields,
-                chat_model=named(chat_model, made=True),
-                parse_model=named(parse_model, made=True),
-                skip_validation=skip_validation,
-                images=images,
-                image_detail=image_detail,
-                num_parse_retries=num_parse_retries,
-                clear_messages=clear_messages,
-                **kwargs,
-            )
-            return await communicate(self, **prepared)
-
         asked = plain_content if instruction is None or instruction == "" else instruction
-        return await operation(self, "communicate", asked, call)
+        return await operation(self, "communicate", asked, lambda: communicate(**given))
 
     async def parse(
         self,
@@ -741,44 +672,12 @@ class Branch(Element):
         """What `text` holds in the form of `response_format`. The model is asked only for a
         text that does not have the form as it is, and up to `max_retries` times again. No message is
         added."""
-        from lionagi.operations.parse.parse import parse, prepare_parse_kws
+        given = _arguments(locals())
+        from lionagi.operations.parse import parse
 
         from ._operation import operation
 
-        prepared = prepare_parse_kws(
-            self,
-            text,
-            handle_validation=handle_validation,
-            max_retries=max_retries,
-            request_type=request_type,
-            similarity_algo=similarity_algo,
-            similarity_threshold=similarity_threshold,
-            fuzzy_match=fuzzy_match,
-            handle_unmatched=handle_unmatched,
-            fill_value=fill_value,
-            fill_mapping=fill_mapping,
-            strict=strict,
-            response_format=response_format,
-        )
-        return await operation(self, "parse", text, lambda: parse(self, **prepared))
-
-    async def interpret(
-        self,
-        text: str,
-        domain: str | None = None,
-        style: str | None = None,
-        interpret_model: Model | None = None,
-        **kwargs: Any,
-    ) -> str:
-        """A clearer prompt that asks for what `text` does, written by the model. No message is added."""
-        from lionagi.operations.interpret.interpret import interpret, prepare_interpret_kw
-
-        from ._operation import operation
-
-        prepared = prepare_interpret_kw(
-            self, text, domain, style, interpret_model=named(interpret_model, made=True), **kwargs
-        )
-        return await operation(self, "interpret", text, lambda: interpret(self, **prepared))
+        return await operation(self, "parse", text, lambda: parse(**given))
 
     async def run(
         self,
@@ -826,32 +725,10 @@ class Branch(Element):
         program that reads the messages through `asyncio.wait_for`, or hands them to a task it started before,
         needs a limit of two or more to ask on another Branch.
         """
-        from ._run import run
+        given = _arguments(locals())
+        from lionagi.operations.run import run
 
-        def asked() -> Instruction:
-            return _instruction_of(
-                instruction,
-                guidance=guidance,
-                context=context,
-                sender=sender or self.user or "user",
-                recipient=recipient or self.id,
-                response_format=response_format,
-                images=images or None,
-                image_detail=image_detail or ("auto" if images else None),
-            )
-
-        _refuse_1x("run", kwargs)
-        made = run(
-            self,
-            asked,
-            tools=tools,
-            model=named(chat_model, made=True),
-            options=kwargs,
-            max_turns=max_turns,
-            time_budget=time_budget,
-            cost_budget=cost_budget,
-        )
-        async with aclosing(made) as messages:
+        async with aclosing(run(**given)) as messages:
             async for message in messages:
                 yield message
 
@@ -867,21 +744,13 @@ class Branch(Element):
         """Calls each tool that is asked for, by its `function` and `arguments`, and records the request and the
         result as two messages. A call that is refused or that fails has a result that says so; it is raised
         when `suppress_errors` is false. A program may call any tool of the Branch or of an enabled plugin."""
-        from lionagi.operations.act.act import act, prepare_act_kw
+        given = _arguments(locals())
+        from lionagi.operations.act import act
 
         from ._operation import operation
         from ._turns import requested
 
-        prepared = prepare_act_kw(
-            self,
-            action_request,
-            strategy=strategy,
-            verbose_action=verbose_action,
-            suppress_errors=suppress_errors,
-            call_params=call_params,
-        )
-        asked = requested(action_request)
-        return await operation(self, "act", asked, lambda: act(self, **prepared))
+        return await operation(self, "act", requested(action_request), lambda: act(**given))
 
     async def operate(
         self,
@@ -910,7 +779,6 @@ class Branch(Element):
         skip_validation: bool = False,
         handle_validation: Literal["raise", "return_value", "return_none"] = "return_value",
         clear_messages: bool = False,
-        middle: Middle | None = None,
         **kwargs: Any,
     ) -> BaseModel | dict[str, Any] | str | None:
         """Asks the model for an answer in the form of `response_format`. With `actions` it may call tools
@@ -923,48 +791,16 @@ class Branch(Element):
         other is refused, and the refusal is its result. With `invoke_actions=False` no tool is run, and the
         calls are the program's to make. `reason` and the fields of the classes in `field_models` are asked
         for beside the fields of the format. An answer that does not have the form after the last turn is
-        returned as its text; `handle_validation` may ask for an error or None in its place. `middle` takes
-        the place of the model's turns. Any other keyword is an option of the requests.
+        returned as its text; `handle_validation` may ask for an error or None in its place. Any other keyword is
+        an option of the requests.
         """
-        from lionagi.operations.operate.operate import operate, prepare_operate_kw
+        given = _arguments(locals())
+        from lionagi.operations.operate import operate
 
         from ._operation import operation
 
-        async def call() -> Any:
-            _refuse_1x("operate", kwargs)
-            prepared = prepare_operate_kw(
-                self,
-                instruct=instruct,
-                instruction=instruction,
-                guidance=guidance,
-                context=context,
-                sender=sender,
-                recipient=recipient,
-                progression=progression,
-                chat_model=named(chat_model, made=True),
-                parse_model=named(parse_model, made=True),
-                response_format=response_format,
-                field_models=field_models,
-                reason=reason,
-                actions=actions,
-                tools=tools,
-                tool_schemas=tool_schemas,
-                invoke_actions=invoke_actions,
-                action_strategy=action_strategy,
-                call_params=call_params,
-                verbose_action=verbose_action,
-                images=images,
-                image_detail=image_detail,
-                skip_validation=skip_validation,
-                handle_validation=handle_validation,
-                clear_messages=clear_messages,
-                middle=middle,
-                **kwargs,
-            )
-            return await operate(self, **prepared)
-
-        asked = _asked_of({"instruct": instruct, "instruction": instruction})
-        return await operation(self, "operate", asked, call)
+        asked = _asked_of(instruct, instruction)
+        return await operation(self, "operate", asked, lambda: operate(**given))
 
     async def ReAct(  # noqa: N802
         self,
@@ -972,12 +808,6 @@ class Branch(Element):
         instruction: Instruction | JsonValue = None,
         guidance: JsonValue = None,
         context: JsonValue = None,
-        interpret: bool = False,
-        interpret_domain: str | None = None,
-        interpret_style: str | None = None,
-        interpret_sample: str | None = None,
-        interpret_model: Model | None = None,
-        interpret_kwargs: dict[str, Any] | None = None,
         tools: Any = None,
         tool_schemas: Any = None,
         response_format: type[BaseModel] | BaseModel | None = None,
@@ -994,31 +824,25 @@ class Branch(Element):
         verbose_length: int | None = None,
         continue_after_failed_response: bool = False,
         between_rounds: Callable[[Branch, int], Awaitable[str | None]] | None = None,
+        action_strategy: Literal["sequential", "concurrent"] = "concurrent",
         **kwargs: Any,
     ) -> Any:
         """Asks the model to work in rounds: in each it reasons and calls tools, and it says whether it needs
         another, up to `max_extensions`. Then it answers, in the form of `response_format`.
 
-        `tools` are what each round offers, every tool of the Branch when left out. `context` is shown once in
+        `tools` are what each round offers, every tool of the Branch when left out. With `action_strategy`
+        "sequential" the calls of a round are made one after the other. `context` is shown once in
         a request, however many rounds came before. `between_rounds` is called before each further round, and
         a text it returns is what that round is asked. With `return_analysis` what every round said is
         returned, the answer last. Any other keyword is an option of the requests.
         """
-        from lionagi.operations.ReAct.ReAct import ReAct_v1
+        given = _arguments(locals())
+        from lionagi.operations.react import ReAct
 
         from ._operation import operation
 
-        given = locals()
-
-        async def call() -> Any:
-            return await ReAct_v1(
-                self,
-                **_rounds(self, "ReAct", given, kwargs),
-                return_analysis=return_analysis,
-                between_rounds=between_rounds,
-            )
-
-        return await operation(self, "ReAct", _asked_of(given), call)
+        asked = _asked_of(instruct, instruction)
+        return await operation(self, "ReAct", asked, lambda: ReAct(**given))
 
     async def ReActStream(  # noqa: N802
         self,
@@ -1026,12 +850,6 @@ class Branch(Element):
         instruction: Instruction | JsonValue = None,
         guidance: JsonValue = None,
         context: JsonValue = None,
-        interpret: bool = False,
-        interpret_domain: str | None = None,
-        interpret_style: str | None = None,
-        interpret_sample: str | None = None,
-        interpret_model: Model | None = None,
-        interpret_kwargs: dict[str, Any] | None = None,
         tools: Any = None,
         tool_schemas: Any = None,
         response_format: type[BaseModel] | BaseModel | None = None,
@@ -1047,87 +865,33 @@ class Branch(Element):
         verbose_length: int | None = None,
         continue_after_failed_response: bool = False,
         between_rounds: Callable[[Branch, int], Awaitable[str | None]] | None = None,
+        action_strategy: Literal["sequential", "concurrent"] = "concurrent",
         **kwargs: Any,
     ) -> AsyncGenerator[Any, None]:
         """`ReAct`, giving what each round said as it comes, and the answer last. The next round starts when it
         is asked for. The Branch is held until the last is given or this is closed, which ends the loop; a
         call made on the Branch between two rounds is part of the loop, and the next round reads what it
         added."""
-        from lionagi.libs.schema.as_readable import as_readable
-        from lionagi.operations.ReAct.ReAct import ReActStream
+        given = _arguments(locals())
+        from lionagi.operations.react import ReActStream
 
         from ._operation import streamed
 
-        given = locals()
-
-        def make() -> AsyncGenerator[Any, None]:
-            prepared = _rounds(self, "ReActStream", given, kwargs)
-            return ReActStream(self, **prepared, between_rounds=between_rounds)
-
-        async with aclosing(streamed(self, "ReActStream", _asked_of(given), make)) as said:
+        asked = _asked_of(instruct, instruction)
+        made = streamed(self, "ReActStream", asked, lambda: ReActStream(**given))
+        async with aclosing(made) as said:
             async for item in said:
-                if verbose:
-                    item, text = item
-                    as_readable(f"{text}\n---------\n", md=True, display_str=True)
                 yield item
 
 
-_STORED = "the Branch's store keeps the record of every call"
-# what 1.x's operations took and the ones of lionagi 2 do not
-_1X_ARGUMENTS = {
-    "stream_persist": _STORED,
-    "persist_dir": _STORED,
-    "snapshot_dir": _STORED,
-    "operative": "1.x made its own and did not use the one given; name the form as response_format",
-    "exclude_fields": "1.x left no field out for it; name the form as response_format",
-    "verbose_analysis": "it is verbose=",
-}
+def _arguments(given: dict[str, Any]) -> dict[str, Any]:
+    """What a method was called with, from its `locals()` at its first line, as the arguments of the operation it
+    stands for. Any other keyword is one of its `options`, so none is taken for an argument of the operation."""
+    names = {"self": "branch", "kwargs": "options"}
+    return {names.get(name, name): value for name, value in given.items()}
 
 
-def _refuse_1x(where: str, options: dict[str, Any]) -> None:
-    """An argument that is gone is said to be, not sent to a provider as an option of the request."""
-    _count_shown(options.pop("include_token_usage_to_model", False))
-    for name, why in _1X_ARGUMENTS.items():
-        if options.pop(name, None):
-            raise TypeError(f"{where} takes no {name} in lionagi 2: {why}")
-
-
-def _rounds(
-    branch: Branch, where: str, given: dict[str, Any], options: dict[str, Any]
-) -> dict[str, Any]:
-    """What both forms of ReAct give the loop, from what they were given."""
-    from lionagi.operations.ReAct.ReAct import _merge_instruct, _react_options, prepare_react_kw
-
-    _refuse_1x(where, options)
-    if options.pop("verbose_action", False):
-        raise TypeError(f"{where} takes no verbose_action: 1.x did not use it")
-    given = {
-        **given,
-        **{name: named(given[name], made=True) for name in ("interpret_model", "analysis_model")},
-    }
-    merged = _merge_instruct(
-        *(given[n] for n in ("instruct", "instruction", "guidance", "context"))
-    )
-    return prepare_react_kw(
-        branch,
-        merged,
-        instruction_fallback=str(merged),
-        **_react_options(given, verbose_analysis=given["verbose"]),
-        continue_after_failed_response=given["continue_after_failed_response"],
-        imodel_kw=options,
-    )
-
-
-def _asked_of(given: dict[str, Any]) -> Any:
-    instruct = given["instruct"]
+def _asked_of(instruct: Instruct | dict[str, Any] | None, instruction: Any) -> Any:
     if isinstance(instruct, dict):
-        return given["instruction"] or instruct.get("instruction")
-    return given["instruction"] or getattr(instruct, "instruction", None)
-
-
-def _count_shown(asked: Any) -> None:
-    if asked:
-        raise TypeError(
-            "include_token_usage_to_model is not in lionagi 2: a count in the request changes it at every "
-            "call, so the provider's cache never applies"
-        )
+        return instruction or instruct.get("instruction")
+    return instruction or getattr(instruct, "instruction", None)

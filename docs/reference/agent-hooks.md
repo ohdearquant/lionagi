@@ -218,7 +218,6 @@ except ValueError as error:
 ```
 
 It is this Branch's alone, and it is told of the conversation. It is not asked about a request that is no turn of it:
-`chat`, `interpret`, `parse`, and the call of `ReAct(interpret=True)` that rewrites the instruction. A clone has none, also
-in a flow.
+that of `chat` or of `parse`. A clone has none, also in a flow.
 
 What must see every prompt is a [`before_model`](#refuse-a-request-to-a-model) hook.

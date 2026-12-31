@@ -1,40 +1,30 @@
 # Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
-"""Characterize the synchronous intermediate response declaration boundary."""
+"""The field a round of ReAct may answer in with something it has so far."""
 
 from typing import get_args, get_origin
 
 import pytest
-from pydantic import BaseModel, ValidationError, create_model
-from pydantic_core import PydanticUndefined
+from pydantic import BaseModel, ValidationError
 
-from lionagi.operations.ReAct.ReAct import handle_field_models
+from lionagi.operations.react import intermediate_fields
 
 
-@pytest.mark.parametrize("nullable", [False, True])
 @pytest.mark.parametrize("listable", [False, True])
-def test_intermediate_fields_are_ordered_required_nullable_models(nullable, listable):
+def test_intermediate_fields_are_ordered_required_nullable_models(listable):
     class Alpha(BaseModel):
         value: int
 
     class Beta(BaseModel):
         value: str
 
-    fields = handle_field_models(
-        None,
-        intermediate_response_options=[Beta, Alpha],
-        intermediate_nullable=nullable,
-        intermediate_listable=listable,
-    )
+    fields = intermediate_fields([Beta, Alpha], listable)
 
     assert len(fields) == 1
     ((name, info),) = fields[0].model_fields.items()
     assert name == "intermediate_response_options"
     inner = info.annotation
-    if nullable:
-        inner, none = get_args(inner)
-        assert none is type(None)
     if listable:
         assert get_origin(inner) is list
         (inner,) = get_args(inner)
@@ -53,30 +43,15 @@ def test_intermediate_fields_are_ordered_required_nullable_models(nullable, list
         (("beta",), "missing"),
         (("alpha",), "missing"),
     ]
-    assert info.is_required() is (not nullable)
-    assert info.default is (None if nullable else PydanticUndefined)
-
-
-def test_the_callers_list_is_left_as_it_was():
-    class Alpha(BaseModel):
-        value: int
-
-    mine = [create_model("Mood", mood=str)]
-    assert [name for one in handle_field_models(mine, Alpha) for name in one.model_fields] == [
-        "mood",
-        "intermediate_response_options",
-    ]
-    assert len(mine) == 1
+    assert info.is_required()
 
 
 def test_two_options_of_one_name_are_refused():
     first = type("Alpha", (BaseModel,), {})
     second = type("ALPHA", (BaseModel,), {})
     with pytest.raises(ValueError, match="Field 'alpha' already exists"):
-        handle_field_models(None, [first, second])
+        intermediate_fields([first, second])
 
 
-def test_without_options_the_fields_are_the_callers():
-    mine = [create_model("Mood", mood=str)]
-    assert handle_field_models(mine, None) == mine
-    assert handle_field_models(None, None) == []
+def test_without_options_there_is_no_field():
+    assert intermediate_fields(None) == intermediate_fields([]) == []

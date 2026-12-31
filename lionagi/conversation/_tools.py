@@ -89,11 +89,6 @@ class Tools:
         self.registry[name] = command.tool
         self._commands[name] = command
 
-    def register_tools(self, tools: Any, update: bool = False) -> None:
-        """Adds each in order. One that is refused stops the rest; those before it stay."""
-        for tool in tools if isinstance(tools, list) else [tools]:
-            self.register_tool(tool, update=update)
-
     def command(self, tool: Tool) -> _Command:
         command = self._commands.get(tool.function)
         if command is None or command.tool is not tool:  # a plugin's, made for this call

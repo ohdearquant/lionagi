@@ -19,8 +19,10 @@ Session (several Branches, their hooks and one bus of events)
 - `branch.chat()` / `communicate()` — one call of the model, without tools.
 - `branch.run()` — an async iterator over the messages of a run: the model calls tools until it answers.
 - `branch.parse()` — text into a Pydantic model.
-- `branch.operate()` — structured output and tool calls in one operation. `middle=<callable>` takes the place of the model's turn (`Middle` in `operations/types.py`).
+- `branch.operate()` — structured output and tool calls in one operation.
 - `branch.ReAct()` — think-act-observe rounds.
+
+Each of these but `chat` is a file of `operations/`, and the method of the Branch passes on to it.
 
 ### Runtime (`runtime/`)
 
@@ -43,7 +45,7 @@ RoledMessage
 └── ActionResponse (tool result back to LLM)
 ```
 
-### Flow (`conversation/_flow.py`)
+### Flow (`operations/flow.py`)
 
 `Session.flow()` runs the operations of a `Builder`, each of which names those it waits for; `Session.flow_stream()` yields each result as it comes. The same `branch=` reuses the Branch without cloning, so its conversation goes on.
 

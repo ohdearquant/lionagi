@@ -136,7 +136,6 @@ them again. `to_json` writes the same as text, which `Branch.from_json` reads. R
         - ReAct
         - ReActStream
         - parse
-        - interpret
         - act
         - register_tools
         - before

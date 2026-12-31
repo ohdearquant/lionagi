@@ -119,7 +119,7 @@ async def test_invoke_runs_the_body_once(body):
 async def test_the_duration_is_measured_on_the_clock_of_the_operation(monkeypatch):
     clock = iter((100.0, 100.05, 100.05))
     monkeypatch.setattr(
-        "lionagi.conversation._flow.time", SimpleNamespace(monotonic=lambda: next(clock))
+        "lionagi.operations.flow.time", SimpleNamespace(monotonic=lambda: next(clock))
     )
     op = Operation(operation="succeeds")
     await _session(succeeds=_succeeds).flow([op])
