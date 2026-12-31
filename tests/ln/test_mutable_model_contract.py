@@ -495,8 +495,7 @@ def test_a_cyclic_model_field_compares_unequal_under_the_base_equality(kind):
     """Pydantic's ``model_dump`` refuses a model that holds itself with ``ValueError``
     and ``msgspec.to_builtins`` with ``RecursionError``, before the base equality can
     walk it; either is read as the cycle the projection reports on its own path, so the
-    values compare unequal, as every other cyclic value does, and no stable cache key
-    is kept."""
+    values compare unequal, as every other cyclic value does."""
     from lionagi.ln import _structural
 
     def cyclic():
@@ -506,7 +505,6 @@ def test_a_cyclic_model_field_compares_unequal_under_the_base_equality(kind):
 
     first, second = cyclic(), cyclic()
     assert (MutableContext([first]) == MutableContext([second])) is False
-    assert _structural._try_stable_cache_key(first) is None
     with pytest.raises(_structural.UnhashableStructuralValueError):
         _structural._dataclass_structural_key(first)
 
@@ -1203,13 +1201,12 @@ def test_a_model_serializer_error_propagates_from_deduplication():
         to_list([{"v": FailingSerializer()}, {"v": FailingSerializer()}], flatten=True, unique=True)
 
 
-def test_a_model_serializer_error_propagates_from_the_stable_cache_key():
-    """A model whose serializer reports a defect is not a value whose key says it is
-    unfit for caching; the ``ValueError`` propagates rather than becoming a refusal."""
+def test_a_model_serializer_error_propagates_from_the_structural_key():
+    """A serializer that fails is a defect in the model; its ``ValueError`` propagates."""
     from lionagi.ln import _structural
 
     with pytest.raises(ValueError, match="a broken serializer"):
-        _structural._try_stable_cache_key(FailingSerializer())
+        _structural._structural_key(FailingSerializer())
 
 
 @pytest.mark.parametrize("kind", ["mapping", "pydantic", "msgspec"])

@@ -748,7 +748,8 @@ def parse_out(body: str) -> Out:
         try:  # a literal, in which `*alias` stands for the value it names, as in a call's arguments
             marked, pointers = _mark_pointers(value)
             node = _parse_expr(_quote_bare_keys(marked))
-            fields[key] = ast.literal_eval(_Literal(_marks([node], pointers)).visit(node))
+            named = _WORDS | _marks([node], pointers)
+            fields[key] = ast.literal_eval(_Literal(named).visit(node))
         except LNDLError:
             raise  # a pointer where a key or a set member stands: the message names the position
         except (RecursionError, MemoryError):

@@ -615,6 +615,18 @@ def test_out_true_false_and_none_are_literals_other_spellings_are_aliases():
     assert all(isinstance(v, Aliases) for v in out.fields.values())
 
 
+def test_out_takes_a_json_object_as_it_is_written():
+    out = parse_out(
+        'a: {"b": true, "c": [null, false], "d": {"e": null}, "f": "true"}, g: [1, true]'
+    )
+    assert out.fields == {
+        "a": {"b": True, "c": [None, False], "d": {"e": None}, "f": "true"},
+        "g": [1, True],
+    }
+    with pytest.raises(LNDLError, match="is neither aliases like"):
+        parse_out("a: {b: yes}")
+
+
 def test_out_a_forgotten_opening_bracket_is_not_read_as_aliases():
     with pytest.raises(LNDLError, match="neither aliases"):
         parse_out("answer: a_b]")
