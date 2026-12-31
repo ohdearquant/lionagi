@@ -106,7 +106,7 @@ class TestBranchStateRegressions:
         s = Session()
         b = s.new_branch()
         b.msgs.add(_instruction_of(instruction="hello"))
-        snap = b.to_dict(include_log_config=True)
+        snap = b.to_dict()
         before = copy.deepcopy(snap)
 
         Branch.from_dict(snap)

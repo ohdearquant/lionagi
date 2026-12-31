@@ -8,15 +8,12 @@ import copy as _copy
 import importlib
 import importlib.util
 import inspect
-import uuid
 import warnings
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from functools import wraps
-from pathlib import Path as StdPath
 from typing import (
     Any,
-    NamedTuple,
     ParamSpec,
     TypeVar,
 )
@@ -29,7 +26,6 @@ T = TypeVar("T")
 __all__ = (
     "coerce_created_at",
     "copy",
-    "create_path",
     "import_module",
     "is_import_installed",
     "is_pydantic_model_class",
@@ -61,104 +57,6 @@ def quick_factory(factory: Callable[[], T]) -> Callable[[], T]:
 
     make.__signature__ = inspect.Signature()  # type: ignore[attr-defined]
     return make
-
-
-class _SafePath(NamedTuple):
-    """Caller-facing spelling paired with the validated resolved candidate.
-
-    Filesystem side effects must act on ``resolved`` (symlink-safe), never
-    ``caller_facing`` (redirectable by a symlink swapped in post-validation).
-    """
-
-    caller_facing: StdPath
-    resolved: StdPath
-
-
-def _build_safe_path(
-    directory: StdPath | str,
-    filename: str,
-    extension: str | None,
-    timestamp: bool,
-    time_prefix: bool,
-    timestamp_format: str | None,
-    random_hash_digits: int,
-) -> _SafePath:
-    """Symlink-safe path construction for create_path.
-
-    See docs/internals/agent-runtime.md#safe-path-construction for the
-    containment/race-safety contract it relies on.
-    """
-    from lionagi.libs.path_safety import contain_and_resolve
-
-    directory = StdPath(directory)
-    is_absolute = directory.is_absolute()
-
-    # Resolve BEFORE filename can redirect directory into a subdirectory;
-    # all containment checks validate against this fixed root.
-    base_root = directory.resolve()
-
-    def _contained(candidate: StdPath) -> StdPath:
-        # contain_and_resolve() is the shared containment predicate (symlink-
-        # safe resolve + relative_to); re-raise with this module's historical
-        # wording so existing callers matching on message text keep working.
-        try:
-            return contain_and_resolve(candidate, base_root)
-        except ValueError as exc:
-            raise ValueError(
-                f"Resolved path {candidate.resolve()} escapes base directory "
-                f"{base_root}. Refusing to create path."
-            ) from exc
-
-    if "/" in filename:
-        parts = filename.split("/")
-        # Reject '.' or '..' to prevent directory traversal
-        for component in parts:
-            if component in (".", ".."):
-                raise ValueError(
-                    f"Filename components must not be '.' or '..'; "
-                    f"got component {component!r} in {filename!r}."
-                )
-        sub_dir, filename = (
-            parts[:-1],
-            parts[-1],
-        )
-        directory = directory / "/".join(sub_dir)
-
-    if "\\" in filename:
-        raise ValueError("Filename cannot contain directory separators.")
-
-    if filename in (".", ".."):
-        raise ValueError(f"Filename must not be '.' or '..'; got {filename!r}.")
-
-    # Both dir and candidate must resolve within base_root (symlink-safe) —
-    # the one shared containment predicate, applied twice: once for a
-    # slash-redirected directory, once for the final candidate.
-    dir_resolved = _contained(directory.resolve())
-
-    if "." in filename:
-        name, ext = filename.rsplit(".", 1)
-    else:
-        name = filename
-        ext = extension or ""
-    ext = f".{ext.lstrip('.')}" if ext else ""
-
-    if timestamp:
-        ts_str = datetime.now().strftime(timestamp_format or "%Y%m%d%H%M%S")
-        name = f"{ts_str}_{name}" if time_prefix else f"{name}_{ts_str}"
-
-    if random_hash_digits > 0:
-        random_suffix = uuid.uuid4().hex[:random_hash_digits]
-        name = f"{name}-{random_suffix}"
-
-    full_name = f"{name}{ext}"
-    full_path = dir_resolved / full_name
-    resolved_full_path = _contained(full_path.resolve())
-
-    if is_absolute:
-        return _SafePath(resolved_full_path, resolved_full_path)
-    # directory (possibly extended with a slash-separated filename's subdir
-    # component above) still carries the caller's relative representation.
-    return _SafePath(directory / full_name, resolved_full_path)
 
 
 def import_module(
@@ -370,41 +268,3 @@ def is_pydantic_model_class(tp: Any) -> bool:
         return issubclass(tp, BaseModel)
     except TypeError:
         return False
-
-
-def create_path(
-    directory: StdPath | str,
-    filename: str,
-    extension: str | None = None,
-    timestamp: bool = False,
-    dir_exist_ok: bool = True,
-    file_exist_ok: bool = False,
-    time_prefix: bool = False,
-    timestamp_format: str | None = None,
-    random_hash_digits: int = 0,
-) -> StdPath:
-    """Generate a file path under directory with optional timestamp and random suffix.
-
-    Shares symlink-safe traversal/containment validation with _build_safe_path;
-    see docs/internals/agent-runtime.md#safe-path-construction.
-    """
-    safe_path = _build_safe_path(
-        StdPath(directory),
-        filename,
-        extension,
-        timestamp,
-        time_prefix,
-        timestamp_format,
-        random_hash_digits,
-    )
-
-    # mkdir and the existence check act on the validated resolved candidate,
-    # never on the caller-facing (possibly relative, symlink-redirectable)
-    # spelling — see _SafePath.
-    safe_path.resolved.parent.mkdir(parents=True, exist_ok=dir_exist_ok)
-    if safe_path.resolved.exists() and not file_exist_ok:
-        raise FileExistsError(
-            f"File {safe_path.caller_facing} already exists and file_exist_ok is False."
-        )
-
-    return safe_path.caller_facing

@@ -28,6 +28,23 @@ its cost, `None` when none is known. `history` gives what was said in it, in ord
 The cost is the sum of what the answered calls are known to have cost. A call that failed, or one the provider named no
 cost for, adds nothing, so the real cost can be higher.
 
+`calls`, on the two stores of the package, gives the calls of a model in a run: what each took and how it ended.
+
+<!-- the model answers: ["Paris."] -->
+```python
+from lionagi import Branch
+
+branch = Branch(chat_model="openai/gpt-4.1-mini")
+await branch.communicate("What is the capital of France?")
+
+(call,) = await branch.actor.store.calls(branch.messages[-1].metadata["run"])
+assert (call["status"], call["error"]) == ("ok", None)
+print(call["model"], call["tokens_in"], call["cost"], call["duration_ms"])
+```
+
+`tokens_in` counts what was sent. What the provider said of the reply, its output tokens among it, is in the answer's
+`metadata["model_response"]`.
+
 The two stores of the package also list what they hold, what reached them last first:
 
 <!-- the model answers: ["Paris.", "Rome."] -->

@@ -21,7 +21,6 @@ import pytest
 from lionagi.operations.node import Operation
 from lionagi.protocols._concepts import Observable
 from lionagi.protocols.generic.element import ID, Element, validate_order
-from lionagi.protocols.generic.log import Log
 
 
 class _Duck:
@@ -41,9 +40,6 @@ class TestObservableIsStructural:
 
     def test_operation_is_observable(self):
         assert isinstance(Operation(operation="chat"), Observable)
-
-    def test_log_is_observable(self):
-        assert isinstance(Log(content={"message": "test"}), Observable)
 
     def test_element_does_not_inherit_observable(self):
         """Conformance is by capability: Element satisfies the protocol without

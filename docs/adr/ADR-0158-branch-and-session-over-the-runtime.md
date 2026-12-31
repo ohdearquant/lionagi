@@ -316,7 +316,8 @@ How the ones with a counterpart in the runtime are carried:
 
 - **Tools.** A function or a pydantic model given to `tools=` or `register_tools` becomes a handler of
   the Branch's actor (ADR-0157 Amendment 3). `chat` offers none of them, as today.
-- **Logs.** `logs` holds one `Log` per model call. Its content is the call's envelope, which is what the
+- **Logs.** (**[ADR-0162](ADR-0162-the-data-classes-and-what-leaves-with-the-old-machinery.md) Amendment 4**: the logs leave, and the store's record of a call
+  takes their place.) `logs` holds one `Log` per model call. Its content is the call's envelope, which is what the
   backend reports of the reply: the model, the usage, the cost and how the call ended, with the ids of
   the run and the call. It holds none of the messages sent. Those are in the run's record, which the
   ids lead to, so a log does not grow with the conversation. A log is complete without that record.

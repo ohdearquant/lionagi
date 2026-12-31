@@ -10,8 +10,7 @@ Session (several Branches, their hooks and one bus of events)
        ├─ msgs / messages  → Messages (msgs), whose tuple of RoledMessage in order is messages
        ├─ tools            → the functions and handlers the model may call
        ├─ chat_model, parse_model → iModel, which names a backend and its options
-       ├─ actor            → the runtime actor that runs the model with its tools
-       └─ logs             → one Log per call of a model
+       └─ actor            → the runtime actor that runs the model with its tools, and keeps each run in its store
 ```
 
 ### Conversation (`conversation/`)
@@ -57,7 +56,7 @@ RoledMessage
 ## Key Design Patterns
 
 - **Lazy imports**: `__init__.py` uses `__getattr__`, so a name is loaded when it is first used.
-- **Collections are Python's own**: a DataLogger keeps its items in a dict by id, and a flow takes a list of operations; a Branch and a Session give tuples. An order of items is a list of ids.
+- **Collections are Python's own**: a flow takes a list of operations; a Branch and a Session give tuples. An order of items is a list of ids.
 - **Observable** (`protocols/_concepts.py`): a runtime-checkable **Protocol**. Any object with an `id` satisfies `isinstance(item, Observable)`; it need not inherit anything, and `Element` conforms through its `id` field. `ID.get_id` and `validate_order` read an item by its `id` in the same way. `tests/protocols/test_observable_protocol.py` holds the contract.
 - **Serialization**: `element.to_dict(mode="python"|"json"|"db")`.
 

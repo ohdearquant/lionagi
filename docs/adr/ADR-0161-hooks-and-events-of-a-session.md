@@ -335,7 +335,8 @@ Amendment 10 says for the others, before the final release.
 - An async subscriber no longer holds up the call it hears of. A program that relied on that uses `before`, `after` or `on_turn`,
   which are awaited.
 - A mistyped kind is silent. D2 accepts that.
-- `lionagi/session` holds the exchange and `control` afterwards, and `lionagi/hooks` is gone.
+- `lionagi/session` holds the exchange and `control` afterwards, and `lionagi/hooks` is gone. (Both left later: ADR-0162 D5 and
+  Amendment 4.)
 
 ## Alternatives considered
 

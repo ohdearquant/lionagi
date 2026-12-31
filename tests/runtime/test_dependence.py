@@ -84,7 +84,7 @@ def test_no_import_statement_of_the_runtime_reaches_outside_it_however_deep():
     planted = (
         "def later():\n"
         "    if True:\n"
-        "        from lionagi.session import Branch\n"
+        "        from lionagi.conversation import Branch\n"
         "        from .. import protocols\n"
         "        from .flow import run_flow\n"
         "        import khive\n"
@@ -92,8 +92,8 @@ def test_no_import_statement_of_the_runtime_reaches_outside_it_however_deep():
     # the reading finds each at any depth, and an import inside the runtime is none of them
     assert sorted(_outside(planted, "lionagi.runtime")) == [
         "khive",
+        "lionagi.conversation",
         "lionagi.protocols",
-        "lionagi.session",
     ]
     files = sorted(RUNTIME.rglob("*.py"))
     assert {"actor.py", "runstore.py", "driver.py", "chat.py"} <= {f.name for f in files}

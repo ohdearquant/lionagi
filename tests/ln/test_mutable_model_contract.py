@@ -1448,13 +1448,10 @@ def test_generic_unrelated_unhashable_still_raises():
         Analysis(answer="done"),
     ],
 )
-def test_mutable_dto_roundtrips_and_log_projection(value):
-    from lionagi.protocols.generic.log import Log
-
+def test_mutable_dto_roundtrips(value):
     restored = type(value).model_validate_json(value.model_dump_json())
     assert restored == value
     assert restored is not value
-    assert Log.create(value).content == value.model_dump(mode="json")
 
 
 def test_function_schema_shape_and_mutation_remain_available():

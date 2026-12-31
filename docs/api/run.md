@@ -72,12 +72,11 @@ Closing the generator ends the run. From elsewhere, such as a hook or another ta
 <!-- the model answers: [{"call": "check", "arguments": {}}] -->
 ```python
 from lionagi import Branch
-from lionagi.session.control import LoopDirective
 
 
 def check() -> str:
     """Checks once."""
-    branch.control(LoopDirective.CANCEL, reason="enough")
+    branch.control("cancel", reason="enough")
     return "checked"
 
 
@@ -87,8 +86,8 @@ async for message in branch.run("Check it.", tools=True):
 assert branch.messages[-1].content.output == "checked"
 ```
 
-`CANCEL` ends the run quietly, and `BREAK` raises `LoopBreak` with the reason. The model is not asked again, and what
-was recorded stays on the Branch.
+`"cancel"` ends the run quietly, and `"break"` raises `LoopBreak` with the reason, which is in
+`lionagi.conversation`. The model is not asked again, and what was recorded stays on the Branch.
 
 ## Long runs
 

@@ -19,11 +19,10 @@ LEAVE = (
     "lionagi._runs",
     "lionagi.operations.chat",
     "lionagi.operations.run",
-    "lionagi.session.branch",
-    "lionagi.session.session",
+    "lionagi.session",
 )
 # and these only inside a function, so that loading a Branch loads none of them
-LATER = ("lionagi.operations", "lionagi.session", "lionagi.conversation._flow")
+LATER = ("lionagi.operations", "lionagi.conversation._flow")
 # loaded by a flow alone, and so free to import what is loaded later
 BY_A_FLOW = "_flow.py"
 
@@ -67,13 +66,13 @@ def test_the_reading_above_finds_each_kind_of_import():
     source = """
 import lionagi.service
 from lionagi import _runs
-from lionagi.session.control import LoopControl
+from lionagi.operations.fields import Instruct
 from ._flow import Flow
 if TYPE_CHECKING:
     from lionagi.service import iModel
 class A:
     def f(self):
-        from lionagi.session.control import LoopControl
+        from lionagi.operations.fields import Instruct
         from lionagi.operations.chat.chat import chat
         with x:
             from lionagi.session import branch
@@ -81,7 +80,7 @@ class A:
     assert refused(source) == [
         "lionagi.service",
         "lionagi._runs",
-        "lionagi.session.control.LoopControl",
+        "lionagi.operations.fields.Instruct",
         "lionagi.conversation._flow.Flow",
         "lionagi.operations.chat.chat.chat",
         "lionagi.session.branch",
@@ -100,7 +99,16 @@ assert c.iModel.__module__ == "lionagi.conversation.model"
 """
     ran = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)
     assert ran.returncode == 0, ran.stderr
-    names = ("Branch", "MCPTools", "Session", "ToolCall", "Turn", "iModel", "load_mcp_tools")
+    names = (
+        "Branch",
+        "LoopBreak",
+        "LoopControl",
+        "LoopDirective",
+        "MCPTools",
+        "Session",
+        "ToolCall",
+    )
+    names += ("Turn", "iModel", "load_mcp_tools")
     assert package.__all__ == names
     with pytest.raises(AttributeError, match="no attribute 'Actor'"):
         package.Actor

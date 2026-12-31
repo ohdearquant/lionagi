@@ -1,28 +1,7 @@
 # Agent runtime internals
 
-Reference material for `lionagi/ln/` and `lionagi/session/`. Each heading is pointed to by a
+Reference material for `lionagi/ln/`. Each heading is pointed to by a
 `# See docs/internals/agent-runtime.md#<anchor>` comment at its call site.
-
-## safe-path-construction
-
-`_build_safe_path` (`lionagi/ln/_utils.py`) is shared, symlink-safe path
-construction for `create_path`.
-
-Containment is always checked against the resolved (symlink-safe)
-candidate. The returned `_SafePath` pair carries that resolved candidate —
-the only path callers may use for `mkdir`/existence side effects — alongside
-the caller-facing spelling to return to the caller: a relative `directory`
-yields a relative caller-facing path, an absolute one yields an absolute
-caller-facing path. Filesystem side effects must act on `resolved`, never
-`caller_facing`, which can still be redirected by a symlink swapped in after
-validation but before use.
-
-Validation happens once, at call time — nothing is reserved against later
-filesystem changes, so a relative `directory` is only race-safe against
-concurrent mutation for as long as the caller resolves it the same way
-`create_path` did. Callers that need race-safety against a
-concurrently mutating relative `directory` should pass an absolute directory
-instead.
 
 ## non-finite-float-detection
 

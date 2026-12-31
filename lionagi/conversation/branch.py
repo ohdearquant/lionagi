@@ -19,16 +19,9 @@ from uuid import UUID
 from pydantic import BaseModel, JsonValue, PrivateAttr, field_serializer
 
 from lionagi._deprecation import KEPT_USE_REMOVAL_RELEASE
-from lionagi.config import settings
 from lionagi.ln import is_coro_func, json_dumps, json_loads
 from lionagi.ln._utils import quick_factory
-from lionagi.protocols.generic import (
-    ID,
-    DataLogger,
-    DataLoggerConfig,
-    Element,
-    Log,
-)
+from lionagi.protocols.generic import ID, Element
 from lionagi.protocols.messages import (
     AssistantResponse,
     Instruction,
@@ -57,10 +50,10 @@ if TYPE_CHECKING:
     from lionagi.runtime.actor import Actor, AfterFn, Backend, BeforeFn
     from lionagi.runtime.bus import Event
     from lionagi.runtime.runstore import RunStore
-    from lionagi.session.control import LoopControl, LoopDirective
 
     from ._budget import TokenBudget
     from ._chat import Admission, BeforeModelFn, Held
+    from ._control import LoopControl, LoopDirective
     from ._models import Model
     from ._tools import Tools
     from ._turns import Turn
@@ -75,7 +68,7 @@ _OPERATIONS = frozenset(
     "chat chat_and_record communicate parse interpret run act operate ReAct ReActStream".split()
 )
 # what a saved Branch holds beside its fields
-_SAVED = ("messages", "logs", "system", "log_config", "chat_model", "parse_model")
+_SAVED = ("messages", "system", "chat_model", "parse_model")
 
 
 def _view_of(view: Any) -> list[UUID]:
@@ -98,7 +91,7 @@ def run_store(store: Any) -> RunStore | None:
 
 
 class Branch(Element):
-    """One conversation: its messages, the model that answers it and the calls it made.
+    """One conversation: its messages, the model that answers it and the tools it may call.
 
     `chat_model` is an `iModel`, a `"provider/model"` text, the dict an `iModel` serializes to, or a backend:
     a function from the messages to the model's reply. Left out, it is the model the settings name, and
@@ -123,7 +116,6 @@ class Branch(Element):
     name: str | None = None
 
     _messages: Messages = PrivateAttr()
-    _log_manager: DataLogger = PrivateAttr()
     _models: Models = PrivateAttr()
     _tools: Tools | None = PrivateAttr(None)
     _memory: MemoryStore | None = PrivateAttr(None)
@@ -171,12 +163,9 @@ class Branch(Element):
         chat_model: Model | None = None,
         parse_model: Model | None = None,
         tools: FuncTool | LionTool | list[FuncTool | LionTool] | None = None,
-        log_config: DataLoggerConfig | dict[str, Any] | None = None,
         system_datetime: bool | str | None = None,
         system_template: Any = None,
         system_template_context: dict[str, Any] | None = None,
-        logs: Iterable[Log] | Mapping[str, Any] | None = None,
-        use_lion_system_message: bool = False,
         memory: MemoryStore | None = None,
         store: RunStore | None = None,
         on_turn: Callable[[Turn], Any] | None = None,
@@ -204,12 +193,7 @@ class Branch(Element):
         self._messages = Messages.read(messages)
         self._messages._added.append(self._track_message_in_view)
         self._messages._rewritten.append(self._sync_view_with_pile)
-        if system or system_datetime or use_lion_system_message:
-            if use_lion_system_message:
-                from lionagi.session.prompts import LION_SYSTEM_MESSAGE
-
-                own = f"Developer Prompt: {system}" if system else ""
-                system = f"{LION_SYSTEM_MESSAGE}\n\n{own}".strip()
+        if system or system_datetime:
             self._messages.set_system(
                 _system_of(
                     system,
@@ -222,12 +206,6 @@ class Branch(Element):
         self._models = Models(chat_model, parse_model)
         if tools:
             self.register_tools(tools)
-        if log_config:
-            if isinstance(log_config, dict):
-                log_config = DataLoggerConfig(**log_config)
-            self._log_manager = DataLogger.from_config(log_config, logs=logs)
-        else:
-            self._log_manager = DataLogger(**settings.LOG_CONFIG, logs=logs)
         self._store = run_store(store)
         if on_turn is not None and not callable(on_turn):
             raise TypeError(
@@ -255,27 +233,6 @@ class Branch(Element):
         `metadata["current_progression"]`, a list of ids, by a program that folds a long conversation."""
         view = self.metadata.get("current_progression")
         return self._messages.progression if view is None else tuple(view)
-
-    @property
-    def logs(self) -> tuple[Log, ...]:
-        """One `Log` per model call: the model, the usage, the cost and how the call ended, with the ids of
-        its run and its call. What was sent is in the run's record."""
-        return self._log_manager.logs
-
-    def dump_logs(self, clear: bool = True, persist_path: Any = None) -> None:
-        """Writes the logs to `persist_path`, or where `log_config` says."""
-        self._log_manager.dump(clear=clear, persist_path=persist_path)
-
-    async def adump_logs(self, clear: bool = True, persist_path: Any = None) -> None:
-        await self._log_manager.adump(clear=clear, persist_path=persist_path)
-
-    async def __aenter__(self) -> Branch:
-        return self
-
-    async def __aexit__(self, *exc: object) -> None:
-        """Writes the logs when `log_config` names a directory for them."""
-        if self._log_manager._config.persist_dir is not None:
-            await self._log_manager.adump(clear=True)
 
     @property
     def mdls(self) -> Models:
@@ -408,11 +365,12 @@ class Branch(Element):
 
     # --- an order to the operation that is running ---------------------------------------------
 
-    def control(self, directive: LoopDirective, *, reason: str | None = None) -> None:
-        """Leaves a directive for the operation that is running, in the place of an earlier one."""
-        from lionagi.session.control import LoopControl
+    def control(self, directive: LoopDirective | str, *, reason: str | None = None) -> None:
+        """Leaves a directive for the operation that is running, in the place of an earlier one: `"cancel"`,
+        `"break"` or `"continue"`, or the `LoopDirective` of that name."""
+        from ._control import LoopControl, LoopDirective
 
-        self._loop_control = LoopControl(directive, reason)
+        self._loop_control = LoopControl(LoopDirective(directive), reason)
 
     def poll_control(self) -> LoopControl | None:
         """The directive left last, once."""
@@ -449,14 +407,12 @@ class Branch(Element):
         mode: Literal["python", "json", "db"] = "python",
         db_meta_key: str | None = None,
         include_request_options: bool = False,
-        include_logs: bool = True,
-        include_log_config: bool = False,
         include_processor_config: bool = False,
         **kw: Any,
     ) -> dict[str, Any]:
-        """The Branch as data: its messages, its logs and a description of its models, with no key in it. Its
-        tools and its runs are not in it; a `store` keeps those. A model's description holds its options and
-        its concurrency limit always, so the two arguments that ask 1.x for them change nothing."""
+        """The Branch as data: its messages and a description of its models, with no key in it. Its tools and
+        its runs are not in it; a `store` keeps the runs. A model's description holds its options and its
+        concurrency limit always, so the two arguments that ask 1.x for them change nothing."""
         if mode in ("json", "db"):  # the fields alone: `to_json` of a Branch writes all of this
             data = json_loads(super().to_json(decode=False, **kw))
         else:
@@ -464,12 +420,8 @@ class Branch(Element):
         if mode == "db":
             data[db_meta_key or "node_metadata"] = data.pop("metadata", {})
         data["messages"] = self._messages.saved(mode=mode)
-        if include_logs and self.logs:
-            data["logs"] = self._log_manager.to_dict(mode=mode)
         if self.system is not None:
             data["system"] = self.system.to_dict(mode=mode)
-        if include_log_config:
-            data["log_config"] = self._log_manager._config.model_dump()
         return data | self._models.described()
 
     def to_json(self, decode: bool = True, **kw: Any) -> str:
@@ -490,8 +442,11 @@ class Branch(Element):
         `data` is trusted input. A model given here takes the place of the stored one, and has to be given
         for a Branch whose model was a backend. A stored model chooses no key and no program
         (`iModel.from_dict`). What does not fit is refused by the names of its fields, without its values.
+        The logs that 1.x saved with a Branch are left out.
         """
         known = stored(cls, data, _1X)
+        for name in ("logs", "log_config"):
+            known.pop(name, None)
         if isinstance(metadata := known.get("metadata"), dict):
             if (view := metadata.get("current_progression")) is not None:
                 metadata["current_progression"] = _view_of(view)

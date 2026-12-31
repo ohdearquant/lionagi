@@ -17,7 +17,7 @@ from lionagi.config import settings
 from lionagi.conversation._messages import _instruction_of
 from lionagi.conversation.branch import Branch
 from lionagi.conversation.model import iModel
-from lionagi.protocols.generic import Element, Log
+from lionagi.protocols.generic import Element
 from lionagi.protocols.messages import ActionRequest, ActionResponse, System
 
 from ._programs import New, held
@@ -61,7 +61,7 @@ async def test_a_clone_goes_on_by_itself():
     assert not {m.id for m in made.messages} & {m.id for m in branch.messages}
     assert {m.sender for m in made.messages} == {branch.id}
     assert {m.recipient for m in made.messages} == {made.id}
-    assert (made.user, made.name, len(made.logs)) == ("someone", None, 0)
+    assert (made.user, made.name) == ("someone", None)
     made.msgs.add(_instruction_of(instruction="two", sender="user", recipient=made.id))
     made.metadata["current_progression"].pop()
     assert branch.to_dict() == before
@@ -123,7 +123,6 @@ async def test_a_saved_branch_comes_back(mode):
         user="someone", name="first", system="Be brief.", chat_model=model, tools=[read_file]
     )
     await talked(branch)
-    branch._log_manager.log(Log(content={"a": 1}))
     data = branch.to_dict(mode=mode)
     if mode != "python":
         data = json.loads(json.dumps(data))
@@ -141,30 +140,26 @@ async def test_a_saved_branch_comes_back(mode):
     assert back.system.id == branch.system.id and held(back).count("System") == 1
     assert type(back.progression) is tuple
     assert list(back.progression) == list(branch.progression)
-    assert [log.content for log in back.logs] == [{"a": 1}] and not back.tools
+    assert not back.tools
     assert back.chat_model.to_dict() == model.to_dict() and back.parse_model is back.chat_model
 
 
 async def test_a_branch_written_as_text_comes_back_whole():
     branch = Branch(system="Be brief.", chat_model="openai/m")
     await talked(branch)
-    branch._log_manager.log(Log(content={"a": 1}))
     text = branch.to_json()
     assert json.loads(text) == branch.to_dict(mode="json")
     assert json.loads(branch.to_json(decode=False, mode="python")) == json.loads(text)
-    assert "logs" not in json.loads(branch.to_json(include_logs=False))
     back = Branch.from_json(text)
     assert [m.id for m in back.messages] == [m.id for m in branch.messages]
     assert back.system.id == branch.system.id and back.chat_model.model == "m"
-    assert [log.content for log in back.logs] == [{"a": 1}]
 
 
-def test_a_branch_written_for_a_database_leaves_out_what_it_was_told_to():
+def test_a_branch_written_for_a_database_has_its_metadata_under_the_name_given():
     branch = Branch(system="Be brief.", chat_model="openai/m")
-    branch._log_manager.log(Log(content={"a": 1}))
-    data = branch.to_dict(mode="db", db_meta_key="kept", include_logs=False)
+    data = branch.to_dict(mode="db", db_meta_key="kept")
     assert data["kept"]["lion_class"].endswith("Branch")
-    assert not {"logs", "metadata", "node_metadata"} & set(data)
+    assert not {"metadata", "node_metadata"} & set(data)
     assert "node_metadata" in branch.to_dict(mode="db")
     with pytest.raises(ValueError, match="Unsupported mode: xml"):
         branch.to_dict(mode="xml")
@@ -173,7 +168,7 @@ def test_a_branch_written_for_a_database_leaves_out_what_it_was_told_to():
 def test_a_branch_of_nothing_comes_back():
     data = Branch(chat_model="openai/m").to_dict()
     assert data["messages"] == {"collections": [], "progression": {"order": []}}
-    assert "logs" not in data and "system" not in data and "parse_model" not in data
+    assert "system" not in data and "parse_model" not in data
     assert len(Branch.from_dict(data).messages) == 0
     one = iModel(model="openai/m")
     assert "parse_model" not in Branch(chat_model=one, parse_model=one).to_dict()
@@ -186,16 +181,20 @@ def test_any_element_reader_reads_a_branch():
         assert type(back) is Branch and back.id == branch.id
 
 
-def test_what_is_written_can_be_chosen():
-    branch = Branch(chat_model="openai/m", parse_model="openai/other", log_config={"capacity": 7})
-    branch._log_manager.log(Log(content={}))
-    data = branch.to_dict(include_logs=False, include_log_config=True)
-    assert "logs" not in data and data["log_config"]["capacity"] == 7
-    back = Branch.from_dict(data)
-    assert back._log_manager._config.capacity == 7 and back.parse_model.model == "other"
-    # the two that ask for a model's settings change nothing: they are always there
+def test_the_settings_of_a_model_are_always_written():
+    branch = Branch(chat_model="openai/m", parse_model="openai/other")
+    data = branch.to_dict()
+    assert Branch.from_dict(data).parse_model.model == "other"
     asked = branch.to_dict(include_request_options=True, include_processor_config=True)
     assert asked["chat_model"] == data["chat_model"]
+
+
+@pytest.mark.parametrize("gone", ["include_logs", "include_log_config"])
+@pytest.mark.parametrize("mode", ["python", "json", "db"])
+def test_the_logs_cannot_be_asked_for(mode, gone):
+    branch = Branch(chat_model="openai/m")
+    with pytest.raises(TypeError, match=rf"unexpected keyword argument '{gone}'"):
+        branch.to_dict(mode=mode, **{gone: True})
 
 
 async def test_a_clone_writes_which_branch_it_is_of():
@@ -301,8 +300,8 @@ def test_a_branch_saved_by_1x_is_read(form):
     assert [m.id for m in again.messages] == [m.id for m in back.messages]
     if form == "clone":
         assert back.to_dict()["metadata"]["clone_from"] == data["metadata"]["clone_from"]
-    else:
-        assert [log.content for log in back.logs] == [{"a": 1}]
+    else:  # its logs are left out
+        assert data["logs"] and "logs" not in back.to_dict()
 
 
 @pytest.mark.parametrize(

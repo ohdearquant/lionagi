@@ -69,7 +69,6 @@ class TestGetClassShortNameFallback:
             "ActionRequest",
             "ActionResponse",
             "AssistantResponse",
-            "Log",
         ],
     )
     def test_short_name_resolves_to_correct_class(self, class_name):

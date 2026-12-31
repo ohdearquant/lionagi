@@ -6,7 +6,7 @@ from pathlib import Path
 from lionagi.config import settings
 
 
-def test_shared_isolation_and_fixtures(test_data_loader):
+def test_shared_isolation_and_fixtures(scripted_branch):
     assert Path(os.environ["HOME"]).name.startswith("lionagi-tests-home-")
     assert Path(os.environ["CODEX_HOME"]).name.startswith("lionagi-tests-codex-")
     home = Path(os.environ["LIONAGI_HOME"])
@@ -17,7 +17,7 @@ def test_shared_isolation_and_fixtures(test_data_loader):
     assert settings._dotenv_files == ()
     assert "LIONAGI_AGENT_DEPTH" not in os.environ
     assert "LIONAGI_MAX_SUBAGENTS" not in os.environ
-    assert test_data_loader is not None
+    assert scripted_branch.messages == ()
 
 
 async def test_shared_async_marker():

@@ -22,18 +22,10 @@ def said(turn, form=ReActAnalysis):
 
 
 def tool_branch(rounds, tools, answer):
-    """Build a branch whose model replies are scripted and whose tools really run.
-
-    Each tool-executing branch logs its events and would dump them to ``./data/logs``
-    at interpreter exit; the config below keeps a test run from writing there.
-    """
+    """Build a branch whose model replies are scripted and whose tools really run."""
     responses = [
         said({"analysis": "Use the requested tools", "extension_needed": False, **data})
         for data in rounds
     ]
     responses.append(json.dumps({"answer": answer}))
-    return TestBranch.from_text(
-        responses,
-        tools=tools,
-        log_config={"auto_save_on_exit": False},
-    )
+    return TestBranch.from_text(responses, tools=tools)
