@@ -32,7 +32,7 @@ import threading
 import time
 from collections.abc import Callable
 from datetime import datetime
-from itertools import islice
+from itertools import dropwhile, islice
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol, TypeVar, get_args, runtime_checkable
 
@@ -581,9 +581,10 @@ class _TableStore:
         before: str | None = None,
         limit: int = 50,
     ) -> list[dict]:
-        """The rows of the runs and flows here, the one opened last first, at most `limit`. `actor` keeps those of one
-        actor and `since` those opened at that time or later. `before` is the id of a run, and gives those opened before
-        it: with the last id of a page, the next page. Not part of the protocol: a reading aid."""
+        """The rows of the runs and flows here, the one that reached the store last first, at most `limit`. `actor`
+        keeps those of one actor and `since` those that started then or later. `before` is the id of a run, and gives
+        those the store had before it: with the last id of a page, the next page, whatever was opened meanwhile. Not
+        part of the protocol: a reading aid."""
         if limit < 1:
             raise ValueError(f"a page of runs holds one or more, not {limit}")
         at = None if since is None else math.floor(since.timestamp() * 1000)
@@ -607,10 +608,9 @@ class _MemoryRows:
     def runs(
         self, actor: str | None, since: int | None, before: str | None, limit: int
     ) -> list[dict]:
-        # of those opened in the same millisecond the one put in last is first, as a sort keeps the order it is given
-        rows = sorted(reversed(self.s._runs.values()), key=lambda r: -r["started"])
+        rows = reversed(self.s._runs.values())
         if before is not None:
-            rows = rows[[r["id"] for r in rows].index(before) + 1 :]
+            rows = islice(dropwhile(lambda r: r["id"] != before, rows), 1, None)
         kept = (
             r
             for r in rows
@@ -717,7 +717,6 @@ CREATE TABLE IF NOT EXISTS steps (
     inputs_from TEXT, outcome TEXT, PRIMARY KEY (flow_run_id, idx)
 );
 CREATE INDEX IF NOT EXISTS steps_by_run ON steps (run_id);
-CREATE INDEX IF NOT EXISTS runs_by_start ON runs (started);
 """
 
 
@@ -756,11 +755,11 @@ class _SqliteRows:
         asked = {
             "actor = ?": actor,
             "started >= ?": since,
-            "(started, rowid) < (SELECT started, rowid FROM runs WHERE id = ?)": before,
+            "rowid < (SELECT rowid FROM runs WHERE id = ?)": before,
         }
         given = {part: value for part, value in asked.items() if value is not None}
         where = f"WHERE {' AND '.join(given)} " if given else ""
-        sql = f"SELECT * FROM runs {where}ORDER BY started DESC, rowid DESC LIMIT ?"  # noqa: S608 -- literals
+        sql = f"SELECT * FROM runs {where}ORDER BY rowid DESC LIMIT ?"  # noqa: S608 -- literals
         return self._all(sql, *given.values(), limit)
 
     def put_run(self, row: dict) -> None:

@@ -20,11 +20,12 @@
 A store answers by id, and a program that opens a file of earlier runs has no id to ask for. D2 is added to as follows.
 
 - `MemoryStore` and `SqliteStore` have `runs(*, actor=None, since=None, before=None, limit=50)`. It gives the rows `result` gives, of runs and
-  flows alike, the one opened last first. `since` is a `datetime`. `before` is the id of a run and gives those opened before it, so the last id of
-  a page asks for the next, and a run opened meanwhile moves no page. An id the store does not hold is `not_found`.
+  flows alike, the one that reached the store last first. `since` is a `datetime`, compared with the time a run started. `before` is the id of
+  a run and gives those the store had before it, so the last id of a page asks for the next, and a run opened meanwhile moves no page. In the
+  order of their start times it could: two opened together may reach the store in the other order, and a clock may go back. An id the
+  store does not hold is `not_found`.
 - It is no method of `RunStore`, as `calls` is none. A store written against the protocol stays one, and nothing in lionagi asks a store for a
   list. A program that takes any store asks whether it has the method.
-- `SqliteStore` has an index on the time a run started. A file written without it is given one when it is opened.
 - What `Session.flow` returns has one more key, `run`: the id of the flow's row, under which `steps` has its operations.
 
 ## Amendment 1 (2026-12-19): step 2, the runtime moves into `lionagi`

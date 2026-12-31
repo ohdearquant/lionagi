@@ -418,7 +418,7 @@ def test_a_flows_steps_are_rows_closed_with_their_runs(store):
 
 @pytest.fixture
 def five(store, monkeypatch):
-    """Runs `a` to `e`, of two actors, opened at 1000, 2000, 2000, 2000 and 1500 ms: a clock may go back."""
+    """Runs `a` to `e`, of two actors, opened in that order and stamped 1000, 2000, 2000, 2000 and 1500 ms."""
     for name, at in zip("abcde", (1000, 2000, 2000, 2000, 1500), strict=True):
         monkeypatch.setattr(runstore, "_now", lambda at=at: at)
         run = fake_run(name)
@@ -432,21 +432,24 @@ def listed(store, **asked):
 
 
 def test_the_runs_of_a_store_are_listed_from_the_newest_on(five):
-    assert listed(five) == "dcbea"
-    assert asyncio.run(five.runs())[0] == asyncio.run(five.result("d"))
-    assert listed(five, actor="clerk") == "cea" and listed(five, actor="nobody") == ""
-    assert listed(five, since=datetime.fromtimestamp(1.5, UTC)) == "dcbe"
-    assert listed(five, since=datetime.fromtimestamp(1.5)) == "dcbe"  # the machine's own time
+    assert listed(five) == "edcba"
+    assert asyncio.run(five.runs())[0] == asyncio.run(five.result("e"))
+    assert listed(five, actor="clerk") == "eca" and listed(five, actor="nobody") == ""
+    assert listed(five, since=datetime.fromtimestamp(1.5, UTC)) == "edcb"
+    assert listed(five, since=datetime.fromtimestamp(1.5)) == "edcb"  # the machine's own time
     assert listed(five, since=datetime.fromtimestamp(1.501, UTC), actor="clerk") == "c"
 
 
-def test_a_page_goes_on_from_the_last_run_of_the_one_before(five):
-    assert listed(five, limit=2) == "dc"
-    assert listed(five, limit=2, before="c") == "be"
-    asyncio.run(five.open_flow("f", "late", "clerk"))  # opened meanwhile: in no page that follows
-    assert listed(five, limit=2, before="e") == "a"
+def test_a_run_opened_meanwhile_is_in_no_page_that_follows(five, monkeypatch):
+    assert listed(five, limit=2) == "ed"
+    # stamped before any run of that page: the clock went back, or another open took its time first
+    monkeypatch.setattr(runstore, "_now", lambda: 1200)
+    asyncio.run(five.open_flow("f", "late", "clerk"))
+    assert listed(five, limit=2, before="d") == "cb"
+    assert listed(five, limit=2, before="b") == "a"
     assert listed(five, before="a") == ""
-    assert listed(five, before="d", actor="clerk", limit=1) == "c"
+    assert listed(five, before="e", actor="clerk", limit=1) == "c"
+    assert listed(five, limit=1) == "f"
 
 
 def test_a_page_of_no_runs_or_from_a_run_not_held_is_refused(five):

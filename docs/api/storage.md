@@ -28,7 +28,7 @@ its cost, `None` when none is known. `history` gives what was said in it, in ord
 The cost is the sum of what the answered calls are known to have cost. A call that failed, or one the provider named no
 cost for, adds nothing, so the real cost can be higher.
 
-The two stores of the package also list what they hold, the newest first:
+The two stores of the package also list what they hold, what reached them last first:
 
 <!-- the model answers: ["Paris.", "Rome."] -->
 ```python
@@ -40,15 +40,16 @@ await branch.communicate("What is the capital of Italy?")
 
 store = branch.actor.store
 page = await store.runs(limit=3)
-assert page[0]["started"] >= page[-1]["started"]
+assert [row["profile"] for row in page] == ["chat", "operation.communicate", "chat"]
 next_page = await store.runs(limit=3, before=page[-1]["id"])
 assert len(page) == 3 and len(next_page) == 1
 ```
 
 Each is the row that `result` gives. There are four here, as `communicate` is a run and its request to the model another.
-`before` takes the id of the last run of a page and gives the next one. `since` is a `datetime` and keeps the runs that
-started then or later. `actor` keeps those of one actor: `branch-` and the id of a Branch, with `-run` after it for the
-steps of a run with tools, or `session-` and the id of a Session for its flows.
+`before` takes the id of the last run of a page and gives the next one, which a run opened meanwhile does not change.
+`since` is a `datetime` and keeps the runs that started then or later; one without a time zone is read in the machine's
+own. `actor` keeps those of one actor: `branch-` and the id of a Branch, with `-run` after it for the steps of a run with
+tools, or `session-` and the id of a Session for its flows.
 
 A Session's store keeps each flow and its steps. It also keeps the runs of the Branches the Session makes, those a flow
 makes among them, and of a Branch you give it that has no store of its own and has not run yet. `Branch.clone` gives
