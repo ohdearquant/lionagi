@@ -364,5 +364,5 @@ it would clobber it.
   hides, and spares every later turn the hidden tokens. Folding to half the budget keeps that
   re-read no larger than about what was hidden, so the event pays for itself within about r turns, r
   being the provider's price for re-read input over its price for cached input.
-- **S8**: Hidden entries in a row render as one placeholder line naming each of them; no test pins
-  the grouping.
+- **S8**: Hidden entries in a row render as one placeholder line naming each of them
+  (`test_hidden_results_in_a_row_are_one_placeholder_that_names_each`).

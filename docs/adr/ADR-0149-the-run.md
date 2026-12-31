@@ -1,8 +1,8 @@
 # ADR-0149: The run
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Kind**: Retrospective
-- **Implementation-status**: partial; lion1 recorded it as operating (two OUT{} refusing the message whole, a repeated accept refusal told with its count and a generated alias freed past a value are pinned by tests; the tag form's opt-in wait for the whole turn is not built, S4)
+- **Implementation-status**: implemented; lion1 recorded it as operating (two OUT{} refusing the message whole, a repeated accept refusal told with its count and a generated alias freed past a value are pinned by tests)
 - **Area**: orchestration
 - **Date**: 2026-09-23
 - **Relations**: migrated whole from lion1's record 0002 by [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) Amendment 1 A7; depends on [ADR-0148](ADR-0148-the-actor-and-its-privileges.md)
@@ -71,6 +71,10 @@ RESULT lands; one cancelled before entering is recorded. Only the fourth row ref
 any other unreadable construct is dropped and named while the rest runs
 ([ADR-0151/C3](ADR-0151-the-language.md)).
 
+A run that asks for an answer in prose (`answer`) ends as `Success` on a turn with text and no command.
+Text that may have been meant as a command is asked about once first, and a turn with neither is idle
+([ADR-0159](ADR-0159-the-operations-and-a-flow-over-the-runtime.md)).
+
 Tag-form `OUT{}` waits for what it references, through pointers, and for no effect
 ([ADR-0152/C6](ADR-0152-command-handling-the-bus-and-hooks.md)); "edit, then done" points `OUT{}` at the edit. An
 accepted output ends the run, and what `OUT{}` did not name is cancelled and reaped (C4); a refused
@@ -110,9 +114,8 @@ turn.
 - **Violated when**: `run.outcome` ends outside the four, or a retry, a refusal or a fold is
   reported as one.
 
-`Success(output)`, `Exhausted(turns, reason)` with the reason turns or time today (idle, cost and
-context land with their bounds, [ADR-0150/C2](ADR-0150-the-bounds.md)), `Refused(why, times)` and
-`Stopped(turn)`. `Continue` is the `Outcome` value a settled turn without `OUT{}` leaves in
+`Success(output)`, `Exhausted(turns, reason)` with the reason turns, idle, time, cost or context
+([ADR-0150/C2](ADR-0150-the-bounds.md)), `Refused(why, times)` and `Stopped(turn)`. `Continue` is the `Outcome` value a settled turn without `OUT{}` leaves in
 `run.outcome`; a retry shows as `retry_error` and the `turn.retry` event, never as an outcome.
 
 Open asks are cancelled when the run ends, whichever value it ends in, or an abort; a command still
@@ -170,8 +173,8 @@ value.
   its reply, is persisted at once in the TEXT entry's metadata; an empty reason is no refusal. A
   caller counting outcomes sees no retry. Pinned: the notification by
   `test_an_out_that_does_not_assemble_is_a_retry_that_names_what_is_wrong`, the metadata by
-  `test_a_native_tool_call_beside_text_refuses_the_turn_whole_and_the_model_is_told`; no test pins
-  the event.
+  `test_a_native_tool_call_beside_text_refuses_the_turn_whole_and_the_model_is_told`, the event by
+  `test_a_retried_turn_is_an_event_that_names_its_error`.
 - **S2**: The idle row keeps a talking model alive; `max_idle` (ADR-0150) is what ends it.
 - **S3**: The code says turn as this corpus does: `max_turns`, `Exhausted(turns)`, `<system turn=`,
   the `turn.*` events, `Stopped(turn)`, an entry's `turn`. The earlier spelling, round, is gone with
@@ -182,7 +185,7 @@ value.
   rest of the turn. What is pending when the run ends, by an outcome or an abort, is cancelled and
   reaped before `run` returns;
   `test_a_run_cancelled_while_out_waits_reaps_every_pending_command_and_appends_no_closure` pins the
-  abort. A wait for the whole turn is at most an opt-in there, later, and not built.
+  abort. No run can ask for the older wait: a model that needs an effect points `OUT{}` at it.
 - **S5**: A command task that ends in neither its RESULT
   ([ADR-0152/C1](ADR-0152-command-handling-the-bus-and-hooks.md)) nor a cancel is the runtime's own defect: the
   turn's settle raises it and the run aborts (C4):
@@ -194,8 +197,8 @@ value.
   `test_a_second_cancel_while_the_abort_reaps_still_lands_the_cancelled_result_and_unregisters`,
   `test_a_cancel_during_a_defects_reap_ends_the_run_cancelled_with_the_defect_as_its_cause`.
 - **S6**: A program's walk settles every command it launched before its `OUT{}` assembles, one the
-  output does not name included, for its notes are written as their commands settle
-  ([ADR-0155/D3](ADR-0155-the-program.md)). Such a command holds `Success` to the time budget.
+  output does not name included: every command a program reaches runs
+  ([ADR-0155/C6](ADR-0155-the-program.md)). Such a command holds `Success` to the time budget.
   Past it the run has no output: an `OUT{}` assembled then is refused for the spent budget and
   counts as any refusal, so the run ends out of time or `Refused` at `max_refusals`. One whose field
   still computes at the deadline is cut with its turn, no refusal
