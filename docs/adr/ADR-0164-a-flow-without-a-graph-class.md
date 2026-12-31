@@ -47,7 +47,8 @@ operation looks at what came before it.
 
 **P5. `Session` and `Message` are graph nodes.** From `Node` they get `content`, `embedding` and a registration of every subclass by its full
 name. No code in lionagi reads `embedding`. A `Session` has no use for `content` either. The registration is needed for one case only, a class
-made inside a function or inside another class: any other is found by importing the module its name gives, as a subclass of `Element` is.
+made inside a function or inside another class. Any other is found in the module its name gives, once the program has imported that module or
+allowed it, as a subclass of `Element` is.
 
 **P6. Some of what a flow does is wrong or is not told.** Each of these was run with a scripted model:
 
@@ -129,6 +130,9 @@ class Operation(Element):
 - The flow checks its operations before it starts one. An id in `depends_on` that is not among them, an id that comes twice, a cycle and a
   `branch_id` the Session does not have are each an `OperationError` that names the operation. So is `inherit_context` on a Branch that is not the
   one to inherit from, as today, but only of an operation that has not run.
+- An operation that another flow has under way is an `OperationError` too, in the flow that is started second. Once the first is over, any flow
+  may have it.
+- The flow does not change `parameters`. What came before an operation is added to what it is called with. Today it is written into them.
 - An operation that is chained inherits from the one before it. The first of a chain has nothing to inherit, and that is no error.
 - What the flow needs is in fields. `metadata` is the program's own. The keys `reference_id`, `display_name`, `is_gate`, `inherit_context`,
   `primary_dependency`, `branch_id`, `parent_id`, `escalated_from`, `aggregation` and `runs_on_any_outcome` have no meaning in it any more, and
@@ -165,8 +169,11 @@ builder.add_operation(
 ### D4: the graph classes leave, and `Node` with them
 
 - `Session` and `Message` are `Element`s, as `Branch` is. `Message` keeps `content`, with how it is read and saved.
-- No class is registered any more. Saved data has the full name of its class, and loading imports the module that name gives, as it does today
-  for a subclass of `Element`. A program that had a subclass of `Node` makes it one of `Element` with a field `content`.
+- No class is registered any more. A program that had a subclass of `Node` makes it one of `Element` with a field `content`.
+- Saved data has the full name of its class, and that name is not trusted, since importing a module runs its code. Loading looks for the class in
+  the modules that are already imported. It imports a module only when the name begins with `lionagi.` or with a prefix that the program allowed
+  with `lionagi.ln.register_type_prefix()`. Any other name is refused before anything is imported. A class that is found and is no `Element`
+  is refused too. This is the rule of ADR-0001 Amendment 1, and it holds today.
 - One case is lost: an object of a subclass of `Node` that was made inside a function or inside another class loaded from its saved data in the
   process that had made the class. It is an error now, which says that the class has to be at the top of a module.
 - A Session or a message that 1.x saved still loads. What it holds in `embedding`, and a Session in `content`, goes to its `metadata` under the
@@ -245,7 +252,7 @@ result under the first id is the request, as today. An operation that a later fl
 | --- | --- |
 | `context`, `parallel`, `max_concurrent`, `default_branch`, `needs_all_success`, `reactive`, `node_builder`, `max_spawn` | stay; `flow_stream` has them all but `parallel` and `reactive`, and so gains `needs_all_success` |
 | `verbose` | leaves; `session.on("flow.operation.")` tells of each operation |
-| `on_progress`, `on_op_complete`, `on_branch_created` | leave; `session.on("flow.operation.")`, whose events name the operation, its state and its Branch. An error in one that listens is logged and stops nothing, and an async one is not waited for |
+| `on_progress`, `on_op_complete`, `on_branch_created` | leave; `session.on("flow.operation.")`, whose events name the operation, its state and its Branch. An error in one that listens is kept in `session.bus.errors` and stops nothing, and an async one is not waited for |
 | `on_operation_starting`, `on_operation_ended` | leave; what has to happen between two operations is an operation of its own between them. It is skipped when the one before it failed, and cannot be put around an operation that is added |
 | `spawn_branch_setup` | leaves; the event `flow.operation.queued` names the Branch of an added operation before it starts, with the same limits |
 | `spawn_type` | leaves; a subclass of `SpawnRequest` is found as one is |
@@ -253,7 +260,7 @@ result under the first id is the request, as today. An operation that a later fl
 | `merge_response_context` | leaves; a result is merged only under the key `context`, so another key keeps it out |
 | `alcall_params` | leaves; `max_concurrent` says how many run at a time. The timeout, retries and pace it gave each operation of a flow that is not reactive are written in the operation: `call_params` for tools, those of the model for requests, or a function of the program's own |
 
-`max_concurrent=None` is no limit. The variable `LIONAGI_MAX_CONCURRENCY`, read for that case, leaves.
+Left out, `max_concurrent` is 5, for `flow` and for `flow_stream`. `None` is no limit. The variable `LIONAGI_MAX_CONCURRENCY`, read for that case, leaves.
 
 The event `flow.operation.paused` leaves with `pause`. The text a person sends to a running flow (`operator_messages` in the context) was
 put into the next instruction. It becomes an entry of the context like any other.
@@ -306,12 +313,15 @@ The warnings of 1.x are a change of their own on that line.
 - A test that holds a behaviour of D5 through `on_operation_ended` or another argument that leaves is written anew and not removed.
 - `when` that is false, that is async, that raises, and that reads two results. A cycle, an unknown id and an id given twice are refused before
   a model is asked.
+- A flow that is given an operation of a flow under way is refused before it starts anything, and the first flow goes on as if alone.
 - What waits for an operation that is tried again starts after the last try, with `max_concurrent=1` too, and the test reads what `when` and the
   model were given: the result of the last try, under the first id.
 - An added operation with an id in `depends_on` that the flow does not have is dropped, and the flow ends.
 - A flow that is cancelled, or whose stream is closed, while an operation is being tried again leaves no task behind and closes its row.
-- A Session, a Branch and messages that 1.x saved load, one of them with an `embedding`. A program's subclass of `Element`
-  loads by its name in a process that has not imported it, and one made inside a function is refused with the reason.
+- A Session, a Branch and messages that 1.x saved load, one of them with an `embedding`.
+- A program's subclass of `Element` loads by its name once its module is imported or its prefix is allowed. A saved name in any other module is
+  refused and that module is not imported, which the test reads in `sys.modules`. The name of a class that is no `Element` is refused, and so is
+  one made inside a function, each with the reason.
 - `import lionagi` loads no module it did not load before, and `networkx` is in no requirement.
 - The test of a large flow's time passes with the limit it has.
 
