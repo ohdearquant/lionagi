@@ -12,7 +12,6 @@ reformat retries do not reissue an identical request.
 import copy
 import json
 import pickle
-from unittest.mock import patch
 
 import pytest
 from pydantic import BaseModel
@@ -27,7 +26,6 @@ from lionagi.operations.parse import (
 from lionagi.operations.parse.parse import _validate_dict_or_model
 from lionagi.operations.parse.parse import parse as _parse
 from lionagi.operations.types import ParseParam
-from lionagi.protocols.messages import AssistantResponse
 
 
 class Course(BaseModel):
@@ -65,20 +63,9 @@ def _fmp():
 
 
 async def _parse_returning(body: str, **kw):
-    """Run the real parse loop with the reformat turn stubbed out."""
-    branch = Branch()
-
-    async def fake_chat(*_a, **_kw):
-        return None, AssistantResponse(
-            role="assistant",
-            content={"assistant_response": body},
-            sender=branch.id,
-            recipient=branch.user,
-        )
-
-    param = make_parse_param(Transcript, None, **kw)
-    with patch.object(Branch, "chat", fake_chat):
-        return await _parse(branch, body, param)
+    """Parse a text with a model that writes the same text again."""
+    branch = Branch(chat_model=lambda view: body)
+    return await _parse(branch, body, make_parse_param(Transcript, None, **kw))
 
 
 class TestFencedExtraction:
@@ -117,7 +104,7 @@ class TestFailureKindSurvives:
         assert isinstance(result, UnparsedResponse)
         assert result.failure_kind == "validation"
         assert result.reason is not None
-        assert "validation error" in result.reason
+        assert "courses.2.name" in result.reason
         assert result.validation_error is not None
         first = result.validation_error.errors()[0]
         assert tuple(first["loc"]) == ("courses", 2, "name")
@@ -153,22 +140,15 @@ class TestReformatRequestsVary:
     """An identical request on a deterministic engine cannot change the outcome."""
 
     @pytest.mark.asyncio
-    async def test_each_reformat_turn_sends_different_guidance(self):
-        branch = Branch()
+    async def test_each_turn_is_told_what_was_wrong_with_the_one_before(self):
         seen: list[str] = []
 
-        async def fake_chat(*_a, **kw):
-            seen.append(kw.get("guidance"))
-            return None, AssistantResponse(
-                role="assistant",
-                content={"assistant_response": FENCED_SCHEMA_VIOLATION},
-                sender=branch.id,
-                recipient=branch.user,
-            )
+        def model(view):
+            seen.append("\n".join(message.content for message in view[1:]))
+            return FENCED_SCHEMA_VIOLATION
 
         param = make_parse_param(Transcript, None, num_retries=3)
-        with patch.object(Branch, "chat", fake_chat):
-            await _parse(branch, FENCED_SCHEMA_VIOLATION, param)
+        await _parse(Branch(chat_model=model), FENCED_SCHEMA_VIOLATION, param)
 
         assert len(seen) == 4, "expected 1 attempt plus 3 retries"
         assert len(set(seen)) == len(seen), "retries reissued an identical request"
@@ -244,16 +224,9 @@ class TestEmptyText:
     @pytest.mark.asyncio
     @pytest.mark.parametrize("body", ["", "  \n\t"])
     async def test_no_reformat_turn_is_sent_for_an_empty_reply(self, body):
-        branch = Branch()
         sent = []
-
-        async def fake_chat(*_a, **_kw):
-            sent.append(1)
-            raise AssertionError("a reformat turn was sent for an empty reply")
-
         param = make_parse_param(Transcript, None)
-        with patch.object(Branch, "chat", fake_chat):
-            result = await _parse(branch, body, param)
+        result = await _parse(Branch(chat_model=sent.append), body, param)
 
         assert sent == []
         assert isinstance(result, UnparsedResponse)
@@ -262,15 +235,11 @@ class TestEmptyText:
 
     @pytest.mark.asyncio
     async def test_an_empty_reply_raises_an_extraction_error_when_asked_to(self):
-        branch = Branch()
-
-        async def fake_chat(*_a, **_kw):
-            raise AssertionError("a reformat turn was sent for an empty reply")
-
+        sent = []
         param = make_parse_param(Transcript, None, handle_validation="raise")
-        with patch.object(Branch, "chat", fake_chat):
-            with pytest.raises(ExtractionError, match="no text to parse"):
-                await _parse(branch, "", param)
+        with pytest.raises(ExtractionError, match="no text to parse"):
+            await _parse(Branch(chat_model=sent.append), "", param)
+        assert sent == []
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("body", ["", "   "])
@@ -286,16 +255,13 @@ class TestEmptyText:
                 return make_parse_param(Count, None, handle_validation=mode)
             return ParseParam(response_format=Count, handle_validation=mode)
 
-        branch = Branch()
+        sent = []
+        branch = Branch(chat_model=sent.append)
+        with pytest.raises(ExtractionError, match="no text to parse") as raised:
+            await _parse(branch, body, param("raise"))
+        unparsed = await _parse(branch, body, param("return_value"))
 
-        async def fake_chat(*_a, **_kw):
-            raise AssertionError("a reformat turn was sent for an empty reply")
-
-        with patch.object(Branch, "chat", fake_chat):
-            with pytest.raises(ExtractionError, match="no text to parse") as raised:
-                await _parse(branch, body, param("raise"))
-            unparsed = await _parse(branch, body, param("return_value"))
-
+        assert sent == []
         assert type(raised.value) is ExtractionError
         assert isinstance(unparsed, UnparsedResponse)
         assert unparsed.failure_kind == "extraction"

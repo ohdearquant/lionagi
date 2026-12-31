@@ -19,14 +19,7 @@ from lionagi.operations.ReAct.utils import ReActAnalysis
 from lionagi.operations.types import ActionParam, ChatParam
 from lionagi.testing import TestBranch
 
-
-def tool_branch(rounds, tools, answer):
-    responses = [
-        json.dumps({"analysis": "Use the requested tools", "extension_needed": False, **data})
-        for data in rounds
-    ]
-    responses.append(json.dumps({"answer": answer}))
-    return TestBranch.from_text(responses, tools=tools)
+from ._tool_trace import said, tool_branch
 
 
 def traced_tools(trace):
@@ -163,14 +156,14 @@ async def test_a_callers_sequential_strategy_holds_on_every_round():
     trace = []
     branch = TestBranch.from_text(
         [
-            json.dumps(
+            said(
                 {
                     "analysis": "x",
                     "extension_needed": True,
                     "action_requests": calls(("left", 1), ("right", 2)),
                 }
             ),
-            json.dumps(
+            said(
                 {
                     "analysis": "y",
                     "extension_needed": False,
@@ -218,7 +211,7 @@ async def test_a_turn_cannot_loosen_a_callers_sequential_strategy(declared):
         "action_requests": calls(("left", 1), ("right", 2)),
         **declared,
     }
-    branch = TestBranch.from_text([json.dumps(turn)], tools=traced_tools(trace))
+    branch = TestBranch.from_text([said(turn)], tools=traced_tools(trace))
 
     await branch.operate(
         instruction="run both",
@@ -248,7 +241,7 @@ async def test_a_declared_sequential_turn_keeps_the_callers_call_timeout(declare
         "action_requests": calls(("stall", 1)),
         **declared,
     }
-    branch = TestBranch.from_text([json.dumps(turn)], tools=[stall])
+    branch = TestBranch.from_text([said(turn)], tools=[stall])
     task = asyncio.ensure_future(
         branch.operate(
             instruction="go",
@@ -285,7 +278,7 @@ async def test_a_response_models_default_is_not_a_declaration():
             {"function": "hold", "arguments": {"name": "right"}},
         ],
     }
-    branch = TestBranch.from_text([json.dumps(turn)], tools=[in_flight_tool(state)])
+    branch = TestBranch.from_text([said(turn, SequentialByDefault)], tools=[in_flight_tool(state)])
 
     await branch.operate(instruction="run both", response_format=SequentialByDefault, actions=True)
     assert state["peak"] == 2
@@ -312,7 +305,9 @@ async def test_a_factory_default_is_not_a_declaration():
             {"function": "hold", "arguments": {"name": "right"}},
         ],
     }
-    branch = TestBranch.from_text([json.dumps(turn)], tools=[in_flight_tool(state)])
+    branch = TestBranch.from_text(
+        [said(turn, SequentialByFactoryDefault)], tools=[in_flight_tool(state)]
+    )
 
     await branch.operate(
         instruction="run both",
@@ -332,7 +327,7 @@ async def test_a_turn_declaring_the_models_own_default_still_narrows():
         "action_strategy": "sequential",
         "action_requests": calls(("left", 1), ("right", 2)),
     }
-    branch = TestBranch.from_text([json.dumps(turn)], tools=traced_tools(trace))
+    branch = TestBranch.from_text([said(turn, SequentialByDefault)], tools=traced_tools(trace))
 
     await branch.operate(
         instruction="run both",
@@ -355,7 +350,7 @@ async def test_a_max_concurrent_kw_entry_does_not_widen_a_narrowed_batch():
             {"function": "hold", "arguments": {"name": "right"}},
         ],
     }
-    branch = TestBranch.from_text([json.dumps(turn)], tools=[in_flight_tool(state)])
+    branch = TestBranch.from_text([said(turn)], tools=[in_flight_tool(state)])
 
     await branch.operate(
         instruction="run both",
@@ -401,18 +396,15 @@ class SequentialSetByBeforeValidator(BaseModel):
     [SequentialSetByAfterValidator, SequentialSetByBeforeValidator],
     ids=["after-validator", "before-validator"],
 )
-async def test_a_value_a_validator_assigns_counts_as_a_declaration(model_cls):
-    """A validator that assigns or injects 'sequential' narrows the turn; the guard reads the parsed fields set."""
-    trace = []
-    turn = {
-        "analysis": "Use the requested tools",
-        "extension_needed": False,
-        "action_requests": calls(("left", 1), ("right", 2)),
-    }
-    branch = TestBranch.from_text([json.dumps(turn)], tools=traced_tools(trace))
+async def test_a_value_a_validator_assigns_is_not_a_declaration(model_cls):
+    """The calls of a turn run before its answer is read, so only what the model wrote can order them."""
+    state = {"now": 0, "peak": 0}
+    branch = TestBranch.from_text(
+        [said(in_flight_turn({}), model_cls)], tools=[in_flight_tool(state)]
+    )
 
-    await branch.operate(instruction="run both", response_format=model_cls, actions=True)
-    assert trace == one_at_a_time(("left", 1), ("right", 2))
+    got = await branch.operate(instruction="run both", response_format=model_cls, actions=True)
+    assert state["peak"] == 2 and got.action_strategy == "sequential"
 
 
 class AliasedStrategy(BaseModel):
@@ -450,30 +442,15 @@ def in_flight_turn(declared):
 
 
 @pytest.mark.asyncio
-async def test_an_aliased_field_is_read_by_its_field_name_not_its_alias():
-    """A turn that sends only the alias leaves the field at its default, so both calls stay in flight."""
+@pytest.mark.parametrize("model_cls", [AliasedStrategy, AliasedStrategyByName])
+async def test_a_strategy_under_its_alias_narrows(model_cls):
     state = {"now": 0, "peak": 0}
     branch = TestBranch.from_text(
-        [json.dumps(in_flight_turn({"actionStrategy": "sequential"}))],
+        [said(in_flight_turn({"actionStrategy": "sequential"}), model_cls)],
         tools=[in_flight_tool(state)],
     )
 
-    await branch.operate(instruction="run both", response_format=AliasedStrategy, actions=True)
-    assert state["peak"] == 2
-
-
-@pytest.mark.asyncio
-async def test_an_aliased_field_with_populate_by_name_narrows_from_the_alias_key():
-    """The same alias narrows once the model accepts the field name the parser writes."""
-    state = {"now": 0, "peak": 0}
-    branch = TestBranch.from_text(
-        [json.dumps(in_flight_turn({"actionStrategy": "sequential"}))],
-        tools=[in_flight_tool(state)],
-    )
-
-    await branch.operate(
-        instruction="run both", response_format=AliasedStrategyByName, actions=True
-    )
+    await branch.operate(instruction="run both", response_format=model_cls, actions=True)
     assert state["peak"] == 1
 
 
@@ -482,7 +459,7 @@ async def test_a_max_concurrent_entry_in_a_mapping_does_not_widen_a_narrowed_bat
     """A max_concurrent held in a read-only mapping is dropped like one held in a dict."""
     state = {"now": 0, "peak": 0}
     branch = TestBranch.from_text(
-        [json.dumps(in_flight_turn({"action_strategy": "sequential"}))],
+        [said(in_flight_turn({"action_strategy": "sequential"}))],
         tools=[in_flight_tool(state)],
     )
 

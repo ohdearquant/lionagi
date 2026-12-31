@@ -466,6 +466,10 @@ class RunRequest:
     # to the model and the run continues
     accept: Callable[[Run, Any], Awaitable[str | bool | None] | str | bool | None] | None = None
     max_refusals: int | None = None  # consecutive refusals of OUT{} before the run ends as Refused
+    # a turn with neither a command nor OUT{}: the outputs its text holds, by name, or None. They are
+    # validated and pass the hooks and `accept` as OUT{} does. A ValueError says what is wrong with the
+    # text, and the model is told. With it a model of the core language is told only how to call and to answer
+    read: Callable[[str], dict[str, Any] | None] | None = None
     # answers `run.more(bound, amount, reason)`: truthy grants, and the bound rises by the amount
     extend: Callable[[Run, str, float, str], Awaitable[bool] | bool] = _grant
     # the view folds once, to about half, when it measures past this (tokens, estimated); until then
@@ -574,6 +578,7 @@ class Run:
         self.inbox: list[Inbound] = []  # answers addressed to this run, taken at its next turn
         self.asked: dict[str, tuple[str, asyncio.Future]] = {}  # handle id -> (alias, the answer)
         self.retry_error: str | None = None
+        self.unfit: ValidationError | None = None  # why the last OUT{} that was read did not fit
         self.idle_note: str | None = None  # the last turn carried no LNDL; told once
         self.idle_turns = 0  # consecutive turns without LNDL
         self.limited = False  # the last reply was stopped at the output limit; told once
@@ -1049,20 +1054,18 @@ class Actor:
     ) -> Run:
         self.check(profile)
         plain = profile.language == "plain"
-        if plain and (request.emits or request.accept is not None):
+        reads = request.accept is not None or request.read is not None
+        if plain and (request.emits or reads):
             raise ValueError(
                 f"profile {profile.name!r} is plain, so its model is told of no output, and the request "
-                "names one (`emits` or `accept`)"
+                "names one (`emits`, `accept` or `read`)"
             )
         if request.answer and (
-            profile.language != "core"
-            or request.emits
-            or request.accept is not None
-            or request.wait is not None
+            profile.language != "core" or request.emits or reads or request.wait is not None
         ):
             raise ValueError(
                 f"`answer` ends a run with its model's text: profile {profile.name!r} is "
-                f"{profile.language}, and it takes core, with no `emits`, `accept` or `wait`"
+                f"{profile.language}, and it takes core, with no `emits`, `accept`, `read` or `wait`"
             )
         if request.prepare is not None and (request.inputs or request.history):
             raise ValueError(
@@ -1296,6 +1299,14 @@ class Actor:
                     self._declare(run, program, m.seq)
                     referenced = _referenced(program)
                     tasks = self._dispatch(run, program, subset)
+                if request.read is not None and failed is None and not acted:
+                    try:
+                        answered = request.read(text)
+                    except ValueError as e:
+                        answered, failed, spoke = None, str(e), True
+                    if answered is not None:  # in another form than OUT{}
+                        program = dataclasses.replace(program, out=lndl.Out(answered))
+                        acted = spoke = True
                 # what the turn set going: a command started or OUT{} reached, a refused call aside
                 ran = bool(tasks) or program.out is not None
                 if request.answer and not acted:
@@ -1321,7 +1332,7 @@ class Actor:
                         None
                         if limited
                         else (
-                            "your last turn contained no LNDL, so nothing was executed"
+                            _unread(request, stray)
                             + (
                                 f"; <{stray[0]}> is not a command call, write <lact a1>{stray[0]}(...)</lact>"
                                 if stray
@@ -1329,7 +1340,7 @@ class Actor:
                             )
                         )
                     )
-                    if run.idle_turns >= 2 and not limited:
+                    if run.idle_turns >= 2 and not limited and (request.read is None or subset):
                         run.idle_note += (
                             "; there is no tool-call API in this conversation, the tags are literal text "
                             'in your reply, for example <lact a1>list_dir(path=".")</lact>'
@@ -2061,6 +2072,7 @@ class Actor:
         assert program.out is not None
         emits = {spec_name(s): s for s in run.request.emits}
         out: dict[str, Any] = {}
+        run.unfit = None
         for key, value in program.out.fields.items():
             if emits and key not in emits and len(emits) == 1 and len(program.out.fields) == 1:
                 (only,) = emits
@@ -2077,7 +2089,7 @@ class Actor:
             spec = emits.get(key)
             if not isinstance(value, lndl.Aliases):  # a literal, with pointers resolved
                 value = _deref(run, key, value)
-                if spec is None:
+                if spec is None or isinstance(value, spec):
                     out[key] = value
                     continue
                 required = [n for n, f in spec.model_fields.items() if f.is_required()]
@@ -2096,6 +2108,7 @@ class Actor:
                             f"OUT{{{key}: ...}}: {key} has several fields; give a dict literal or aliases"
                         )
                 except ValidationError as e:
+                    run.unfit = e
                     raise lndl.LNDLError(f"OUT{{{key}: ...}}: {_validation_text(e)}") from None
                 continue
             fields: dict[str, Any] = {}
@@ -2137,6 +2150,7 @@ class Actor:
                         f"<lvar {key}.field alias>"
                     )
             except ValidationError as e:
+                run.unfit = e
                 raise lndl.LNDLError(f"OUT{{{key}: ...}}: {_validation_text(e)}") from None
         try:
             return _held(run, out)
@@ -2402,17 +2416,19 @@ class Actor:
             return [Message("system", head, run=run.id), *shown] if head.strip() else shown
         if run.guidance is None:
             outputs = tuple(spec_name(s) for s in run.request.emits)
-            if run.request.answer:
-                language = functools.partial(lndl.guidance, answer=True)
+            brief = run.request.read is not None and run.profile.language == "core" and outputs
+            if brief:
+                told = lndl.form_guidance(outputs[0], commands=bool(subset))
+            elif run.request.answer:
+                told = lndl.guidance(outputs, commands=subset, answer=True)
             else:
                 language = lndl.guidance if run.profile.language == "core" else program_guidance
-            parts = [
-                run.profile.system.strip(),
-                language(outputs, commands=subset),
-                "COMMANDS\n" + subset.guidance(),
-            ]
+                told = language(outputs, commands=subset)
+            parts = [run.profile.system.strip(), told]
+            if subset or not brief:
+                parts.append("COMMANDS\n" + subset.guidance())
             if run.request.emits:
-                parts.append(_output_guidance(run.request.emits))
+                parts.append(_output_guidance(run.request.emits, brief=bool(brief)))
             run.guidance = Message("system", "\n\n".join(p for p in parts if p), run=run.id)
         if view is None:
             view = self._fold(run)
@@ -2421,6 +2437,14 @@ class Actor:
 
     def _fold(self, run: Run, consumed: tuple[Directive, ...] = ()) -> list[ViewEntry]:
         return fold(run.record, protect_input=not run.request.fold_inputs, consumed=consumed)
+
+
+def _unread(request: RunRequest, stray: list[str]) -> str:
+    """What a model is told of a turn with nothing in it to run."""
+    if request.read is None or not request.emits or stray:
+        return "your last turn contained no LNDL, so nothing was executed"
+    output = spec_name(request.emits[0])
+    return f"your last turn gave no answer: write it as OUT{{{output}: {{field: value, ...}}}}"
 
 
 def _unanswered(stray: list[str], doubted: bool) -> str:
@@ -2920,10 +2944,12 @@ def _coerce(spec: Spec, fld: str, value: Any) -> Any:
     return value
 
 
-def _output_guidance(emits: tuple[Spec, ...]) -> str:
+def _output_guidance(emits: tuple[Spec, ...], *, brief: bool = False) -> str:
     lines = [
         "OUTPUT",
-        "Finish by filling these with OUT{}. For each output, one <lvar name.field alias> per "
+        "A field is required unless it shows a default."
+        if brief
+        else "Finish by filling these with OUT{}. For each output, one <lvar name.field alias> per "
         "field (a list or number field takes a JSON literal), or one <lact name.field alias> whose "
         "result fills the field, then OUT{name: [the aliases]}; or give the whole output as a dict "
         "literal, OUT{name: {field: value, ...}}. An output with one field also takes the value "

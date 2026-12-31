@@ -93,6 +93,10 @@
       "layer": "sdk",
       "owner": "conversation"
     },
+    "lionagi.conversation._answering": {
+      "layer": "sdk",
+      "owner": "conversation"
+    },
     "lionagi.conversation._budget": {
       "layer": "sdk",
       "owner": "conversation"
@@ -397,11 +401,19 @@
       "layer": "sdk",
       "owner": "operations"
     },
+    "lionagi.operations._asking": {
+      "layer": "sdk",
+      "owner": "operations"
+    },
     "lionagi.operations._defaults": {
       "layer": "sdk",
       "owner": "operations"
     },
     "lionagi.operations._guards": {
+      "layer": "sdk",
+      "owner": "operations"
+    },
+    "lionagi.operations._matching": {
       "layer": "sdk",
       "owner": "operations"
     },

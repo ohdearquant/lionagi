@@ -52,7 +52,12 @@ from .model import iModel
 
 if TYPE_CHECKING:
     from lionagi.protocols.action.tool import Tool
-    from lionagi.protocols.messages import ActionResponse, Instruction, RoledMessage
+    from lionagi.protocols.messages import (
+        ActionResponse,
+        AssistantResponse,
+        Instruction,
+        RoledMessage,
+    )
     from lionagi.runtime.bus import Event
     from lionagi.runtime.spec import Spec
 
@@ -156,6 +161,8 @@ class _Acting:
     messages are those of any call. The commands of this run take the model's words there and bring the
     result back."""
 
+    view: tuple[Handler, ...] = _VIEW
+
     def __init__(
         self,
         branch: Branch,
@@ -186,13 +193,14 @@ class _Acting:
         specs = []
         for tool in tools:
             spec = _spec(tool, branch._action_manager.command(tool).spec)
-            effect = branch._action_manager.command(tool).effect
-            handler = Handler(spec, partial(self._call, tool), effect=effect)
+            handler = Handler(spec, partial(self._call, tool), effect=self._effect(tool))
             self._tools[self._actor.register(handler).name] = tool.function
             specs.append(spec)
-        self._view = {h.name: h.spec for h in _VIEW}
+        self._view = {h.name: h.spec for h in self.view}
         specs.extend(self._view.values())
-        backend = backend_of(model, options, specs=specs, actor=self._actor)
+        # a command-line agent with nothing to call is asked as any other chat asks it
+        acts = {"specs": specs, "actor": self._actor} if specs else {}
+        backend = backend_of(model, options, **acts)
         self._backend = _Backend(self._ask, backend, model, branch)
 
     async def __call__(self, instruction: Instruction) -> None:
@@ -204,22 +212,14 @@ class _Acting:
 
             async def prepare(run: Run) -> Prepared:
                 self._run, backend.run, admission.run = run, run, run.id
-                return await opening(
-                    branch,
-                    admission,
-                    instruction,
-                    self._notices,
-                    model=model,
-                    record=True,
-                    feed=self._feed,
-                )
+                return await self._opening(admission, instruction)
 
             limit = getattr(model, "max_input_tokens", None)
             # old results leave the view well before the limit ends the run
             folds = RunRequest.view_budget
             request = RunRequest(
                 prepare=prepare,
-                answer=True,
+                **self._ends(),
                 **self._bounds,
                 context_budget=limit,
                 view_budget=folds if limit is None else min(folds, limit // 2),
@@ -250,12 +250,42 @@ class _Acting:
             if self._feed.closed:
                 return
             branch._earlier.appendleft(held(run))
-            if not isinstance(run.outcome, Success):
-                reason = run.outcome.reason
-                raise ExecutionError(
-                    f"the model gave no answer in {run.turn} turns: {_SPENT[reason]}",
-                    details={"reason": reason, "turns": run.turn},
-                )
+            self._ended(run)
+
+    # what another kind of run does in its own way
+
+    def _effect(self, tool: Tool) -> str:
+        return self._branch._action_manager.command(tool).effect
+
+    async def _opening(self, admission: Admission, instruction: Instruction) -> Prepared:
+        return await opening(
+            self._branch,
+            admission,
+            instruction,
+            self._notices,
+            model=self._model,
+            record=True,
+            feed=self._feed,
+        )
+
+    def _ends(self) -> dict[str, Any]:
+        """The fields of the request that say what ends the run well."""
+        return {"answer": True}
+
+    def _ended(self, run: Run) -> None:
+        if not isinstance(run.outcome, Success):
+            reason = run.outcome.reason
+            raise ExecutionError(
+                f"the model gave no answer in {run.turn} turns: {_SPENT[reason]}",
+                details={"reason": reason, "turns": run.turn},
+            )
+
+    def _keep(self, answer: AssistantResponse) -> None:
+        """Records a turn of the model."""
+        self._branch.msgs.add(answer)
+        if self._branch._on_turn is not None:
+            self._said = turn_of(answer, self._run.id, self._model)
+        self._feed.put(answer)
 
     def close(self) -> None:
         """The program wants no more. A command-line agent at work on its turn is ended with it."""
@@ -285,7 +315,9 @@ class _Acting:
         turn, calls = self._said, sorted(self._calls, key=itemgetter(0))
         self._said, self._calls = None, []
         if turn is not None:
-            await tell(self._branch, replace(turn, calls=tuple(call for _, call in calls)))
+            # its text as it is by now: an answer in a form is kept in that form
+            made = {"text": turn.message.response, "calls": tuple(call for _, call in calls)}
+            await tell(self._branch, replace(turn, **made))
 
     async def _ask(self, call: Callable[[], Any]) -> Any:
         """One turn of the model, recorded before the loop reads it for commands."""
@@ -302,10 +334,7 @@ class _Acting:
         answer = answer_of(branch, self._run.id, backend, said)
         if not said:
             answer.metadata["says_nothing"] = True
-        branch.msgs.add(answer)
-        if branch._on_turn is not None:
-            self._said = turn_of(answer, self._run.id, self._model)
-        self._feed.put(answer)
+        self._keep(answer)
         return reply
 
     async def _call(self, tool: Tool, request: _Raw, _: Any) -> Any:

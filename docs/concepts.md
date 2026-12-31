@@ -13,12 +13,12 @@ called:
 | | asks the model | calls tools | returns |
 |---|---|---|---|
 | `chat` | once | no | the answer; the Branch does not keep it |
-| `communicate` | once | no | the answer, as text or as an object |
-| `operate` | once | the ones that answer asks for, with `actions=True` | the answer and what the tools gave |
+| `communicate` | until the answer has the form, five times at most | no | the answer, as text or as an object |
+| `operate` | the same | before it answers, with `actions=True` | the answer and what the tools gave |
 | `ReAct` | in rounds, up to `max_extensions` more | in each round | the last answer |
 | `run` | until it answers, within limits | in each turn | every message, as it comes |
 
-With a `response_format`, an answer that does not have the form is sent once more to be written in it.
+Without a `response_format` there is no form to have, and `communicate` and `operate` ask once.
 
 **Tool.** A Python function with named, annotated parameters. The model is shown its name, its docstring and its
 parameters. Tools on files and on the web are in `lionagi.handlers`, and an MCP server's come from

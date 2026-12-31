@@ -17,6 +17,8 @@ import pytest
 from lionagi.operations.ReAct.utils import ReActAnalysis
 from lionagi.testing import TestBranch
 
+from ._tool_trace import said
+
 ANALYSIS_DESCRIPTION_START = "Free-form notes on progress so far."
 FORBIDDEN = ("chain-of-thought", "chain of thought")
 
@@ -36,7 +38,7 @@ async def test_no_round_request_asks_the_model_for_a_chain_of_thought():
         return text
 
     responses = [
-        json.dumps(
+        said(
             {
                 "analysis": "Call the tool once, then answer.",
                 "extension_needed": True,

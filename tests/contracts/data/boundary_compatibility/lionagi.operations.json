@@ -12,7 +12,13 @@
       "__all__ = (\n    \"ExpansionStrategy\",\n    \"OperationGraphBuilder\",\n    \"flow\",\n    \"flow_stream\",\n    \"FlowEvent\",\n    \"DependencyAwareExecutor\",\n    \"ReactiveExecutor\",\n    \"BranchOperations\",\n    \"Operation\",\n    \"Builder\",\n)"
     ],
     "lionagi/operations/_answer.py": [
-      "__all__ = (\"declared\", \"request_class\", \"response_class\")"
+      "__all__ = (\n    \"acted_class\",\n    \"declared\",\n    \"filled\",\n    \"form_class\",\n    \"keyed_class\",\n    \"request_class\",\n    \"response_class\",\n)"
+    ],
+    "lionagi/operations/_asking.py": [
+      "__all__ = (\"ask\", \"form_of\", \"parse_error\", \"reader\", \"turns_of\", \"unparsed\")"
+    ],
+    "lionagi/operations/_matching.py": [
+      "__all__ = (\"read_fields\",)"
     ],
     "lionagi/operations/_unrecorded.py": [
       "__all__ = (\"unrecorded\", \"unrecorded_in\")"
@@ -48,9 +54,21 @@
       "ReActAnalysis"
     ],
     "lionagi/operations/_answer.py": [
+      "acted_class",
       "declared",
+      "filled",
+      "form_class",
+      "keyed_class",
       "request_class",
       "response_class"
+    ],
+    "lionagi/operations/_asking.py": [
+      "ask",
+      "form_of",
+      "parse_error",
+      "reader",
+      "turns_of",
+      "unparsed"
     ],
     "lionagi/operations/_defaults.py": [
       "get_default_action_call",
@@ -60,6 +78,9 @@
     "lionagi/operations/_guards.py": [
       "refuse_operable",
       "reject_removed_kwargs"
+    ],
+    "lionagi/operations/_matching.py": [
+      "read_fields"
     ],
     "lionagi/operations/_unrecorded.py": [
       "unrecorded",

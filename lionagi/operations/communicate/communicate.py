@@ -9,6 +9,7 @@ from pydantic import JsonValue
 from lionagi.ln import fuzzy_validate_mapping
 from lionagi.ln.types import Undefined
 
+from .._asking import ask, form_of, parse_error, turns_of, unparsed
 from .._defaults import STANDARD_REMOVED_KWARGS, make_parse_param
 from ..types import ChatParam, ParseParam
 
@@ -44,7 +45,10 @@ def prepare_communicate_kw(
     reject_removed_kwargs(kwargs, STANDARD_REMOVED_KWARGS, where="communicate")
 
     imodel = chat_model or branch.chat_model
-    parse_model = parse_model or branch.parse_model
+    if parse_model is None:
+        # a parse model of the Branch's own reads the answers of any model
+        own = branch.parse_model is not branch.chat_model
+        parse_model = branch.parse_model if own else imodel
 
     if num_parse_retries > 5:
         warnings.warn(
@@ -104,42 +108,13 @@ async def communicate(
     if clear_messages:
         branch.msgs.clear()
 
-    ins, res = await branch._turn(instruction, chat_param, record=True)
+    if parse_param and chat_param.response_format and not skip_validation:
+        return await _in_form(branch, instruction, chat_param, parse_param)
+
+    _, res = await branch._turn(instruction, chat_param, record=True)
 
     if skip_validation:
         return res.response
-
-    if parse_param and chat_param.response_format:
-        from lionagi.protocols.messages.assistant_response import AssistantResponse
-
-        from ..parse.parse import _try_propagate_structure, parse
-
-        ins_content = getattr(ins, "content", None)
-        parse_param = _try_propagate_structure(ins_content, parse_param)
-
-        try:
-            out, res2 = await parse(
-                branch,
-                res.response,
-                parse_param,
-                return_res_message=True,
-                stopped_at_output_limit=res.metadata.get("stopped_at_output_limit", False),
-            )
-            if res2 and isinstance(res2, AssistantResponse):
-                res.metadata["original_text"] = res.response
-                res.metadata["original_model_response"] = res.model_response
-                # model_response is read-only property - update metadata instead
-                res.metadata["model_response"] = res2.model_response
-                res.content.assistant_response = res2.response
-                if "reply_evidence" in res2.metadata:
-                    res.metadata["reply_evidence"] = res2.metadata["reply_evidence"]
-                else:
-                    res.metadata.pop("reply_evidence", None)
-            return out
-        except ValueError as e:
-            raise ValueError(
-                f"Failed to parse model response into {chat_param.response_format}: {e}"
-            ) from e
 
     if request_fields is not None:
         _d = fuzzy_validate_mapping(
@@ -151,3 +126,26 @@ async def communicate(
         return {k: v for k, v in _d.items() if v != Undefined}
 
     return res.response
+
+
+async def _in_form(
+    branch: "Branch",
+    instruction: "JsonValue | Instruction",
+    chat_param: ChatParam,
+    parse_param: ParseParam,
+) -> Any:
+    form, made = form_of(chat_param.response_format)
+    turns = turns_of(parse_param) + 1  # the answer, and what `parse` would ask to repair it
+    answer = await ask(branch, instruction, chat_param, parse_param, form, turns=turns)
+    if answer.value is not None:
+        return made(answer.value)
+    match parse_param.handle_validation:
+        case "raise":
+            error = parse_error(f"Failed to parse response: {answer.why}", answer.unfit)
+            raise ValueError(
+                f"Failed to parse model response into {chat_param.response_format}: {error}"
+            ) from error
+        case "return_none":
+            return None
+        case _:
+            return unparsed(answer.text, answer.why, answer.unfit, chat_param.response_format)

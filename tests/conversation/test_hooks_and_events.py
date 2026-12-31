@@ -23,7 +23,7 @@ from lionagi.runtime.record import Kind
 from lionagi.runtime.spec import spec_name
 from lionagi.session.control import LoopDirective
 
-from ._programs import IMAGE, Kept, New, _as_sent, echo
+from ._programs import IMAGE, Kept, New, _as_sent, command, echo
 from .test_flow import asks, calls, graph
 from .test_rounds import DONE, says
 from .test_run import Served, everything
@@ -73,8 +73,7 @@ async def by_act(monkeypatch, tool):
 
 
 async def by_operate(monkeypatch, tool):
-    answer = json.dumps({"action_required": True, "action_requests": [request()]})
-    made = New(answer, tools=[tool])
+    made = New(command("c", "delete", path="notes.txt"), tools=[tool])
     return made.branch, lambda b: b.operate(instruction="tidy", actions=True), lambda: None
 
 
@@ -440,7 +439,7 @@ async def test_parse_neither_repeats_nor_hides_a_request_over_the_models_tokens(
     monkeypatch.setattr(openrouter._transport, "_open", served)
     model = iModel(model="openai/m", api_key="a.made.up.key", max_input_tokens=5)
     session = Session(default_branch=Branch(parse_model=model))
-    with pytest.raises(InputTokenCapError, match="refused before sending"):
+    with pytest.raises(InputTokenCapError, match="the model was not asked"):
         await session.default_branch.parse(
             "Tell me. " * 40, response_format=Answer, max_retries=3, handle_validation=handling
         )

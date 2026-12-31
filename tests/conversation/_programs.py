@@ -118,9 +118,19 @@ def kept(branch):
     return [(type(m).__name__, m.content.rendered) for m in branch.messages]
 
 
-async def as_in_1x(ask, *answers, tools=(), **given):
+def command(alias, name, /, **arguments):
+    said = ", ".join(f"{key}={json.dumps(value)}" for key, value in arguments.items())
+    return f"<lact {alias}>{name}({said})</lact>"
+
+
+def out(name, /, **fields):
+    return f"OUT{{{name}: {json.dumps(fields)}}}"
+
+
+async def as_in_1x(ask, *answers, tools=(), form=False, **given):
     """What `ask` returns or raises, what the model was sent and what the Branch keeps: each is what a 1.x
-    Branch gave in the same test."""
+    Branch gave in the same test. An answer in a form is asked for in other words since (ADR-0163 D5), so with
+    `form` only the first is."""
     made = New(*answers, **given)
     made.branch.register_tools(list(tools))
     try:
@@ -129,7 +139,11 @@ async def as_in_1x(ask, *answers, tools=(), **given):
         got = f"{type(e).__name__}: {e}"
     seen = (got, made.sent, kept(made.branch))
     test = os.environ["PYTEST_CURRENT_TEST"].rpartition(" ")[0].rpartition("/")[2]
-    assert json.loads(json.dumps(seen)) == of_1x("said_by_1x")[test]
+    in_1x = of_1x("said_by_1x")[test]
+    if form:
+        assert json.loads(json.dumps(got)) == in_1x[0]
+    else:
+        assert json.loads(json.dumps(seen)) == in_1x
     return seen
 
 

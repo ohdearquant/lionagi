@@ -32,19 +32,26 @@ await branch.communicate(
 assert len(branch.messages) == 2
 ```
 
-With `response_format` the answer is an object. When the answer does not have the form, the model is asked to write
-it again, up to `num_parse_retries` times. The model is told each field's default as well, so keep a secret out of a
-default. The default of a `SecretStr` is shown to it masked.
+With `response_format` the answer is an object. When an answer does not have the form, the model is told what is wrong
+with it and answers again, four times at most; `num_parse_retries=0` makes it once. The model is told each field's
+default as well, so keep a secret out of a default. The default of a `SecretStr` is shown to it masked.
 
 `images` takes addresses or data URLs of pictures, for a model that reads them.
 
-## Ask once, with tools
+## Ask for an object, with tools
 
-`operate` asks once. With `actions=True` it calls the tools that answer asks for, and returns their results with it:
+`operate` asks for an answer in a form. With `actions=True` the model may call tools before it answers. It sees what
+they gave, and the results are returned with the answer:
 
-<!-- the model answers: [{"action_requests": [{"function": "add", "arguments": {"a": 2, "b": 3}}], "action_required": true}] -->
+<!-- the model answers: [{"call": "add", "arguments": {"a": 2, "b": 3}}, {"total": 5}] -->
 ```python
+from pydantic import BaseModel
+
 from lionagi import Branch
+
+
+class Sum(BaseModel):
+    total: int
 
 
 def add(a: int, b: int) -> int:
@@ -53,12 +60,20 @@ def add(a: int, b: int) -> int:
 
 
 branch = Branch(chat_model="openai/gpt-4.1-mini", tools=[add])
-answer = await branch.operate(instruction="What is 2 + 3? Use the tool.", actions=True)
+answer = await branch.operate(
+    instruction="What is 2 + 3? Use the tool.", response_format=Sum, actions=True
+)
+assert answer.total == 5
 assert answer.action_responses[0].output == 5
 ```
 
-`reason=True` also asks for the model's reasoning, and `field_models=[Mood]` for the fields of a
-pydantic class beside those of the answer. The model does not see what a tool gave until the next operation: use `run` when it should go on from there.
+The model has five turns at most to call tools and to give an answer that has the form. Without a form to answer in,
+the turn that calls a tool is the last, and the results are returned without the model having seen them: use `run` when
+it should go on from there. With `invoke_actions=False` no tool is run, and `action_requests` holds the calls for your
+program to make.
+
+`reason=True` also asks for the model's reasoning, and `field_models=[Mood]` for the fields of a pydantic class beside
+those of the answer.
 
 ## Work in rounds
 
