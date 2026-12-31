@@ -259,6 +259,7 @@ that still imports it is told so by an `ImportError` and not by an object of ano
   `lionagi.libs.nested` stay, because the guide sends users of `Note` to them.
 - The eleven names `lionagi` itself exports from `ln` stay: `alcall`, `lcall`, `to_list`, `to_dict`, `json_dumps`, `DataClass`,
   `Operable`, `Params`, `Spec`, `Undefined`, `Unset`.
+  ([ADR-0163](ADR-0163-one-spec-and-operable-and-the-operations-on-the-runtime.md) D1 proposes that `Operable` and `Spec` leave.)
 - `lionagi.ln.concurrency` is written over `asyncio`. The runtime calls `asyncio` directly, so a Branch runs on nothing else
   today. The names Amendment 3 lists stay.
 - `__all__` of `lionagi.libs` packages is emptied: what is left there serves lionagi, except the three names above.
@@ -324,7 +325,6 @@ the final 2.0.0 waits.
 - `settings.yaml` alone, `settings.toml` alone, both and neither: each does what D7 says, and a plugin trusted in the YAML file is
   trusted after the conversion and at no time before it.
 - No module under `lionagi/runtime`, `lionagi/backends` or `lionagi/handlers` imports one of the three packages.
-  ([ADR-0163](ADR-0163-one-spec-and-operable-and-the-operations-on-the-runtime.md) D1 proposes one exception, `lionagi.ln.types`.)
 
 ## Consequences
 

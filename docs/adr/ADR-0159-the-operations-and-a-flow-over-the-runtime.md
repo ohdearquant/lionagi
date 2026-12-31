@@ -376,6 +376,9 @@ kept `HashableModel` under its name, and ADR-0050 describes it and `Note`: both 
 
 **The warning** is that of Amendment 10: the same 1.6.x warns of these names.
 
+[ADR-0163](ADR-0163-one-spec-and-operable-and-the-operations-on-the-runtime.md) D1 and D2 propose that a field is declared with a
+pydantic class as well, and that this `Spec` leaves.
+
 ## Amendment 12 (2026-12-27): no capability grant, and no adapters
 
 **The capability grant leaves**: `Branch.capabilities`, `grant_capabilities` and `revoke_capabilities`, `CapabilityViolation`,
