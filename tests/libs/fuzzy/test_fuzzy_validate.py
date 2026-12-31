@@ -352,6 +352,15 @@ class TestOrder:
         keys = [f"{n * 7919 % 1000:03d}" for n in range(24)]
         assert list(fuzzy_validate_mapping({}, made(keys), handle_unmatched="fill")) == sorted(keys)
 
+    def test_the_order_of_a_set_does_not_need_keys_that_print_differently(self):
+        class Alike(str):
+            def __str__(self):
+                return "the same"
+
+        keys = [f"{n * 7919 % 1000:03d}" for n in range(24)]
+        found = fuzzy_validate_mapping({}, set(map(Alike, keys)), handle_unmatched="fill")
+        assert list(found) == sorted(keys)
+
     @pytest.mark.parametrize("handle_unmatched", ["ignore", "fill"])
     def test_the_keys_nothing_matches_keep_their_order(self, handle_unmatched):
         given = {f"{n * 7919 % 1000:03d}": n for n in range(24)}
