@@ -5,15 +5,17 @@ prefix, and only to Element subclasses."""
 
 from __future__ import annotations
 
+import re
 import sys
 import time
 import types
+from pathlib import Path
 from typing import Annotated, Any, ForwardRef, Literal, Optional, Union
 
 import pytest
 
 from lionagi import _class_registry
-from lionagi._class_registry import LION_CLASS_REGISTRY, get_class
+from lionagi._class_registry import get_class
 from lionagi._errors import ValidationError
 from lionagi.ln import _utils
 from lionagi.protocols.generic.element import Element
@@ -217,8 +219,6 @@ def test_a_built_in_lionagi_class_whose_module_moved_still_resolves_by_its_short
     ],
 )
 def test_a_name_with_an_empty_module_or_class_part_is_refused(lion_class, monkeypatch):
-    monkeypatch.setitem(LION_CLASS_REGISTRY, "probe.", LocalElement)
-    monkeypatch.setitem(LION_CLASS_REGISTRY, "probe.LocalElement", LocalElement)
     loads = []
     monkeypatch.setattr(_class_registry, "load_type_from_string", loads.append)
     with pytest.raises(ValueError, match="Unable to find class .*not a dotted class path"):
@@ -255,38 +255,44 @@ _OUTSIDE = "lion_class_outside_zz"
 
 
 @pytest.fixture
-def outside_node(tmp_path, monkeypatch):
-    """A Node subclass in an imported module outside the allowed prefixes."""
+def outside_element(tmp_path, monkeypatch):
+    """An Element subclass in an imported module outside the allowed prefixes."""
     import importlib
 
     (tmp_path / f"{_OUTSIDE}.py").write_text(
-        "from lionagi.protocols.graph.node import Node\nclass ExternalNode(Node):\n    pass\n"
+        "from lionagi.protocols.generic.element import Element\n"
+        "class External(Element):\n    content: object = None\n"
     )
     monkeypatch.syspath_prepend(str(tmp_path))
     monkeypatch.setattr(_utils, "_ALLOWED_MODULE_PREFIXES", set(_utils._DEFAULT_ALLOWED_PREFIXES))
     monkeypatch.setattr(_utils, "_TYPE_CACHE", {})
-    cls = importlib.import_module(_OUTSIDE).ExternalNode
-    assert LION_CLASS_REGISTRY[f"{_OUTSIDE}.ExternalNode"] is cls
-    yield cls
-    LION_CLASS_REGISTRY.pop(f"{_OUTSIDE}.ExternalNode", None)
+    yield importlib.import_module(_OUTSIDE).External
     sys.modules.pop(_OUTSIDE, None)
 
 
-def test_a_lionagi_name_does_not_fall_back_to_a_class_outside_lionagi(outside_node):
-    assert get_class(f"{_OUTSIDE}.ExternalNode") is outside_node
+def test_a_class_outside_the_prefixes_loads_once_its_module_is_imported(outside_element):
+    saved = outside_element(content={"a": 1}).to_dict(mode="json")
+    read = Element.from_dict(saved)
+    assert type(read) is outside_element and read.content == {"a": 1}
+    del sys.modules[_OUTSIDE]
+    with pytest.raises(ValueError, match="import that module first"):
+        Element.from_dict(saved)
+    assert _OUTSIDE not in sys.modules
+
+
+def test_a_lionagi_name_does_not_fall_back_to_a_class_outside_lionagi(outside_element):
+    assert get_class(f"{_OUTSIDE}.External") is outside_element
     with pytest.raises(ValueError, match="Unable to find class"):
-        get_class("lionagi.no_such_module_zz.ExternalNode")
+        get_class("lionagi.no_such_module_zz.External")
     with pytest.raises(ValueError, match="cannot be loaded"):
-        Element.from_dict(_dumped("lionagi.no_such_module_zz.ExternalNode"))
+        Element.from_dict(_dumped("lionagi.no_such_module_zz.External"))
 
 
-def test_a_registered_prefix_name_falls_back_only_to_a_class_under_that_prefix(outside_node):
+@pytest.mark.parametrize("name", ["External", "Instruction", "Element", "Node"])
+def test_a_name_under_an_allowed_prefix_is_not_looked_for_anywhere_else(outside_element, name):
     _utils.register_type_prefix(f"{_OUTSIDE}.")
-    assert get_class(f"{_OUTSIDE}.moved_zz.ExternalNode") is outside_node
-    with pytest.raises(ValueError, match="Unable to find class"):
-        get_class(f"{_OUTSIDE}.moved_zz.Instruction")
-    with pytest.raises(ValueError, match="Unable to find class"):
-        get_class(f"{_OUTSIDE}.moved_zz.Node")
+    with pytest.raises(ValueError, match="give its current dotted path"):
+        get_class(f"{_OUTSIDE}.moved_zz.{name}")
 
 
 @pytest.mark.parametrize("short", ["Path", "BaseModel", "UUID"])
@@ -340,31 +346,6 @@ def test_a_name_ending_in_a_dot_imports_nothing_under_an_allowed_prefix(probe_mo
     assert _MODULE not in sys.modules
 
 
-def test_a_registered_class_falls_back_by_the_module_it_is_defined_in(monkeypatch):
-    # A registry key records the module a class had when it was registered; the
-    # fallback follows the module the class is defined in now.
-    foreign = type("ForeignKeyedElem", (LocalElement,), {"__module__": "foreign_pkg_zz"})
-    monkeypatch.setitem(LION_CLASS_REGISTRY, "lionagi.old_mod_zz.ForeignKeyedElem", foreign)
-    assert get_class("ForeignKeyedElem") is foreign
-    with pytest.raises(ValueError, match="Unable to find class"):
-        get_class("lionagi.moved_mod_zz.ForeignKeyedElem")
-
-    moved = type("RekeyedElem", (LocalElement,), {"__module__": "lionagi.custom_mod_zz"})
-    monkeypatch.setitem(LION_CLASS_REGISTRY, "foreign_pkg_zz.RekeyedElem", moved)
-    assert get_class("lionagi.moved_mod_zz.RekeyedElem") is moved
-    assert type(Element.from_dict(_dumped("lionagi.custom_mod_zz.RekeyedElem"))) is moved
-
-
-def test_a_class_registered_under_its_bare_name_falls_back_by_its_module(monkeypatch):
-    bare = type("BareKeyedElem", (LocalElement,), {"__module__": "lionagi.custom_mod_zz"})
-    monkeypatch.setitem(LION_CLASS_REGISTRY, "BareKeyedElem", bare)
-    assert get_class("lionagi.moved_mod_zz.BareKeyedElem") is bare
-    elsewhere = type("BareKeyedOther", (LocalElement,), {"__module__": "foreign_pkg_zz"})
-    monkeypatch.setitem(LION_CLASS_REGISTRY, "BareKeyedOther", elsewhere)
-    with pytest.raises(ValueError, match="Unable to find class"):
-        get_class("lionagi.moved_mod_zz.BareKeyedOther")
-
-
 class _UnreadableModule(type):
     @property
     def __module__(cls):
@@ -372,12 +353,6 @@ class _UnreadableModule(type):
 
 
 def test_a_class_whose_module_cannot_be_read_does_not_fall_back(monkeypatch):
-    unreadable = _UnreadableModule("UnreadableModuleZz", (), {})
-    monkeypatch.setitem(LION_CLASS_REGISTRY, "lionagi.old_mod_zz.UnreadableModuleZz", unreadable)
-    assert get_class("UnreadableModuleZz") is unreadable
-    with pytest.raises(ValueError, match="Unable to find class"):
-        get_class("lionagi.moved_mod_zz.UnreadableModuleZz")
-
     import importlib
 
     builtin = importlib.import_module(_class_registry._BUILTIN_MODULES[0])
@@ -461,7 +436,7 @@ def test_the_remedy_fits_a_nested_class_a_module_getattr_and_a_moved_class(monke
     monkeypatch.setattr(_utils, "_ALLOWED_MODULE_PREFIXES", set(_utils._DEFAULT_ALLOWED_PREFIXES))
     monkeypatch.setattr(_utils, "_TYPE_CACHE", {})
     remedies = {
-        "lion_class_nest_zz.Outer.Inner": "register the class under this dotted name",
+        "lion_class_nest_zz.Outer.Inner": "has to be at the top of a module",
         "lion_class_getattr_zz.Thing": "module-level __getattr__",
         "lionagi.no_such_mod_zz.Thing": "give its current dotted path",
         "lion_class_unimported_zz.old.Thing": "give its current dotted path",
@@ -471,12 +446,12 @@ def test_the_remedy_fits_a_nested_class_a_module_getattr_and_a_moved_class(monke
             get_class(name)
         assert remedy in str(raised.value), name
 
-    # Each remedy works: a prefix does not reach the nested class, a registry entry does.
+    # Each remedy works: a prefix does not reach the nested class, the top of the module does.
     _utils.register_type_prefix("lion_class_nest_zz.")
-    with pytest.raises(ValueError, match="register the class under this dotted name"):
+    with pytest.raises(ValueError, match="has to be at the top of a module"):
         get_class("lion_class_nest_zz.Outer.Inner")
-    monkeypatch.setitem(LION_CLASS_REGISTRY, "lion_class_nest_zz.Outer.Inner", Outer.Inner)
-    assert get_class("lion_class_nest_zz.Outer.Inner") is Outer.Inner
+    nest.Inner = Outer.Inner
+    assert get_class("lion_class_nest_zz.Inner") is Outer.Inner
     _utils.register_type_prefix("lion_class_getattr_zz.")
     assert get_class("lion_class_getattr_zz.Thing") is LocalElement
 
@@ -491,7 +466,9 @@ def test_a_long_name_is_cut_short_in_each_error():
 
 def test_a_long_name_of_a_type_outside_the_element_hierarchy_is_cut_short(monkeypatch):
     long_name = "x" * 5000
-    monkeypatch.setitem(LION_CLASS_REGISTRY, long_name, NotAnElement)
+    monkeypatch.setitem(sys.modules, "lion_class_long_zz", types.ModuleType("lion_class_long_zz"))
+    setattr(sys.modules["lion_class_long_zz"], long_name, NotAnElement)
+    long_name = f"lion_class_long_zz.{long_name}"
     with pytest.raises(ValueError, match="not an Element subclass") as refused:
         Element.from_dict(_dumped(long_name))
     assert len(str(refused.value)) < 1000
@@ -520,8 +497,39 @@ def test_a_class_nested_under_the_deepest_imported_module_is_still_found(monkeyp
     monkeypatch.setitem(sys.modules, module_name, nest)
     monkeypatch.setattr(_utils, "_ALLOWED_MODULE_PREFIXES", set(_utils._DEFAULT_ALLOWED_PREFIXES))
     monkeypatch.setattr(_utils, "_TYPE_CACHE", {})
-    with pytest.raises(ValueError, match="register the class under this dotted name"):
+    with pytest.raises(ValueError, match="has to be at the top of a module"):
         get_class(f"{module_name}.Outer.Inner")
+
+
+def test_a_class_made_inside_a_function_loads_through_itself_alone():
+    class Inside(LocalElement):
+        pass
+
+    saved = Inside(note="kept").to_dict()
+    with pytest.raises(ValueError, match="made inside a function .*at the top of a module"):
+        Element.from_dict(saved)
+    read = Inside.from_dict(saved)
+    assert type(read) is Inside and read.note == "kept"
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Node",
+        "Graph",
+        "lionagi.protocols.graph.node.Node",
+        "lionagi.protocols.graph.edge.Edge",
+        "lionagi.protocols.graph.graph.Graph",
+    ],
+)
+def test_a_saved_graph_class_is_refused_with_the_guide_named(name):
+    with pytest.raises(ValueError) as raised:
+        Element.from_dict(_dumped(name))
+    said = str(raised.value)
+    assert "has no such class" in said and "loading it failed" not in said
+    root = Path(__file__).parents[3]
+    (guide,) = re.findall(r"docs/\S+\.md", said)
+    assert "saved `Graph`, `Edge` or `Node`" in (root / guide).read_text(encoding="utf-8")
 
 
 def test_the_prefix_remedy_names_the_trailing_dot(probe_module, monkeypatch):

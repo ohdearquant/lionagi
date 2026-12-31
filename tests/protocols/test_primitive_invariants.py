@@ -28,20 +28,12 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 from pydantic import ValidationError as PydanticValidationError
 
-from lionagi._class_registry import LION_CLASS_REGISTRY
 from lionagi._errors import ItemNotFoundError
 from lionagi.protocols.generic.element import Element
-from lionagi.protocols.graph.node import Node
 
 
 class Item(Element):
     value: int = 0
-
-
-class MyNode(Node):
-    """Named Node subclass so it self-registers in LION_CLASS_REGISTRY,
-    letting the polymorphic-dispatch test resolve by registry lookup instead
-    of depending on the test module's own import path."""
 
 
 # 1. Element.to_dict / from_dict roundtrips
@@ -92,18 +84,17 @@ class TestElementToDictRoundtrip:
 
     def test_element_from_dict_dispatches_to_the_concrete_subclass(self):
         """Element.from_dict (called on the BASE class) resolves the
-        `lion_class` recorded in metadata via LION_CLASS_REGISTRY and
+        `lion_class` recorded in metadata and
         delegates to the concrete subclass's own from_dict/model_validate —
         it does not just construct a bare Element."""
-        node = MyNode(content={"a": 1})
-        assert MyNode.class_name(full=True) in LION_CLASS_REGISTRY
+        item = Item(value=3)
 
-        dumped = node.to_dict(mode="python")
+        dumped = item.to_dict(mode="python")
         restored = Element.from_dict(dumped)
 
-        assert type(restored) is MyNode
-        assert restored.id == node.id
-        assert restored.content == {"a": 1}
+        assert type(restored) is Item
+        assert restored.id == item.id
+        assert restored.value == 3
 
     def test_json_and_db_modes_reject_ints_outside_int64_range(self):
         """mode='python' serializes metadata via plain model_dump and

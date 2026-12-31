@@ -23,7 +23,6 @@ if TYPE_CHECKING:
         ProviderReport,
     )
     from .protocols.generic.element import Element
-    from .protocols.graph.node import Node
     from .protocols.memory import InMemoryStore, MemoryItem, MemoryQuery, MemoryStore
     from .protocols.messages import Message
 
@@ -39,7 +38,6 @@ _LAZY_MAP: dict[str, tuple[str, str | None]] = {
     "load_mcp_tools": ("conversation", "load_mcp_tools"),
     "MCPSecurityConfig": ("protocols.action.mcp_config", "MCPSecurityConfig"),
     "Element": ("protocols.generic.element", "Element"),
-    "Node": ("protocols.graph.node", "Node"),
     "Message": ("protocols.messages", "Message"),
     "MemoryItem": ("protocols.memory", "MemoryItem"),
     "MemoryQuery": ("protocols.memory", "MemoryQuery"),
@@ -82,7 +80,6 @@ __all__ = (
     "MemoryQuery",
     "MemoryStore",
     "Message",
-    "Node",
     "Operation",
     "Params",
     "ProviderReport",

@@ -398,7 +398,7 @@ class Flow:
                 continue
             if source.status is EventStatus.SKIPPED:
                 origins = (source.response or {}).get("failed_operations", [])
-            else:  # it failed, or an earlier flow left it cancelled or aborted
+            else:  # it failed, or an earlier flow left it cancelled or aborted: all here are over
                 origins = [{"id": str(source.id), "name": _name(source)}]
             is_closed = True
             failed.extend(origin for origin in origins if origin not in failed)

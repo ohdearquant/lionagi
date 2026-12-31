@@ -178,7 +178,7 @@ class Element(BaseModel):
             metadata = dict(data.pop("metadata") or {})
         if "lion_class" in metadata:
             subcls: str = metadata.pop("lion_class")
-            if subcls != Element.class_name(full=True):
+            if subcls not in (Element.class_name(full=True), cls.class_name(full=True)):
                 # get_class resolves both fully-qualified names and legacy
                 # short names (data persisted before full-name adoption), and
                 # imports a module only under an allowed prefix, with its parents.
@@ -233,6 +233,22 @@ def _lion_class_type(lion_class: Any) -> type[Element]:
     if not (isinstance(resolved, type) and issubclass(resolved, Element)):
         raise ValueError(f"metadata lion_class {_quoted(lion_class)} is not an Element subclass")
     return resolved
+
+
+def _set_aside(cls: type[Element], data: Mapping[str, Any], *names: str) -> dict[str, Any]:
+    """A copy of saved `data` without the fields `names`, which lionagi 1.x had and `cls` has not. What one
+    held is in the metadata, under the same name."""
+    data = dict(data)
+    gone = {name: data.pop(name, None) for name in names if name not in cls.model_fields}
+    held = {
+        name: value
+        for name, value in gone.items()
+        if value is not None and not (isinstance(value, str | list | dict) and not value)
+    }
+    if held:
+        key = "node_metadata" if "node_metadata" in data else "metadata"
+        data[key] = {**(data.get(key) or {}), **held}
+    return data
 
 
 DEFAULT_ELEMENT_SERIALIZER = get_json_default(
@@ -316,7 +332,7 @@ class ID(Generic[E]):
 
         Resolution is structural: any object exposing an ``id`` (an Element or a
         duck-typed item) resolves, not just nominal Element subclasses, so what a
-        graph or a store holds can be looked up or removed by identity.
+        Session or a store holds can be looked up or removed by identity.
         """
         if isinstance(item, UUID):
             return item

@@ -10,10 +10,8 @@ E = TypeVar("E")
 __all__ = (
     "Observer",
     "Manager",
-    "Relational",
     "Sendable",
     "Observable",
-    "Condition",
     "Collective",
     "Ordering",
 )
@@ -31,12 +29,6 @@ class Manager(Observer):
     pass
 
 
-class Relational(ABC):  # noqa: B024
-    """Base for graph-connectable objects."""
-
-    pass
-
-
 class Sendable(ABC):  # noqa: B024
     """Sendable entities must define 'sender' and 'recipient'."""
 
@@ -45,7 +37,7 @@ class Sendable(ABC):  # noqa: B024
 
 @runtime_checkable
 class Observable(Protocol):
-    """A thing with durable identity, held by its id in a graph, a Session or a store.
+    """A thing with durable identity, held by its id in a Session or a store.
 
     Admission is structural, not nominal: any object exposing ``id`` satisfies
     ``isinstance(obj, Observable)``, whether or not it inherits this class.
@@ -58,14 +50,6 @@ class Observable(Protocol):
     def id(self) -> object:
         """Unique, durable identifier."""
         ...
-
-
-class Condition(ABC):
-    """Base for conditions."""
-
-    @abstractmethod
-    async def apply(self, *args, **kwargs) -> bool:
-        pass
 
 
 class Collective(ABC, Generic[E]):

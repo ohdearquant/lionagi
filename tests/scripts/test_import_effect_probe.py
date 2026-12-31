@@ -204,14 +204,13 @@ class ObserverTests(unittest.TestCase):
             for name, original in originals.items():
                 setattr(logging.Logger, name, original)
 
-    def test_global_logger_registry_and_environment_changes(self):
+    def test_global_logger_and_environment_changes(self):
         original = {
             "environment": {"A": "a"},
             "cwd": "/",
             "sys.path": ("a",),
             "sys.meta_path": (1,),
             "loggers": {"old": (0, False, True, ())},
-            "registries": {"r": {"x": 1}},
         }
         current = {
             "environment": {"A": "changed"},
@@ -219,7 +218,6 @@ class ObserverTests(unittest.TestCase):
             "sys.path": ("b",),
             "sys.meta_path": (2,),
             "loggers": {"old": (10, False, True, ()), "new": (1, False, True, ())},
-            "registries": {"r": {"x": 2, "y": 3}},
         }
         changes = probe.changes(original, current)
         categories = {entry["kind"] for entry in changes}
@@ -231,14 +229,18 @@ class ObserverTests(unittest.TestCase):
                 "global.sys.meta_path",
                 "global.environment",
                 "global.loggers",
-                "global.registries",
             },
         )
-        registry = next(
-            entry["detail"] for entry in changes if entry["kind"] == "global.registries"
+        loggers = {
+            entry["detail"]["name"]: entry["detail"]
+            for entry in changes
+            if entry["kind"] == "global.loggers"
+        }
+        self.assertEqual(
+            {name: d["operation"] for name, d in loggers.items()},
+            {"new": "created", "old": "changed"},
         )
-        self.assertEqual(registry["added_keys"], ["y"])
-        self.assertEqual(registry["changed_keys"], ["x"])
+        self.assertEqual(loggers["old"]["after"]["level"], 10)
 
 
 if __name__ == "__main__":

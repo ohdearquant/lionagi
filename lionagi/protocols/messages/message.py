@@ -5,13 +5,13 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
-from pydantic import Field, PrivateAttr, field_serializer, field_validator
+from pydantic import BaseModel, Field, PrivateAttr, field_serializer, field_validator
 
 from lionagi import ln
 from lionagi.ln.types import DataClass, ModelConfig
 
 from .._concepts import Sendable
-from ..graph.node import Node
+from ..generic.element import Element, _set_aside
 from .base import (
     MessageRole,
     SenderRecipient,
@@ -224,7 +224,7 @@ class MessageContent(DataClass):
         raise NotImplementedError("Subclasses must implement from_dict method.")
 
 
-class Message(Node, Sendable):
+class Message(Element, Sendable):
     """Base class for all messages; subclasses fix their role via _role ClassVar."""
 
     _role: ClassVar[MessageRole] = MessageRole.UNSET
@@ -274,12 +274,27 @@ class Message(Node, Sendable):
             return v
         raise TypeError(f"content must be dict or {t.__name__} instance")
 
+    @field_serializer("content")
+    def _serialize_content(self, value: Any) -> Any:
+        if isinstance(value, Element):
+            return value.to_dict()
+        if isinstance(value, BaseModel):
+            return value.model_dump()
+        if isinstance(value, DataClass):
+            return value.to_dict(exclude=value._config.serialize_exclude or None)
+        return value
+
     def __init__(self, **kwargs):
         kwargs.pop("role", None)
         # Older recordings serialized the unused template slot as null.
         if kwargs.get("template", ...) is None and "template" not in type(self).model_fields:
             kwargs.pop("template")
         super().__init__(**kwargs)
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "Message":
+        """The message `to_dict` wrote, by this version or by lionagi 1.x, whose messages had an `embedding`."""
+        return super().from_dict(_set_aside(cls, data, "embedding"))
 
     sender: SenderRecipient | None = MessageRole.UNSET
     recipient: SenderRecipient | None = MessageRole.UNSET

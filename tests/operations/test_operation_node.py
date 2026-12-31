@@ -14,7 +14,6 @@ from lionagi import Branch, Session
 from lionagi.operations.node import BranchOperations, Operation
 from lionagi.protocols.generic.element import Element
 from lionagi.protocols.generic.event import EventStatus
-from lionagi.protocols.graph.node import Node
 
 
 # Test fixtures and utilities
@@ -213,11 +212,11 @@ async def test_operation_invoke_invalid_operation():
 
 
 def test_operation_inheritance():
-    """An Operation is an Element, and no Node, that keeps the state of its execution."""
+    """An Operation is an Element that keeps the state of its execution."""
     op = Operation(operation="chat")
 
     # Test Element properties
-    assert isinstance(op, Element) and not isinstance(op, Node)
+    assert isinstance(op, Element)
     assert hasattr(op, "id")
     assert hasattr(op, "metadata")
     # op.id is an UUID object

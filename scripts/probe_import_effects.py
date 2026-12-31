@@ -143,38 +143,6 @@ class Observer:
             raise PermissionError("probe blocked process creation")
 
 
-def registry_snapshot():
-    """Observe the class registry and class-owned adapter registries already loaded."""
-    result = {}
-    registry_module = sys.modules.get("lionagi._class_registry")
-    if registry_module:
-        registry = vars(registry_module).get("LION_CLASS_REGISTRY")
-        if isinstance(registry, dict):
-            result["lionagi._class_registry.LION_CLASS_REGISTRY"] = {
-                str(k): id(v) for k, v in registry.items()
-            }
-    for mod_name, module in tuple(sys.modules.items()):
-        if not mod_name.startswith("lionagi.") or module is None:
-            continue
-        try:
-            members = tuple(vars(module).items())
-        except TypeError:
-            continue
-        for cls_name, cls in members:
-            if not isinstance(cls, type) or vars(cls).get("__module__") != mod_name:
-                continue
-            own = vars(cls).get("_adapter_registry")
-            try:
-                entries = vars(own).get("_reg") if own is not None else None
-            except TypeError:
-                continue
-            if isinstance(entries, dict):
-                result[f"{mod_name}.{cls_name}._adapter_registry"] = {
-                    str(k): id(v) for k, v in entries.items()
-                }
-    return result
-
-
 def logger_snapshot():
     result = {}
     root = logging.getLogger()
@@ -197,7 +165,6 @@ def snapshot():
         "sys.path": tuple(sys.path),
         "sys.meta_path": tuple(map(id, sys.meta_path)),
         "loggers": logger_snapshot(),
-        "registries": registry_snapshot(),
     }
 
 
@@ -213,42 +180,33 @@ def changes(before, after):
     )
     if env_keys:
         result.append({"kind": "global.environment", "detail": env_keys})
-    for kind in ("loggers", "registries"):
-        a, b = before[kind], after[kind]
-        for name in sorted(a.keys() | b.keys()):
-            if a.get(name) != b.get(name):
-                detail = {
-                    "name": name,
-                    "operation": "created"
-                    if name not in a
-                    else "removed"
-                    if name not in b
-                    else "changed",
-                }
-                if kind == "registries":
-                    old, new = a.get(name, {}), b.get(name, {})
-                    detail["added_keys"] = sorted(new.keys() - old.keys())
-                    detail["removed_keys"] = sorted(old.keys() - new.keys())
-                    detail["changed_keys"] = sorted(
-                        k for k in old.keys() & new.keys() if old[k] != new[k]
-                    )
-                else:
 
-                    def logger_fields(value):
-                        return (
-                            None
-                            if value is None
-                            else {
-                                "level": value[0],
-                                "disabled": value[1],
-                                "propagate": value[2],
-                                "handlers": len(value[3]),
-                            }
-                        )
+    def logger_fields(value):
+        return (
+            None
+            if value is None
+            else {
+                "level": value[0],
+                "disabled": value[1],
+                "propagate": value[2],
+                "handlers": len(value[3]),
+            }
+        )
 
-                    detail["before"] = logger_fields(a.get(name))
-                    detail["after"] = logger_fields(b.get(name))
-                result.append({"kind": "global." + kind, "detail": detail})
+    a, b = before["loggers"], after["loggers"]
+    for name in sorted(a.keys() | b.keys()):
+        if a.get(name) != b.get(name):
+            detail = {
+                "name": name,
+                "operation": "created"
+                if name not in a
+                else "removed"
+                if name not in b
+                else "changed",
+                "before": logger_fields(a.get(name)),
+                "after": logger_fields(b.get(name)),
+            }
+            result.append({"kind": "global.loggers", "detail": detail})
     return result
 
 
@@ -389,7 +347,7 @@ def main():
             "Python audit events and selected in-memory state only; native operations may be unobserved.",
             "Blocked operations can stop imports early and hide later effects.",
             "Preloading stdlib guards and snapshots can alter import behavior.",
-            "Only SQLite database opens and named class/adapter registries are observed.",
+            "Only SQLite database opens are observed.",
         ],
     }
     output.write(json.dumps(result, sort_keys=True) + "\n")
