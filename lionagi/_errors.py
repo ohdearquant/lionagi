@@ -13,7 +13,6 @@ __all__ = (
     "ObservationError",
     "ResourceError",
     "RateLimitError",
-    "RelationError",
     "OperationError",
     "ExecutionError",
     "ProviderStreamError",
@@ -131,10 +130,6 @@ class RateLimitError(LionError):
     def __init__(self, retry_after: float, **kw):
         super().__init__(**kw)
         object.__setattr__(self, "retry_after", retry_after)
-
-
-class RelationError(LionError):
-    pass
 
 
 class OperationError(LionError, ValueError):

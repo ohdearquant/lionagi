@@ -5,8 +5,7 @@
 
 import pytest
 
-from lionagi import Branch, Session
-from lionagi.operations.builder import OperationGraphBuilder
+from lionagi import Branch, Builder, Session
 
 
 @pytest.mark.asyncio
@@ -26,7 +25,7 @@ async def test_operation_decorator_in_flow():
         context = kwargs.get("context", {})
         return {"step": 2, "received": context}
 
-    builder = OperationGraphBuilder("DecoratorFlow")
+    builder = Builder("DecoratorFlow")
     a = builder.add_operation("first_op", branch=branch1)
     b = builder.add_operation("second_op", branch=branch2, depends_on=[a])
 

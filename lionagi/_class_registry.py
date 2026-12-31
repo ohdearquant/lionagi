@@ -17,8 +17,6 @@ LION_CLASS_REGISTRY: dict[str, type[T]] = {}
 _BUILTIN_MODULES = (
     "lionagi.protocols.generic.element",
     "lionagi.protocols.generic.log",
-    "lionagi.protocols.graph.edge",
-    "lionagi.protocols.graph.graph",
     "lionagi.protocols.graph.node",
     "lionagi.protocols.messages.action_request",
     "lionagi.protocols.messages.action_response",

@@ -2,7 +2,7 @@
 
 - **Status**: Proposed
 - **Kind**: Aspirational
-- **Implementation-status**: not started
+- **Implementation-status**: partial: step 1 of D9 is done. Step 2 and a release of 1.x that warns of the names in D8 are still to come
 - **Area**: operations
 - **Date**: 2026-12-31
 - **Relations**: amends [ADR-0159](ADR-0159-the-operations-and-a-flow-over-the-runtime.md) D7 with Amendments 3 and 13,
@@ -217,6 +217,8 @@ These change, beside what D2, D3 and D6 say:
   default one.
 - The operations a flow adds are not put into the program's builder. An operation that has run is not asked again what it wants added or tried
   again, whichever flow it is given to.
+- An operation that an earlier flow left cancelled opens no way to what depends on it, as a failed one does not. Today it opens one unless
+  `needs_all_success` is set, and the dependent runs without its result.
 - An event has the operation's name from beginning to end. Today it changes to the name of the Branch, when that has one, once the operation
   starts. The Branch's id is in the event.
 - When a flow ends with an error of its own, what was told as queued is told as cancelled. Today a reactive one leaves it queued, unless it was

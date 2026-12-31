@@ -34,12 +34,12 @@ answers = await asyncio.gather(*(b.communicate("Name a number.") for b in branch
 assert len(answers) == 2
 ```
 
-`split` clones a Branch into the Session. A graph of operations is run by [`flow`](flow.md).
+`split` clones a Branch into the Session. Operations that wait for each other are run by [`flow`](flow.md).
 
 ## Passing an answer on
 
 One Branch's answer reaches another as the `context` of its next call, as the writer above is given what the critic
-found, or as an edge of a [`flow`](flow.md).
+found, or in a [`flow`](flow.md), which gives each operation what those before it gave.
 
 ## Hooks and events
 

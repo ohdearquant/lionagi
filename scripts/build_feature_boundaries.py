@@ -55,7 +55,6 @@ REQUIREMENT_GROUPS = {
     ("foundation", "collections"): "pandas",
     ("foundation", "primitives"): "xmltodict",
     ("sdk", "model_invocation"): "httpx tiktoken",
-    ("sdk", "graph"): "networkx",
     ("root", "cli"): "rich",
     ("root", "build"): "hatchling",
     (

@@ -1,15 +1,17 @@
-import asyncio
-import logging
-from typing import Any, ClassVar, Literal
+"""An operation of a flow: what is called, what it waits for, and what became of it (ADR-0164 D2)."""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable, Mapping
+from typing import Any, Literal, NoReturn
 from uuid import UUID
 
-from pydantic import BaseModel, Field, PrivateAttr, field_serializer
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_serializer
 
-from lionagi import ln
-from lionagi._errors import ExecutionError, OperationError
-from lionagi.protocols.generic.element import ID
+from lionagi.protocols.generic.element import Element
 from lionagi.protocols.generic.event import EventStatus, Execution
-from lionagi.protocols.graph.graph import Node
+
+__all__ = ("BranchOperations", "Operation")
 
 BranchOperations = Literal[
     "chat",
@@ -24,44 +26,48 @@ BranchOperations = Literal[
     "chat_and_record",
 ]
 
-logger = logging.getLogger("operation")
 
+class Operation(Element):
+    """One operation of a flow. `depends_on` are the ids of those it waits for. `when` is asked once they are
+    over, with the results of those that succeeded, by id, and the context the flow shares: when it says no,
+    the operation is skipped.
 
-class Operation(Node):
-    """One operation of a Branch as a node of a flow graph, with the state of its execution: status,
-    duration, response and error. Set ``_branch`` before calling ``invoke()``."""
+    It is run once, whichever flow it is given to, and is in one flow at a time.
+    """
 
-    operation: BranchOperations | str
+    model_config = ConfigDict(validate_assignment=True)
+
+    operation: BranchOperations | str = Field(
+        description="The name of a method of the Branch, or of a function registered with the Session"
+    )
     parameters: dict[str, Any] | BaseModel = Field(
-        default_factory=dict,
-        description="Parameters for the operation",
-        exclude=True,
+        default_factory=dict, exclude=True, description="The arguments, by name"
+    )
+    name: str | None = Field(
+        None, description="What it is called in events and in the flow's record"
+    )
+    depends_on: tuple[UUID, ...] = ()
+    when: Callable[[Mapping[UUID, Any], Mapping[str, Any]], bool | Awaitable[bool]] | None = Field(
+        None, exclude=True
+    )
+    branch_id: UUID | None = Field(
+        None, description="The Branch to run on, and then the one it ran on"
+    )
+    inherit_context: bool = Field(
+        False, description="Begin with the conversation of the first it depends on"
+    )
+    is_gate: bool = Field(
+        False, description="Close the way to what depends on it when it refuses or fails"
     )
     execution: Execution = Field(default_factory=Execution)
-    _branch: Any = PrivateAttr(default=None)
-    # made when it is first asked for, and set once the operation has ended
-    _completion_event: asyncio.Event | None = PrivateAttr(default=None)
-
-    _TERMINAL_STATUSES: ClassVar[frozenset[EventStatus]] = frozenset(
-        {
-            EventStatus.COMPLETED,
-            EventStatus.FAILED,
-            EventStatus.CANCELLED,
-            EventStatus.ABORTED,
-            EventStatus.SKIPPED,
-        }
+    retry: Operation | None = Field(
+        None, exclude=True, description="The try that followed this one, when it asked for another"
     )
 
-    @property
-    def completion_event(self) -> asyncio.Event:
-        if self._completion_event is None:
-            self._completion_event = asyncio.Event()
-            if self.execution.status in self._TERMINAL_STATUSES:
-                self._completion_event.set()
-        return self._completion_event
+    _flow: Any = PrivateAttr(default=None)  # the flow that has it now
 
     @field_serializer("execution")
-    def _serialize_execution(self, val: Execution) -> dict:
+    def _serialize_execution(self, val: Execution) -> dict[str, Any]:
         return val.to_dict()
 
     @property
@@ -70,110 +76,13 @@ class Operation(Node):
 
     @status.setter
     def status(self, val: EventStatus | str) -> None:
-        if isinstance(val, str):
-            if val not in EventStatus.allowed():
-                raise ValueError(f"Invalid status: {val}")
-            val = EventStatus(val)
-        if isinstance(val, EventStatus):
-            self.execution.status = val
-            if val in self._TERMINAL_STATUSES and self._completion_event is not None:
-                self._completion_event.set()
-        else:
-            raise ValueError(f"Invalid status type: {type(val)}. Expected EventStatus or str.")
+        self.execution.status = EventStatus(val)
 
     @property
-    def branch_id(self) -> UUID | None:
-        if a := self.metadata.get("branch_id"):
-            return ID.get_id(a)
-
-    @branch_id.setter
-    def branch_id(self, value: str | UUID | None):
-        if value is None:
-            self.metadata.pop("branch_id", None)
-        else:
-            self.metadata["branch_id"] = str(value)
-
-    @property
-    def graph_id(self) -> str | None:
-        if a := self.metadata.get("graph_id"):
-            return ID.get_id(a)
-
-    @graph_id.setter
-    def graph_id(self, value: str | UUID | None):
-        if value is None:
-            self.metadata.pop("graph_id", None)
-        else:
-            self.metadata["graph_id"] = str(value)
-
-    @property
-    def request(self) -> dict:
-        params = self.parameters
-        if hasattr(params, "model_dump"):
-            params = params.model_dump()
-        elif hasattr(params, "dict"):
-            params = params.dict()
-
-        return params if isinstance(params, dict) else {}
-
-    @property
-    def response(self):
-        return self.execution.response if self.execution else None
-
-    async def invoke(self) -> None:
-        """Runs the operation once, from PENDING. An exception is its error, with the status FAILED; a
-        cancellation is its error too, with the status CANCELLED, and is raised."""
-        if self.execution.status != EventStatus.PENDING:
-            return
-
-        self.execution.status = EventStatus.PROCESSING
-        start = ln.now_utc().timestamp()
-
-        try:
-            result = await self._invoke()
-            self.execution.response = result
-            self.status = EventStatus.COMPLETED
-        except Exception as e:
-            self.status = EventStatus.FAILED
-            self.execution.add_error(e)
-        except BaseException as e:
-            self.execution.add_error(e)
-            self.status = EventStatus.CANCELLED
-            raise
-        finally:
-            self.execution.duration = ln.now_utc().timestamp() - start
+    def response(self) -> Any:
+        """What it returned. Of one that a gate or a failure skipped it says why."""
+        return self.execution.response
 
     @classmethod
-    def from_dict(cls, data: dict) -> "Operation":
+    def from_dict(cls, data: dict[str, Any]) -> NoReturn:
         raise NotImplementedError("Cannot recreate an operation once it's done.")
-
-    async def _invoke(self):
-        """Execute the operation on the pre-set branch; called by invoke()."""
-        branch = self._branch
-        if branch is None:
-            raise ExecutionError(
-                "Operation._branch must be set before invoke(). "
-                "Use operation._branch = branch before calling invoke()."
-            )
-
-        meth = branch.get_operation(self.operation)
-        if meth is None:
-            raise OperationError(f"Unsupported operation type: {self.operation}")
-
-        self.branch_id = branch.id
-
-        request = self.request
-        if self.operation == "ReActStream":
-            res = []
-            async for i in meth(**request):
-                res.append(i)
-            return res
-        return await meth(**request)
-
-
-def create_operation(
-    operation: BranchOperations | str,
-    parameters: dict[str, Any] | BaseModel = None,
-    **kwargs,
-):
-    """Create an Operation node."""
-    return Operation(operation=operation, parameters=parameters, **kwargs)

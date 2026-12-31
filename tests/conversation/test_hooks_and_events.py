@@ -14,7 +14,7 @@ from lionagi._errors import InputTokenCapError, RequestRefusedError
 from lionagi.backends import openrouter
 from lionagi.conversation import Branch, Session, iModel
 from lionagi.conversation._messages import Messages
-from lionagi.operations.node import create_operation
+from lionagi.operations.node import Operation
 from lionagi.protocols.action.tool import ActionGovernanceDeniedError, Tool
 from lionagi.protocols.flow_requests import EscalationRequest, SpawnRequest
 from lionagi.protocols.messages import ActionRequest, ActionResponse
@@ -744,8 +744,7 @@ async def test_the_calls_after_an_error_that_ends_the_run_are_told_as_failed(mon
 
 async def flows():
     """Sessions whose flows did all that can happen to an operation."""
-    session, runs = Session(default_branch=Branch(chat_model=echo)), {}
-    waiting = asyncio.Event()
+    session, waiting = Session(default_branch=Branch(chat_model=echo)), asyncio.Event()
 
     @session.operation()
     async def more(**_):
@@ -760,30 +759,19 @@ async def flows():
         raise ValueError("no")
 
     @session.operation()
-    async def pauses(**_):
-        runs["executor"].pause()
-
-    @session.on("flow.operation.paused")
-    async def resume(event):
-        runs["executor"].resume()
-
-    @session.operation()
     async def waits(**_):
         waiting.set()
         await asyncio.sleep(60)
 
     def build(asked, emitter):
         given = {"instruction": asked.instruction}
-        added = create_operation(asked.operation, parameters=given)
-        added.metadata["assignee"] = asked.assignee
-        return added
+        return Operation(operation=asked.operation, parameters=given)
 
     both = graph(a=calls("more"), b=calls("stuck"))
     await session.flow(both, reactive=True, node_builder=build)
     await session.flow(
         graph(a=calls("breaks"), b=asks("b", "a")), needs_all_success=True, parallel=False
     )
-    await session.flow(graph(a=calls("pauses"), b=asks("b", "a")), executor_ref=runs)
     cancelled = asyncio.create_task(session.flow(graph(a=calls("waits"))))
     await waiting.wait()
     cancelled.cancel()

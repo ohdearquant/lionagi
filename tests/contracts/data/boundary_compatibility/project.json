@@ -4,12 +4,8 @@
     "all": [
       "lionagi[rich]",
       "lionagi[pandas]",
-      "lionagi[graph]",
       "lionagi[xml]",
       "lionagi[mcp-http]"
-    ],
-    "graph": [
-      "networkx>=3.0.0"
     ],
     "mcp-http": [
       "httpx>=0.28.1"
