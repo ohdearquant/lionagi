@@ -2,7 +2,7 @@
 
 - **Status**: Proposed
 - **Kind**: Retrospective
-- **Implementation-status**: partial; lion1 recorded it as operating (the consumed marks and computed values of a last turn on the closure, a replay of values nothing read, the normalised program on the TEXT entry, the tag form lowered to the same nodes and the name repairs with their bench measurement are owed)
+- **Implementation-status**: partial; lion1 recorded it as operating (the normalised program on the TEXT entry, the tag form lowered to the same nodes and the name repairs with their bench measurement are owed)
 - **Area**: utilities
 - **Date**: 2026-09-23
 - **Relations**: migrated whole from lion1's record 0008 by [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) Amendment 1 A7; extends [ADR-0151](ADR-0151-the-language.md), [ADR-0152](ADR-0152-command-handling-the-bus-and-hooks.md), [ADR-0154](ADR-0154-the-record-the-view-and-the-notes.md)
@@ -247,14 +247,15 @@ placeholder.
   `test_a_show_later_in_the_same_program_stands_over_the_hide_of_what_it_consumed`,
   `test_a_show_dated_with_the_branch_that_consumed_its_target_stands_over_the_hide` (a consumption
   precedes the entry it is dated at). The hide rides the notification's `meta["consumed"]`, beside
-  the fold's `meta["directive"]`. Owed: the closure's half, with the closure (ADR-0153).
+  the fold's `meta["directive"]`, and the closure's `meta` when no turn follows:
+  `test_a_replay_binds_and_hides_what_a_last_turn_left_on_the_closure`.
 
 ### D4: A value is bound for the run, and a computed one rides the record ^d4
 
 Serves C3 and C6. A name is bound once; a value nothing has read stays bound past its turn. Its
 first reader computes it, after the note writes before that reader; the walk reads a branch or an
 output as it reaches it, a command's arguments when it starts; a write naming it comes after it,
-reached or not. The notification carries an unread value as its expression (`meta["bound"]`), a
+reached or not. The notification, or the closure, carries an unread value as its expression (`meta["bound"]`), a
 computed one as its value (`meta["values"]`); a replay binds both, running nothing. A failed
 computation binds its failure.
 
@@ -268,8 +269,9 @@ computation binds its failure.
   `test_a_value_nothing_read_is_bound_again_after_the_log_replays_it_and_reads_as_it_would_have`. A
   reader holds only the writes of the notes it reads, through the values it reads too:
   `test_a_reader_holds_only_the_writes_of_the_notes_it_reads_however_many_the_program_makes`,
-  `test_a_value_holds_only_the_writes_of_the_notes_it_reads_whatever_its_first_reader_holds`. Owed:
-  a last turn's values on the closure (ADR-0153).
+  `test_a_value_holds_only_the_writes_of_the_notes_it_reads_whatever_its_first_reader_holds`. A last
+  turn's values are on the closure:
+  `test_a_replay_binds_and_hides_what_a_last_turn_left_on_the_closure`.
 
 ## Alternatives
 

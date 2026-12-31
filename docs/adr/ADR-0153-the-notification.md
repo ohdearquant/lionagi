@@ -1,8 +1,8 @@
 # ADR-0153: The notification
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Kind**: Retrospective
-- **Implementation-status**: partial; lion1 recorded it as operating (the closure carries no directive until the consumed mark lands, ADR-0155/D3)
+- **Implementation-status**: implemented; lion1 recorded it as operating
 - **Area**: messages-context
 - **Date**: 2026-09-23
 - **Relations**: migrated whole from lion1's record 0006 by [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) Amendment 1 A7; depends on [ADR-0150](ADR-0150-the-bounds.md), [ADR-0149](ADR-0149-the-run.md), [ADR-0152](ADR-0152-command-handling-the-bus-and-hooks.md)
@@ -28,8 +28,8 @@ reports are [ADR-0150](ADR-0150-the-bounds.md); the hook failures it lists come 
 - **notification**: the one SYSTEM entry the runtime appends each turn, before the backend call.
 - **closure**: the one SYSTEM entry the runtime appends when the run ends by an outcome, after the
   cleanup; no backend in this run reads it.
-- **frame**: the notification's envelope, `<system turn=n/N time=elapsed[/budget] seq=k>` to
-  `</system>`.
+- **frame**: the notification's envelope, from the header `<system turn=n/N time=elapsed[/budget]
+  [cost=spent/budget] [idle=n/N] [refusals=n/N] seq=k>` to `</system>`.
 - **section**: a function registered with `actor.section`; a contributor to the notification.
 - **view estimate**: the view's size at four characters per token.
 - **context figure**: the runtime's number for what the model's context holds: anchored on the last
@@ -51,7 +51,7 @@ reports are [ADR-0150](ADR-0150-the-bounds.md); the hook failures it lists come 
 - **Violated when**: a turn starts without a fresh notification, two are appended in one turn, or a
   run ends by an outcome without its closure.
 
-The frame is `<system turn=n/N time=elapsed[/budget] seq=k>`, closed by `</system>`. The entry's
+The frame opens with the header, which ends in the entry's sequence, and is closed by `</system>`. The entry's
 record name (`_sys12`) lets an old notification be pointed at after it has left the view. A model
 that writes the frame itself is refused whole ([ADR-0151/C4](ADR-0151-the-language.md)).
 
@@ -68,12 +68,13 @@ none.
 
 In order:
 
-- the header: turn against `max_turns`, time against `time_budget`, sequence;
+- the header: turn against `max_turns`, time against `time_budget`, cost against `cost_budget`, idle
+  turns and refusals against theirs when they count ([ADR-0150/C3](ADR-0150-the-bounds.md)), sequence;
 - `context:`, C4's figure against `context_budget`;
 - `folded:`, the fold event against `view_budget` (ADR-0154);
 - `session:`, a restart or excess (lion1 ADR-0009/C4);
 - "your last turn could not be read", the error and its repeat count;
-- the idle and identical-turn notes;
+- the idle note, the note of a reply stopped at the output limit and the identical-turn note;
 - `settled:` with alias, record name, Spec, type and preview;
 - `failed after starting:` and `completion unknown:`, by `execution` mark (ADR-0152/C1);
 - `out of view now`, what left the view;
@@ -158,8 +159,10 @@ diagnostics on the record (ADR-0149/C4).
   carrying a command into the next turn, which no record decides, would need the line back.
 - **S6**: The closure entry of C1 is appended by `Actor.run` after the reap
   ([ADR-0149](ADR-0149-the-run.md) S4): `<system closure seq=k>`, the outcome, and the aliases whose
-  RESULT landed `cancelled` since the last notification, the deadline's and the reap's alike. It
-  carries no directive: the only mark of a last turn, the consumed mark, is unbuilt.
+  RESULT landed `cancelled` since the last notification, the deadline's and the reap's alike. Its
+  `meta` carries what a program's last turn left for a replay: the hides of what it consumed, and the
+  values it computed or bound (ADR-0155/D3, D4). Amended 2026-12-31: before, those were lost with the
+  run, and a resumed chat saw a consumed RESULT whole and could not name a value of that turn.
   `test_a_run_that_ends_by_an_outcome_closes_its_record_with_the_outcome`, one per outcome, and
   `test_a_run_that_aborts_appends_no_closure` pin it;
   `test_the_closure_rides_the_log_and_a_resumed_chat_folds_it_into_its_first_view` pins the resume.

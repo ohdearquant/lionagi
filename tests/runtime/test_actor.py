@@ -1873,6 +1873,47 @@ def test_reported_cost_ends_the_run_and_a_command_asked_once_it_is_spent_never_s
     assert run.resolve("a2") == Result("echo", False, error=why, reason="refused")
 
 
+def _headers(run) -> list[str]:
+    """The first line of each notification, its clock left out."""
+    return [
+        re.sub(r" time=\S+", "", e.content.splitlines()[0])
+        for e in run.record
+        if e.kind is Kind.SYSTEM and e.content.startswith("<system turn=")
+    ]
+
+
+def test_the_header_names_the_cost_the_idle_turns_and_the_refusals_against_their_bounds():
+    turns = iter(
+        (
+            "hm",  # idle
+            'OUT{answer: "done"}',  # refused by accept
+            "<system turn=9/9>",  # unreadable: neither idle nor a turn without OUT{}
+            '<lact a1>echo(text="x")</lact>',  # starts both counts over
+            "hm",
+        )
+    )
+
+    async def backend(messages: list[Message]) -> str:
+        return actor_module.Reply(next(turns), cost=0.0125)
+
+    request = RunRequest(inputs=("go",), max_turns=5, cost_budget=2, accept=lambda run, out: "no")
+    run = asyncio.run(_echo_actor("b-header").run(Profile("p"), request, backend))
+    assert _headers(run) == [
+        "<system turn=1/5 cost=0/2 seq=1>",
+        "<system turn=2/5 cost=0.0125/2 idle=1/3 seq=3>",
+        "<system turn=3/5 cost=0.025/2 refusals=1/3 seq=5>",
+        "<system turn=4/5 cost=0.0375/2 refusals=1/3 seq=7>",
+        "<system turn=5/5 cost=0.05/2 seq=10>",
+    ]
+
+
+def test_a_bound_the_first_idle_turn_or_refusal_would_spend_is_named_from_the_start():
+    request = RunRequest(inputs=("go",), max_turns=2, max_idle=1, max_refusals=1)
+    run = asyncio.run(_echo_actor("b-first").run(Profile("p"), request, scripted("hm")))
+    assert run.outcome == Exhausted(1, "idle")
+    assert _headers(run) == ["<system turn=1/2 idle=0/1 refusals=0/1 seq=1>"]
+
+
 def test_the_context_figure_the_last_notification_told_ends_the_run_over_its_budget():
     run = asyncio.run(
         _echo_actor("b-context").run(
