@@ -60,9 +60,6 @@ async def _not_made(
 
 
 async def _refused(branch: "Branch", name: str | None, args: dict, error: str) -> ActionResponse:
-    branch._log_manager.log(
-        {"error": error, "function": name, "arguments": args, "branch": str(branch.id)}
-    )
     request = ActionRequest(
         content={"function": name or "", "arguments": args}, sender=branch.id, recipient=branch.id
     )
@@ -137,7 +134,6 @@ async def _act(
             error = normalization_error
             safe_request = {"function": _request["function"], "arguments": {}}
             branch._action_manager.not_made(_request["function"], {}, "invalid")
-            branch._log_manager.log({**safe_request, "error": error, "branch": str(branch.id)})
             failed_request = ActionRequest(
                 content=safe_request, sender=branch.id, recipient=branch.id
             )
@@ -194,17 +190,7 @@ async def _act(
                 stopped.append(e)
             raise
 
-        content = {
-            "error": str(e),
-            "function": _request.get("function"),
-            "arguments": _request.get("arguments"),
-            "branch": str(branch.id),
-        }
         captured_failure = func_call is not None and func_call.status == EventStatus.FAILED
-        if captured_failure:
-            branch._log_manager.log(func_call)
-        else:
-            branch._log_manager.log(content)
         if verbose_action:
             logger.error("Action %s failed, error: %s.", _request["function"], e)
         if captured_failure or suppress_errors:
@@ -252,8 +238,6 @@ async def _act(
                 output={"error": str(e), "message": error_msg},
             )
         raise e
-
-    branch._log_manager.log(func_call)
 
     if not isinstance(action_request, ActionRequest):
         action_request = ActionRequest(

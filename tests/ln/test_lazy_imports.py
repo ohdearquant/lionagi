@@ -150,7 +150,7 @@ def test_lightweight_types_do_not_pull_in_target_or_composition_layers():
         "prefixes = (\n"
         "    'pydantic', 'sqlalchemy', 'lionhub.state', 'lionagi.studio', 'lionagi_studio',\n"
         "    'lionhub.serve.cli', 'lionhub.providers', 'openai', 'anthropic',\n"
-        "    'lionagi.operations', 'lionagi.session',\n"
+        "    'lionagi.operations', 'lionagi.conversation',\n"
         ")\n"
         "loaded = sorted(\n"
         "    name for name in sys.modules\n"

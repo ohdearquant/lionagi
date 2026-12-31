@@ -117,14 +117,9 @@ declare the same tool name (ADR-0088 D6) — a hard error, not a miss.
 
 ### Collections are Python's own types
 
-A DataLogger keeps its
-logs in a dict by id and gives them as a tuple, and a Branch and a Session give
-tuples (ADR-0162, Amendment 2). A loop over a dict that is changed meanwhile
-raises the dict's own `RuntimeError`, so no item is passed over without a
-word. The DataLogger guards every change of its pending logs with a threading
-lock, and `alog` waits on a `Lock` of `lionagi.ln.concurrency`, which stays with
-no event loop. `DataLogger.logs` takes no lock and relies on the GIL, so a
-free-threaded build of Python is not supported there.
+A Branch and a Session give tuples (ADR-0162, Amendment 2). A loop over a dict
+that is changed meanwhile raises the dict's own `RuntimeError`, so no item is
+passed over without a word.
 
 ### Message render-cache safety
 
@@ -158,16 +153,6 @@ nested-but-safe input cannot raise `RecursionError`, and it fails safe
 (returns `True` without raising) for a self-referential (cyclic) container or
 once traversal exceeds a bounded depth, since neither can be proven safe to
 cache.
-
-### DataLogger row serialization
-
-`DataLogger.dump`/`adump` write JSONL and CSV without a pandas dependency, via
-`_serialize_records` in `generic/log.py`. JSONL is one compact JSON object
-per line, newline-terminated. CSV writes a header of every key seen across all
-rows, in first-appearance order; rows missing a key render that cell empty.
-Row values come from `to_dict(mode="json")`, lionagi's canonical JSON encoding
-(ISO datetimes, shortest round-trippable floats), which is value-equal and
-round-trippable via `Element.from_dict`.
 
 ### Plugin-shadow diagnostics of a Branch's tools
 

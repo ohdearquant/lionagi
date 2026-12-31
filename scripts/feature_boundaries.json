@@ -117,6 +117,10 @@
       "layer": "sdk",
       "owner": "conversation"
     },
+    "lionagi.conversation._control": {
+      "layer": "sdk",
+      "owner": "conversation"
+    },
     "lionagi.conversation._flow": {
       "layer": "sdk",
       "owner": "conversation"
@@ -557,10 +561,6 @@
       "layer": "foundation",
       "owner": "collections"
     },
-    "lionagi.protocols.generic.log": {
-      "layer": "foundation",
-      "owner": "collections"
-    },
     "lionagi.protocols.ids": {
       "layer": "foundation",
       "owner": "identity"
@@ -665,18 +665,6 @@
       "layer": "sdk",
       "owner": "runtime"
     },
-    "lionagi.session": {
-      "layer": "sdk",
-      "owner": "session"
-    },
-    "lionagi.session.control": {
-      "layer": "sdk",
-      "owner": "session"
-    },
-    "lionagi.session.prompts": {
-      "layer": "sdk",
-      "owner": "session"
-    },
     "lionagi.settings": {
       "layer": "sdk",
       "owner": "configuration"
@@ -702,14 +690,6 @@
       "owner": "testing"
     },
     "lionagi.testing._types": {
-      "layer": "root",
-      "owner": "testing"
-    },
-    "lionagi.testing.helpers": {
-      "layer": "root",
-      "owner": "testing"
-    },
-    "lionagi.testing.loaders": {
       "layer": "root",
       "owner": "testing"
     },

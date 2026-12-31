@@ -40,10 +40,10 @@ from ._chat import (
     entered,
     failed,
     held,
-    log,
     opening,
     over_tokens,
 )
+from ._control import LoopBreak, LoopDirective
 from ._notices import Notices
 from ._operation import Feed, given
 from ._tools import _why
@@ -94,8 +94,6 @@ def run(
 
     An order left with `Branch.control` is read before a message is given, a call is made and the model is
     asked. CANCEL ends the run there as closing it does, and BREAK raises `LoopBreak`."""
-    from lionagi.session.control import LoopBreak, LoopDirective
-
     feed, offered = Feed(), _offered(branch, tools)
     model = branch.chat_model if model is None else model
     if offered and bounds.get("max_turns") is not None and getattr(model, "is_cli", False):
@@ -157,7 +155,7 @@ def _offered(branch: Branch, tools: Any) -> list[Tool]:
 class _Acting:
     """One run in which the model calls tools, until a turn of it calls none.
 
-    A call it makes is an `act` of the Branch, a step of this run: the gate, the hooks, the log and the two
+    A call it makes is an `act` of the Branch, a step of this run: the gate, the hooks and the two
     messages are those of any call. The commands of this run take the model's words there and bring the
     result back."""
 
@@ -236,7 +234,7 @@ class _Acting:
                     await self._told()  # the last turn, whatever came after it
             except BaseException as error:
                 run, spent = self._run, over_tokens(self._run, error)
-                if failed(branch, model, run, backend, self._notices, error):
+                if failed(backend, self._notices, error):
                     raise call_failed(error, spent) from error
                 if spent is not None:
                     raise InputTokenCapError(
@@ -326,8 +324,6 @@ class _Acting:
         self._notices.before()
         reply = await call()
         self._notices.after("completed", latency_ms=backend.latency_ms, tokens=backend.tokens)
-        log(branch, self._model, self._run, backend)
-        backend.called = False  # what breaks from here on is not this call
         if not isinstance(reply, str):
             raise TypeError(f"the backend answered a {type(reply).__name__}, not text")
         await self._refusals()  # a command-line agent's, which it made in its turn

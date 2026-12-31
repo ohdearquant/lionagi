@@ -3,7 +3,7 @@
 
 """Locks, semaphores and capacity limiters for tasks.
 
-``asyncio``'s own lock and semaphore stay with the first event loop that had to wait on them. A `DataLogger` outlives an
+``asyncio``'s own lock and semaphore stay with the first event loop that had to wait on them. A `Session` outlives an
 ``asyncio.run``, so these keep no loop: only a waiting task belongs to one.
 """
 

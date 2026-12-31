@@ -104,23 +104,6 @@ class AppSettings(BaseModel):
     LIONAGI_CHAT_PROVIDER: str = "openai"
     LIONAGI_CHAT_MODEL: str = "gpt-4.1-mini"
 
-    # No log directory by default: a Branch keeps its logs in memory. Set one
-    # (and LOG_AUTO_SAVE_ON_EXIT) to write them to disk.
-    LOG_PERSIST_DIR: str | None = None
-    LOG_SUBFOLDER: str | None = None
-    LOG_CAPACITY: int = 50
-    LOG_EXTENSION: str = ".json"
-    LOG_USE_TIMESTAMP: bool = True
-    LOG_HASH_DIGITS: int = 5
-    LOG_FILE_PREFIX: str = "log"
-    LOG_AUTO_SAVE_ON_EXIT: bool = False
-    LOG_CLEAR_AFTER_DUMP: bool = True
-    # Keep base64 image/audio payloads out of the log files; each entry keeps a
-    # placeholder naming the field, media type and byte length. Set false to log
-    # payloads verbatim, at the cost of log files as large as the media.
-    LOG_REDACT_BINARY: bool = True
-    LOG_REDACT_BINARY_THRESHOLD: int = 1024
-
     _instance: ClassVar[Any] = None
     # The dotenv files this instance was built from, as absolute paths, so a later
     # chdir cannot change which file a credential is read from.
@@ -161,22 +144,6 @@ class AppSettings(BaseModel):
             return secret.get_secret_value()
 
         return str(secret)
-
-    @property
-    def LOG_CONFIG(self) -> dict[str, Any]:
-        return {
-            "persist_dir": self.LOG_PERSIST_DIR,
-            "subfolder": self.LOG_SUBFOLDER,
-            "capacity": self.LOG_CAPACITY,
-            "extension": self.LOG_EXTENSION,
-            "use_timestamp": self.LOG_USE_TIMESTAMP,
-            "hash_digits": self.LOG_HASH_DIGITS,
-            "file_prefix": self.LOG_FILE_PREFIX,
-            "auto_save_on_exit": self.LOG_AUTO_SAVE_ON_EXIT,
-            "clear_after_dump": self.LOG_CLEAR_AFTER_DUMP,
-            "redact_binary": self.LOG_REDACT_BINARY,
-            "redact_binary_threshold": self.LOG_REDACT_BINARY_THRESHOLD,
-        }
 
 
 settings = AppSettings()

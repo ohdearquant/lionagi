@@ -23,7 +23,7 @@ No class is registered. `get_class` resolves a name in this order:
 1. A dotted path whose module is already imported, read from the module's namespace, so
    that a module-level `__getattr__` is not called. It gives whatever class the namespace
    holds under the name, including one the module only imports
-   (`lionagi.protocols.generic.log.Path` is `pathlib.Path`).
+   (`lionagi.ln._utils.UUID` is `uuid.UUID`).
 2. A dotted path under an allowed module prefix: `lionagi.`, and any prefix added with
    `lionagi.ln.register_type_prefix`. It is loaded through `load_type_from_string`. No
    module is imported under any other name. Python imports the parent packages first, so a

@@ -1,57 +1,13 @@
 # Copyright (c) 2023-2025, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for lionagi/utils.py: create_path, copy, and related utilities."""
+"""Tests for copy and is_same_dtype of lionagi/ln/_utils.py."""
 
 from typing import Annotated, Optional, Union
 
 import pytest
 
-from lionagi.ln import copy, create_path, is_same_dtype
-
-# create_path rejects backslash and existing file without overwrite
-
-
-def test_create_path_rejects_backslash_and_existing_file_without_overwrite(tmp_path):
-    with pytest.raises(ValueError):
-        create_path(tmp_path, "bad\\name.txt")
-
-    existing = tmp_path / "report.txt"
-    existing.write_text("content")
-
-    with pytest.raises(FileExistsError):
-        create_path(tmp_path, "report.txt", file_exist_ok=False)
-
-
-def test_create_path_returns_correct_path(tmp_path):
-    p = create_path(tmp_path, "output.txt")
-    assert p.parent == tmp_path
-    assert p.name == "output.txt"
-
-
-def test_create_path_creates_parent_directories(tmp_path):
-    p = create_path(tmp_path / "deep" / "subdir", "file.txt")
-    assert p.parent.exists()
-
-
-def test_create_path_file_exist_ok_true_allows_existing(tmp_path):
-    existing = tmp_path / "exists.txt"
-    existing.write_text("data")
-    p = create_path(tmp_path, "exists.txt", file_exist_ok=True)
-    assert p == existing
-
-
-def test_create_path_subdirectory_in_filename(tmp_path):
-    p = create_path(tmp_path, "sub/file.txt")
-    assert p.parent == tmp_path / "sub"
-    assert p.name == "file.txt"
-
-
-def test_create_path_with_extension_arg(tmp_path):
-    p = create_path(tmp_path, "report", extension="md")
-    assert p.suffix == ".md"
-    assert p.stem == "report"
-
+from lionagi.ln import copy, is_same_dtype
 
 # copy utility
 
@@ -113,34 +69,3 @@ def test_is_same_dtype_with_mapping_explicit_dtype():
 def test_is_same_dtype_list_infers_dtype():
     assert is_same_dtype([1, 2, 3]) is True
     assert is_same_dtype([1, "two", 3]) is False
-
-
-# create_path — time_prefix and random_hash_digits (lines 195-202)
-
-
-def test_create_path_timestamp_prefix(tmp_path):
-    p = create_path(tmp_path, "log.txt", timestamp=True, time_prefix=True)
-    # When time_prefix=True the timestamp comes first: "{ts}_{name}.ext"
-    assert "_log" in p.stem
-
-
-def test_create_path_timestamp_suffix(tmp_path):
-    p = create_path(tmp_path, "log.txt", timestamp=True, time_prefix=False)
-    assert "log_" in p.stem
-
-
-def test_create_path_random_hash_appended(tmp_path):
-    p = create_path(tmp_path, "out.txt", random_hash_digits=8)
-    # stem should be "out-{8hexchars}"
-    assert "-" in p.stem
-    suffix_part = p.stem.split("-")[-1]
-    assert len(suffix_part) == 8
-    assert all(c in "0123456789abcdef" for c in suffix_part)
-
-
-def test_create_path_timestamp_format(tmp_path):
-    p = create_path(tmp_path, "out.txt", timestamp=True, timestamp_format="%Y")
-    import datetime
-
-    year = datetime.datetime.now().strftime("%Y")
-    assert year in p.stem

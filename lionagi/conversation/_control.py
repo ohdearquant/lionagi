@@ -1,5 +1,4 @@
-# Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
-# SPDX-License-Identifier: Apache-2.0
+"""What a program tells an operation that is running (`Branch.control`)."""
 
 from __future__ import annotations
 
@@ -7,7 +6,7 @@ from dataclasses import dataclass
 
 from lionagi.ln.types import Enum
 
-__all__ = ("LoopDirective", "LoopControl", "LoopBreak")
+__all__ = ("LoopBreak", "LoopControl", "LoopDirective")
 
 
 class LoopDirective(Enum):

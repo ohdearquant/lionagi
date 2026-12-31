@@ -77,7 +77,8 @@ async def test_each_call_of_claude_code_is_the_conversation_as_it_stands(claude)
     for call in claude:  # no session is kept, and none is gone back to
         assert call["persist"] is False and "--resume" not in call["args"]
         assert call["model"] == "haiku" and call["system"] == ""
-    assert [log.content["total_cost_usd"] for log in b.logs] == [0.25, 0.25]
+    said = [m.metadata["model_response"] for m in b.messages if "model_response" in m.metadata]
+    assert [one["total_cost_usd"] for one in said] == [0.25, 0.25]
 
 
 @pytest.mark.asyncio

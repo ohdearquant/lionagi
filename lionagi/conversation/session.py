@@ -252,7 +252,7 @@ class Session(Element):
         return default
 
     def remove_branch(self, branch: ID.Ref) -> None:
-        """Lets a Branch go, with its messages, its logs, its memory and the store its runs are in, and without
+        """Lets a Branch go, with its messages, its memory and the store its runs are in, and without
         the Session's hooks. It may join another Session."""
         uid = ID.get_id(branch)
         if uid not in self._branches:

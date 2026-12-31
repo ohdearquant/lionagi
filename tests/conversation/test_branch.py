@@ -226,12 +226,10 @@ async def test_messages_are_announced_in_the_order_they_are_added():
     assert added == ["Instruction", "AssistantResponse"]
 
 
-def test_the_1x_system_prompt_goes_before_the_programs_own():
-    from lionagi.session.prompts import LION_SYSTEM_MESSAGE
-
-    p = New(system="You count.", use_lion_system_message=True)
-    whole = f"{LION_SYSTEM_MESSAGE}\n\nDeveloper Prompt: You count.".strip()
-    assert p.branch.system.content.system_message == whole
+@pytest.mark.parametrize("left", ["use_lion_system_message", "log_config", "logs"])
+def test_an_argument_that_left_is_refused_by_its_name(left):
+    with pytest.raises(ValueError, match=left):
+        New(**{left: True})
 
 
 def test_the_two_template_arguments_are_taken_with_a_warning():

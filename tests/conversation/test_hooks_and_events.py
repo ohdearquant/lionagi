@@ -12,7 +12,7 @@ from pydantic import BaseModel
 
 from lionagi._errors import InputTokenCapError, RequestRefusedError
 from lionagi.backends import openrouter
-from lionagi.conversation import Branch, Session, iModel
+from lionagi.conversation import Branch, LoopDirective, Session, iModel
 from lionagi.conversation._messages import Messages
 from lionagi.operations.node import Operation
 from lionagi.protocols.action.tool import ActionGovernanceDeniedError, Tool
@@ -21,7 +21,6 @@ from lionagi.protocols.messages import ActionRequest, ActionResponse
 from lionagi.runtime import Handler, Result
 from lionagi.runtime.record import Kind
 from lionagi.runtime.spec import spec_name
-from lionagi.session.control import LoopDirective
 
 from ._programs import IMAGE, Kept, New, _as_sent, command, echo
 from .test_flow import asks, calls, graph
@@ -221,7 +220,6 @@ async def test_what_a_hook_raises_is_on_the_record_and_only_its_class_is_told(wh
     assert ("refused: broken failed, LookupError" in said) is (when == "before")
     assert ("deleted notes.txt" in said) is (when == "after")  # the result stands
     outside = [made.sent, made.branch.to_dict(), session.to_dict(), session.bus.log]
-    outside.append([log.to_dict() for log in made.branch.logs])
     assert "private" not in str(outside)
     entries = [e for run in store.opened for e in await store.history(run)]
     kept = [e.meta["hook_failures"] for e in entries if "hook_failures" in e.meta]

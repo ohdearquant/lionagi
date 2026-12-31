@@ -8,7 +8,15 @@ import pytest
 
 from lionagi._errors import ExecutionError, InputTokenCapError
 from lionagi.backends import claude_code, codex, openrouter
-from lionagi.conversation import Branch, Session, _chat, _run, iModel
+from lionagi.conversation import (
+    Branch,
+    LoopBreak,
+    LoopDirective,
+    Session,
+    _chat,
+    _run,
+    iModel,
+)
 from lionagi.conversation._messages import _instruction_of, _system_of
 from lionagi.conversation._operation import Feed
 from lionagi.protocols.action.tool import Tool
@@ -21,7 +29,6 @@ from lionagi.protocols.messages import (
 from lionagi.runtime.actor import Actor, JobError, Reply
 from lionagi.runtime.record import Kind
 from lionagi.runtime.runstore import StoreError
-from lionagi.session.control import LoopBreak, LoopDirective
 
 from ._programs import Gate, Kept, New, held, settle
 
@@ -413,7 +420,8 @@ async def test_a_failed_call_to_the_model_ends_the_run():
     heard = [e.payload.get("status") for e in program.branch.actor.bus.events("model.")]
     assert heard == [None, "completed", None, "failed"]
     assert await store.outcomes() == ["failed", "success"]
-    assert len([x for x in program.branch.logs if "call" in x.content]) == 2
+    calls = await store.calls(store.opened[0])
+    assert [call["status"] for call in calls] == ["ok", "failed"]
 
 
 async def test_what_on_turn_raises_ends_an_acting_run():
@@ -856,7 +864,7 @@ async def test_a_backend_that_answers_no_text_ends_the_run():
     branch = Branch(chat_model=lambda messages: 5, tools=[add])
     with pytest.raises(TypeError, match="the backend answered a int, not text"):
         await everything(branch.run("Go", tools=True))
-    assert held(branch) == ["Instruction"] and len(branch.logs) == 1
+    assert held(branch) == ["Instruction"]
 
 
 async def test_a_conversation_over_the_models_tokens_is_not_sent(monkeypatch):
