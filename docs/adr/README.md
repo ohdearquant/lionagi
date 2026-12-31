@@ -118,7 +118,8 @@ its area block.
 - [ADR-0112](ADR-0112-mcp-tool-registration-naming-and-collisions.md) — MCP tool registration
   naming and collision behavior (sequential number; see Numbering)
 - [ADR-0121](ADR-0121-authoritative-action-execution-and-native-agent-harness.md) — Authoritative
-  action execution and native agent harness (sequential number; see Numbering)
+  action execution and native agent harness (sequential number; see Numbering). Superseded by
+  ADR-0165
 - [ADR-0152](ADR-0152-command-handling-the-bus-and-hooks.md) — Command handling, the bus and
   hooks (sequential number; migrated from lion1, ADR-0147 Amendment 1 A7)
 
@@ -223,6 +224,8 @@ its area block.
   (sequential number, see Numbering)
 - [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) lionagi 2 is built on the lion1 kernel,
   with storage behind an interface (sequential number, see Numbering)
+- [ADR-0165](ADR-0165-what-three-earlier-records-mean-for-2-0.md) — What the declaration, dispatch and
+  action records mean for 2.0 (sequential number; see Numbering)
 
 ### substrates (0090-0095)
 

@@ -1,6 +1,7 @@
 # ADR-0121: Authoritative action execution and native agent harness
 
-- **Status**: Proposed
+- **Status**: Superseded by [ADR-0165](ADR-0165-what-three-earlier-records-mean-for-2-0.md) D4,
+  whose table says where each decision went. The text below is as it was proposed
 - **Kind**: Aspirational
 - **Implementation-status**: not-started
 - **Area**: actions-tools
