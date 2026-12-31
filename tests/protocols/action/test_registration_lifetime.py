@@ -36,14 +36,13 @@ def test_overlapping_batch_keeps_the_prefix_and_stops_at_the_existing_name():
         return 2
 
     original = _echo("original")
-    manager = _tools(original)
+    branch = Branch(tools=[original])
 
     with pytest.raises(ValueError, match="echo is already registered"):
-        for tool in (first, _echo("duplicate"), last):
-            manager.register_tool(tool)
+        branch.register_tools([first, _echo("duplicate"), last])
 
-    assert list(manager.registry) == ["echo", "first"]
-    assert manager.registry["echo"] is original
+    assert list(branch.tools) == ["echo", "first"]
+    assert branch.tools["echo"] is original
 
 
 async def test_a_retained_match_survives_removal_and_replacement():

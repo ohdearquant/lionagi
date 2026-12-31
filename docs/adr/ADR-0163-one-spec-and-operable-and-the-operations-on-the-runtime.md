@@ -335,20 +335,21 @@ out again. `ReAct` had a second version under it.
 | `lionagi/conversation` | what a Branch, a Session and an iModel are, and how one run is queued, opened and recorded. `chat` is here, since it is that and nothing more |
 | `lionagi/operations` | what a Branch can be asked to do, one module each: `run`, `communicate`, `operate`, `parse`, `react`, `act`, and `flow` for a Session |
 
-A method of `Branch` or `Session` passes its arguments on by name. The modules that `operations` shares start with an underscore.
+A method of `Branch` or `Session` passes its arguments on by name. In `operations` a module whose name starts with an
+underscore is for the others there. `fields`, `types`, `schema`, `node` and `builder` hold names a program uses.
 
 - **Violated when**: a module of `conversation` holds what only one operation does, or an operation has two implementations.
 - **Tests**: `tests/conversation/test_imports.py`, `tests/conversation/test_operations.py`.
 
 **A2. `middle=` leaves.** It let a program put a function in the place of the model's turn, for a language that is now the runtime's own.
-Nothing in lionagi passes one. A program calls its function itself, or registers it with `Session.register_operation` and gives it to a flow.
+Nothing in lionagi passes one. A program calls its function itself, with the Branch.
 
 **A3. `interpret` leaves, and `interpret=` of `ReAct` with its five other arguments.** It was one `chat` with a fixed prompt of lionagi's, and a
 program writes that prompt better, for its own case.
 
 - **Violated when**: an operation takes one of these arguments with a value, or passes it to a provider. It is a `TypeError` that names
   the argument and what to do.
-- **Tests**: `tests/conversation/test_rounds.py`, `tests/conversation/test_operations.py`.
+- **Tests**: `tests/conversation/test_rounds.py`, `tests/conversation/test_operations.py`, `tests/operations/test_options_of_the_requests.py`.
 
 **A4. What else leaves with them.**
 
@@ -369,9 +370,11 @@ kept. 305 are equal. The other twelve are meant:
 - `communicate` no longer empties the `fuzzy_match_kwargs` it was given, and takes an `include_token_usage_to_model` that asks for nothing.
 - `parse` takes an instance as `response_format` and gives what its class gives.
 - `operate` takes an instruction that is not a text.
-- A dict as the form keeps `handle_validation="raise"`.
-- A `parse_model` is used when a reason is asked for as well.
+- A dict as the form keeps `handle_validation=`, which gave the text back whatever it said.
+- A `parse_model=` given to `operate` is used when a reason or a field is asked for as well. Without one the run asks its own model again
+  (D5), and not the Branch's `parse_model`, which such a call asked until now.
 - The record of a `ReActStream` with `verbose=True` holds the answer, and not the text printed of it.
 
-An argument that left is refused in one wording by every operation. `ReAct` and `communicate` refuse some that they passed to the provider
-until now.
+An argument that left is refused in one wording by every operation. `ReAct`, `communicate`, `chat` and `run` refuse some that they
+passed to the provider until now. Any other keyword that a method does not declare is an option of its requests, also one with the name of
+an argument of another operation. `ReAct` and `ReActStream` take `action_strategy=`, which only `ReAct_v1` had.

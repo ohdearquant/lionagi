@@ -62,9 +62,10 @@ async def operate(
     skip_validation: bool = False,
     handle_validation: HandleValidation = "return_value",
     clear_messages: bool = False,
-    **options: Any,
+    options: Mapping[str, Any] | None = None,
 ) -> BaseModel | dict[str, Any] | str | None:
-    """`Branch.operate`."""
+    """`Branch.operate`. `options` are those of the requests."""
+    options = dict(options or {})
     refuse_removed("operate", options)
     refuse_operable(response_format)
     if instruct is not None:
@@ -129,6 +130,7 @@ async def operate(
         form, made = form_class(name, kind, reason=reason, added=added), None
     calls = None
     if actions:
+        action_strategy = action_strategy or "concurrent"
         if action_strategy not in ("concurrent", "sequential"):
             raise ConfigurationError("Invalid strategy. Choose 'concurrent' or 'sequential'.")
         calls = Calls(

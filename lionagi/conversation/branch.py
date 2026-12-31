@@ -247,7 +247,8 @@ class Branch(Element):
 
     @property
     def parse_model(self) -> iModel | Backend:
-        """The model a structured answer is repaired with: the chat model unless one was given."""
+        """The model `parse` asks, and `communicate` for an answer that has not the form: the chat model unless
+        one was given. `operate` takes its own as `parse_model=`."""
         return self._models.parse
 
     @parse_model.setter
@@ -823,12 +824,14 @@ class Branch(Element):
         verbose_length: int | None = None,
         continue_after_failed_response: bool = False,
         between_rounds: Callable[[Branch, int], Awaitable[str | None]] | None = None,
+        action_strategy: Literal["sequential", "concurrent"] = "concurrent",
         **kwargs: Any,
     ) -> Any:
         """Asks the model to work in rounds: in each it reasons and calls tools, and it says whether it needs
         another, up to `max_extensions`. Then it answers, in the form of `response_format`.
 
-        `tools` are what each round offers, every tool of the Branch when left out. `context` is shown once in
+        `tools` are what each round offers, every tool of the Branch when left out. With `action_strategy`
+        "sequential" the calls of a round are made one after the other. `context` is shown once in
         a request, however many rounds came before. `between_rounds` is called before each further round, and
         a text it returns is what that round is asked. With `return_analysis` what every round said is
         returned, the answer last. Any other keyword is an option of the requests.
@@ -862,6 +865,7 @@ class Branch(Element):
         verbose_length: int | None = None,
         continue_after_failed_response: bool = False,
         between_rounds: Callable[[Branch, int], Awaitable[str | None]] | None = None,
+        action_strategy: Literal["sequential", "concurrent"] = "concurrent",
         **kwargs: Any,
     ) -> AsyncGenerator[Any, None]:
         """`ReAct`, giving what each round said as it comes, and the answer last. The next round starts when it
@@ -882,9 +886,9 @@ class Branch(Element):
 
 def _arguments(given: dict[str, Any]) -> dict[str, Any]:
     """What a method was called with, from its `locals()` at its first line, as the arguments of the operation it
-    stands for."""
-    said = {name: value for name, value in given.items() if name not in ("self", "kwargs")}
-    return {"branch": given["self"], **given.get("kwargs", {}), **said}
+    stands for. Any other keyword is one of its `options`, so none is taken for an argument of the operation."""
+    names = {"self": "branch", "kwargs": "options"}
+    return {names.get(name, name): value for name, value in given.items()}
 
 
 def _asked_of(instruct: Instruct | dict[str, Any] | None, instruction: Any) -> Any:

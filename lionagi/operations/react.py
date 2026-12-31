@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import AsyncGenerator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 from pydantic import BaseModel, Field, create_model, field_validator
@@ -170,9 +170,11 @@ async def ReActStream(  # noqa: N802
     verbose_length: int | None = None,
     continue_after_failed_response: bool = False,
     between_rounds: Callable[[Branch, int], Awaitable[str | None]] | None = None,
-    **options: Any,
+    action_strategy: Literal["sequential", "concurrent"] = "concurrent",
+    options: Mapping[str, Any] | None = None,
 ) -> AsyncGenerator[Any, None]:
-    """`Branch.ReActStream`."""
+    """`Branch.ReActStream`. `options` are those of the requests."""
+    options = dict(options or {})
     refuse_removed("ReAct", options, verbose_action="1.x did not use it")
     of_answer = dict(response_kwargs or {})
     final_format = response_format or of_answer.get("response_format") or Analysis
@@ -243,23 +245,25 @@ async def ReActStream(  # noqa: N802
         "actions": bool(
             tools is not None or tool_schemas is not None or branch._action_manager.registry
         ),
+        "action_strategy": action_strategy,
+        "options": options,
     }
     first = instruction
     if most:
         first += "\n\n" + ReActAnalysis.FIRST_EXT_PROMPT.format(extensions=most)
-    analysis = await operate(branch, instruction=first, **in_round, **options)
+    analysis = await operate(branch, instruction=first, **in_round)
     rounds = 1
     yield heard(f"Round No.{rounds} Analysis", analysis)
 
     # one that says 'sequential' orders its own calls, and none of the round after it
-    further = in_round | options | {"actions": True}
+    further = in_round | {"actions": True}
     if reasoning_effort:
         further["guidance"] = _EFFORT.get(reasoning_effort, "") + (guidance or "")
-        further["reasoning_effort"] = reasoning_effort
+        further["options"] = options | {"reasoning_effort": reasoning_effort}
     while left > 0 and getattr(analysis, "extension_needed", False):
         said = await between_rounds(branch, rounds) if between_rounds else None
         if said:
-            analysis = await shown_once(instruction=said, **in_round, **options)
+            analysis = await shown_once(instruction=said, **in_round)
         else:
             prompt = (
                 ReActAnalysis.FIRST_EXT_PROMPT
@@ -274,7 +278,7 @@ async def ReActStream(  # noqa: N802
         **every,
         "image_detail": "auto",
         **{to: of_answer[name] for name, to in _OF_THE_ANSWER.items() if name in of_answer},
-        **of_answer.get("imodel_kw", options),
+        "options": of_answer.get("imodel_kw", options),
         "response_format": final_format,
         "instruction": ReActAnalysis.ANSWER_PROMPT.format(instruction=instruction),
     }

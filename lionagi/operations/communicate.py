@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import warnings
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Literal
 
 from lionagi.conversation._models import named
@@ -45,12 +46,14 @@ async def communicate(
     image_detail: Literal["low", "high", "auto"] | None = None,
     num_parse_retries: int = 3,
     clear_messages: bool = False,
-    fuzzy_match_kwargs: dict[str, Any] | None = None,
-    **options: Any,
+    options: Mapping[str, Any] | None = None,
 ) -> BaseModel | dict[str, Any] | str | None:
-    """`Branch.communicate`. `fuzzy_match_kwargs` are the settings of a `FuzzyMatchKeysParams`, which match the keys of
-    an answer to the fields of its form, and a `handle_validation`, for which `"raise"` is taken when it has none."""
+    """`Branch.communicate`. `options` are those of the request. A `fuzzy_match_kwargs` in them has the settings
+    of a `FuzzyMatchKeysParams`, which match the keys of an answer to the fields of its form, and a
+    `handle_validation`, for which `"raise"` is taken when it has none."""
+    options = dict(options or {})
     refuse_removed("communicate", options)
+    settings = dict(options.pop("fuzzy_match_kwargs", None) or {})
     refuse_operable(response_format)
     model, parser = named(chat_model, made=True) or branch.chat_model, named(parse_model, made=True)
     if num_parse_retries > 5:
@@ -89,7 +92,6 @@ async def communicate(
 
     if parser is None:  # a parse model of the Branch's own reads the answers of any model
         parser = branch.parse_model if branch.parse_model is not branch.chat_model else model
-    settings = dict(fuzzy_match_kwargs or {})
     otherwise = settings.pop("handle_validation", "raise")
     form, made = form_of(response_format)
     answer = await ask(

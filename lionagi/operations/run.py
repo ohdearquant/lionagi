@@ -104,16 +104,17 @@ def run(
     images: list[Any] | None = None,
     image_detail: Literal["low", "high", "auto"] | None = None,
     response_format: type[BaseModel] | BaseModel | None = None,
-    **options: Any,
+    options: Mapping[str, Any] | None = None,
 ) -> AsyncGenerator[RoledMessage, None]:
     """`Branch.run`: the messages of one run, each recorded before it is given.
 
     An order left with `Branch.control` is read before a message is given, a call is made and the model is
     asked. CANCEL ends the run there as closing it does, and BREAK raises `LoopBreak`."""
+    options = dict(options or {})
     refuse_removed("run", options)
     refuse_operable(response_format)
     feed, offered = Feed(), _offered(branch, tools)
-    model = named(chat_model, made=True) or branch.chat_model
+    model = branch.chat_model if chat_model is None else named(chat_model, made=True)
     if offered and max_turns is not None and getattr(model, "is_cli", False):
         raise ValueError(
             f"max_turns cannot hold {model.provider}: a command-line agent calls the tools inside one turn, "

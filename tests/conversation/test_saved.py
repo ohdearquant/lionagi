@@ -181,7 +181,7 @@ def test_the_settings_of_a_model_are_always_written():
     assert Branch.from_dict(data).parse_model.model == "other"
 
 
-@pytest.mark.parametrize("gone", ["include_logs", "include_request_options"])
+@pytest.mark.parametrize("gone", ["include_logs", "include_log_config", "include_request_options"])
 @pytest.mark.parametrize("mode", ["python", "json", "db"])
 def test_what_1x_let_a_program_choose_is_no_argument(mode, gone):
     branch = Branch(chat_model="openai/m")
