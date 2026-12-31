@@ -421,10 +421,6 @@
       "layer": "sdk",
       "owner": "operations"
     },
-    "lionagi.operations._visualize_graph": {
-      "layer": "sdk",
-      "owner": "operations"
-    },
     "lionagi.operations.act": {
       "layer": "sdk",
       "owner": "operations"
@@ -566,14 +562,6 @@
       "owner": "collections"
     },
     "lionagi.protocols.graph": {
-      "layer": "sdk",
-      "owner": "graph"
-    },
-    "lionagi.protocols.graph.edge": {
-      "layer": "sdk",
-      "owner": "graph"
-    },
-    "lionagi.protocols.graph.graph": {
       "layer": "sdk",
       "owner": "graph"
     },
@@ -794,10 +782,6 @@
     "msgspec": {
       "layer": "root",
       "owner": "testing"
-    },
-    "networkx": {
-      "layer": "sdk",
-      "owner": "graph"
     },
     "packaging": {
       "layer": "root",

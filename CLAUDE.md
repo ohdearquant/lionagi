@@ -34,7 +34,7 @@ One module per API (`anthropic`, `gemini`, `openai_responses`, `openrouter` for 
 ### Core Primitives (`protocols/`)
 
 - **Element** (`protocols/generic/element.py`): UUID + timestamp + metadata. Base for all objects.
-- **Node/Graph** (`protocols/graph/`): Node = Element + content + embedding. Graph = directed.
+- **Node** (`protocols/graph/`): Element + content + embedding.
 
 ### Message Types (`protocols/messages/`)
 
@@ -45,9 +45,9 @@ RoledMessage
 └── ActionResponse (tool result back to LLM)
 ```
 
-### Flow (`operations/flow.py`)
+### Flow (`conversation/_flow.py`)
 
-`Session.flow()` runs a graph built with `OperationGraphBuilder`; `Session.flow_stream()` yields each result as it comes. The same `branch=` reuses the Branch without cloning, so its conversation goes on.
+`Session.flow()` runs the operations of a `Builder`, each of which names those it waits for; `Session.flow_stream()` yields each result as it comes. The same `branch=` reuses the Branch without cloning, so its conversation goes on.
 
 ### Tools / Utilities / Config
 
@@ -58,7 +58,7 @@ RoledMessage
 ## Key Design Patterns
 
 - **Lazy imports**: `__init__.py` uses `__getattr__`, so a name is loaded when it is first used.
-- **Collections are Python's own**: a graph and a DataLogger keep their items in dicts by id; a Branch and a Session give tuples. An order of items is a list of ids.
+- **Collections are Python's own**: a DataLogger keeps its items in a dict by id, and a flow takes a list of operations; a Branch and a Session give tuples. An order of items is a list of ids.
 - **Observable** (`protocols/_concepts.py`): a runtime-checkable **Protocol**. Any object with an `id` satisfies `isinstance(item, Observable)`; it need not inherit anything, and `Element` conforms through its `id` field. `ID.get_id` and `validate_order` read an item by its `id` in the same way. `tests/protocols/test_observable_protocol.py` holds the contract.
 - **Serialization**: `element.to_dict(mode="python"|"json"|"db")`.
 

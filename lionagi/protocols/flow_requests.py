@@ -5,9 +5,9 @@
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field
 
 __all__ = (
     "EscalationRequest",
@@ -25,8 +25,7 @@ class _EmissionModel(BaseModel):
 
 
 class EscalationRequest(_EmissionModel):
-    """Hand off to a human or higher authority, or ask for help while continuing.
-    ``urgency`` is authoritative; ``blocking`` is a deprecated read-only alias for ``urgency == "blocked"``."""
+    """Hand off to a human or higher authority, or ask for help while continuing."""
 
     reason: str = Field(
         description="Why escalation is needed — the blocker, uncertainty, or decision beyond your authority."
@@ -39,25 +38,10 @@ class EscalationRequest(_EmissionModel):
         default="blocked",
         description=(
             "'fyi': soft — you are continuing, this is informational (a help signal). "
-            "'blocked': hard — you cannot proceed until this is resolved (the default, "
-            "matching the historical 'blocking=True' behavior)."
+            "'blocked': hard — you cannot proceed until this is resolved (the default)."
         ),
     )
     from_role: str | None = Field(default=None, description="The role raising the escalation.")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _map_legacy_blocking(cls, data: Any) -> Any:
-        if isinstance(data, dict) and "blocking" in data:
-            data = dict(data)
-            legacy = data.pop("blocking")
-            data.setdefault("urgency", "blocked" if legacy else "fyi")
-        return data
-
-    @property
-    def blocking(self) -> bool:
-        """Deprecated back-compat alias for ``urgency == "blocked"``. Read-only."""
-        return self.urgency == "blocked"
 
 
 class SpawnRequest(_EmissionModel):

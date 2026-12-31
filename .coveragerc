@@ -6,7 +6,6 @@ omit =
     tests/*
     lionagi/service/connections/providers/*
     lionagi/service/third_party/*
-    lionagi/operations/_visualize_graph.py
     lionagi/_types.py
     lionagi/version.py
 

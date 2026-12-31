@@ -31,6 +31,7 @@ _FORBIDDEN_MODULE_PREFIXES: tuple[str, ...] = (
     "lionhub.providers.",
     "lionhub.serve.cli",
     "lionagi.operations.flow",
+    "lionagi.conversation._flow",
     # Plugin discovery/activation must stay opt-in: a bare `import lionagi`
     # must never scan `.lionagi/plugins/` or import bundle code. A consumer
     # that eagerly imports the plugin registry at module import time would

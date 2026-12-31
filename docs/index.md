@@ -2,7 +2,7 @@
 
 lionagi is a Python library for programs that work with language models. A `Branch` is one conversation: it keeps
 the messages, asks the model, and calls your functions when the model asks for them. A `Session` holds several
-Branches and runs a graph of operations over them.
+Branches and runs flows of operations over them.
 
 lionagi 2.0 is in development and has no release yet. `pip install lionagi` installs
 [1.x](https://ohdearquant.github.io/lionagi/) until 2.0.0 is final, planned for March 2027. To install 2.0 from its

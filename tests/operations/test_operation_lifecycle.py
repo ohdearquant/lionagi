@@ -1,39 +1,34 @@
 # Copyright (c) 2023-2025, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
-"""The execution state an Operation keeps: `invoke` runs its `_invoke` once and records how it went."""
+"""The execution state an Operation keeps: a flow runs it once and records how it went."""
 
 from __future__ import annotations
 
 import asyncio
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
 import pytest
 
-from lionagi.operations.node import Operation
+from lionagi import Operation, Session
 from lionagi.protocols.generic import element as element_mod
 from lionagi.protocols.generic.event import EventStatus, Execution
 
 
-class _Succeeds(Operation):
-    operation: str = "succeeds"
-
-    async def _invoke(self):
-        return "ok"
+async def _succeeds():
+    return "ok"
 
 
-class _Fails(Operation):
-    operation: str = "fails"
-
-    async def _invoke(self) -> None:
-        raise ValueError("boom")
+async def _fails():
+    raise ValueError("boom")
 
 
-class _Waits(Operation):
-    operation: str = "waits"
-
-    async def _invoke(self):
-        await asyncio.sleep(10)
+def _session(**operations) -> Session:
+    session = Session()
+    for name, function in operations.items():
+        session.register_operation(name, function)
+    return session
 
 
 def test_a_new_operation_is_pending_with_no_response():
@@ -76,8 +71,8 @@ def test_an_operation_is_not_made_again_from_a_dict():
 
 
 async def test_success_moves_pending_to_completed_and_keeps_the_response():
-    op = _Succeeds()
-    await op.invoke()
+    op = Operation(operation="succeeds")
+    await _session(succeeds=_succeeds).flow([op])
     assert op.status == EventStatus.COMPLETED
     assert op.response == "ok"
     assert op.execution.error is None
@@ -86,92 +81,66 @@ async def test_success_moves_pending_to_completed_and_keeps_the_response():
 async def test_the_body_runs_while_the_status_is_processing():
     seen = []
 
-    class _Looks(Operation):
-        operation: str = "looks"
+    async def looks():
+        seen.append(op.status)
 
-        async def _invoke(self):
-            seen.append(self.status)
-
-    await _Looks().invoke()
+    op = Operation(operation="looks")
+    await _session(looks=looks).flow([op])
     assert seen == [EventStatus.PROCESSING]
 
 
 async def test_a_failure_is_the_error_of_the_operation_and_is_not_raised():
-    op = _Fails()
-    await op.invoke()
+    op = Operation(operation="fails")
+    await _session(fails=_fails).flow([op])
     assert op.status == EventStatus.FAILED
     assert isinstance(op.execution.error, ValueError)
     assert "boom" in str(op.execution.error)
     assert op.execution.duration >= 0
+    assert op.response is None
 
 
-@pytest.mark.parametrize("kind", [_Succeeds, _Fails])
-async def test_invoke_runs_the_body_once(kind):
+@pytest.mark.parametrize("body", [_succeeds, _fails])
+async def test_invoke_runs_the_body_once(body):
     calls = []
 
-    class _Counts(kind):
-        async def _invoke(self):
-            calls.append(1)
-            return await super()._invoke()
+    async def counts():
+        calls.append(1)
+        return await body()
 
-    op = _Counts()
-    await op.invoke()
+    session = _session(counts=counts)
+    op = Operation(operation="counts")
+    await session.flow([op])
     status, duration = op.status, op.execution.duration
-    await op.invoke()
+    await session.flow([op])
     assert calls == [1]
     assert (op.status, op.execution.duration) == (status, duration)
 
 
 async def test_the_duration_is_measured_on_the_clock_of_the_operation(monkeypatch):
-    clock = iter((100.0, 100.05))
+    clock = iter((100.0, 100.05, 100.05))
     monkeypatch.setattr(
-        "lionagi.operations.node.ln.now_utc",
-        lambda: datetime.fromtimestamp(next(clock), tz=UTC),
+        "lionagi.conversation._flow.time", SimpleNamespace(monotonic=lambda: next(clock))
     )
-    op = _Succeeds()
-    await op.invoke()
+    op = Operation(operation="succeeds")
+    await _session(succeeds=_succeeds).flow([op])
     assert op.execution.duration == pytest.approx(0.05)
 
 
 async def test_a_cancellation_is_recorded_and_raised():
-    op = _Waits()
-    task = asyncio.create_task(op.invoke())
-    await asyncio.sleep(0)
+    started = asyncio.Event()
+
+    async def waits():
+        started.set()
+        await asyncio.sleep(10)
+
+    op = Operation(operation="waits")
+    task = asyncio.create_task(_session(waits=waits).flow([op]))
+    await asyncio.wait_for(started.wait(), timeout=2.0)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
     assert op.status == EventStatus.CANCELLED
     assert isinstance(op.execution.error, asyncio.CancelledError)
-
-
-@pytest.mark.parametrize(
-    "status",
-    [
-        EventStatus.COMPLETED,
-        EventStatus.FAILED,
-        EventStatus.CANCELLED,
-        EventStatus.ABORTED,
-        EventStatus.SKIPPED,
-    ],
-)
-async def test_the_completion_event_is_set_by_every_ending(status):
-    op = Operation(operation="chat")
-    waiting = op.completion_event
-    assert not waiting.is_set()
-    op.status = status
-    assert waiting.is_set()
-
-
-async def test_the_completion_event_asked_for_after_the_end_is_already_set():
-    op = _Succeeds()
-    await op.invoke()
-    assert op.completion_event.is_set()
-
-
-async def test_the_completion_event_is_not_set_while_running():
-    op = Operation(operation="chat")
-    op.status = EventStatus.PROCESSING
-    assert not op.completion_event.is_set()
 
 
 def test_created_at_is_stamped_when_the_operation_is_made(monkeypatch):

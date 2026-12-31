@@ -1,20 +1,15 @@
 # Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
-"""A DAG whose terminal node raises must be able to say so:
-DependencyAwareExecutor/ReactiveExecutor caught the exception, set the
-node's own status to FAILED, and recorded an error result for it -- but
-never rolled that per-node failure up into a distinguishable place in the
-returned dict, so a caller had no way to tell a dead node from a completed
-one without inspecting every result value by hand."""
+"""A flow whose last operation raises says so: the operation is in
+``failed_operations``, so a caller does not have to inspect every result to tell a failed
+operation from a completed one."""
 
 from __future__ import annotations
 
 import pytest
 
-from lionagi import Session
-from lionagi.operations import flow
-from lionagi.operations.builder import OperationGraphBuilder
+from lionagi import Builder, Session
 from lionagi.protocols.generic.event import EventStatus
 
 
@@ -31,7 +26,7 @@ def _session_with_ops(**ops):
     return session
 
 
-def _build_chain_graph(builder: OperationGraphBuilder) -> dict[str, str]:
+def _build_chain_graph(builder: Builder) -> dict[str, str]:
     """first -> last, a minimal chain where the terminal node is the one
     that dies."""
     first_id = builder.add_operation("first", depends_on=[])
@@ -63,15 +58,15 @@ async def test_preterminal_failed_op_is_not_completed_and_blocks_dependents_in_b
             return "unexpected"
 
         session = _session_with_ops(failed_source=should_not_run, dependent=should_not_run)
-        builder = OperationGraphBuilder()
+        builder = Builder()
         failed_id = builder.add_operation("failed_source", depends_on=[])
         dependent_id = builder.add_operation("dependent", depends_on=[failed_id])
         graph = builder.get_graph()
-        failed_node = graph.internal_nodes[failed_id]
+        failed_node = graph[0]
         failed_node.execution.status = EventStatus.FAILED
         failed_node.execution.response = {"error": "boom"}
 
-        result = await flow(session, graph, reactive=reactive)
+        result = await session.flow(graph, reactive=reactive)
         outcomes[reactive] = {
             "failed_is_completed": failed_id in result["completed_operations"],
             "failed_is_failed": failed_id in result["failed_operations"],
@@ -96,15 +91,15 @@ async def test_preterminal_failed_op_is_not_completed_and_blocks_dependents_in_b
 async def test_dead_terminal_node_is_rolled_up_as_failed():
     """The failing node must be visible via a dedicated failed_operations
     list; completed_operations keeps its existing (deliberate, tested)
-    meaning of 'the executor produced a result for this op, whatever it
+    meaning of 'the flow produced a result for this op, whatever it
     was' -- see test_flow_operation_error_handling in test_flow.py."""
     executed: list[str] = []
     session = _session_with_ops(**_make_ops(executed))
-    builder = OperationGraphBuilder()
+    builder = Builder()
     ids = _build_chain_graph(builder)
     graph = builder.get_graph()
 
-    result = await flow(session, graph, parallel=False, verbose=False)
+    result = await session.flow(graph, parallel=False)
 
     assert "first" in executed
     assert "last" in executed
@@ -117,14 +112,14 @@ async def test_dead_terminal_node_is_rolled_up_as_failed():
 
 @pytest.mark.asyncio
 async def test_dead_terminal_node_is_rolled_up_as_failed_reactive():
-    """Same rollup under the reactive (self-expanding) executor."""
+    """The same rollup in a reactive flow."""
     executed: list[str] = []
     session = _session_with_ops(**_make_ops(executed))
-    builder = OperationGraphBuilder()
+    builder = Builder()
     ids = _build_chain_graph(builder)
     graph = builder.get_graph()
 
-    result = await flow(session, graph, reactive=True, verbose=False)
+    result = await session.flow(graph, reactive=True)
 
     assert ids["last"] in result["failed_operations"]
     assert ids["first"] not in result["failed_operations"]
@@ -133,15 +128,8 @@ async def test_dead_terminal_node_is_rolled_up_as_failed_reactive():
 
 @pytest.mark.asyncio
 async def test_skipped_operation_is_not_reported_as_failed():
-    """A node skipped by an ordinary edge-condition short-circuit is a
-    different outcome from a node that raised; failed_operations must stay
-    orthogonal to skipped_operations."""
-    from lionagi.protocols.graph.edge import Edge, EdgeCondition
-
-    class AlwaysFalseCondition(EdgeCondition):
-        async def apply(self, context: dict) -> bool:
-            return False
-
+    """A node skipped because its condition is false is a different outcome from a node that
+    raised; failed_operations must stay orthogonal to skipped_operations."""
     executed: list[str] = []
 
     async def first(**kw):
@@ -153,13 +141,14 @@ async def test_skipped_operation_is_not_reported_as_failed():
         return "should not run"
 
     session = _session_with_ops(first=first, never=never)
-    builder = OperationGraphBuilder()
+    builder = Builder()
     first_id = builder.add_operation("first", depends_on=[])
-    never_id = builder.add_operation("never", depends_on=[])
+    never_id = builder.add_operation(
+        "never", depends_on=[first_id], when=lambda results, context: False
+    )
     graph = builder.get_graph()
-    graph.add_edge(Edge(head=first_id, tail=never_id, condition=AlwaysFalseCondition()))
 
-    result = await flow(session, graph, parallel=False, verbose=False)
+    result = await session.flow(graph, parallel=False)
 
     assert "never" not in executed
     assert never_id in result["skipped_operations"]
@@ -184,11 +173,11 @@ async def test_non_mapping_response_context_is_rolled_up_as_failed():
         return {"context": "not-a-mapping"}
 
     session = _session_with_ops(first=first, last=bad_context)
-    builder = OperationGraphBuilder()
+    builder = Builder()
     ids = _build_chain_graph(builder)
     graph = builder.get_graph()
 
-    result = await flow(session, graph, parallel=False, verbose=False)
+    result = await session.flow(graph, parallel=False)
 
     assert "first" in executed
     assert "last" in executed
@@ -227,16 +216,16 @@ async def test_failed_predecessor_payload_does_not_reach_a_running_dependent(rea
     session = _session_with_ops(
         good_source=good_source, failed_source=failed_source, dependent=dependent
     )
-    builder = OperationGraphBuilder()
+    builder = Builder()
     good_id = builder.add_operation("good_source", depends_on=[])
     failed_id = builder.add_operation("failed_source", depends_on=[])
     dep_id = builder.add_operation("dependent", depends_on=[good_id, failed_id])
     graph = builder.get_graph()
-    restored = graph.internal_nodes[failed_id]
+    restored = graph[1]
     restored.execution.status = EventStatus.FAILED
     restored.execution.response = {"error": "boom"}
 
-    result = await flow(session, graph, reactive=reactive, verbose=False)
+    result = await session.flow(graph, reactive=reactive)
 
     # Preconditions: without these the assertion below proves nothing.
     assert dep_id in result["completed_operations"]

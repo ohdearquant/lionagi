@@ -181,7 +181,6 @@ Beside what the table lists, each payload on the Session's bus has `branch`, the
 | `command.requested` | `run`, `alias`, `name`, `args` | a tool is asked for |
 | `command.settled` | `run`, `alias`, `name`, `ok`, `reason`, `execution` | its result is there, or it was refused |
 | `flow.operation.queued`, `flow.operation.started`, `flow.operation.completed`, `flow.operation.failed`, `flow.operation.skipped`, `flow.operation.cancelled` | `operation`, `name`, `elapsed`, `parent_id`, `depends_on` | an operation of a flow comes to that state |
-| `flow.operation.paused` | `operation`, `name` | it waits because the flow was paused |
 | `flow.operation.spawned` | `operation`, `name`, `parent_id`, `independent`, `assignee`, `instruction` | another operation added it |
 | `flow.operation.escalated` | `operation`, `name`, `reason`, `route`, `escalation_request` | it asked for help |
 | `inbox.queued` | `actor`, `handle`, `origin` | an actor was asked for something |

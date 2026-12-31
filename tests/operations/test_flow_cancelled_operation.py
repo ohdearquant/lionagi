@@ -9,11 +9,8 @@ import asyncio
 
 import pytest
 
-from lionagi import Session
-from lionagi.operations.node import create_operation
+from lionagi import Operation, Session
 from lionagi.protocols.generic.event import EventStatus
-from lionagi.protocols.graph.edge import Edge
-from lionagi.protocols.graph.graph import Graph
 
 
 @pytest.mark.parametrize("places", [1, 10])
@@ -36,19 +33,20 @@ async def test_nothing_that_waits_for_a_cancelled_operation_or_its_place_starts(
     session = Session()
     for operation in (gone, then, beside):
         session.register_operation(operation.__name__, operation)
-    nodes = [create_operation(name, parameters={}) for name in ("gone", "then", "beside")]
-    nodes[2].branch_id = session.new_branch().id  # so it waits for a place, not for the Branch
-    graph = Graph()
-    for node in nodes:
-        graph.add_node(node)
-    graph.add_edge(Edge(head=nodes[0], tail=nodes[1]))
+    first = Operation(operation="gone")
+    nodes = [
+        first,
+        Operation(operation="then", depends_on=(first.id,)),
+        # on its own Branch, so it waits for a place and not for the Branch
+        Operation(operation="beside", branch_id=session.new_branch().id),
+    ]
 
     async with asyncio.timeout(10):
         if way == "stream":
-            async for _ in session.flow_stream(graph, max_concurrent=places):
+            async for _ in session.flow_stream(nodes, max_concurrent=places):
                 pass
         else:
-            await session.flow(graph, reactive=way == "reactive", max_concurrent=places)
+            await session.flow(nodes, reactive=way == "reactive", max_concurrent=places)
 
     assert ran == ([] if places == 1 else ["beside"])
     started = [event.payload["operation"] for event in session.bus.events("flow.operation.started")]

@@ -4,62 +4,33 @@
 """Tests that cancelled operations and API calls use EventStatus.CANCELLED."""
 
 import asyncio
-from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from lionagi.operations.node import Operation
+from lionagi import Operation, Session
 from lionagi.protocols.generic.event import EventStatus
-
-
-@pytest.mark.slow
-@pytest.mark.asyncio
-async def test_operation_cancelled_status():
-    """Test that cancelled operations have EventStatus.CANCELLED."""
-    branch = MagicMock()
-    branch.id = "test-branch-id"
-
-    started = asyncio.Event()
-
-    async def slow_method(**kwargs):
-        started.set()
-        await asyncio.sleep(100)  # Never completes on its own
-        return "should_not_reach_here"
-
-    branch.chat = slow_method
-    branch.get_operation = MagicMock(return_value=branch.chat)
-
-    op = Operation(operation="chat")
-    op._branch = branch
-
-    task = asyncio.create_task(op.invoke())
-    await asyncio.wait_for(started.wait(), timeout=2.0)  # Wait for task to actually start
-    task.cancel()
-
-    with pytest.raises(asyncio.CancelledError):
-        await task
-
-    # Verify the operation has CANCELLED status
-    assert op.execution.status == EventStatus.CANCELLED
 
 
 @pytest.mark.slow
 @pytest.mark.asyncio
 async def test_cancelled_vs_failed_status():
     """Test that cancelled operations are distinct from failed operations."""
-    # Test failed operation
-    branch = MagicMock()
-    branch.id = "test-branch-id"
+    session = Session()
+    started_cancelled = asyncio.Event()
 
-    async def failing_method(**kwargs):
+    @session.operation()
+    async def failing():
         raise ValueError("This is a failure")
 
-    branch.chat = AsyncMock(side_effect=failing_method)
-    branch.get_operation = MagicMock(return_value=branch.chat)
+    @session.operation()
+    async def slow():
+        started_cancelled.set()
+        await asyncio.sleep(100)
+        return "should_not_reach_here"
 
-    op_failed = Operation(operation="chat")
-    op_failed._branch = branch
-    await op_failed.invoke()  # total: a business failure is captured, not raised
+    # Test failed operation
+    op_failed = Operation(operation="failing")
+    await session.flow([op_failed])  # a business failure is captured, not raised
 
     # Failed operation should have FAILED status
     assert op_failed.execution.status == EventStatus.FAILED
@@ -67,28 +38,13 @@ async def test_cancelled_vs_failed_status():
     assert "This is a failure" in str(op_failed.execution.error)
 
     # Test cancelled operation - use an event to avoid fixed sleeps
-    branch_cancelled = MagicMock()
-    branch_cancelled.id = "test-branch-id-cancelled"
-    started_cancelled = asyncio.Event()
-
-    async def slow_method(**kwargs):
-        started_cancelled.set()
-        await asyncio.sleep(100)
-        return "should_not_reach_here"
-
-    branch_cancelled.chat = slow_method
-    branch_cancelled.get_operation = MagicMock(return_value=branch_cancelled.chat)
-
-    op_cancelled = Operation(operation="chat")
-    op_cancelled._branch = branch_cancelled
-    task = asyncio.create_task(op_cancelled.invoke())
+    op_cancelled = Operation(operation="slow")
+    task = asyncio.create_task(session.flow([op_cancelled]))
     await asyncio.wait_for(started_cancelled.wait(), timeout=2.0)
     task.cancel()
 
-    try:
+    with pytest.raises(asyncio.CancelledError):
         await task
-    except asyncio.CancelledError:
-        pass  # Expected
 
     # Cancelled operation should have CANCELLED status
     assert op_cancelled.execution.status == EventStatus.CANCELLED

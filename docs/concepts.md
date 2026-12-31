@@ -27,7 +27,7 @@ parameters. Tools on files and on the web are in `lionagi.handlers`, and an MCP 
 **Session.** Several Branches together, one of them the default. They share observers, hooks, a memory and a store,
 and can send each other messages that no model sees.
 
-**Flow.** A graph of operations. `Session.flow` runs each once those it depends on are over, and as many at the same
+**Flow.** Operations that wait for each other. `Session.flow` runs each once those it depends on are over, and as many at the same
 time as you allow.
 
 **Store.** Every run is recorded: what was asked, what the model said, each call and its result. The record is in

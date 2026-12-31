@@ -22,8 +22,10 @@ LEAVE = (
     "lionagi.session.branch",
     "lionagi.session.session",
 )
-# and these only inside a function, so that loading a Branch loads neither
-LATER = ("lionagi.operations", "lionagi.session")
+# and these only inside a function, so that loading a Branch loads none of them
+LATER = ("lionagi.operations", "lionagi.session", "lionagi.conversation._flow")
+# loaded by a flow alone, and so free to import what is loaded later
+BY_A_FLOW = "_flow.py"
 
 
 def imported(tree: ast.AST, package: str = "lionagi.conversation", inside: bool = False):
@@ -46,25 +48,27 @@ def within(module: str, names: tuple[str, ...]) -> bool:
     return any(module == n or module.startswith(n + ".") for n in names)
 
 
-def refused(source: str) -> list[str]:
+def refused(source: str, later: tuple[str, ...] = LATER) -> list[str]:
     return [
         module
         for module, inside in imported(ast.parse(source))
-        if within(module, LEAVE) or (within(module, LATER) and not inside)
+        if within(module, LEAVE) or (within(module, later) and not inside)
     ]
 
 
 @pytest.mark.parametrize("path", SOURCES, ids=lambda p: p.name)
 def test_nothing_that_leaves_with_1x_is_imported(path):
-    assert refused(path.read_text()) == []
+    later = () if path.name == BY_A_FLOW else LATER
+    assert refused(path.read_text(), later) == []
 
 
 def test_the_reading_above_finds_each_kind_of_import():
-    assert {"branch.py", "model.py", "_chat.py"} <= {p.name for p in SOURCES}
+    assert {"branch.py", "model.py", "_chat.py", BY_A_FLOW} <= {p.name for p in SOURCES}
     source = """
 import lionagi.service
 from lionagi import _runs
 from lionagi.session.control import LoopControl
+from ._flow import Flow
 if TYPE_CHECKING:
     from lionagi.service import iModel
 class A:
@@ -78,6 +82,7 @@ class A:
         "lionagi.service",
         "lionagi._runs",
         "lionagi.session.control.LoopControl",
+        "lionagi.conversation._flow.Flow",
         "lionagi.operations.chat.chat.chat",
         "lionagi.session.branch",
     ]

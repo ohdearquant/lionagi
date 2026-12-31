@@ -1,39 +1,37 @@
 # Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
-"""Cancellation helpers used outside a running event loop."""
+"""An operation that joins others in a flow."""
 
 from __future__ import annotations
 
 import asyncio
-import inspect
+
+from lionagi import Builder, Session
 
 
-def test_flow_aggregation_wait_reads_metadata():
-    """DependencyAwareExecutor._wait_for_dependencies reads aggregation_sources
-    from operation.metadata (not operation.parameters).
+async def test_a_join_waits_for_every_worker():
+    """The workers end one after the other, the last added first, and the join starts after all."""
+    ended: list[str] = []
+    turns = [asyncio.Event() for _ in range(3)]
+    turns[2].set()
+    session = Session()
 
-    If the executor read from parameters, it would find nothing (since
-    build_fanout_graph stores them in metadata) and skip the aggregation wait,
-    causing the synthesis to fire before workers complete.
-    """
-    from lionagi.operations.flow import DependencyAwareExecutor
+    @session.operation()
+    async def work(number: int, context=None):
+        await turns[number].wait()
+        ended.append(f"worker {number}")
+        if number:
+            turns[number - 1].set()
 
-    # Inspect the source of _wait_for_dependencies
-    source = inspect.getsource(DependencyAwareExecutor._wait_for_dependencies)
+    @session.operation()
+    async def synthesize(context=None):
+        ended.append("join")
 
-    # Must reference operation.metadata.get("aggregation_sources")
-    # (not operation.parameters.get or parameters["aggregation_sources"])
-    assert (
-        'metadata.get("aggregation_sources"' in source
-        or "metadata.get('aggregation_sources'" in source
-    ), (
-        "_wait_for_dependencies must read aggregation_sources from operation.metadata, "
-        "not operation.parameters"
-    )
+    builder = Builder()
+    workers = [builder.add_operation("work", depends_on=[], number=i) for i in range(3)]
+    builder.add_operation("synthesize", depends_on=workers)
 
-    # Must NOT read aggregation_sources from parameters
-    # (a false positive would be parameters having the key — already caught by test 3)
-    assert 'parameters.get("aggregation_sources"' not in source, (
-        "_wait_for_dependencies must not read aggregation_sources from operation.parameters"
-    )
+    await asyncio.wait_for(session.flow(builder.get_graph()), timeout=10)
+
+    assert ended == ["worker 2", "worker 1", "worker 0", "join"]

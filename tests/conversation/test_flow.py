@@ -10,10 +10,8 @@ import pytest
 
 from lionagi.conversation import Branch, Session
 from lionagi.ln.concurrency import CancelScope
-from lionagi.operations.node import create_operation
+from lionagi.operations.node import Operation
 from lionagi.protocols.flow_requests import SpawnRequest
-from lionagi.protocols.graph.edge import Edge
-from lionagi.protocols.graph.graph import Graph
 from lionagi.runtime.runstore import SqliteStore, StoreError
 
 from ._programs import Gate, Kept, echo, settle
@@ -67,16 +65,16 @@ def calls(kind, *after, on=None, **given):
 
 def graph(**rows):
     """The operations by name, each after others or none, and on the Branch it names or none."""
-    made, nodes = Graph(), {}
+    made = {}
     for name, (kind, given, after, on) in rows.items():
-        named = {"reference_id": name}
-        nodes[name] = create_operation(kind, parameters=given, metadata=named)
-        if on is not None:
-            nodes[name].branch_id = on.id
-        made.add_node(nodes[name])
-        for before in after:
-            made.add_edge(Edge(head=nodes[before], tail=nodes[name]))
-    return made
+        made[name] = Operation(
+            operation=kind,
+            parameters=given,
+            name=name,
+            depends_on=tuple(made[before].id for before in after),
+            branch_id=None if on is None else on.id,
+        )
+    return [*made.values()]
 
 
 def a_session(model=echo, store=None, **given):
@@ -225,19 +223,13 @@ async def test_a_branch_the_program_made_tells_it_and_a_clones_words_are_in_the_
     heard, there = [], []
     session, store = a_session(on_turn=heard.append)
     named = session.new_branch(chat_model=echo, on_turn=there.append)
-    kept = {}
-
-    async def over(operation):  # before anything that depends on the operation begins
-        name = operation.metadata["reference_id"]
-        run = (await store.runs())[name]
-        (step,) = await store.steps(run["id"])
-        kept[name] = [m["text"] for m in await store.messages(step["run_id"])]
-
     work = graph(one=asks("one"), two=asks("two", "one"), three=asks("three", on=named))
-    await session.flow(work, on_operation_ended=over)
+    await session.flow(work)
+    (step,) = await store.steps((await store.runs())["two"]["id"])
+    asked, answered, *_ = [m["text"] for m in await store.messages(step["run_id"])]
     assert [turn.text for turn in heard] == ["one", "re: one"]
     assert [turn.text for turn in there] == ["three", "re: three"]
-    assert "two" in kept["two"][0] and kept["two"][1].startswith("re: ")
+    assert "two" in asked and answered.startswith("re: ")
 
 
 async def test_a_branch_with_a_store_of_its_own_keeps_its_runs_there():
@@ -336,16 +328,18 @@ async def test_an_operation_waits_for_the_call_made_on_its_branch_before():
     assert said(named)[::2] == ["mine", "one"]
 
 
-async def test_a_call_a_hook_of_the_flow_makes_on_its_branch_is_a_step():
+async def test_a_call_a_condition_makes_on_the_flows_branch_is_a_step():
     heard = []
     session, store = a_session(on_turn=heard.append)
 
-    async def before(operation):
-        await session.default_branch.chat_and_record("a hook")
+    async def when(results, context):
+        return await session.default_branch.chat_and_record("may it") == "re: may it"
 
-    await session.flow(graph(one=asks("one")), on_operation_starting=before)
+    (one,) = work = graph(one=asks("one"))
+    one.when = when
+    await session.flow(work)
     assert await store.told() == [("chat", [], "success"), ("one", [], "success")]
-    assert [turn.text for turn in heard] == ["a hook", "re: a hook", "one", "re: one"]
+    assert [turn.text for turn in heard] == ["may it", "re: may it", "one", "re: one"]
 
 
 async def test_a_flow_inside_an_operation_of_a_flow():
@@ -373,18 +367,28 @@ async def test_a_flow_inside_an_operation_of_a_flow():
 # --- how a flow ends -------------------------------------------------------------------------------
 
 
+def no_clone(monkeypatch, error):
+    """A flow of `TWO` cannot begin: it gives each a clone."""
+
+    def clone(self, sender=None):
+        raise error
+
+    monkeypatch.setattr(Branch, "clone", clone)
+
+
+TWO = {"one": asks("one"), "two": asks("two")}
+
+
 @pytest.mark.parametrize(
     "error, outcome", [(RuntimeError("stop"), "failed"), (TimeoutError("late"), "timed_out")]
 )
-async def test_a_flow_that_raises_ends_as_its_error_says(error, outcome):
-    async def after(operation):
-        raise error
-
+async def test_a_flow_that_raises_ends_as_its_error_says(error, outcome, monkeypatch):
+    no_clone(monkeypatch, error)
     session, store = a_session()
     with pytest.raises(type(error)) as raised:
-        await session.flow(graph(one=asks("one")), on_operation_ended=after)
+        await session.flow(graph(**TWO))
     assert raised.value is error
-    assert await store.flow() == (outcome, f"{type(error).__name__}: {error}", ended(["one"]))
+    assert await store.flow() == (outcome, f"{type(error).__name__}: {error}", ended())
     assert await session.default_branch.chat("again") == "re: again"
 
 
@@ -494,12 +498,10 @@ async def test_a_store_that_fails_as_a_flow_ends_does_not_hide_why_it_did(monkey
     async def full(*args, **given):
         raise StoreError("the disk is full", "invalid")
 
-    async def after(operation):
-        raise RuntimeError("stop")
-
     monkeypatch.setattr(store, "close_flow", full)
+    no_clone(monkeypatch, RuntimeError("stop"))
     with pytest.raises(RuntimeError, match="stop"):
-        await session.flow(graph(one=asks("one")), on_operation_ended=after)
+        await session.flow(graph(**TWO))
 
 
 # --- a stream --------------------------------------------------------------------------------------
@@ -655,12 +657,10 @@ async def test_a_cancel_that_comes_as_a_flow_closes_waits_for_its_row(stops, mon
         await free.wait()
         await keeps(*args, **given)
 
-    async def after(operation):
-        if stops:
-            raise RuntimeError("stop")
-
+    if stops:
+        no_clone(monkeypatch, RuntimeError("stop"))
     monkeypatch.setattr(store, "close_flow", slow)
-    task = asyncio.create_task(session.flow(graph(one=asks("one")), on_operation_ended=after))
+    task = asyncio.create_task(session.flow(graph(**TWO)))
     await asyncio.wait_for(begun.wait(), 5)
     task.cancel()
     await settle()

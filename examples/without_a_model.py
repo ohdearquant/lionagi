@@ -7,8 +7,7 @@ It needs no key and no network, and each step prints what it did.
 
 import asyncio
 
-from lionagi import Branch, Session
-from lionagi.operations.builder import OperationGraphBuilder
+from lionagi import Branch, Builder, Session
 
 FILES = {"notes.txt": "buy milk", "plan.txt": "ship it"}
 
@@ -49,12 +48,12 @@ async def main() -> None:
     async def fail() -> None:
         raise ConnectionError("no answer")
 
-    builder = OperationGraphBuilder()
+    builder = Builder()
     builder.add_operation("double", depends_on=[], number=21)
     builder.add_operation("fail", depends_on=[])
     graph = builder.get_graph()
     await session.flow(graph)
-    for operation in graph.internal_nodes.values():
+    for operation in graph:
         print("flow:   ", operation.operation, operation.status.value, operation.response)
 
 

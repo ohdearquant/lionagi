@@ -120,7 +120,7 @@ existing warning-level diagnostics remain visible in the CI summary and the
    [docs/governance/standards/deprecation-policy.md](docs/governance/standards/deprecation-policy.md).
 
 5. **Reuse before you create**: prefer existing abstractions
-   (`lionagi.ln` utilities, `Element`/`Node`/`Graph`, `iModel`) over
+   (`lionagi.ln` utilities, `Element`, `iModel`) over
    introducing parallel ones. Prefer LionAGI-native primitives over naked
    stdlib/third-party calls when a local helper exists (`alcall` over
    raw gather loops, `json_dumps`/`fuzzy_json` over direct `json` on
