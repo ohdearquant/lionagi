@@ -13,7 +13,7 @@ from lionagi.libs.schema.as_readable import as_readable
 from lionagi.libs.validate.common_field_validators import validate_model_to_type
 from lionagi.protocols.messages._context import _react_context
 
-from .._answer import declared
+from .._answer import MayReason, declared
 from .._defaults import STANDARD_REMOVED_KWARGS, make_parse_param
 from .._guards import refuse_operable, reject_removed_kwargs
 from ..fields import Instruct
@@ -364,6 +364,8 @@ async def ReActStream(  # noqa: N802  # public name preserves the ReAct acronym
         intermediate_listable,
         intermediate_nullable,
     )
+    if reason:  # a round has its analysis, so a reason beside it is no cause to ask again
+        fms = [MayReason, *fms]
 
     from ..operate.operate import operate
 
@@ -392,7 +394,6 @@ async def ReActStream(  # noqa: N802  # public name preserves the ReAct acronym
         invoke_actions=invoke_actions,
         skip_validation=False,
         clear_messages=clear_messages,
-        reason=reason,
         field_models=fms,
     )
 
@@ -486,7 +487,6 @@ async def ReActStream(  # noqa: N802  # public name preserves the ReAct acronym
             "instruction": new_instruction,
             "chat_param": _cctx,
             "action_param": _actx,
-            "reason": reason,
             "field_models": fms,
         }
 
@@ -512,7 +512,6 @@ async def ReActStream(  # noqa: N802  # public name preserves the ReAct acronym
                     invoke_actions=invoke_actions,
                     skip_validation=False,
                     clear_messages=False,
-                    reason=reason,
                     field_models=fms,
                 )
                 round_count += 1
@@ -541,7 +540,6 @@ async def ReActStream(  # noqa: N802  # public name preserves the ReAct acronym
             invoke_actions=invoke_actions,
             skip_validation=False,
             clear_messages=False,
-            reason=kwargs.get("reason", True),
             field_models=kwargs.get("field_models"),
         )
         round_count += 1

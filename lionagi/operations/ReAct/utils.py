@@ -9,10 +9,12 @@ from ..fields import _FORM
 
 
 class ReActAnalysis(BaseModel):
-    """Chain-of-thought output for one ReAct round: analysis, extension flag, action strategy. Round budget is framed as headroom, not a countdown (avoids early wrap-up)."""
+    """Where the work stands after this round, and whether it needs another."""
 
+    # The model is shown the sentence above and the descriptions below.
     model_config = _FORM
 
+    # The rounds left are framed as headroom, not as a countdown, which made models wrap up early.
     FIRST_EXT_PROMPT: ClassVar[str] = (
         "This is a multi-step task. You have room for up to {extensions} reason-act "
         "rounds — that is headroom to do the job well, not a target to fill or a clock "

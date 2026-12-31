@@ -17,7 +17,7 @@ from lionagi.protocols.messages import ActionRequest, ActionResponse
 from lionagi.runtime.actor import Reply
 from lionagi.runtime.runstore import StoreError
 
-from ._programs import IMAGE, Gate, Kept, New, as_in_1x, dumped, echo, kept, settle
+from ._programs import IMAGE, Gate, Kept, New, as_in_1x, dumped, echo, kept, out, settle
 
 
 class Cat(BaseModel):
@@ -48,19 +48,22 @@ async def test_communicate_asks_and_returns_what_1x_does(asked, answers, returne
     async def ask(branch):
         return await branch.communicate("one", **asked)
 
-    got, sent, messages = await as_in_1x(ask, *answers, system="You count.")
+    form = "response_format" in asked and "skip_validation" not in asked
+    got, sent, messages = await as_in_1x(ask, *answers, system="You count.", form=form)
     assert got == returned and len(sent) == len(answers)
-    assert [kind for kind, _ in messages] == ["System", "Instruction", "AssistantResponse"]
-    assert messages[-1][1] == answers[-1]
+    kinds = [kind for kind, _ in messages]
+    assert kinds == ["System", "Instruction", *["AssistantResponse"] * len(answers)]
+    *said, last = [text for _, text in messages[2:]]  # every turn is on the Branch
+    assert said == answers[:-1]
+    assert json.loads(last) == TOM if form else last == answers[-1]
 
 
 async def test_an_answer_that_never_has_the_form_is_an_error_and_stays():
-    async def ask(branch):
-        return await branch.communicate("one", response_format=Cat, num_parse_retries=1)
-
-    got, sent, messages = await as_in_1x(ask, *[PROSE] * 5)
-    assert got.startswith("ValueError: Failed to parse model response into") and len(sent) > 1
-    assert messages[-1] == ("AssistantResponse", PROSE)
+    made = New(*[PROSE] * 5)
+    with pytest.raises(ValueError, match="^Failed to parse model response into .*no answer"):
+        await made.branch.communicate("one", response_format=Cat, num_parse_retries=1)
+    assert len(made.sent) == 3  # as in 1.x: the answer, and two to repair it
+    assert kept(made.branch)[1:] == [("AssistantResponse", PROSE)] * 3
 
 
 async def test_the_messages_may_be_cleared_first():
@@ -95,7 +98,7 @@ async def test_parse_asks_and_returns_what_1x_does(text, answers, how, returned)
     async def ask(branch):
         return await branch.parse(text, response_format=Cat, max_retries=1, **how)
 
-    got, sent, messages = await as_in_1x(ask, *answers)
+    got, sent, messages = await as_in_1x(ask, *answers, form=bool(answers))
     assert got == returned and messages == [] and bool(sent) == bool(answers)
 
 
@@ -204,32 +207,31 @@ async def test_an_answer_cut_at_the_output_limit_is_not_sent_to_be_written_again
     assert dumped(got) == TOM  # whole as it is
 
 
-async def test_a_message_that_was_written_again_keeps_what_was_said_first():
-    b = New(PROSE, JSON).branch
+async def test_the_message_of_an_answer_is_its_json_and_keeps_what_the_model_wrote():
+    wrote = out("cat", **TOM)
+    b = New(wrote).branch
     await b.communicate("one", response_format=Cat)
     said = b.messages[-1]
-    assert (said.response, said.metadata["original_text"]) == (JSON, PROSE)
+    assert (json.loads(said.response), said.metadata["original_text"]) == (TOM, wrote)
 
 
 # --- one run -------------------------------------------------------------------------------------
 
 
-async def test_an_operation_is_one_run_and_each_model_turn_a_step_of_it():
+async def test_an_operation_is_one_run_and_the_turns_of_its_model_a_step_of_it():
     store = Kept()
     b = Branch(chat_model=New(PROSE, JSON), store=store)
     assert dumped(await b.communicate({"who": "Tom"}, response_format=Cat)) == TOM
-    run, *turns = store.opened
+    run, asked = store.opened
     row = await store.result(run)
     assert (row["profile"], row["outcome"], row["turns"]) == ("operation.communicate", "success", 0)
     assert json.loads(row["output"]) == TOM
     assert (await store.history(run))[0].content == '{"who": "Tom"}'
     assert [(s["run_id"], s["idx"], s["outcome"]) for s in await store.steps(run)] == [
-        (turns[0], 0, "success"),
-        (turns[1], 1, "success"),
+        (asked, 0, "success")
     ]
-    assert store.closed == [*turns, run] and len(turns) == 2
-    # the answer is the first turn's, as it was asked for again without being a turn of the conversation
-    assert b.messages[-1].metadata["run"] == turns[0]
+    assert store.closed == [asked, run] and (await store.result(asked))["turns"] == 2
+    assert [m.metadata["run"] for m in b.messages[1:]] == [asked, asked]
 
 
 async def test_an_operation_that_needs_no_model_is_a_run_with_no_step():
@@ -294,10 +296,10 @@ async def test_an_operation_that_fails_or_is_cancelled_is_so_on_its_row():
 
 async def test_a_repair_the_store_did_not_take_stops_the_operation():
     class Full(Kept):
-        async def open(self, run, **how):
-            if len(self.opened) == 2:
+        async def call_open(self, run, turn, model, view):
+            if turn == 2:
                 raise StoreError("the disk is full", "invalid")
-            await super().open(run, **how)
+            return await super().call_open(run, turn, model, view)
 
     b = Branch(chat_model=New(PROSE, JSON), store=Full())
     with pytest.raises(StoreError, match="the disk is full"):
@@ -382,11 +384,12 @@ async def test_a_turn_names_the_model_that_answered(monkeypatch):
     assert told[-1].model == "m-2026-12"  # as the provider says
 
 
-async def test_an_answer_written_again_is_told_once_as_it_is_kept():
+async def test_each_turn_on_the_way_to_an_answer_is_told_as_it_is_kept():
     told = []
-    b = Branch(chat_model=New(PROSE, JSON), on_turn=told.append)
+    b = Branch(chat_model=New(PROSE, out("cat", **TOM)), on_turn=told.append)
     await b.communicate("one", response_format=Cat)
-    assert [(turn.role, turn.text) for turn in told] == [("user", "one"), ("assistant", JSON)]
+    assert [turn.role for turn in told] == ["user", "assistant", "assistant"]
+    assert [turn.text for turn in told[:2]] == ["one", PROSE] and json.loads(told[2].text) == TOM
 
 
 async def test_what_is_not_recorded_is_not_told():

@@ -39,10 +39,10 @@ def get_weather(city: str) -> dict:
 
 @pytest.mark.asyncio
 async def test_invalid_tool_response_handling():
-    """A malformed action result reaches operate's filter before finalization."""
+    """A call that came to nothing is left out of the results."""
     request = {"function": "multiply", "arguments": {"a": 6, "b": 7}}
     branch = tool_branch([{"action_requests": [request]}], [multiply], "Handled error")
-    with patch("lionagi.operations.act.act.act", new=AsyncMock(return_value=[None])) as mock_act:
+    with patch("lionagi.operations.act.act._act", new=AsyncMock(return_value=None)) as mock_act:
         result = await branch.ReAct(
             instruction="Test invalid action response",
             tools=True,
@@ -54,10 +54,9 @@ async def test_invalid_tool_response_handling():
     assert not getattr(result[0], "action_responses", None)
     assert result[-1].answer == "Handled error"
     mock_act.assert_awaited_once()
-    requests = mock_act.await_args.args[1]
-    assert len(requests) == 1
-    assert requests[0].function == "multiply"
-    assert requests[0].arguments == {"a": 6, "b": 7}
+    request = mock_act.await_args.args[1]
+    assert request.function == "multiply"
+    assert request.arguments == {"a": 6, "b": 7}
     assert len(ScriptedBranch.calls(branch)) == 2
 
 

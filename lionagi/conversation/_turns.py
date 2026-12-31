@@ -53,8 +53,7 @@ class Turn:
     message it keeps, which has the guidance, the context and the images too. `run` is the id of the run the
     turn is part of, and `ended` when it was over, in seconds since the epoch. The rest is of a model's turn:
     the `calls` it made, the `model`'s name, the `usage` as the provider reported it and the `cost` in US
-    dollars, each None when nobody said. They are of the call that answered: one that wrote the answer again,
-    in the form asked for, is a step of the run and has its own.
+    dollars, each None when nobody said. An operation that asks its model more than once has a turn for each.
     """
 
     role: Literal["user", "assistant"]

@@ -670,26 +670,33 @@ class Branch(Element, Relational):
         next two messages with `record`. `defaults` are options for a model that takes any."""
         from ._chat import chat, iModel
 
+        asked, given = self._request(instruction, param)
+        if isinstance(given["model"], iModel):
+            given["options"] = {**(defaults or {}), **given["options"]}
+        shown = given.pop("shown")
+        return asked, await chat(self, asked, progression=shown, record=record, **given)
+
+    def _request(
+        self, instruction: Instruction | JsonValue, param: ChatParam, *, form: bool = True
+    ) -> tuple[Instruction, dict[str, Any]]:
+        """What an operation asks, and the model, the options and the messages shown it asks with. The
+        instruction holds the form of the answer unless `form` is false."""
         given = param.to_dict()
         _count_shown(given.pop("include_token_usage_to_model", False))
-        shown = given.pop("progression", None)
-        model = given.pop("imodel", None) or self.chat_model
-        options = given.pop("imodel_kw", None) or {}
-        if isinstance(model, iModel):
-            options = {**(defaults or {}), **options}
+        asks = {
+            "shown": given.pop("progression", None),
+            "model": given.pop("imodel", None) or self.chat_model,
+            "options": given.pop("imodel_kw", None) or {},
+        }
+        if not form:
+            given = {k: v for k, v in given.items() if k not in ("response_format", "structure")}
         if not given.get("images") and given.get("image_detail") == "auto":
             del given["image_detail"]
         # an empty value is nothing the caller gave, and would erase what an Instruction holds
         asked = _instruction_of(instruction, **{k: v for k, v in given.items() if v})
-        answer = await chat(
-            self,
-            asked,
-            progression=shown,
-            model=model,
-            options=options,
-            record=record,
-        )
-        return asked, answer
+        if not form and asked.content.response_format is not None:
+            asked.content = asked.content.with_updates(response_format=None, structure=None)
+        return asked, asks
 
     # --- operations --------------------------------------------------------------------------
 
@@ -714,10 +721,10 @@ class Branch(Element, Relational):
         clear_messages: bool = False,
         **kwargs: Any,
     ) -> BaseModel | dict[str, Any] | str | None:
-        """Asks the model and records the two messages: the answer's text, or what it holds in the form of
-        `response_format` or `request_fields`. An answer that does not have the form is sent once more, to be
-        written in it, up to `num_parse_retries` times. No tool is offered. Any other keyword is an option of
-        the request."""
+        """Asks the model and records what is said: the answer's text, or what it holds in the form of
+        `response_format` or `request_fields`. A model whose answer does not have the form is told what is
+        wrong with it and answers again, `num_parse_retries` + 1 times at most. No tool is offered. Any other
+        keyword is an option of the request."""
         from lionagi.operations.communicate.communicate import communicate, prepare_communicate_kw
 
         from ._operation import operation
@@ -763,8 +770,9 @@ class Branch(Element, Relational):
         strict: bool = False,
         response_format: type[BaseModel] | BaseModel | dict[str, Any] | None = None,
     ) -> BaseModel | dict[str, Any] | str | None:
-        """What `text` holds in the form of `response_format`. The model is asked, up to `max_retries` times,
-        only for a text that does not have the form as it is. No message is added."""
+        """What `text` holds in the form of `response_format`. The model is asked only for a
+        text that does not have the form as it is, and up to `max_retries` times again. No message is
+        added."""
         from lionagi.operations.parse.parse import parse, prepare_parse_kws
 
         from ._operation import operation
@@ -937,14 +945,18 @@ class Branch(Element, Relational):
         middle: Middle | None = None,
         **kwargs: Any,
     ) -> BaseModel | dict[str, Any] | str | None:
-        """Asks the model once, for an answer in the form of `response_format`, and with `actions` calls the
-        tools it asks for. The answer is returned with their results as its `action_responses`, and all of it
-        is recorded.
+        """Asks the model for an answer in the form of `response_format`. With `actions` it may call tools
+        before it answers: it sees what they gave, and goes on until it has answered, for five turns at most.
+        The answer is returned with the calls as its `action_requests` and their results as its
+        `action_responses`, and all of it is recorded. When nothing is asked for but `actions`, the first turn
+        that says something or calls a tool is the last.
 
         `tools` are the tools the model is offered, every one of the Branch when left out. A call for any
-        other is refused, and the refusal is its result. `reason` and the fields of the classes in
-        `field_models` are asked for beside the fields of the format. `middle` takes the place of the model's
-        turn. Any other keyword is an option of the request.
+        other is refused, and the refusal is its result. With `invoke_actions=False` no tool is run, and the
+        calls are the program's to make. `reason` and the fields of the classes in `field_models` are asked
+        for beside the fields of the format. An answer that does not have the form after the last turn is
+        returned as its text; `handle_validation` may ask for an error or None in its place. `middle` takes
+        the place of the model's turns. Any other keyword is an option of the requests.
         """
         from lionagi.operations.operate.operate import operate, prepare_operate_kw
 
