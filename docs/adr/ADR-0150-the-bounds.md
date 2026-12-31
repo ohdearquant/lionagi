@@ -242,8 +242,7 @@ refuse, and the caller receives the value it judged.
   holds. A call's row keeps only a figure that serves; a run read as spent closes its row with no
   cost, as the store takes no NaN. The bench's cost cap reads the same
   (`test_a_reported_cost_that_is_not_an_int_or_float_of_zero_or_more_reads_as_spent`,
-  `test_a_malformed_cost_reaches_no_row_and_the_run_still_closes`,
-  `test_a_malformed_cost_figure_stops_a_capped_run_as_spent`).
+  `test_a_malformed_cost_reaches_no_row_and_the_run_still_closes`).
 - **S8**: Amended 2026-12-28. `accept` approves with None or True. A text refuses and is the reason;
   any other answer, `False` and a model among them, refuses with a reason that names its class. Before,
   an answer it did not know approved the output, and an `Output` it returned replaced what it judged

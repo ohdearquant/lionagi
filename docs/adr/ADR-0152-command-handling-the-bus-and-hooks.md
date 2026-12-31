@@ -10,7 +10,7 @@
 > **Superseded in part by [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) D3.** The runtime keeps no notes; a host offers them as a tool. Where this record names the note store a handler's `Context` carries, or a note that `Context.get` reads (S6), it describes lion1's.
 >
 > **Shell hooks are lion1's too.** Its `hub/` did not move (ADR-0147 A3), so `hooks.toml` and the commands it
-> runs, C7 to C10, D3, S4 and S5, describe lion1's. A hook here is a function: `Actor.before`, `Actor.after`, and
+> runs, C7 to C10, D3 and S3 to S5, describe lion1's. A hook here is a function: `Actor.before`, `Actor.after`, and
 > those of [ADR-0161](ADR-0161-hooks-and-events-of-a-session.md).
 
 ## Context
@@ -231,7 +231,7 @@ knows nothing of files.
 costs less than a missing one.
 
 - **Landing evidence**: `tests/runtime/test_actor.py`, `tests/runtime/test_actor_hooks.py`,
-  `tests/runtime/test_actor_effects.py`, `tests/test_swe_solve.py`. The replacement rebuilt from its fields
+  `tests/runtime/test_actor_effects.py`. The replacement rebuilt from its fields
   (S8):
   `test_a_before_hooks_replacement_is_a_dict_or_the_specs_instance_rebuilt_through_its_validator`,
   `test_a_replacement_of_another_class_or_one_its_spec_refuses_is_the_hooks_refusal`,

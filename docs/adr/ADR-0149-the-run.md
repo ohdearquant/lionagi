@@ -197,8 +197,8 @@ value.
   `test_a_second_cancel_while_the_abort_reaps_still_lands_the_cancelled_result_and_unregisters`,
   `test_a_cancel_during_a_defects_reap_ends_the_run_cancelled_with_the_defect_as_its_cause`.
 - **S6**: A program's walk settles every command it launched before its `OUT{}` assembles, one the
-  output does not name included, for its notes are written as their commands settle
-  ([ADR-0155/D3](ADR-0155-the-program.md)). Such a command holds `Success` to the time budget.
+  output does not name included: every command a program reaches runs
+  ([ADR-0155/C6](ADR-0155-the-program.md)). Such a command holds `Success` to the time budget.
   Past it the run has no output: an `OUT{}` assembled then is refused for the spent budget and
   counts as any refusal, so the run ends out of time or `Refused` at `max_refusals`. One whose field
   still computes at the deadline is cut with its turn, no refusal

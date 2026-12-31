@@ -8,9 +8,9 @@
 - **Relations**: migrated whole from lion1's record 0008 by [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) Amendment 1 A7; extends [ADR-0151](ADR-0151-the-language.md), [ADR-0152](ADR-0152-command-handling-the-bus-and-hooks.md), [ADR-0154](ADR-0154-the-record-the-view-and-the-notes.md)
 
 > **Superseded in part by lionagi ADR-0147 D3.** The runtime keeps no notes, so a program has no
-> note assignment and no `note["key"]` read: C4 and the note writes of D3 are withdrawn. A program
-> writes a host's notes only through that host's commands, such as `note.put` from lion1's `hub/notes.py`.
-> The rest of the program form stands.
+> note assignment and no `note["key"]` read: C4 is withdrawn, and what the other clauses said of a note or
+> of the write to one is taken out of them. A program writes a host's notes only through that host's
+> commands. The rest of the program form stands.
 
 ## Context
 
@@ -24,8 +24,7 @@ The dispatcher is already a dataflow executor: one task per command, a reference
 waits for it to settle, a pointer is dereferenced at execution time, and `OUT{}` waits for what it
 names ([ADR-0152/C1](ADR-0152-command-handling-the-bus-and-hooks.md)).
 
-Missing above it: expressions over values, control flow, a result written to a note instead of the
-view, and a reading that fixes small slips without executing a message it could not read.
+Missing above it: expressions over values, control flow, and a reading that fixes small slips without executing a message it could not read.
 
 The grammar exists as a parser with no evaluator and no consumer: the symbolic phase of the `krons`
 LNDL package (lexer, Pratt parser, AST with `if`/`elif`/`else` by indent, inline `if`, `return`,
@@ -45,8 +44,8 @@ dispatcher. Source: `lionagi/runtime/lndl.py`, `Actor._dispatch` and `_perform` 
   runs the block's lexical suffix.
 - **expression**: a computation over values, evaluated by the runtime when its node executes (C3).
 - **repair catalogue**: the closed list of normalisations applied before compilation (C2).
-- **consumed result**: a RESULT whose only readers are other nodes or a note assignment, and that
-  `OUT{}` does not name.
+- **consumed result**: a RESULT whose only readers are other nodes, and that `OUT{}` does not
+  name.
 - **`language`**: the profile's choice, `core` (the tag form) or `program`.
 
 ## Assumptions
@@ -78,14 +77,17 @@ settled nodes settled: the check refuses, it does not roll back.
 
 ### C2: Fuzzy reading is a normalisation pass with a closed catalogue, and every repair is named _(enforced: mechanical)_ ^c2
 
-- **Subject**: every message before compilation.
+- **Subject**: every program before it is compiled. The tag form's readings are
+  [ADR-0151/C3](ADR-0151-the-language.md)'s.
 - **Violated when**: a repair outside the catalogue is applied, a repair is applied silently, or a
   repaired message that still does not compile runs.
 
-A message that does not read as written is read again with a fixed list of repairs: missing closers,
-line breaks inside a string, a missing comma. The fewest that make it read are applied, and one no
-repair makes readable is refused as it was written. Every applied repair rides the next notification
-([ADR-0153/C2](ADR-0153-the-notification.md)).
+A program that does not read as written is read again with a fixed list of repairs, in this order:
+missing closers, line breaks inside a string, a missing comma. Each is tried alone, then two together,
+then all three, and the first that reads is taken: so the fewest repairs are applied, and between as
+many the order of the list decides. One that no repair makes readable is refused as it was written. The
+line a repair changed rides the next notification as it was read
+([ADR-0153/C2](ADR-0153-the-notification.md)), so a model that meant something else can say so.
 
 A name is never repaired: the nearest known name is not the meant one when that is absent from the
 subset. An unknown name refuses the message and is measured against the nearest known one (D2).
@@ -97,17 +99,18 @@ subset. An unknown name refuses the message and is measured against the nearest 
   call anything that is not a command node.
 
 The expression language is the symbolic grammar's: a pointer `*a`, field access `.title`, index
-`[0]`, `+ - * /`, comparisons, `and`, `or`, `not`, literals, `note["key"]`, an inline `a if c else
-b`. One comprehension is added, `(x for x in *r if x.score > 0.8)`.
+`[0]`, `+ - * /`, comparisons, `and`, `or`, `not`, literals, an inline `a if c else b`. One comprehension is added, `(x for x in *r if x.score > 0.8)`.
 
 The runtime's evaluator (never `eval`) computes it when its node executes; a pending reference
 waits. Values are data (scalars, strings, lists, dicts, Spec fields); access and indexing never
 call. A type error settles the node `invalid`, naming both. The only loop is the comprehension,
-whose name a `DO` inside it reads; a call is a command node, `DO name(...)` (C6). `note["key"]` is
-read once per node: one expression, one version. A build past 100,000 characters and items settles
-`invalid`.
+whose name a `DO` inside it reads; a call is a command node, `DO name(...)` (C6). A build past 100,000
+characters and items settles `invalid`.
 
 ### C4: A command's result may be assigned to a note, and then it is not in the view _(enforced: mechanical)_ ^c4
+
+> **Removed by [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) D3.** The runtime keeps no notes; this section
+> describes lion1's.
 
 - **Subject**: every assignment `note.key = ...` and `note.key.path = ...`.
 - **Violated when**: a note assignment renders its value in the view, a note is written before its
@@ -126,11 +129,10 @@ claims no write.
 ### C5: The view is curated: consumed intermediates render as placeholders _(enforced: mechanical)_ ^c5
 
 - **Subject**: every RESULT produced by a program.
-- **Violated when**: a result consumed only by other nodes or by a note renders in full, or a result
-  the program left unconsumed is hidden.
+- **Violated when**: a result consumed only by other nodes renders in full, or a result the program
+  left unconsumed is hidden.
 
-A RESULT that another node consumed, or that a note assignment took, renders as a placeholder in the
-turn it lands; a RESULT nothing consumed renders in full as today, and so does what `OUT{}` names.
+A RESULT that another node consumed renders as a placeholder in the turn it lands; a RESULT nothing consumed renders in full as today, and so does what `OUT{}` names.
 The model asks to see a consumed value by pointing at it or by `context.show`. This is a rendering
 rule, not a record rule: the record holds every value whole
 ([ADR-0154/C2](ADR-0154-the-record-the-view-and-the-notes.md)).
@@ -144,10 +146,9 @@ rule, not a record rule: the record holds every value whole
 A program is written in a fenced block, statements by line, blocks by indent:
 
 ```text
-note["book1"] = {title: "…", description: "…", author: "…"}
-similar = search_similar(input=*note["book1"].title + " " + *note["book1"].description, candidates=*catalog)
-chosen = *similar if *similar != [] else DO search_similar(input=*note["book1"].title, candidates=*catalog)
-note["book1"]["similar"] = *chosen
+book1 = {title: "…", description: "…", author: "…"}
+similar = search_similar(input=*book1.title + " " + *book1.description, candidates=*catalog)
+chosen = *similar if *similar != [] else DO search_similar(input=*book1.title, candidates=*catalog)
 OUT{similar_books: (b for b in *chosen if b.similarity > 0.8)}
 ```
 
@@ -223,11 +224,10 @@ name so the bench can say which slips models make.
   `test_every_unknown_command_in_a_message_is_named_and_measured_not_only_the_first`. A run keeps
   `repairs` by name, and `misnamed` as name, nearest known name and Levenshtein distance.
 
-### D3: Note assignment and view curation in the dispatcher's settle ^d3
+### D3: View curation in the dispatcher's settle ^d3
 
-Serves C4 and C5. At settle the node's target is read: a note path writes the store. A RESULT counts
-as consumed once a reader settled ok or its note was written. The runtime's hide, dated at that
-settle or write, rides the next notification, or the closure when no turn follows
+Serves C5. A RESULT counts as consumed once a reader settled ok. The runtime's hide, dated at that
+settle, rides the next notification, or the closure when no turn follows
 ([ADR-0153/C1](ADR-0153-the-notification.md)); directives fold by date, so a later `context.show`
 stands over it ([ADR-0154/C3](ADR-0154-the-record-the-view-and-the-notes.md)). A reader in an untaken branch, or failed,
 consumes nothing. A RESULT `OUT{}` names is never consumed; a consumed RESULT renders as a
@@ -239,7 +239,6 @@ placeholder.
   `test_the_consumed_hide_survives_the_log_as_a_directive`,
   `test_the_context_figure_counts_a_consumed_result_as_its_placeholder`,
   `test_a_result_read_through_a_value_is_consumed_only_when_the_values_reader_settles_ok`,
-  `test_a_failed_producer_writes_nothing_and_the_assignment_is_told_not_written`,
   `test_a_show_later_in_the_same_program_stands_over_the_hide_of_what_it_consumed`,
   `test_a_show_dated_with_the_branch_that_consumed_its_target_stands_over_the_hide` (a consumption
   precedes the entry it is dated at). The hide rides the notification's `meta["consumed"]`, beside
@@ -249,9 +248,8 @@ placeholder.
 ### D4: A value is bound for the run, and a computed one rides the record ^d4
 
 Serves C3 and C6. A name is bound once; a value nothing has read stays bound past its turn. Its
-first reader computes it, after the note writes before that reader; the walk reads a branch or an
-output as it reaches it, a command's arguments when it starts; a write naming it comes after it,
-reached or not. The notification, or the closure, carries an unread value as its expression (`meta["bound"]`), a
+first reader computes it; the walk reads a branch or an output as it reaches it, a command's arguments
+when it starts. The notification, or the closure, carries an unread value as its expression (`meta["bound"]`), a
 computed one as its value (`meta["values"]`); a replay binds both, running nothing. A failed
 computation binds its failure.
 
@@ -259,14 +257,8 @@ computation binds its failure.
   `test_a_value_nothing_read_stays_bound_into_later_turns_and_its_name_stays_taken`,
   `test_a_value_computed_on_the_record_resolves_after_the_log_replays_it_and_nothing_runs_again`,
   `test_a_value_whose_computation_failed_stays_failed_and_what_it_ran_never_runs_again`,
-  `test_a_value_bound_by_an_earlier_turn_reads_after_the_reading_programs_own_note_writes`,
-  `test_a_value_bound_this_turn_reads_after_the_note_writes_before_its_first_reader_too`,
-  `test_a_write_that_reads_a_value_comes_after_the_value_so_a_later_reader_never_waits_on_itself`,
   `test_a_value_nothing_read_is_bound_again_after_the_log_replays_it_and_reads_as_it_would_have`. A
-  reader holds only the writes of the notes it reads, through the values it reads too:
-  `test_a_reader_holds_only_the_writes_of_the_notes_it_reads_however_many_the_program_makes`,
-  `test_a_value_holds_only_the_writes_of_the_notes_it_reads_whatever_its_first_reader_holds`. A last
-  turn's values are on the closure:
+  last turn's values are on the closure:
   `test_a_replay_binds_and_hides_what_a_last_turn_left_on_the_closure`.
 
 ## Alternatives
@@ -312,8 +304,7 @@ computation binds its failure.
   `test_an_output_field_that_runs_past_the_deadline_between_two_yields_commits_nothing`,
   `test_the_runs_deadline_cancels_a_command_whose_argument_is_still_a_long_comprehension`,
   `test_the_runs_deadline_stops_a_branch_test_or_an_output_field_still_in_a_long_comprehension`,
-  `test_a_value_whose_reader_the_deadline_cancelled_stops_computing_before_the_run_returns`,
-  `test_a_walk_whose_settle_raises_still_stops_the_value_it_was_computing` and
+  `test_a_value_whose_reader_the_deadline_cancelled_stops_computing_before_the_run_returns` and
   `test_a_walk_whose_settle_raises_stops_a_value_waiting_on_something_no_budget_ends` pin it.
 - **S8**: The run's time budget is the only bound on a comprehension's total work: without one it is
   unbounded by design, and no number of rejected items stops it, while the items it keeps stop it at
@@ -340,36 +331,17 @@ computation binds its failure.
   that landed after the deadline fired beside it. It stays on the run's `refused` list; the spent
   budget ends the run before a notification tells it, and the closure names the outcome and the
   cancelled commands, no refusal.
-  `test_a_timeout_error_from_a_store_read_is_that_error_not_the_time_budget_spent`,
   `test_the_runs_deadline_stops_a_branch_test_or_an_output_field_still_in_a_long_comprehension`,
   `test_a_walk_a_grant_missed_names_the_budget_it_ran_under_and_the_late_grant`,
   `test_the_same_walk_without_the_grant_is_cut_at_the_deadline_it_began_with` and
   `test_a_walk_a_grant_reached_in_time_names_the_raised_budget_when_it_runs_out` pin it.
-- **S11**: The deadline lands at the walk's next yield. A write reached after the walk's own
-  deadline fired, or the budget is spent, is refused as spent before anything of it runs: no command
-  is launched, no argument evaluated and no hook called, whatever a later grant did or its
-  evaluation would raise. It commits nothing and consumes no result it read; the turn is refused as
-  the budget spent, once however many writes were cut.
-  `test_a_write_reached_past_the_deadline_with_nothing_yielding_commits_nothing`,
-  `test_a_write_reached_past_the_deadline_launches_no_command_and_runs_no_hook`,
-  `test_a_write_reached_past_the_deadline_is_refused_as_spent_whatever_its_evaluation_would_raise`,
-  `test_a_write_queued_with_time_left_is_refused_as_spent_whatever_its_evaluation_raises`,
-  `test_a_write_waiting_when_the_walk_expired_commits_nothing_whatever_a_late_grant_did`,
-  `test_a_write_refused_for_the_spent_budget_consumes_none_of_the_results_it_read` and
-  `test_a_write_on_a_spent_budget_and_the_walks_cut_in_a_comprehension_refuse_the_turn_once` pin it.
-- **S12**: A write the settlement's deadline cuts while waiting for its command is the budget spent,
-  told once with the settlement's budget. A cut command no write waits for is a cancelled result. A
-  grant landing after the cut, or as it fires, moves no deadline; the refusal names the walk's
-  budget and the late grant. A synchronous grant holding the loop past the deadline fires the limit;
-  a write queued behind it finds the walk spent.
-  `test_a_write_the_settlement_cut_while_it_waited_for_its_command_is_refused_as_spent_once`,
-  `test_a_write_the_settlement_cut_after_a_grant_names_the_budget_the_settlement_ran_under`,
-  `test_a_write_the_settlement_cut_names_the_budget_it_ran_under_when_a_grant_lands_after_the_cut`,
-  `test_a_grant_landing_as_the_settlements_deadline_fires_is_named_beside_the_budget_it_ran_under`,
-  `test_a_grant_whose_callback_held_the_loop_past_the_deadline_lands_late_and_cuts_the_walk`,
-  `test_a_write_queued_behind_a_grant_that_held_the_settlement_past_its_deadline_commits_nothing`
-  and `test_a_command_the_settlement_cut_is_a_cancelled_result_and_not_a_refusal_of_the_turn` pin
-  it.
+- **S11**: The deadline lands at the walk's next yield. An output field that runs on past it commits
+  nothing, and the turn is refused as the budget spent (S7).
+- **S12**: A command the settlement's deadline cuts is a cancelled result, and no refusal of the turn. A
+  grant landing after the cut, or as it fires, moves no deadline. A synchronous grant that holds the
+  loop past the deadline lands late, and the walk is cut.
+  `test_a_command_the_settlement_cut_is_a_cancelled_result_and_not_a_refusal_of_the_turn` and
+  `test_a_grant_whose_callback_held_the_loop_past_the_deadline_lands_late_and_cuts_the_walk` pin it.
 - **S13**: A command gets its own copy of the stored list or dict a pointer names (ADR-0154/C1), so
   it changes no part of a list, dict, comprehension or `OUT{}` counted before it: each part counts
   once, as it lands. The output is a copy as a capture is; anything but a string, list, tuple or
@@ -380,17 +352,15 @@ computation binds its failure.
 - **S14**: A key written again gives back what it landed as. The output's copy is the program's
   candidate; hooks and `accept` may rewrite it after. A failed copy (a model's copy raising, too deep
   a nesting) refuses the turn; the run goes on. An output built before a late grant commits under the
-  raised bound only if no write was cut or refused as spent (S9, S12).
+  raised bound (S9).
   `test_a_field_of_out_written_twice_counts_by_its_value_at_the_time_as_a_dict_literals_key_does`,
-  `test_an_output_built_before_a_late_grant_commits_under_the_raised_bound_when_no_write_was_cut`,
-  `test_an_output_built_before_a_late_grant_commits_nothing_when_the_settlement_cut_a_write` and
+  `test_an_output_built_before_a_late_grant_commits_under_the_raised_bound_when_no_write_was_cut` and
   `test_an_output_that_cannot_be_copied_refuses_the_turn_and_the_run_goes_on` pin it.
 - **S15**: A command the walk launched is refused before its handler starts once the walk's or the
   settlement's deadline fired, whatever bound a later grant raised. One queued behind a synchronous
   grant that held the loop past the deadline runs no handler, though the run's bound reads unspent
-  by then. The refusal is the command's own result; a write waiting on it is refused as spent (S11).
-  `test_a_command_a_write_queued_behind_a_held_grant_names_never_enters_its_handler` and
-  `test_a_command_queued_behind_a_held_grant_is_refused_alone_and_the_output_commits` pin it.
+  by then. The refusal is the command's own result, and the output commits.
+  `test_a_command_queued_behind_a_held_grant_is_refused_alone_and_the_output_commits` pins it.
 - **S16**: A whole number past 64 bits counts toward the size limit as its digits, one for every
   three bits, and a product of two whole numbers that would pass the limit is refused before it is
   built. A number was one item before, whatever its length: a program squaring one for twenty lines

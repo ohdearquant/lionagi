@@ -164,4 +164,4 @@ diagnostics on the record (ADR-0149/C4).
   run, and a resumed chat saw a consumed RESULT whole and could not name a value of that turn.
   `test_a_run_that_ends_by_an_outcome_closes_its_record_with_the_outcome`, one per outcome, and
   `test_a_run_that_aborts_appends_no_closure` pin it;
-  `test_the_closure_rides_the_log_and_a_resumed_chat_folds_it_into_its_first_view` pins the resume.
+  `test_a_replay_binds_and_hides_what_a_last_turn_left_on_the_closure` pins what a resumed run reads of it.
