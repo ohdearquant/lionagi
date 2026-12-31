@@ -189,6 +189,14 @@ def test_the_settings_of_a_model_are_always_written():
     assert asked["chat_model"] == data["chat_model"]
 
 
+@pytest.mark.parametrize("gone", ["include_logs", "include_log_config"])
+@pytest.mark.parametrize("mode", ["python", "json", "db"])
+def test_the_logs_cannot_be_asked_for(mode, gone):
+    branch = Branch(chat_model="openai/m")
+    with pytest.raises(TypeError, match=rf"unexpected keyword argument '{gone}'"):
+        branch.to_dict(mode=mode, **{gone: True})
+
+
 async def test_a_clone_writes_which_branch_it_is_of():
     branch = New(system="Be brief.", user="someone").branch
     told = {
