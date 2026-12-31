@@ -68,10 +68,11 @@ class _IndependentCall:
     the operations it dispatches on its root Branch write none of their own.
     """
 
-    __slots__ = ("_branch", "_counted", "_nested", "_run_id", "_stream", "_token")
+    __slots__ = ("_branch", "_counted", "_further", "_nested", "_run_id", "_stream", "_token")
 
-    def __init__(self, branch: Branch, *, stream: bool = False) -> None:
+    def __init__(self, branch: Branch, *, stream: bool = False, further: int = 0) -> None:
         self._branch = branch
+        self._further = further  # the functions around the entry point that await it
         self._counted = False
         self._nested = False
         self._run_id: str | None = None
@@ -102,7 +103,7 @@ class _IndependentCall:
     async def __aenter__(self) -> _IndependentCall:
         # Awaited by the entry point itself, or by a stream's body at its first step, so
         # stacklevel 3 is the line that called the entry point or took that step.
-        self._admit(3)
+        self._admit(3 + self._further)
         if not self._nested:
             try:
                 self._run_id = (await self._runs().begin()).run_id

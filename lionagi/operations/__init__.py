@@ -29,4 +29,5 @@ __all__ = (
 )
 
 module_leaves(__name__)
+module_leaves(f"{__name__}.flow")  # which the function of that name hides from the line above
 del module_leaves

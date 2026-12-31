@@ -1,6 +1,8 @@
 # Copyright (c) 2023-2025, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
+import functools
+import inspect
 import threading
 from collections import deque
 from typing import Any, Generic, Literal, TypeVar
@@ -15,6 +17,7 @@ from pydantic import (
 from typing_extensions import Self
 
 from lionagi._errors import ItemExistsError, RelationError
+from lionagi._removed import warn_removed
 from lionagi.ln._utils import quick_factory
 from lionagi.ln._utils import synchronized as _graph_synchronized
 
@@ -52,9 +55,6 @@ class Graph(Element, Relational, Generic[T]):
 
     @model_validator(mode="after")
     def _validate_node_mapping(self) -> Self:
-        # 2.0.0 holds them in a dict by id, which loops over the ids (ADR-0162 D8).
-        self.internal_nodes._said_as = "Graph.internal_nodes"
-        self.internal_edges._said_as = "Graph.internal_edges"
         self.node_edge_mapping = {}
         self._predecessor_cache = {}
         self._successor_cache = {}
@@ -529,3 +529,44 @@ class Graph(Element, Relational, Generic[T]):
 
 
 # File: lionagi/protocols/graph/graph.py
+
+
+# 2.0.0 has no graph, and a program that never names this class reads one from its builder (ADR-0164). So each use
+# a program makes of it is said. lionagi's own are not.
+
+
+class _Held:
+    """A field of a graph, which is kept in the graph's `__dict__` as pydantic does it."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+    def __get__(self, graph: Any, owner: type | None = None) -> Any:
+        if graph is None:  # as for any field, which is what pydantic asks when a class is derived
+            raise AttributeError(self.name)
+        try:
+            value = graph.__dict__[self.name]
+        except KeyError:
+            raise AttributeError(self.name) from None
+        warn_removed("graph-use", name=self.name)
+        return value
+
+    def __set__(self, graph: Any, value: Any) -> None:
+        graph.__dict__[self.name] = value
+
+
+def _said(method: Any) -> Any:
+    @functools.wraps(method)
+    def call(*args: Any, **kwargs: Any) -> Any:
+        warn_removed("graph-use", name=method.__name__)
+        return method(*args, **kwargs)
+
+    return call
+
+
+for _name in Graph.__annotations__:
+    if not _name.startswith("_"):
+        setattr(Graph, _name, _Held(_name))
+for _name, _value in tuple(vars(Graph).items()):
+    if inspect.isfunction(_value) and not _name.startswith(("_", "model_")):
+        setattr(Graph, _name, _said(_value))

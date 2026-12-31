@@ -18,7 +18,7 @@ from pydantic import Field, PrivateAttr, field_serializer
 from typing_extensions import Self, override
 
 from lionagi._errors import ItemExistsError, ItemNotFoundError, ValidationError
-from lionagi._removed import check_in, check_loop, warn_removed
+from lionagi._removed import check_in, warn_removed
 from lionagi.adapters._base import Adaptable, AsyncAdaptable
 from lionagi.ln import is_same_dtype, is_union_type, union_members
 from lionagi.ln._utils import async_synchronized, quick_factory, synchronized
@@ -399,8 +399,6 @@ class Pile(Element, Collective[T], Generic[T], Adaptable, AsyncAdaptable):
         return len(self.progression)
 
     def __iter__(self) -> Iterator[T]:
-        if self._said_as is not None:
-            check_loop(self._said_as)
         with self._lock:
             order = list(self.progression)
 

@@ -42,7 +42,7 @@
       "__all__ = (\n    \"AmbiguousProfileNameError\",\n    \"LIONAGI_HOME\",\n    \"LionagiHomeRelativeError\",\n    \"RUNS_ROOT\",\n    \"checked_lionagi_home\",\n    \"ensure_lionagi_dir\",\n    \"find_lionagi_dirs\",\n    \"is_account_home\",\n    \"is_account_lionagi_dir\",\n    \"is_user_lionagi_dir\",\n)"
     ],
     "lionagi/_removed.py": [
-      "__all__ = (\n    \"LEFT\",\n    \"MANAGER_METHODS\",\n    \"NEW_ON_BRANCH\",\n    \"REMOVED\",\n    \"OldAttribute\",\n    \"check_call\",\n    \"check_in\",\n    \"check_loop\",\n    \"check_logs\",\n    \"check_model\",\n    \"check_observed\",\n    \"check_saved_model\",\n    \"check_tool\",\n    \"check_tool_call\",\n    \"listening\",\n    \"module_leaves\",\n    \"unwarned\",\n    \"warn_removed\",\n    \"warn_removed_name\",\n)"
+      "__all__ = (\n    \"LEFT\",\n    \"MANAGER_METHODS\",\n    \"NEW_ON_BRANCH\",\n    \"REMOVED\",\n    \"OldAttribute\",\n    \"check_call\",\n    \"check_flow\",\n    \"checks_flow\",\n    \"check_in\",\n    \"check_logs\",\n    \"check_model\",\n    \"check_observed\",\n    \"check_saved_model\",\n    \"check_tool\",\n    \"check_tool_call\",\n    \"listening\",\n    \"module_leaves\",\n    \"unwarned\",\n    \"warn_removed\",\n    \"warn_removed_name\",\n)"
     ],
     "lionagi/_settings.py": [
       "__all__ = (\n    \"LionagiHomeNotAbsoluteError\",\n    \"SettingsLocationError\",\n    \"check_project_settings_file\",\n    \"find_project_settings_file\",\n    \"load_global_settings_layer\",\n    \"load_project_settings_layer\",\n    \"load_settings\",\n    \"merge_settings_layers\",\n    \"project_search_dirs\",\n    \"project_search_root\",\n    \"settings_layers\",\n    \"user_settings_path\",\n)"
@@ -148,14 +148,15 @@
     "lionagi/_removed.py": [
       "OldAttribute",
       "check_call",
+      "check_flow",
       "check_in",
       "check_logs",
-      "check_loop",
       "check_model",
       "check_observed",
       "check_saved_model",
       "check_tool",
       "check_tool_call",
+      "checks_flow",
       "listening",
       "module_leaves",
       "unwarned",

@@ -29,6 +29,7 @@ from lionagi._removed import (
     NEW_ON_BRANCH,
     check_call,
     check_observed,
+    checks_flow,
     warn_method,
     warn_removed,
 )
@@ -443,6 +444,7 @@ class Session(Node, Relational):
         )
         return Pile(collections=messages, item_type={RoledMessage}, strict_type=False)
 
+    @checks_flow
     async def flow(
         self,
         graph: Graph,
@@ -481,7 +483,7 @@ class Session(Node, Relational):
 
         # Counted here as well as in flow(), so an overlap names the line that called this.
         counted = isinstance(branch, Branch)
-        async with _IndependentCall(branch) if counted else contextlib.nullcontext():
+        async with _IndependentCall(branch, further=1) if counted else contextlib.nullcontext():
             return await flow(
                 session=self,
                 graph=graph,
@@ -506,6 +508,7 @@ class Session(Node, Relational):
                 on_operation_ended=on_operation_ended,
             )
 
+    @checks_flow
     async def flow_stream(
         self,
         graph: Graph,

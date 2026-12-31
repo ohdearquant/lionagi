@@ -5,7 +5,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field, PrivateAttr
 
 from lionagi._errors import ExecutionError, OperationError
-from lionagi._removed import check_call
+from lionagi._removed import METHODS, check_call, warn_method, warn_removed
 from lionagi.protocols.types import ID, Event, Node
 
 BranchOperations = Literal[
@@ -49,11 +49,13 @@ class Operation(Node, Event):
 
     @property
     def graph_id(self) -> str | None:
+        warn_method("Operation.graph_id")
         if a := self.metadata.get("graph_id"):
             return ID.get_id(a)
 
     @graph_id.setter
     def graph_id(self, value: str | UUID | None):
+        warn_method("Operation.graph_id")
         if value is None:
             self.metadata.pop("graph_id", None)
         else:
@@ -61,6 +63,7 @@ class Operation(Node, Event):
 
     @property
     def request(self) -> dict:
+        warn_method("Operation.request")
         params = self.parameters
         if hasattr(params, "model_dump"):
             params = params.model_dump()
@@ -73,8 +76,15 @@ class Operation(Node, Event):
     def response(self):
         return self.execution.response if self.execution else None
 
+    @property
+    def completion_event(self):
+        warn_method("Operation.completion_event")
+        return super().completion_event
+
     async def _invoke(self):
         """Execute the operation on the pre-set branch; called by Event.invoke()."""
+        # skip=2: the line that is said is the one that called invoke()
+        warn_removed("method", skip=2, name="Operation.invoke", instead=METHODS["Operation.invoke"])
         branch = self._branch
         if branch is None:
             raise ExecutionError(
