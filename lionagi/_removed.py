@@ -37,6 +37,7 @@ __all__ = (
     "OldAttribute",
     "check_call",
     "check_flow",
+    "checks_flow",
     "check_in",
     "check_logs",
     "check_model",
@@ -1170,14 +1171,37 @@ def check_in(name: str, item: Any) -> None:
 
 # ------ a flow (ADR-0164)
 
+_F = typing.TypeVar("_F", bound=Callable[..., Any])
+
 
 def check_flow(operation: str, given: Mapping[str, Any]) -> None:
-    """Says each argument a program gives `Session.flow` or `flow_stream` that leaves."""
-    for name, (default, instead) in FLOW_ARGUMENTS.items():
-        if given.get(name, default) is not default:
+    """Says each argument in `given` that leaves, whatever its value: 2.0.0 refuses the name."""
+    for name, (_, instead) in FLOW_ARGUMENTS.items():
+        if name in given:
             warn_removed("flow-argument", skip=2, name=name, operation=operation, instead=instead)
-    if given["max_concurrent"] is None and "LIONAGI_MAX_CONCURRENCY" in os.environ:
+    if given.get("max_concurrent", 5) is None and "LIONAGI_MAX_CONCURRENCY" in os.environ:
         warn_removed("flow-environment", skip=2)
+
+
+def checks_flow(method: _F) -> _F:
+    """`Session.flow` or `flow_stream`, saying what a program gives it that leaves. Only a call shows which
+    arguments were given, as one given with its own default looks the same inside the method."""
+    operation = method.__name__
+    if inspect.iscoroutinefunction(method):
+
+        @functools.wraps(method)
+        async def checked(*args: Any, **given: Any) -> Any:
+            check_flow(operation, given)
+            return await method(*args, **given)
+
+    else:
+
+        @functools.wraps(method)
+        def checked(*args: Any, **given: Any) -> Any:
+            check_flow(operation, given)
+            return method(*args, **given)
+
+    return typing.cast("_F", checked)
 
 
 def _shown(names: Iterable[str]) -> str:

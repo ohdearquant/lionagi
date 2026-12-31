@@ -78,6 +78,7 @@ _FLOW_ENTRY_FILES = frozenset(
         __file__,
         os.path.join(os.path.dirname(__file__), "_overlap.py"),
         os.path.join(os.path.dirname(os.path.dirname(__file__)), "session", "session.py"),
+        os.path.join(os.path.dirname(os.path.dirname(__file__)), "_removed.py"),
     }
 )
 

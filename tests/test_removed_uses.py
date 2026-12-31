@@ -1319,6 +1319,19 @@ async def a_wordy_stream():
         pass
 
 
+@flow_argument("flow", "on_op_complete")
+async def giving_an_argument_that_leaves_the_value_of_one_left_out():
+    session, graph = a_noted_graph()
+    await session.flow(graph, on_op_complete=None)  # said
+
+
+@flow_argument("flow_stream", "alcall_params")
+async def giving_a_stream_the_value_of_one_left_out():
+    session, graph = a_noted_graph()
+    async for _ in session.flow_stream(graph, alcall_params=None):  # said
+        pass
+
+
 @use("flow-environment")
 async def a_limit_from_the_environment():
     session, graph = a_noted_graph()
@@ -1552,20 +1565,29 @@ def test_a_graph_works_as_it_did():
 @pytest.mark.parametrize("name", _removed.FLOW_ARGUMENTS)
 def test_each_argument_of_a_flow_that_leaves_is_said_at_its_line(name):
     left_out, instead = _removed.FLOW_ARGUMENTS[name]
-    given = {"verbose": True, "merge_response_context": False, "executor_ref": {}}.get(
-        name, object()
-    )
 
-    def program():
-        _removed.check_flow("flow", {"max_concurrent": 5, name: given})
+    def program(given=left_out):
+        _removed.check_flow("flow", {name: given})
 
     session = Session(default_branch=a_branch())
     assert name in inspect.signature(session.flow).parameters
     assert inspect.signature(session.flow).parameters[name].default is left_out
     # the program is one call further from the check in `Session.flow`
-    [warning] = heard(lambda: exec("call()", {"__name__": "program", "call": program}))
-    assert str(warning.message) == f"lionagi 2.0.0 removes {name}= of Session.flow: {instead}."
-    assert not heard(lambda: _removed.check_flow("flow", {"max_concurrent": None, name: left_out}))
+    for call in ("call()", "call(object())"):
+        [warning] = heard(lambda: exec(call, {"__name__": "program", "call": program}))
+        assert str(warning.message) == f"lionagi 2.0.0 removes {name}= of Session.flow: {instead}."
+
+
+@pytest.mark.asyncio
+async def test_a_flow_with_only_what_stays_says_nothing_and_is_still_a_coroutine_function():
+    session, graph = a_noted_graph()
+    assert inspect.iscoroutinefunction(session.flow)
+    with warnings.catch_warnings(record=True) as said:
+        warnings.simplefilter("always")
+        await session.flow(graph, context={}, max_concurrent=None, max_spawn=50)
+        async for _ in session.flow_stream(graph=graph, max_concurrent=5):
+            pass
+    assert [w for w in said if " of Session.flow" in str(w.message)] == []
 
 
 def test_an_urgency_a_program_gives_by_its_old_name_is_said():
