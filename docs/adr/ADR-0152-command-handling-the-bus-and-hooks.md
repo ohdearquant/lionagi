@@ -1,13 +1,17 @@
 # ADR-0152: Command handling, the bus and hooks
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Kind**: Retrospective
-- **Implementation-status**: implemented; lion1 recorded it as operating (the replacement rebuilt from its fields, the three captures and the effect wait are pinned by tests; under `hub/` only the web commands declare a class, `read`, and every other handler runs as a `write`)
+- **Implementation-status**: implemented; lion1 recorded it as operating (the replacement rebuilt from its fields, the three captures and the effect wait are pinned by tests)
 - **Area**: actions-tools
 - **Date**: 2026-09-23
 - **Relations**: migrated whole from lion1's record 0005 by [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) Amendment 1 A7; depends on [ADR-0150](ADR-0150-the-bounds.md), [ADR-0148](ADR-0148-the-actor-and-its-privileges.md), [ADR-0149](ADR-0149-the-run.md), [ADR-0151](ADR-0151-the-language.md)
 
 > **Superseded in part by [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) D3.** The runtime keeps no notes; a host offers them as a tool. Where this record names the note store a handler's `Context` carries, or a note that `Context.get` reads (S6), it describes lion1's.
+>
+> **Shell hooks are lion1's too.** Its `hub/` did not move (ADR-0147 A3), so `hooks.toml` and the commands it
+> runs, C7 to C10, D3 and S3 to S5, describe lion1's. A hook here is a function: `Actor.before`, `Actor.after`, and
+> those of [ADR-0161](ADR-0161-hooks-and-events-of-a-session.md).
 
 ## Context
 
@@ -20,7 +24,7 @@ A turn's commands ([ADR-0151](ADR-0151-the-language.md)) are dispatched by the a
 ([ADR-0149/C1](ADR-0149-the-run.md)). This record fixes the order a command goes through, the bus
 that observes it, the privilege gate, what a handler is given, and the hooks around a handler.
 Source: `Actor._dispatch`, `Actor._perform`, `Actor._execute`, `Context` and `Handler` in
-`lionagi/runtime/actor.py`; `lionagi/runtime/bus.py`; `hub/hooks/`.
+`lionagi/runtime/actor.py`; `lionagi/runtime/bus.py`.
 
 ## Definitions
 
@@ -49,7 +53,7 @@ Source: `Actor._dispatch`, `Actor._perform`, `Actor._execute`, `Context` and `Ha
 | #  | statement                                                                  | source                                                                                                              | if false                                                  |
 | -- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
 | A1 | A failed command is worth one turn of the model's reading, never the run. | on the bench, 4 edit errors in one harness and 8 in another were all followed by a corrected turn (lion1 ADR-0012, the bench)        | C1's failed-RESULT rule should end the run on some errors |
-| A2 | Commands in one turn are independent enough to run concurrently.          | measured once: two edits to one file in one turn, the second saw the first's change (`test_two_edits_to_one_file_in_one_turn_both_land`); the order was the scheduler's, nothing promises it | the dispatcher must order commands within a turn |
+| A2 | Commands in one turn are independent enough to run concurrently.          | measured once: two edits to one file in one turn, the second saw the first's change (`test_two_edits_to_one_file_in_one_turn_both_land`); the order was the scheduler's then, and C6 fixes it now | the dispatcher must order commands within a turn |
 | A3 | A hook's verdict fits an exit code and a line of stdout.                   | the tools people already use (git hooks, editor hooks)                                                              | a JSON verdict on stdout, the exit code kept              |
 | A4 | Thirty seconds bounds a hook; a slower one is a job, not a hook.           | the default timeout, per hook in the file                                                                           | the file sets `timeout`                                   |
 
@@ -76,7 +80,8 @@ drops the alias on exit.
 
 - **Subject**: every `Bus.emit` and every dispatch.
 - **Violated when**: `emit` awaits a subscriber's coroutine inline, a subscriber's exception reaches
-  the emitter, or the loop awaits a handler anywhere but the turn's settle.
+  the emitter, or the loop awaits a handler anywhere but the turn's settle. `out` alone is run in the
+  loop, hooks included: nothing is left to run beside it.
 
 Each command runs as its own task; the turn settles by gathering them. The bus is an in-process
 observer: `emit` records the event, calls each matching subscriber in turn, schedules any coroutine
@@ -87,7 +92,7 @@ finishes; `drain` awaits the rest.
 
 Patterns match exactly, by prefix (`command.`), or everything (`*`). Events: `run.started`,
 `turn.started`, `turn.retry`, `command.requested`, `command.settled`, `inbox.queued`,
-`inbox.answered`, `run.completed`.
+`inbox.answered`, `run.completed`, and `run.failed` when an exception ends the run.
 
 ### C3: A handler reaches run state only through its `Context` _(enforced: mechanical)_ ^c3
 
@@ -216,7 +221,8 @@ name survives both.
 ### D1: Dispatch as one task per command; `Actor.before` and `Actor.after` beside `Actor.section` ^d1
 
 Serves C1 to C6. `_dispatch` creates a task per `<lact>` under its alias in `pending`; `_perform`
-walks C1's order and appends the `RESULT`; `_execute` calls the hook lists around the handler. Every
+walks C1's order and appends the `RESULT`; `gate` calls the before hooks, `_handle` the handler and the
+after hooks. Every
 alias holder is checked at dispatch, and `pending` and the effect-wait rows empty as each command
 settles, so no RESULT finds its alias taken; that branch reports it under `execution`. The runtime
 knows nothing of files.
@@ -225,7 +231,7 @@ knows nothing of files.
 costs less than a missing one.
 
 - **Landing evidence**: `tests/runtime/test_actor.py`, `tests/runtime/test_actor_hooks.py`,
-  `tests/runtime/test_actor_effects.py`, `tests/test_swe_solve.py`. The replacement rebuilt from its fields
+  `tests/runtime/test_actor_effects.py`. The replacement rebuilt from its fields
   (S8):
   `test_a_before_hooks_replacement_is_a_dict_or_the_specs_instance_rebuilt_through_its_validator`,
   `test_a_replacement_of_another_class_or_one_its_spec_refuses_is_the_hooks_refusal`,
@@ -327,9 +333,9 @@ runs under `-I` with lion's own interpreter (C7).
 
 - **S9**: Owed with D1, landed with it: the effect wait of C6, with the class on `Handler`. Before
   it landed, every command waited on its pointers only, as C6 says a `pure` one does. A write that
-  points at a later write of its turn now closes a circle and is refused `invalid`. Under `hub/`
-  only the web commands declare a class, `read` (lion1 ADR-0023/C1); every
-  other command of a hub turn waits for the one before it.
+  points at a later write of its turn now closes a circle and is refused `invalid`. The commands that
+  read files, search and read the web declare `read` (`lionagi/handlers/`); one that declares nothing
+  waits for the one before it.
 - **S10**: Amended 2026-12-28. A before hook's answer that is neither None, a string, a dict nor an
   instance of the Spec refuses the command, and the reason names the class of what it returned. lion1
   let such an answer change nothing, so a hook that answered `False` to mean no let the command run:
