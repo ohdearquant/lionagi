@@ -1,6 +1,6 @@
 # ADR-0166: What class a saved element may become
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Kind**: Aspirational
 - **Implementation-status**: implemented with this record
 - **Area**: core-data-model
@@ -29,7 +29,7 @@ Two things are left:
 | --- | --- |
 | Must a program list its classes | D1: no |
 | What `X.from_dict` may return | D2: an `X`, which includes any subclass of `X` |
-| Data from someone else | D3: ask for the class you expect, and never for `Element` |
+| Data from someone else | D3: `X.model_validate`, which makes an `X` and nothing else |
 
 ## Decision
 
@@ -59,17 +59,27 @@ Element.from_dict(data)  # any Element, as today
 
 ### D3: data from someone else
 
-A saved element is trusted input, and the guide on stored data says so. A program that has to read one it did not write asks for the class it
-expects, and so bounds the choice to that class and those under it. Asking for `Element` bounds nothing but the hierarchy.
+A saved element is trusted input, and the guide on stored data says so. `from_dict` leaves a choice to the data: any loaded class for
+`Element.from_dict`, any loaded subclass of `Job` for `Job.from_dict`, each with a `from_dict` and a construction of its own.
+
+A program that has to read an element it did not write leaves no choice:
+
+```python
+Job.model_validate(data)  # a Job, or a ValueError
+```
+
+This makes a `Job` and looks no class up. Data that names any other class, a subclass of `Job` included, is refused. It is so today, and a test
+holds it now.
 
 ## Consequences
 
-- The class on which `from_dict` is called is a bound that a program sets by writing it down. No list has to be kept beside the code.
+- The class on which `from_dict` is called is a bound that a program sets by writing it down. No list has to be kept beside the code. The bound
+  is as good as the subclasses the program has loaded, so it is no answer to data that is not trusted.
 - `from_dict` returns what its type says.
 - Broken by it: a call such as `Message.from_dict(data)` that was used to load whatever the data names. The program writes `Element` there. A
   release of 1.x says so at that call before 2.0.0 is out, by ADR-0145 D3.
-- P1 stays for a program that calls `Element.from_dict` on data it does not trust. D3 is the answer to it, and it is a sentence in a guide, not a
-  check.
+- P1 stays for a program that calls a `from_dict` on data it does not trust: of `Element` for every class, of `Job` for those under `Job`. D3 is
+  the answer to it, and it is a sentence in a guide, not a check.
 - To add a list later would be possible in a minor release, as something a program asks for.
 
 ## Alternatives considered
@@ -78,4 +88,6 @@ expects, and so bounds the choice to that class and those under it. Asking for `
 - **An argument, `Element.from_dict(data, allowed=[...])`.** It says what D2 says, for more than one class at a time. Nobody has asked for that. A
   base class that the wanted ones share does the same.
 - **Refuse a class whose construction does something.** Python can not tell.
+- **Let `X.from_dict` give an `X` alone.** A list of messages of several classes, which is what a Branch saves, could not be read with one call, and
+  a program that wants this has `model_validate`.
 - **Leave P2.** It costs nothing. A caller who wants to be sure then has to look at the name in the metadata before the call, and few will.

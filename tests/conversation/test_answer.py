@@ -15,6 +15,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    PrivateAttr,
     ValidationError,
     ValidationInfo,
     computed_field,
@@ -26,7 +27,7 @@ from pydantic import (
 
 from lionagi.ln import BoundedLRUCache
 from lionagi.operations import _answer
-from lionagi.operations._answer import declared, request_class, response_class
+from lionagi.operations._answer import declared, filled, request_class, response_class
 from lionagi.operations.schema import JsonStructure
 from lionagi.runtime.actor import Operable
 
@@ -51,6 +52,48 @@ class Mood(BaseModel):
         if value.endswith("!"):
             raise ValueError("loud")
         return value.lower()
+
+
+class Kept(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    said: str
+    sure: float = 0.5
+    marks: list[int] = Field(default_factory=list)
+    _seen: int = PrivateAttr(default=3)
+
+
+class KeptWithResults(Kept):
+    results: list[int] = Field(default_factory=list)
+
+
+def test_a_filled_answer_holds_all_that_pydantic_keeps_in_an_instance():
+    """`filled` writes the four places in which pydantic keeps an instance, so that nothing is validated twice.
+    Read on pydantic 2.13.3. When this fails after an upgrade, `filled` has to be changed with it."""
+    places = (
+        "__dict__",
+        "__pydantic_fields_set__",
+        "__pydantic_extra__",
+        "__pydantic_private__",
+    )
+    assert BaseModel.__slots__ == places
+    said = {"said": "yes", "beside": 1}
+    made = Kept.model_validate(said)
+    made._seen = 4
+    one = filled(KeptWithResults, made, results=[7])
+    asked = KeptWithResults.model_validate({**said, "results": [7]})
+    asked._seen = 4
+    for place in places:
+        assert getattr(one, place) == getattr(asked, place), place
+    assert one == asked and repr(one) == repr(asked)
+    assert one.model_dump() == asked.model_dump()
+    assert one.model_dump(exclude_unset=True) == {**said, "results": [7]}
+    copied = one.model_copy(update={"sure": 1.0})
+    assert (copied.sure, copied._seen, copied.beside) == (1.0, 4, 1)
+
+    # a key the first class had no field for, and the second has
+    made = Kept.model_validate({**said, "results": "what the model wrote"})
+    one = filled(KeptWithResults, made, results=[7])
+    assert one.results == [7] and one.model_extra == {"beside": 1}
 
 
 @pytest.mark.parametrize("base", [Report, WithResults])

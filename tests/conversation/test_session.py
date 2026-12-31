@@ -448,7 +448,7 @@ def test_metadata_of_the_same_name_as_a_1x_field_of_a_session_stays_as_it_is():
     assert Session.from_dict(saved).metadata == {"content": "mine", "content_1x": {"plan": "b"}}
 
 
-@pytest.mark.parametrize("metadata", [5, "not a mapping", [1]])
+@pytest.mark.parametrize("metadata", [5, 0, "", "not a mapping", [1]])
 def test_a_1x_field_beside_metadata_that_is_no_mapping_is_refused(metadata):
     saved = SAVED["json"] | {"content": {"plan": "b"}, "metadata": metadata}
     with pytest.raises(ValueError, match="^saved metadata must be a mapping, got (int|str|list)$"):

@@ -20,7 +20,7 @@ registry halves of steps 4 and 5 below are past, and the other steps stand.
 
 Decision: `get_class` resolves in this order.
 
-1. An exact `LION_CLASS_REGISTRY` hit.
+1. Past: an exact `LION_CLASS_REGISTRY` hit.
 2. A dotted name whose module is already imported: the attribute is read from that module's own
    namespace, without calling a module-level `__getattr__`, and returned when it is a class.
 3. A dotted name under an allowed prefix, imported through `load_type_from_string`.

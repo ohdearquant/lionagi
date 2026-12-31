@@ -153,7 +153,8 @@ def test_element_from_dict_accepts_db_node_metadata_without_mutating_input():
 
 
 @pytest.mark.parametrize("key", ["metadata", "node_metadata"])
-@pytest.mark.parametrize("metadata", [5, "not a mapping", [1]])
+@pytest.mark.parametrize("metadata", [5, 0, "", "not a mapping", [1]])
 def test_saved_metadata_that_is_no_mapping_is_refused(key, metadata):
     with pytest.raises(ValueError, match="^saved metadata must be a mapping, got (int|str|list)$"):
         Element.from_dict({key: metadata})
+    assert Element.from_dict({key: None}).metadata == Element.from_dict({key: {}}).metadata == {}

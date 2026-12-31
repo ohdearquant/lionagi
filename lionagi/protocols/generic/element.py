@@ -197,10 +197,9 @@ class Element(BaseModel):
         return cls.model_validate(cls._without_1x_fields(data))
 
     @classmethod
-    def _without_1x_fields(cls, data: Mapping[str, Any]) -> dict[str, Any]:
-        """A copy of saved `data` without the fields that only lionagi 1.x had. What one held is in the metadata
-        under its name, or under `<name>_1x` where the metadata has that name already."""
-        data = dict(data)
+    def _without_1x_fields(cls, data: dict[str, Any]) -> dict[str, Any]:
+        """Saved `data`, a dict of the caller's own, without the fields that only lionagi 1.x had. What one held is
+        in the metadata under its name, or under `<name>_1x` where the metadata has that name already."""
         for name in cls._FIELDS_IN_1X:
             if name not in data or name in cls.model_fields:
                 continue
@@ -262,11 +261,11 @@ def _lion_class_type(lion_class: Any, asked: type[Element]) -> type[Element]:
 
 def _mapping(metadata: Any) -> dict[str, Any]:
     """A copy of saved metadata, `{}` where there is none."""
-    try:
-        return dict(metadata or {})
-    except (TypeError, ValueError):
-        shown = _cut(type(metadata).__name__)
-        raise ValueError(f"saved metadata must be a mapping, got {shown}") from None
+    if metadata is None:
+        return {}
+    if not isinstance(metadata, Mapping):
+        raise ValueError(f"saved metadata must be a mapping, got {_cut(type(metadata).__name__)}")
+    return dict(metadata)
 
 
 DEFAULT_ELEMENT_SERIALIZER = get_json_default(

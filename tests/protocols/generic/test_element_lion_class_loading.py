@@ -599,3 +599,30 @@ def test_the_prefix_remedy_names_the_trailing_dot(probe_module, monkeypatch):
         _utils.register_type_prefix(_MODULE)
     _utils.register_type_prefix(f"{_MODULE}.")
     assert get_class(f"{_MODULE}.Thing").__name__ == "Thing"
+
+
+class _DoesSomething(LocalElement):
+    ran: ClassVar[list[str]] = []
+
+    def model_post_init(self, _context):
+        self.ran.append("made")
+
+    @classmethod
+    def from_dict(cls, data):
+        cls.ran.append("from_dict")
+        return super().from_dict(data)
+
+
+def test_model_validate_makes_the_class_it_is_called_on_and_no_other():
+    own = LocalElement(note="kept").to_dict()
+    assert type(LocalElement.model_validate(own)) is LocalElement
+    data = own | {"metadata": {"lion_class": _DoesSomething.class_name(full=True)}}
+    # from_dict makes the subclass that the data names
+    assert type(LocalElement.from_dict(data)) is _DoesSomething
+    assert _DoesSomething.ran == ["from_dict", "made"]
+    _DoesSomething.ran.clear()
+    with pytest.raises(ValueError, match="Metadata class mismatch"):
+        LocalElement.model_validate(data)
+    with pytest.raises(ValueError, match="Metadata class mismatch"):
+        LocalElement.model_validate(Element().to_dict())
+    assert _DoesSomething.ran == []
