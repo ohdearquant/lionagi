@@ -376,6 +376,9 @@ kept `HashableModel` under its name, and ADR-0050 describes it and `Note`: both 
 
 **The warning** is that of Amendment 10: the same 1.6.x warns of these names.
 
+[ADR-0163](ADR-0163-one-spec-and-operable-and-the-operations-on-the-runtime.md) D1 and D2 propose that a field is declared with a
+pydantic class as well, and that this `Spec` leaves.
+
 ## Amendment 12 (2026-12-27): no capability grant, and no adapters
 
 **The capability grant leaves**: `Branch.capabilities`, `grant_capabilities` and `revoke_capabilities`, `CapabilityViolation`,
@@ -518,6 +521,9 @@ async with actor.work(profile, request) as run:  # the row is written, the run i
   last, and a call made on the Branch while the program handles an item is part of the operation.
 
 ### D3: an operation sends what it sends in 1.x
+
+[ADR-0163](ADR-0163-one-spec-and-operable-and-the-operations-on-the-runtime.md) D5 and D6 propose to end this for `operate`, `communicate`,
+`parse` and `ReAct`. Until it is accepted and its measurement is in, this section holds.
 
 `operate`, `communicate`, `parse`, `interpret`, `ReAct` and `ReActStream` build the instruction, the
 schemas, the guidance and the tool descriptions as today, and a model answers in the JSON form it is
