@@ -26,7 +26,7 @@ _REMOVED = {
         "a count in the request changes it at every call, so the provider's cache never applies"
     ),
     "verbose_analysis": "it is verbose=",
-    "middle": "register a function that takes the turn with `Session.register_operation`",
+    "middle": "call a function of your own that takes the Branch",
     **dict.fromkeys(
         (
             "interpret",

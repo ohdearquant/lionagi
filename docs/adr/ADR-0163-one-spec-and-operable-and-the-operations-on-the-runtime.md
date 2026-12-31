@@ -348,7 +348,7 @@ Nothing in lionagi passes one. A program calls its function itself, with the Bra
 program writes that prompt better, for its own case.
 
 - **Violated when**: an operation takes one of these arguments with a value, or passes it to a provider. It is a `TypeError` that names
-  the argument and what to do.
+  the argument, and says what to do where the operation takes options.
 - **Tests**: `tests/conversation/test_rounds.py`, `tests/conversation/test_operations.py`, `tests/operations/test_options_of_the_requests.py`.
 
 **A4. What else leaves with them.**
@@ -371,10 +371,12 @@ kept. 305 are equal. The other twelve are meant:
 - `parse` takes an instance as `response_format` and gives what its class gives.
 - `operate` takes an instruction that is not a text.
 - A dict as the form keeps `handle_validation=`, which gave the text back whatever it said.
-- A `parse_model=` given to `operate` is used when a reason or a field is asked for as well. Without one the run asks its own model again
-  (D5), and not the Branch's `parse_model`, which such a call asked until now.
+- A `parse_model=` given to `operate` is used when a reason, a field or actions are asked for as well. Without one the run asks its own
+  model again (D5), and not the Branch's `parse_model`, which such a call asked until now.
 - The record of a `ReActStream` with `verbose=True` holds the answer, and not the text printed of it.
 
-An argument that left is refused in one wording by every operation. `ReAct`, `communicate`, `chat` and `run` refuse some that they
+An argument that left is refused in one wording by every operation that takes options of the request. `parse` and `act` take none, so
+Python refuses what they do not declare. One given with a value that asks for nothing, such as None or False, is left out and not refused,
+where `operate` and `communicate` refused some of those. `ReAct`, `communicate`, `chat` and `run` refuse some that they
 passed to the provider until now. Any other keyword that a method does not declare is an option of its requests, also one with the name of
 an argument of another operation. `ReAct` and `ReActStream` take `action_strategy=`, which only `ReAct_v1` had.

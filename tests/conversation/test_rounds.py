@@ -393,7 +393,7 @@ async def test_a_command_line_agent_is_asked_as_any_other_model(monkeypatch):
         ("request_model", Cat, "name the form as response_format"),
         ("operative_model", Cat, "name the form as response_format"),
         ("imodel", "openai/m", "it is chat_model="),
-        ("middle", len, "register a function"),
+        ("middle", len, "call a function of your own"),
         ("interpret", True, "ask for a clearer prompt with `chat`"),
         ("interpret_model", "openai/m", "ask for a clearer prompt with `chat`"),
     ],
@@ -457,10 +457,13 @@ async def test_the_rounds_are_given_as_they_come_and_the_answer_last():
 
 
 async def test_the_rounds_may_be_shown_as_they_come(capsys):
-    b = New(says("look here"), DONE).branch
+    store = Kept()
+    b = New(says("look here"), DONE, store=store).branch
     got = [r async for r in b.ReActStream(instruction="one", verbose=True)]
     assert got[0].analysis == "look here" and got[1].answer == "done"
     assert "look here" in capsys.readouterr().out
+    row, _, _ = await shape(store)
+    assert json.loads(row["output"]) == ANSWER  # the answer, and not the text printed of it
 
 
 async def test_closing_it_early_ends_the_loop_and_frees_the_branch():

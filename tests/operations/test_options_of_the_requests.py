@@ -35,6 +35,8 @@ def payloads(branch):
         ("plain_content", "other"),
         ("chat_model", "other"),
         ("parse_model", "other"),
+        ("branch", "other"),
+        ("options", "other"),
     ],
 )
 async def test_a_keyword_of_operate_given_to_react_is_an_option(name, value):
