@@ -230,6 +230,37 @@ say what differs from 1.6.1.
 
 - `from lionagi.ln import concurrency` ended in a `RecursionError` unless that module had been imported before.
 
+## [1.6.2] - 2026-12-31
+
+### Deprecated
+
+- `Spec` and `Operable` of `lionagi` and `lionagi.ln.types`, `CommonMeta`, the ready-made fields of `lionagi.operations.fields`,
+  `Operative`, `Step` and `Structure` warn when a program uses them, for they are not in 2.0. Declare the fields in a pydantic
+  class and pass it as `response_format=`. The warnings of 1.6 for `FieldModel` and `OperableModel` said to use `Spec` and
+  `Operable`; they name a pydantic class now.
+  ([#6067](https://github.com/ohdearquant/lionagi/pull/6067))
+
+### Fixed
+
+- Branches that share one CLI model, such as Claude Code, no longer continue each other's session. The second
+  branch answered from the first one's conversation and never sent its own history. A parse repair and
+  `branch.interpret` leave the conversation's session as it was.
+  ([#6049](https://github.com/ohdearquant/lionagi/pull/6049))
+
+- `branch.run(..., resume=...)` resumes the session it is given. When the branch already had a session of its
+  own, that one was resumed instead, without a word.
+  ([#6049](https://github.com/ohdearquant/lionagi/pull/6049))
+
+- A review run no longer approves because `APPROVE` came last in a synthesis reply that proposes several
+  decisions. Decisions that differ publish `REJECT` or `REQUEST-CHANGES`, the rationale names each of them, and
+  `blocking` keeps the items of every proposal.
+  ([#6057](https://github.com/ohdearquant/lionagi/pull/6057))
+
+- `fuzzy_match_keys` gives the same mapping in every process. It walked sets of names, so the hash seed decided which of two
+  close keys gave a field its value, and in what order the keys came. The first of two close keys takes the field now,
+  and names given as a set are read in sorted order.
+  ([#6061](https://github.com/ohdearquant/lionagi/pull/6061))
+
 ## [1.6.1] - 2026-12-29
 
 ### Changed
