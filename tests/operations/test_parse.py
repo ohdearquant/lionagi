@@ -5,9 +5,7 @@
 import pytest
 from pydantic import BaseModel, Field
 
-from lionagi.ln.types import Operable
 from lionagi.operations.parse.parse import (
-    _extract_lndl,
     _validate_dict_or_model,
 )
 from lionagi.operations.schema.json_structure import JsonStructure
@@ -89,17 +87,3 @@ class TestAdvancedFeatures:
         assert isinstance(result, dict)
         # Fuzzy matching should map usr_name → name
         assert result.get("name") == "Charlie" or result.get("usr_name") == "Charlie"
-
-
-class TestLndlExtraction:
-    def test_multiple_blocks_are_joined_in_source_order(self):
-        text = (
-            "reasoning\n"
-            "```lndl\n<lvar answer a>first</lvar>\n```\n"
-            "more reasoning\n"
-            "```lndl\nOUT{answer: [a]}\n```"
-        )
-
-        result = _extract_lndl(text, Operable())
-
-        assert result == "<lvar answer a>first</lvar>\n\n\nOUT{answer: [a]}\n"

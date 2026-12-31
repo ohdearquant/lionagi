@@ -6,13 +6,13 @@ import json
 from contextlib import aclosing
 
 import pytest
+from pydantic import create_model
 
 from lionagi._errors import ExecutionError
 from lionagi.conversation import Branch
 from lionagi.conversation._operation import streamed
 from lionagi.conversation.model import iModel
 from lionagi.ln import AlcallParams
-from lionagi.ln.types import Spec
 from lionagi.operations.fields import Instruct
 from lionagi.operations.ReAct.utils import Analysis, ReActAnalysis
 from lionagi.runtime.record import Kind
@@ -50,7 +50,7 @@ REASON = {"title": "why", "content": "because"}
         ({"response_format": Cat}, [PROSE, JSON], TOM),
         ({"response_format": Cat, "reason": True}, [json.dumps({**TOM, "reason": REASON})], TOM),
         (
-            {"field_models": [Spec(str, name="mood")]},
+            {"field_models": [create_model("Mood", mood=str)]},
             ['{"mood": "calm"}'],
             {"mood": "calm"},
         ),

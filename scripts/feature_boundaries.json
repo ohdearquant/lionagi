@@ -357,27 +357,11 @@
       "layer": "foundation",
       "owner": "primitives"
     },
-    "lionagi.ln.types._annotation": {
-      "layer": "foundation",
-      "owner": "primitives"
-    },
-    "lionagi.ln.types._pydantic": {
-      "layer": "foundation",
-      "owner": "primitives"
-    },
     "lionagi.ln.types._sentinel": {
       "layer": "foundation",
       "owner": "primitives"
     },
     "lionagi.ln.types.base": {
-      "layer": "foundation",
-      "owner": "primitives"
-    },
-    "lionagi.ln.types.operable": {
-      "layer": "foundation",
-      "owner": "primitives"
-    },
-    "lionagi.ln.types.spec": {
       "layer": "foundation",
       "owner": "primitives"
     },
@@ -406,6 +390,10 @@
       "owner": "operations"
     },
     "lionagi.operations": {
+      "layer": "sdk",
+      "owner": "operations"
+    },
+    "lionagi.operations._answer": {
       "layer": "sdk",
       "owner": "operations"
     },
@@ -473,14 +461,6 @@
       "layer": "sdk",
       "owner": "operations"
     },
-    "lionagi.operations.operate.operative": {
-      "layer": "sdk",
-      "owner": "operations"
-    },
-    "lionagi.operations.operate.step": {
-      "layer": "sdk",
-      "owner": "operations"
-    },
     "lionagi.operations.parse": {
       "layer": "sdk",
       "owner": "operations"
@@ -494,10 +474,6 @@
       "owner": "operations"
     },
     "lionagi.operations.schema.json_structure": {
-      "layer": "sdk",
-      "owner": "operations"
-    },
-    "lionagi.operations.schema.structure": {
       "layer": "sdk",
       "owner": "operations"
     },

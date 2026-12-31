@@ -2,6 +2,5 @@
 # SPDX-License-Identifier: Apache-2.0
 
 from .json_structure import JsonStructure
-from .structure import Structure
 
-__all__ = ("JsonStructure", "Structure")
+__all__ = ("JsonStructure",)

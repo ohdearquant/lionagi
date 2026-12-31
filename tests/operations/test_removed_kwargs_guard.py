@@ -10,7 +10,6 @@ import lionagi as li
 from lionagi.operations._guards import reject_removed_kwargs
 from lionagi.operations.communicate.communicate import prepare_communicate_kw
 from lionagi.operations.operate.operate import prepare_operate_kw
-from lionagi.operations.operate.step import Step
 
 
 class _M(BaseModel):
@@ -43,12 +42,6 @@ def test_prepare_communicate_kw_rejects_removed_aliases(name):
 def test_prepare_operate_kw_rejects_removed_aliases(name):
     with pytest.raises(TypeError, match="operate\\(\\) no longer accepts"):
         prepare_operate_kw(_branch(), **{name: _M})
-
-
-@pytest.mark.parametrize("name", ["inherit_base", "frozen"])
-def test_request_operative_rejects_removed_params(name):
-    with pytest.raises(TypeError, match="Step.request_operative\\(\\) no longer accepts"):
-        Step.request_operative(**{name: True})
 
 
 def test_legit_provider_kwargs_still_forwarded():

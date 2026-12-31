@@ -10,8 +10,6 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator
 
 from lionagi.ln import extract_json, to_dict, to_list
-from lionagi.ln._to_list import _dedupe_operation_fields
-from lionagi.ln.types import Spec, Unset
 from lionagi.ln.types._sentinel import _compat_not_sentinel
 
 logger = logging.getLogger(__name__)
@@ -298,98 +296,9 @@ class ActionResponseModel(BaseModel):
     output: Any = None
 
 
-def _validate_listable_field(cls: Any, value: Any) -> list[Any]:
-    """Normalize one listable operation field, through one stable validator identity."""
-    del cls  # Pydantic recognizes the validator class argument by this exact name.
-    return _dedupe_operation_fields(to_list(value, dropna=True, flatten=True))
-
-
-def _validate_action_required_field(cls: Any, value: Any) -> bool | None:
-    """Normalize the action-required flag through one stable validator identity."""
-    from lionagi.libs.validate.common_field_validators import validate_boolean_field
-
-    return validate_boolean_field(cls, value, False)
-
-
-_DEFAULT_FIELDS = {
-    "action_requests": Spec(
-        ActionRequestModel,
-        name="action_requests",
-        listable=True,
-        description=(
-            "List of actions to be executed when `action_required` is true. "
-            "Each action must align with the available `tool_schemas`. "
-            "Leave empty if no actions are needed."
-        ),
-    ),
-    "action_responses": Spec(ActionResponseModel, name="action_responses", listable=True),
-    "action_required": Spec(
-        bool,
-        name="action_required",
-        validator=_validate_action_required_field,
-        description=(
-            "Whether this step strictly requires performing actions. "
-            "If true, the requests in `action_requests` must be fulfilled, "
-            "assuming `tool_schemas` are available. "
-            "If false or no `tool_schemas` exist, actions are optional."
-        ),
-    ),
-    "instruct": Spec(Instruct, name="instruct_model"),
-    "reason": Spec(Reason, name="reason"),
-}
-
-
-def get_default_field(
-    kind: Literal[
-        "action_requests",
-        "action_responses",
-        "action_required",
-        "instruct",
-        "reason",
-    ],
-    default: Any = Unset,
-    nullable: bool = True,
-    listable: bool | None = None,
-) -> Spec:
-    """Declare one of the standard fields of a step.
-
-    A nullable field is ``None`` until it is given, whatever *default* says. A list
-    that is not nullable starts empty. *listable* of ``None`` keeps the kind's own form.
-    """
-    if kind not in _DEFAULT_FIELDS:
-        raise ValueError(f"Unknown default field kind: {kind}")
-    spec = _DEFAULT_FIELDS[kind]
-    if listable is not None:
-        spec = spec.with_updates(listable=listable)
-    if nullable:
-        spec, default = spec.as_nullable(), None
-    elif spec.is_listable and default is Unset:
-        default = list
-    if default is not Unset:
-        spec = spec.with_default(default)
-    if spec.is_listable:
-        spec = spec.with_validator(_validate_listable_field)
-    return spec
-
-
-ACTION_REQUESTS_FIELD = get_default_field("action_requests")
-ACTION_RESPONSES_FIELD = get_default_field("action_responses")
-ACTION_REQUIRED_FIELD = get_default_field("action_required")
-INSTRUCT_FIELD = get_default_field("instruct")
-LIST_INSTRUCT_FIELD_MODEL = get_default_field("instruct", listable=True)
-REASON_FIELD = get_default_field("reason")
-
-
 __all__ = (
-    "ACTION_REQUESTS_FIELD",
-    "ACTION_RESPONSES_FIELD",
-    "ACTION_REQUIRED_FIELD",
-    "INSTRUCT_FIELD",
-    "LIST_INSTRUCT_FIELD_MODEL",
-    "REASON_FIELD",
     "ActionRequestModel",
     "ActionResponseModel",
     "Instruct",
     "Reason",
-    "get_default_field",
 )

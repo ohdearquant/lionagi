@@ -48,9 +48,7 @@ if TYPE_CHECKING:
     from pandas import DataFrame
 
     from lionagi.ln import AlcallParams
-    from lionagi.ln.types import Spec
     from lionagi.operations.fields import ActionResponseModel, Instruct
-    from lionagi.operations.operate.operative import Operative
     from lionagi.operations.types import ChatParam, Middle
     from lionagi.protocols.action.lion_tool import LionTool
     from lionagi.protocols.action.tool import FuncTool, Tool, ToolRef
@@ -601,8 +599,11 @@ class Branch(Element, Relational):
         Nothing is added to the Branch; `chat_and_record` adds both. `progression` shows the model another
         choice of the messages. Any other keyword is an option of the request, over the model's own.
         """
+        from lionagi.operations._guards import refuse_operable
+
         from ._chat import admitted, chat
 
+        refuse_operable(response_format)
         _count_shown(kwargs.pop("include_token_usage_to_model", False))
         record = kwargs.pop("_record", False)
         async with admitted(self):
@@ -753,7 +754,6 @@ class Branch(Element, Relational):
         handle_validation: Literal["raise", "return_value", "return_none"] = "return_value",
         max_retries: int = 3,
         request_type: type[BaseModel] | None = None,
-        operative: Operative | None = None,
         similarity_algo: str = "jaro_winkler",
         similarity_threshold: float = 0.85,
         fuzzy_match: bool = True,
@@ -775,7 +775,6 @@ class Branch(Element, Relational):
             handle_validation=handle_validation,
             max_retries=max_retries,
             request_type=request_type,
-            operative=operative,
             similarity_algo=similarity_algo,
             similarity_threshold=similarity_threshold,
             fuzzy_match=fuzzy_match,
@@ -921,7 +920,7 @@ class Branch(Element, Relational):
         chat_model: Model | None = None,
         parse_model: Model | None = None,
         response_format: type[BaseModel] | BaseModel | None = None,
-        field_models: list[Spec] | None = None,
+        field_models: list[type[BaseModel]] | None = None,
         reason: bool = False,
         actions: bool = False,
         tools: ToolRef | None = None,
@@ -943,9 +942,9 @@ class Branch(Element, Relational):
         is recorded.
 
         `tools` are the tools the model is offered, every one of the Branch when left out. A call for any
-        other is refused, and the refusal is its result. `reason` and `field_models` are asked for beside the
-        fields of the format. `middle` takes the place of the model's turn. Any other keyword is an option of
-        the request.
+        other is refused, and the refusal is its result. `reason` and the fields of the classes in
+        `field_models` are asked for beside the fields of the format. `middle` takes the place of the model's
+        turn. Any other keyword is an option of the request.
         """
         from lionagi.operations.operate.operate import operate, prepare_operate_kw
 

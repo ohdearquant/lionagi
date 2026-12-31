@@ -99,6 +99,7 @@ ON_RELEASE_1X = (
     "lionagi/hooks/",
     "lionagi/operations/_api_hooks.py",
     "lionagi/operations/chat/",
+    "lionagi/operations/operate/step.py",
     "lionagi/operations/run/",
     "lionagi/protocols/generic/flow.py",
     "lionagi/protocols/generic/pile.py",

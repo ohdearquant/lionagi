@@ -1,19 +1,18 @@
 # Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for lionagi.operations.fields — covering Instruct.handle, ActionRequestModel.create,
-and _get_default_fields listable/nullable chaining."""
+"""Tests for lionagi.operations.fields: Instruct.handle, ActionRequestModel.create and lists of the forms."""
 
 import pytest
 from pydantic import BaseModel
 
+from lionagi.operations import fields
+from lionagi.operations._answer import _listed
 from lionagi.operations.fields import (
     ActionRequestModel,
     ActionResponseModel,
     Instruct,
     Reason,
-    _validate_listable_field,
-    get_default_field,
 )
 
 # Instruct.handle — lines 119-137
@@ -157,128 +156,42 @@ class TestActionRequestModelCreate:
         assert result == []
 
 
-# get_default_field: listable/nullable
+@pytest.mark.parametrize(
+    ("first", "duplicate", "distinct"),
+    [
+        (
+            Instruct(instruction="first"),
+            Instruct(instruction="first"),
+            Instruct(instruction="second"),
+        ),
+        (
+            ActionRequestModel(function="f", arguments={"value": 1}),
+            ActionRequestModel(function="f", arguments={"value": 1}),
+            ActionRequestModel(function="f", arguments={"value": 2}),
+        ),
+        (
+            ActionResponseModel(function="f", output={"value": 1}),
+            ActionResponseModel(function="f", output={"value": 1}),
+            ActionResponseModel(function="f", output={"value": 2}),
+        ),
+        (
+            Reason(title="same"),
+            Reason(title="same"),
+            Reason(title="different"),
+        ),
+    ],
+)
+def test_listable_models_deduplicate_keeping_the_first(first, duplicate, distinct):
+    result = _listed([first, duplicate, distinct])
+
+    assert result == [first, distinct]
+    assert result[0] is first
 
 
-class TestGetDefaultFieldChaining:
-    def test_unknown_kind_raises_value_error(self):
-        """Unknown kind raises ValueError."""
-        with pytest.raises(ValueError, match="Unknown default field kind"):
-            get_default_field("nonexistent_kind")
-
-    def test_listable_true_converts_non_listable_field(self):
-        """listable=True forces a normally non-listable field to be listable."""
-        # "reason" is not listable by default; passing listable=True wraps it
-        fm = get_default_field("reason", listable=True)
-        assert fm.is_listable
-
-    def test_listable_false_marks_listable_field_as_non_listable(self):
-        """listable=False marks an already-listable field as non-listable via metadata."""
-        # "action_requests" is listable by default; passing listable=False should disable it
-        fm = get_default_field("action_requests", listable=False)
-        # The field is marked with metadata "listable"=False
-        assert not fm.is_listable
-
-    def test_nullable_true_marks_field_nullable(self):
-        """nullable=True (default) makes the field nullable."""
-        fm = get_default_field("reason", nullable=True)
-        assert fm.is_nullable
-
-    def test_nullable_false_skips_nullable_marking(self):
-        """nullable=False skips the as_nullable call."""
-        fm = get_default_field("reason", nullable=False)
-        assert not fm.is_nullable
-
-    def test_listable_field_gets_list_default_when_default_unset(self):
-        """Listable field with no explicit default gets default=list factory."""
-        fm = get_default_field("action_requests", nullable=False)
-        # listable field with Unset default → default becomes list callable
-        assert fm.default is list
-
-    def test_explicit_default_is_applied(self):
-        """Passing an explicit default value is stored in the metadata of the Spec."""
-        fm = get_default_field("reason", nullable=False, default="fallback")
-        assert fm.default == "fallback"
-
-    def test_get_default_field_returns_fresh_declarations(self):
-        """Mutable defaults are never retained by a process-global field cache."""
-        fm1 = get_default_field("reason")
-        fm2 = get_default_field("reason")
-        assert fm1 is not fm2
-        assert fm1 == fm2
-
-    def test_get_default_field_distinguishes_typed_defaults(self):
-        """Presentation strings never act as cache identity for declaration values."""
-        numeric = get_default_field("reason", default=1, nullable=False)
-        textual = get_default_field("reason", default="1", nullable=False)
-
-        assert numeric.default == 1
-        assert type(numeric.default) is int
-        assert textual.default == "1"
-        assert type(textual.default) is str
-
-    def test_list_validator_identity_is_stable_without_field_cache(self):
-        first = get_default_field("action_requests", nullable=False)
-        second = get_default_field("action_requests", nullable=False)
-
-        assert first is not second
-        assert first["validator"] is second["validator"]
-
-    def test_action_required_has_one_validator(self):
-        first = get_default_field("action_required", nullable=False)
-        second = get_default_field("action_required", nullable=False)
-
-        assert first["validator"] is second["validator"]
-
-    def test_action_required_invalid_value_uses_false_default(self):
-        validator = get_default_field("action_required", nullable=False)["validator"]
-
-        assert validator(None, "not-a-boolean") is False
-
-    def test_field_constants_preserve_identity(self):
-        import lionagi.operations.fields as fields
-
-        assert fields.REASON_FIELD is fields.REASON_FIELD
-        assert fields.ACTION_REQUESTS_FIELD is fields.ACTION_REQUESTS_FIELD
-
-    def test_repeated_action_structures_reuse_generated_model_identity(self):
-        from lionagi.operations.schema.structure import Structure
-
-        class Payload(BaseModel):
-            value: int
-
-        first = Structure(Payload, actions=True, name="StableActions").request_schema()
-        second = Structure(Payload, actions=True, name="StableActions").request_schema()
-
-        assert first is second
-
-    @pytest.mark.parametrize(
-        ("first", "duplicate", "distinct"),
-        [
-            (
-                Instruct(instruction="first"),
-                Instruct(instruction="first"),
-                Instruct(instruction="second"),
-            ),
-            (
-                ActionRequestModel(function="f", arguments={"value": 1}),
-                ActionRequestModel(function="f", arguments={"value": 1}),
-                ActionRequestModel(function="f", arguments={"value": 2}),
-            ),
-            (
-                ActionResponseModel(function="f", output={"value": 1}),
-                ActionResponseModel(function="f", output={"value": 1}),
-                ActionResponseModel(function="f", output={"value": 2}),
-            ),
-            (
-                Reason(title="same"),
-                Reason(title="same"),
-                Reason(title="different"),
-            ),
-        ],
-    )
-    def test_listable_models_deduplicate_keeping_the_first(self, first, duplicate, distinct):
-        result = _validate_listable_field(None, [first, duplicate, distinct])
-
-        assert result == [first, distinct]
-        assert result[0] is first
+def test_what_the_module_offers():
+    assert set(fields.__all__) == {
+        "ActionRequestModel",
+        "ActionResponseModel",
+        "Instruct",
+        "Reason",
+    }

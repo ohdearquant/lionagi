@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 from . import ln as ln
 from .ln._lazy_init import lazy_import
-from .ln.types import DataClass, Operable, Params, Spec, Undefined, Unset
+from .ln.types import DataClass, Params, Undefined, Unset
 from .version import __version__
 
 if TYPE_CHECKING:
@@ -89,12 +89,10 @@ __all__ = (
     "MemoryStore",
     "Message",
     "Node",
-    "Operable",
     "Operation",
     "Params",
     "ProviderReport",
     "Session",
-    "Spec",
     "Undefined",
     "Unset",
     "alcall",

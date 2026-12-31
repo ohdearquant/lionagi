@@ -19,8 +19,9 @@ from pydantic import BaseModel, ConfigDict, field_serializer
 import lionagi
 from lionagi.libs.schema.function_to_schema import FunctionSchema
 from lionagi.ln import to_list
-from lionagi.ln.types import DataClass, Meta, Params, Spec
+from lionagi.ln.types import DataClass, Meta, Params
 from lionagi.operations import fields
+from lionagi.operations._answer import _listed
 from lionagi.operations.ReAct.utils import Analysis, ReActAnalysis
 from lionagi.protocols.messages.action_request import ActionRequestContent
 from lionagi.protocols.messages.action_response import ActionResponseContent
@@ -331,7 +332,7 @@ def test_dataclass_dedup_does_not_hide_a_hash_that_reads_absent_state():
     with pytest.raises(AttributeError):
         to_list([deleted], flatten=True, unique=True)
     with pytest.raises(AttributeError):
-        fields._validate_listable_field(None, [deleted])
+        _listed([deleted])
 
 
 def test_dataclass_dedup_does_not_hide_a_hash_that_recurses_without_end():
@@ -343,7 +344,7 @@ def test_dataclass_dedup_does_not_hide_a_hash_that_recurses_without_end():
     with pytest.raises(RecursionError):
         to_list([cyclic], flatten=True, unique=True)
     with pytest.raises(RecursionError):
-        fields._validate_listable_field(None, [cyclic])
+        _listed([cyclic])
 
 
 def _cyclic_output():
@@ -437,7 +438,7 @@ def test_dedup_keeps_two_distinct_cyclic_mappings_instead_of_raising():
 
     first, second = _cyclic_mapping(), _cyclic_mapping()
     assert to_list([first, second], flatten=True, unique=True) == [first, second]
-    assert fields._validate_listable_field(None, [first, second]) == [first, second]
+    assert _listed([first, second]) == [first, second]
 
 
 def test_dedup_keeps_two_distinct_cyclic_models_instead_of_raising():
@@ -446,7 +447,7 @@ def test_dedup_keeps_two_distinct_cyclic_models_instead_of_raising():
 
     first, second = _distinct_cyclic_outputs()
     assert to_list([first, second], flatten=True, unique=True) == [first, second]
-    assert fields._validate_listable_field(None, [first, second]) == [first, second]
+    assert _listed([first, second]) == [first, second]
 
 
 class _CyclicStruct(msgspec.Struct):
@@ -577,7 +578,7 @@ def test_dedup_falls_back_to_equality_when_a_model_cannot_be_keyed():
 
     cyclic = _cyclic_output()
     assert to_list([cyclic, cyclic], flatten=True, unique=True) == [cyclic]
-    assert fields._validate_listable_field(None, [cyclic, cyclic]) == [cyclic]
+    assert _listed([cyclic, cyclic]) == [cyclic]
 
 
 @dataclass(slots=True, eq=False)
@@ -663,7 +664,7 @@ def test_operation_dedup_keeps_a_pair_whose_output_reads_back(keyed_first):
     plain = fields.ActionResponseModel(function="f", output=Point(1))
     keyed = fields.ActionResponseModel(function="f", output=KeyedPoint(1, 7))
     ordered = (keyed, plain) if keyed_first else (plain, keyed)
-    result = fields._validate_listable_field(None, list(ordered))
+    result = _listed(list(ordered))
     assert len(result) == 2
     assert result[0] is ordered[0]
     assert result[1] is ordered[1]
@@ -793,7 +794,7 @@ def test_operation_dedup_keeps_one_value_for_one_sided_equality_in_either_order(
     first = fields.ActionResponseModel(output=Pe())
     second = fields.ActionResponseModel(output=Qe())
     ordered = (first, second) if pe_first else (second, first)
-    result = fields._validate_listable_field(None, list(ordered))
+    result = _listed(list(ordered))
     assert len(result) == 1
     assert result[0] is ordered[0]
 
@@ -888,7 +889,7 @@ def test_a_writable_memoryview_element_is_flattened_not_hashed():
     """A writable memoryview is iterable, so a listable field flattens it to its bytes
     before any hash is taken; the equal bytes deduplicate to one copy."""
     first, second = _memoryviews()
-    assert fields._validate_listable_field(None, [first, second]) == [97, 98]
+    assert _listed([first, second]) == [97, 98]
 
 
 def test_a_writable_memoryview_in_a_tuple_falls_back_to_equality():
@@ -896,7 +897,7 @@ def test_a_writable_memoryview_in_a_tuple_falls_back_to_equality():
     refuses with ``ValueError``; read as unhashable, the equal tuples deduplicate to
     one value instead of raising."""
     first, second = _memoryviews()
-    result = fields._validate_listable_field(None, [(first,), (second,)])
+    result = _listed([(first,), (second,)])
     assert len(result) == 1
     assert result[0] == (first,)
 
@@ -921,7 +922,7 @@ def test_a_writable_memoryview_field_of_a_frozen_model_falls_back_to_equality():
     result = to_list(holders, flatten=True, unique=True)
     assert len(result) == 1
     assert result[0] is holders[0]
-    assert len(fields._validate_listable_field(None, holders)) == 1
+    assert len(_listed(holders)) == 1
 
 
 def test_a_memoryview_is_keyed_by_the_bytes_it_holds():
@@ -951,7 +952,7 @@ def test_a_user_hash_that_raises_valueerror_still_propagates():
     with pytest.raises(ValueError, match="a broken hash"):
         to_list([ValueErrorHash()], flatten=True, unique=True)
     with pytest.raises(ValueError, match="a broken hash"):
-        fields._validate_listable_field(None, [ValueErrorHash()])
+        _listed([ValueErrorHash()])
 
 
 def test_a_user_hash_that_raises_valueerror_inside_a_field_propagates():
@@ -1045,7 +1046,7 @@ def test_a_tuple_whose_memoryview_refuses_its_hash_falls_back_to_equality(make):
     refusal reads as unhashable, so the same tuple given twice is one value instead of
     an error."""
     view = make()
-    assert len(fields._validate_listable_field(None, [(view,), (view,)])) == 1
+    assert len(_listed([(view,), (view,)])) == 1
 
 
 def test_a_memoryview_content_key_follows_the_shape_and_values_it_compares_by():
@@ -1267,7 +1268,7 @@ def test_operation_dedup_does_not_hash_models(monkeypatch, model, attribute):
     monkeypatch.setattr(model, "__hash__", _unexpected_hash)
     monkeypatch.setattr(import_module("lionagi.ln._to_list"), "hash_obj", _unexpected_hash)
     first, duplicate, distinct = (model(**{attribute: value}) for value in ("a", "a", "b"))
-    result = fields._validate_listable_field(None, [first, [None, duplicate, distinct], first])
+    result = _listed([first, [None, duplicate, distinct], first])
     assert len(result) == 2
     assert result[0] is first
     assert result[1] is distinct
@@ -1293,7 +1294,7 @@ def test_operation_dedup_honors_opaque_equality_instead_of_repr():
     unequal = fields.ActionResponseModel(output=OpaqueOutput(2, "first"))
     assert first == equal
     assert first != unequal
-    result = fields._validate_listable_field(None, [first, equal, unequal, first])
+    result = _listed([first, equal, unequal, first])
     assert len(result) == 2
     assert result[0] is first
     assert result[1] is unequal
@@ -1314,7 +1315,7 @@ def test_operation_dedup_keeps_outputs_whose_equality_has_no_single_answer(make)
     first = fields.ActionResponseModel(output=make([1, 2]))
     same_values = fields.ActionResponseModel(output=make([1, 2]))
     other = fields.ActionResponseModel(output=make([3, 4]))
-    result = fields._validate_listable_field(None, [first, same_values, other, first])
+    result = _listed([first, same_values, other, first])
     assert len(result) == 3
     assert result[0] is first
     assert result[1] is same_values
@@ -1380,7 +1381,7 @@ def test_operation_dedup_tells_distinct_keyable_values_apart_by_key_without_comp
     nothing and stays linear."""
     CountedKey.calls.clear()
     values = [CountedKey(n) for n in range(2000)]
-    result = fields._validate_listable_field(None, values)
+    result = _listed(values)
     assert len(result) == 2000
     assert CountedKey.calls == []
 
@@ -1406,7 +1407,7 @@ def test_operation_dedup_compares_a_keyless_value_against_the_kept_values():
     the kept count, doubled by the two directions."""
     CountedKeyless.calls.clear()
     values = [CountedKeyless(n) for n in range(6)]
-    result = fields._validate_listable_field(None, values)
+    result = _listed(values)
     assert len(result) == 6
     assert len(CountedKeyless.calls) == 30
 
@@ -1417,9 +1418,7 @@ def test_operation_dedup_keeps_requests_whose_arguments_have_no_single_answer():
     same_values = fields.ActionRequestModel(function="f", arguments={"x": numpy.array([1, 2])})
     scalar = fields.ActionRequestModel(function="f", arguments={"x": 1})
     scalar_again = fields.ActionRequestModel(function="f", arguments={"x": 1})
-    result = fields._validate_listable_field(
-        None, [first, same_values, scalar, scalar_again, first]
-    )
+    result = _listed([first, same_values, scalar, scalar_again, first])
     assert len(result) == 3
     assert result[0] is first
     assert result[1] is same_values
@@ -1433,21 +1432,12 @@ def test_operation_dedup_checks_identity_before_equality(monkeypatch):
         raise AssertionError("Repeated instances do not require value equality")
 
     monkeypatch.setattr(fields.ActionResponseModel, "__eq__", unexpected_equality)
-    assert fields._validate_listable_field(None, [first, first])[0] is first
+    assert _listed([first, first])[0] is first
 
 
 def test_generic_unrelated_unhashable_still_raises():
     with pytest.raises(ValueError, match="Unhashable type encountered"):
         to_list([OpaqueOutput(1, "opaque")], flatten=True, unique=True)
-
-
-def test_arbitrary_default_fields_are_fresh_without_copying_the_default():
-    default = OpaqueOutput(1, "default")
-    first = fields.get_default_field("reason", default=default, nullable=False)
-    second = fields.get_default_field("reason", default=default, nullable=False)
-    assert first is not second
-    assert first.default is default
-    assert second.default is default
 
 
 @pytest.mark.parametrize(
@@ -1493,7 +1483,6 @@ def test_immutable_configuration_hashes_and_equality_are_unchanged():
     for first, equal in [
         (Options(), Options()),
         (Meta("x", (1, 2)), Meta("x", (1, 2))),
-        (Spec(str, name="value"), Spec(str, name="value")),
     ]:
         assert first == equal
         assert hash(first) == hash(equal)
