@@ -2,7 +2,7 @@
 
 - **Status**: Proposed
 - **Kind**: Aspirational
-- **Implementation-status**: not started
+- **Implementation-status**: partial: step 1 of D9 is done. Step 2 and a release of 1.x that warns of the names in D8 are still to come
 - **Area**: operations
 - **Date**: 2026-12-31
 - **Relations**: amends [ADR-0159](ADR-0159-the-operations-and-a-flow-over-the-runtime.md) D7 with Amendments 3 and 13,
