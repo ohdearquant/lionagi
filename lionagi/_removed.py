@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import functools
 import inspect
+import os
 import sys
 import typing
 import warnings
@@ -160,6 +161,10 @@ REMOVED: dict[str, tuple[str, str]] = {
         "{names} of {provider}",
         "the agent signs in and finds its server by itself; give it a key or an address in env=",
     ),
+    "agent-environment": (
+        "what {provider} inherits of the program's environment, here {names}",
+        "give it in env=, which is then all the agent has, so with HOME and PATH as well",
+    ),
     "context-window": ("{names}", "give the model max_input_tokens= and read Branch.token_budget"),
     # ADR-0159 D8
     "run-own-tools": (
@@ -249,6 +254,10 @@ REMOVED: dict[str, tuple[str, str]] = {
     ),
     # ADR-0162 D6
     "form-method": ("{name}", "call {instead}, which pydantic gives every model"),
+    "branch-to-json": (
+        "the Branch.to_json that leaves out the messages, the logs and the models",
+        "there the same call writes them too; for the fields alone, call model_dump_json",
+    ),
     "spec-adapter": ("adapter= of {name}", "leave it out; the model is a pydantic model"),
     "capabilities": ("Branch.{name}", "give the Branch a tool that takes the same fields"),
     # ADR-0162 Amendment 3
@@ -1177,6 +1186,33 @@ _AGENT_OPTIONS = frozenset(
     ("cli", "effort", "env", "model", "reasoning_effort", "timeout", "unmeasured")
 )
 _CODEX_OPTIONS = _AGENT_OPTIONS | {"home", "max_retries", "retries"}
+# the variables that choose an agent's login, its server and its way to the network, none of which reaches it in
+# 2.0.0 by being set
+_AGENT_VARIABLES = {
+    "claude_code": (
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "ANTHROPIC_BASE_URL",
+        "ANTHROPIC_PROFILE",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        "CLAUDE_CODE_USE_BEDROCK",
+        "CLAUDE_CODE_USE_FOUNDRY",
+        "CLAUDE_CODE_USE_VERTEX",
+        "CLAUDE_CONFIG_DIR",
+    ),
+    "codex": ("CODEX_ACCESS_TOKEN", "CODEX_API_KEY", "CODEX_HOME"),
+}
+_NETWORK_VARIABLES = (
+    "ALL_PROXY",
+    "HTTPS_PROXY",
+    "HTTP_PROXY",
+    "all_proxy",
+    "https_proxy",
+    "http_proxy",
+    "NODE_EXTRA_CA_CERTS",
+    "SSL_CERT_DIR",
+    "SSL_CERT_FILE",
+)
 
 
 def check_model(model: Any, given: Mapping[str, Any]) -> None:
@@ -1221,6 +1257,10 @@ def check_model(model: Any, given: Mapping[str, Any]) -> None:
         names = [n for n in ("api_key", "base_url", "max_input_tokens") if given.get(n)]
         if names:
             say("agent-setting", names=_shown(names), provider=provider)
+        if options.get("env") is None:
+            read = _AGENT_VARIABLES[provider] + _NETWORK_VARIABLES
+            if names := [name for name in read if os.environ.get(name, "").strip()]:
+                say("agent-environment", names=", ".join(names), provider=provider)
     elif base_url and f"{provider}/{meta.endpoint}" in _OWN_SERVER:
         if _server(base_url) != _server(meta.base_url):
             say("imodel-base-url", provider=provider)
