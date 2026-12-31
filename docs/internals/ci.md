@@ -17,10 +17,9 @@ from the same SHA after every leg has passed. A failed upload leaves the run red
 rerun the release-event run to try the upload again.
 
 Releases of the 1.x line are made from the `release/1.x` branch, whose own Release
-workflow also publishes the Studio container image. GitHub starts scheduled and
-deployment workflows from the default branch only, so three workflows that serve
-1.x are kept here: `image-matches-pypi.yml`, `studio-vercel-deploy.yml` and
-`studio-post-deploy-smoke.yml`.
+workflow also publishes the Studio container image. GitHub starts scheduled
+workflows from the default branch only, so one workflow that serves 1.x is kept
+here: `image-matches-pypi.yml`.
 
 ## Test lanes
 
