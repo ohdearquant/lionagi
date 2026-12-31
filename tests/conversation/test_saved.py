@@ -145,6 +145,31 @@ async def test_a_saved_branch_comes_back(mode):
     assert back.chat_model.to_dict() == model.to_dict() and back.parse_model is back.chat_model
 
 
+async def test_a_branch_written_as_text_comes_back_whole():
+    branch = Branch(system="Be brief.", chat_model="openai/m")
+    await talked(branch)
+    branch._log_manager.log(Log(content={"a": 1}))
+    text = branch.to_json()
+    assert json.loads(text) == branch.to_dict(mode="json")
+    assert json.loads(branch.to_json(decode=False, mode="python")) == json.loads(text)
+    assert "logs" not in json.loads(branch.to_json(include_logs=False))
+    back = Branch.from_json(text)
+    assert [m.id for m in back.messages] == [m.id for m in branch.messages]
+    assert back.system.id == branch.system.id and back.chat_model.model == "m"
+    assert [log.content for log in back.logs] == [{"a": 1}]
+
+
+def test_a_branch_written_for_a_database_leaves_out_what_it_was_told_to():
+    branch = Branch(system="Be brief.", chat_model="openai/m")
+    branch._log_manager.log(Log(content={"a": 1}))
+    data = branch.to_dict(mode="db", db_meta_key="kept", include_logs=False)
+    assert data["kept"]["lion_class"].endswith("Branch")
+    assert not {"logs", "metadata", "node_metadata"} & set(data)
+    assert "node_metadata" in branch.to_dict(mode="db")
+    with pytest.raises(ValueError, match="Unsupported mode: xml"):
+        branch.to_dict(mode="xml")
+
+
 def test_a_branch_of_nothing_comes_back():
     data = Branch(chat_model="openai/m").to_dict()
     assert data["messages"] == {"collections": [], "progression": {"order": []}}
