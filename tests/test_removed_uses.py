@@ -47,9 +47,10 @@ from lionagi.operations.node import Operation
 from lionagi.operations.operate.operative import Operative
 from lionagi.operations.operate.step import Step
 from lionagi.plugins.registry import PluginRegistry
+from lionagi.protocols._concepts import Condition
 from lionagi.protocols.action.manager import ActionManager
 from lionagi.protocols.action.tool import Tool
-from lionagi.protocols.flow_requests import EscalationRequest
+from lionagi.protocols.flow_requests import EscalationRequest, SpawnRequest
 from lionagi.protocols.generic.element import Element
 from lionagi.protocols.generic.event import EventStatus
 from lionagi.protocols.generic.pile import Pile
@@ -1436,6 +1437,85 @@ def test_a_use_of_a_graph_is_said_once_where_a_program_makes_it(monkeypatch, nam
     [warning] = heard(program)
     assert f" removes Graph.{name}: " in str(warning.message)
     assert warning.filename == __file__
+
+
+class IfAnswered(Condition):
+    def __init__(self, answer):
+        self.answer = answer
+
+    async def apply(self, context):
+        return context["result"] == self.answer
+
+
+def a_flow_that_uses_its_graph():
+    """Dependencies, conditions, new work and a second try: what a flow reads a graph for and changes it for."""
+
+    async def look(instruction, **_):
+        if instruction.startswith("[escalation]"):
+            return "found"
+        return EscalationRequest(reason="too hard", context={"route": "higher_tier"})
+
+    async def ask(**_):
+        return SpawnRequest(instruction="note it")
+
+    async def note(**_):
+        return "noted"
+
+    from lionagi import Builder
+
+    session, builder = Session(default_branch=a_branch()), Builder()
+    for name, function in (("look", look), ("ask", ask), ("note", note)):
+        session.register_operation(name, function)
+    looked = builder.add_operation("look", instruction="look")
+    asked = builder.add_operation("ask", instruction="ask", depends_on=[looked])
+    builder.add_operation("note", depends_on=[looked, asked])
+    open_to, closed_to = (builder.add_operation("note", depends_on=[]) for _ in range(2))
+    with unwarned():  # a condition is an edge the program adds itself
+        graph = builder.get_graph()
+        for tail, answer in ((open_to, "found"), (closed_to, "lost")):
+            graph.add_edge(Edge(head=looked, tail=tail, condition=IfAnswered(answer)))
+    return session, graph
+
+
+def a_note(request, emitter):
+    return Operation(operation="note", parameters={})
+
+
+async def the_flow(session, graph):
+    done = await session.flow(graph, reactive=True, node_builder=a_note)
+    assert done["spawned_operations"] == 2
+    assert len(done["completed_operations"]) == 6
+    assert len(done["skipped_operations"]) == 1
+
+
+async def the_streamed_flow(session, graph):
+    events = session.flow_stream(graph, node_builder=a_note)
+    assert len([event async for event in events]) == 7
+
+
+@pytest.mark.parametrize("program", [the_flow, the_streamed_flow])
+def test_what_a_flow_does_with_its_graph_is_not_said(monkeypatch, program):
+    """It is lionagi's own use. The first run shows that the flow makes it, the second that nothing is said."""
+    used = set()
+    with monkeypatch.context() as patched:
+        patched.setattr(
+            "lionagi.protocols.graph.graph.warn_removed", lambda _, *, name: used.add(name)
+        )
+        patched.setattr(
+            "lionagi.operations.node.warn_removed", lambda _, *, name, **__: used.add(name)
+        )
+        asyncio.run(program(*a_flow_that_uses_its_graph()))
+    assert {
+        "internal_nodes",
+        "internal_edges",
+        "node_edge_mapping",
+        "is_acyclic",
+        "get_predecessors_cached",
+        "add_node",
+        "splice_after",
+        "Operation.invoke",
+    } <= used
+    assert not heard(lambda: program(*a_flow_that_uses_its_graph()))
 
 
 class Titled(Graph):
