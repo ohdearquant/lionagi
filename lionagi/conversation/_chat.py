@@ -83,6 +83,7 @@ __all__ = (
 )
 
 _PLAIN = Profile("chat", language="plain")
+_KINDS = {"user": Kind.INPUT, "assistant": Kind.TEXT, "tool": Kind.RESULT}
 
 # asked before each request to a model, with the run it is in, the model and what it would be sent: None lets
 # it go, and a text refuses it
@@ -251,9 +252,9 @@ class Held:
         """How many entries of `history`, from the first, are this run's too."""
         count = 0
         for (kind, content, messages), entry in zip(self.entries, history, strict=False):
-            if kind is not entry.kind or content != entry.content:
-                break
             if messages is not None and messages != entry.meta["messages"]:
+                break
+            if kind is not entry.kind or content != entry.content:
                 break
             count += 1
         return count
@@ -392,9 +393,11 @@ async def opening(
     progression: Iterable[Any] | None = None,
     record: bool = False,
     feed: Feed | None = None,
+    apart: bool = False,
 ) -> Prepared:
     """What a run of the Branch is shown first. `on_turn` is told of an instruction that is recorded. A program
-    that follows the run is given it as soon as it is on the Branch."""
+    that follows the run is given it as soon as it is on the Branch. `apart` is for a run that hides old
+    results: it is given those the Branch has as it has its own."""
     if record:
         await _turns.asked(branch, admission, instruction)
     if feed is not None:
@@ -409,7 +412,9 @@ async def opening(
     notices.before()
     return await _prepared(
         branch,
-        compile_chat(branch, instruction, progression=progression, blocks=blocks, model=model),
+        compile_chat(
+            branch, instruction, progression=progression, blocks=blocks, model=model, apart=apart
+        ),
     )
 
 
@@ -572,8 +577,9 @@ async def _prepared(branch: Branch, compiled: Compiled) -> Prepared:
     history = tuple(
         Entry(
             seq,
-            Kind.INPUT if turn.role == "user" else Kind.TEXT,
+            _KINDS[turn.role],
             turn.content,
+            alias=f"earlier{seq}" if turn.role == "tool" else None,
             meta={"messages": turn.messages},
         )
         for seq, turn in enumerate(compiled.history)
@@ -610,7 +616,7 @@ async def _replayed(branch: Branch, history: tuple[Entry, ...]) -> tuple[str | N
 
 def held(run: Run) -> Held:
     """The conversation it began with, and of a chat the answer too."""
-    said = takewhile(lambda e: e.kind in (Kind.INPUT, Kind.TEXT), run.record.entries)
+    said = takewhile(lambda e: e.kind is not Kind.SYSTEM, run.record.entries)
     return Held(run.id, tuple((e.kind, e.content, e.meta.get("messages")) for e in said))
 
 

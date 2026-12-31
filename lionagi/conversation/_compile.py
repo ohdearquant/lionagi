@@ -2,7 +2,8 @@
 
 The text is the one lionagi 1.x sends for the same call (D2): a tool's result goes into the context of the
 instruction after it, answers side by side are one answer, of instructions side by side the first is
-shown, and the system text and the context providers' blocks open the first instruction. Nothing stored
+shown, and the system text and the context providers' blocks open the first instruction. A run in which the
+model acts is shown each result by itself, as it is shown those of its own calls. Nothing stored
 is changed: a message the compile has to change is a copy, and any other renders through its own cache.
 """
 
@@ -22,20 +23,26 @@ from lionagi.protocols.messages import (
     InstructionContent,
 )
 from lionagi.protocols.messages._context import _carries_context, _shown_once, _without_context
-from lionagi.protocols.messages._result_projection import _projection_session, _ProjectionSession
-from lionagi.protocols.messages._result_render import _ResultItem, _ToolResultTail
+from lionagi.protocols.messages._result_render import _ResultItem, _shortened, _ToolResultTail
 from lionagi.protocols.messages.message import Message, MessageContent
+from lionagi.runtime.actor import Result, captured
+from lionagi.runtime.checkpoint import row_json
 from lionagi.runtime.record import Image
 
+from ._turns import called
+
 __all__ = ("Compiled", "Turn", "compile_chat")
+
+_ARGUMENT = 80  # the most characters shown of one argument of an earlier call
 
 
 @dataclass(frozen=True, slots=True)
 class Turn:
-    """One message of the request, and the ids of the Branch's messages it was compiled from."""
+    """One message of the request, or the result of one tool, and the ids of the Branch's messages it was
+    compiled from."""
 
-    role: Literal["user", "assistant"]
-    content: str | tuple[str | Image, ...]
+    role: Literal["user", "assistant", "tool"]
+    content: str | tuple[str | Image, ...] | Result
     messages: tuple[str, ...]
 
 
@@ -91,15 +98,13 @@ def _as_history(content: Any, updates: dict[str, Any]) -> Any:
     return content.with_updates(**updates) if updates else content
 
 
-def _with_results(
-    entry: _Entry, results: list[ActionResponse], projection: _ProjectionSession | None
-) -> None:
+def _with_results(entry: _Entry, results: list[ActionResponse], limit: int | None) -> None:
     """Puts the results that came before an instruction into its context, each value once."""
     content = entry.content
     context = content.prompt_context
     held, added = list(context), []
     for message in dict.fromkeys(results):
-        item = _ResultItem.collect(message, projection)
+        item = _ResultItem.collect(message, limit)
         if item.value not in held:
             held.append(item.value)
             added.append(item)
@@ -107,6 +112,18 @@ def _with_results(
         held = [*context, _ToolResultTail(added)]  # each rendered once, on its own message
     entry.change(prompt_context=held)
     entry.ids = (*(str(message.id) for message in results), *entry.ids)
+
+
+def _result(message: ActionResponse, limit: int | None) -> Turn:
+    """A result by itself, under the call it is of: the words the model called in are not shown again."""
+    call = called(message)
+    given = []
+    for name, value in call.arguments.items():
+        text = row_json(value, ensure_ascii=False)
+        given.append(f"{name}={text if len(text) <= _ARGUMENT else text[: _ARGUMENT - 1] + '…'}")
+    value = captured(call.result if limit is None else _shortened(call.result, limit))
+    of = f"{call.name}({', '.join(given)})"
+    return Turn("tool", Result(of, call.error is None, value, call.error), (str(message.id),))
 
 
 def _guidance(content: InstructionContent) -> str:
@@ -132,6 +149,7 @@ def compile_chat(
     progression: Iterable[Any] | None = None,
     blocks: Sequence[str] = (),
     model: Any = None,
+    apart: bool = False,
 ) -> Compiled:
     """The messages of `progression`, which may be none, or else of the Branch's own view, then `instruction`.
 
@@ -141,23 +159,27 @@ def compile_chat(
 
     `blocks` are what the context providers gathered for this call. They are shown before the guidance, or
     before the plain content of an instruction that has it. `model` says how much of a tool's
-    result it is shown (`tool_result_max_chars`).
+    result it is shown (`tool_result_max_chars`). `apart` leaves each result where it is in the conversation,
+    as a turn of its own.
     """
-    projection = _projection_session(branch, model)
+    limit = getattr(model, "tool_result_max_chars", None)
     stored, system = branch.msgs, branch.msgs.system
-    entries: list[_Entry] = []
+    entries: list[_Entry | Turn] = []
     results: list[ActionResponse] = []
     asked = False  # whether the message before is an instruction, itself shown or not
     once, shown = _shown_once(), False  # what a loop shows in the first instruction that has it
     for uid in branch.progression if progression is None else progression:
         message = stored.get(uid)
         if isinstance(message, ActionResponse):
-            results.append(message)
+            if apart:
+                entries.append(_result(message, limit))
+                asked = False
+            else:
+                results.append(message)
         elif isinstance(message, AssistantResponse):
             if message.metadata.get("says_nothing"):
                 pass  # a turn of an acting run that held calls alone
-            elif entries and entries[-1].answered:
-                last = entries[-1]
+            elif entries and isinstance(last := entries[-1], _Entry) and last.answered:
                 said = (last.content.assistant_response, message.content.assistant_response)
                 last.change(assistant_response="\n\n".join(said))
                 last.ids = (*last.ids, str(message.id))
@@ -172,7 +194,7 @@ def compile_chat(
                         entry.change(prompt_context=_without_context(message, once))
                     shown = True
                 if results:
-                    _with_results(entry, results, projection)
+                    _with_results(entry, results, limit)
                 entries.append(entry)
             results, asked = [], True
 
@@ -180,12 +202,12 @@ def compile_chat(
     if shown and _carries_context(instruction, once):
         current.change(prompt_context=_without_context(instruction, once))
     if results:
-        _with_results(current, results, projection)
+        _with_results(current, results, limit)
     entries.append(current)
 
     block = "\n".join(blocks)
     if system is not None:
-        head = entries[0]
+        head = next(entry for entry in entries if isinstance(entry, _Entry))
         if not isinstance(head.content, InstructionContent):
             raise ValueError("First message in progression must be an Instruction or System")
         text, guidance = system.rendered, _guidance(head.content)
@@ -198,6 +220,9 @@ def compile_chat(
     turns: list[Turn] = []
     before_current = 0
     for entry in entries:
+        if isinstance(entry, Turn):
+            turns.append(entry)
+            continue
         rendered = entry.render()
         if entry is current:
             before_current = len(turns)

@@ -50,9 +50,6 @@
       "from .validators import validate_image_url",
       "__all__ = (\n    \"ActionRequest\",\n    \"ActionRequestContent\",\n    \"ActionResponse\",\n    \"ActionResponseContent\",\n    \"AssistantResponse\",\n    \"AssistantResponseContent\",\n    \"Instruction\",\n    \"InstructionContent\",\n    \"MESSAGE_FIELDS\",\n    \"Message\",\n    \"MessageContent\",\n    \"MessageRole\",\n    \"RoledMessage\",\n    \"SenderRecipient\",\n    \"System\",\n    \"SystemContent\",\n    \"validate_image_url\",\n)"
     ],
-    "lionagi/protocols/messages/_result_projection.py": [
-      "__all__ = ()"
-    ],
     "lionagi/protocols/messages/base.py": [
       "__all__ = (\n    \"MessageRole\",\n    \"MessageField\",\n    \"MESSAGE_FIELDS\",\n    \"validate_sender_recipient\",\n    \"serialize_sender_recipient\",\n)"
     ],

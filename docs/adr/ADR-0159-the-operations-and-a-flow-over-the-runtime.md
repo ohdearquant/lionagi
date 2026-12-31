@@ -445,6 +445,42 @@ which calls came in one response of its model. Claude Code has a bound of its ow
 Passing it on would hold one of the two and needs a way for a backend to say how many turns its call took; it can be added
 later without breaking a program, since it takes what is refused today.
 
+## Amendment 15 (2026-12-31): a run with tools begins with the earlier results as entries of its record
+
+**What went wrong (D5, ADR-0154 C2).** A run with tools takes its oldest results out of what the model is shown once the view
+is over its budget, so one run can read far more than its model holds. The compile of ADR-0158 D3 then put all of them into
+the context of the next instruction, as 1.x does. An instruction is never taken out. The next run on the Branch was refused
+before the model was asked: 40 pages of 5,000 characters, read by a model that may hold 20,000 tokens, made an opening of about
+50,600.
+
+**What it does now.** The opening of a `Branch.run` with `tools=` holds each earlier result as an entry of its own, where it
+came in the conversation:
+
+- The entry is a RESULT of the run's record. It shows the call it is of, each argument cut at 80 characters, since the words
+  the model called in are not kept in the conversation. Its name is `earlier` and its place on the record. A call
+  that failed is shown with its error.
+- The view treats it as a result of the run. An opening over the view's budget has its oldest results out before the first
+  turn, `context.show` brings one back, and a call may point at one.
+- The store keeps the row once, however many runs begin with it (ADR-0158 D5).
+- This holds whatever the size of the conversation. One form for a short one and another for a long one would change what a
+  model reads at a size nobody chose.
+
+`run` with `tools=` calls no tool of the Branch in 1.x, so no program loses the text it sent. Every other call sends what it
+sent: a `chat`, a `run` without tools, and `operate`, `communicate`, `parse`, `interpret` and `ReAct` with or without tools.
+They have no command to bring a result back, and are refused as before when the conversation is over what the model may hold.
+
+**A cut result says that it is cut (ADR-0130 Amendment 3).** `iModel(tool_result_max_chars=N)` cuts a longer result in its
+middle. The line put there told the model to read the rest with `context(action="read_result", ...)`, a tool of the hub, which
+2.0.0 does not have. A model that followed it called a tool nobody offers. The line now says how many characters the whole
+has. A model without that setting is sent what it was.
+
+With it leaves what only the hub's folding used: the positions of a cut in the original, its copies of cut results, and what
+`Branch.clone` wrote again in the metadata of a Branch for them (`clipped_from`, `context_delivered`,
+`context_restored_results`, `context_read_results`, `context_fold_calls`). A Branch that 1.x saved with such data loads, and
+shows the copies as they are. The view a Branch has in `current_progression` stays.
+
+**Records this changes.** ADR-0158 D2 and D3 hold for every call but these two. ADR-0130 describes 1.x.
+
 ## Context
 
 ADR-0158 puts `Branch.chat` and `Session` on the runtime. It leaves nine names of `Branch` (`act`,
@@ -583,6 +619,7 @@ only with a command-line agent, and shows that agent using its own tools. In 2.0
 - It ends when a turn asks for nothing. The runtime has this today only as a conversation that then
   waits. A run request gains `answer`: the first turn with text and no command ends the run as
   `Success`, with the text as its output.
+- **Amendment 15:** with `tools=`, it begins with the results the Branch has as entries of its record.
 
 Closing the iterator early ends the run as `stopped`. What was yielded stays recorded. **Amended by
 Amendment 2:** a call is made once the program asks for the message after its request, and a command-line

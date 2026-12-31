@@ -39,15 +39,10 @@ async def talked(branch):
     asked = msgs.add(ActionRequest(content={"function": "read_file", "arguments": {"path": "a"}}))
     whole = msgs.add(ActionResponse.answering(asked, "all of it"))
     short = ActionResponse(
-        content={"function": "read_file", "arguments": {"path": "a"}, "output": "a part"},
-        metadata={"clipped_from": str(whole.id)},
+        content={"function": "read_file", "arguments": {"path": "a"}, "output": "a part"}
     )
     msgs.add(short)
-    branch.metadata |= {
-        "current_progression": [branch.system.id, short.id],
-        "context_delivered": [str(asked.id), str(whole.id), "no message of it"],
-        "context_read_results": {str(whole.id): [["a", 1]]},
-    }
+    branch.metadata["current_progression"] = [branch.system.id, short.id]
     return asked, whole, short
 
 
@@ -68,7 +63,7 @@ async def test_a_clone_goes_on_by_itself():
     assert {m.recipient for m in made.messages} == {made.id}
     assert (made.user, made.name, len(made.logs)) == ("someone", None, 0)
     made.msgs.add(_instruction_of(instruction="two", sender="user", recipient=made.id))
-    made.metadata["context_read_results"].popitem()[1][0].append("b")
+    made.metadata["current_progression"].pop()
     assert branch.to_dict() == before
 
 
@@ -78,12 +73,9 @@ async def test_what_names_a_message_names_the_copy_in_a_clone():
     for _ in range(2):  # a clone of a clone too
         made = source.clone()
         system, _, asked, whole, short = made.messages
-        assert short.metadata["clipped_from"] == str(whole.id)
         assert asked.content.action_response_id == str(whole.id)
         assert whole.content.action_request_id == str(asked.id)
         assert list(made.progression) == [system.id, short.id]
-        assert made.metadata["context_delivered"] == [str(asked.id), str(whole.id)]
-        assert made.metadata["context_read_results"] == {str(whole.id): [["a", 1]]}
         source = made
 
 
