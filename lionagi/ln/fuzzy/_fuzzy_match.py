@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, ClassVar, Literal
 
@@ -49,8 +48,13 @@ def fuzzy_match_keys(
         raise ValueError("similarity_threshold must be between 0.0 and 1.0")
 
     # Mapping types expose expected keys via .keys(); other Sequence types are iterable directly.
-    fields_set = set(keys.keys()) if isinstance(keys, Mapping) else set(keys)
-    if not fields_set:
+    # The order of a set of strings changes from one process to the next, and it would decide which of two close
+    # keys takes a field. So keys given as a set are sorted, and any others keep their order.
+    if isinstance(keys, set | frozenset):
+        # by what the string is: a subclass may print two different ones the same
+        keys = sorted(keys, key=lambda k: str.__str__(k) if isinstance(k, str) else str(k))
+    expected = dict.fromkeys(keys)
+    if not expected:
         return d_.copy()
 
     corrected_out = {}
@@ -66,15 +70,15 @@ def fuzzy_match_keys(
 
     # First pass: exact matches
     for key in d_:
-        if key in fields_set:
+        if key in expected:
             corrected_out[key] = d_[key]
             matched_expected.add(key)
             matched_input.add(key)
 
     # Second pass: fuzzy matching if enabled
     if fuzzy_match:
-        remaining_input = set(d_.keys()) - matched_input
-        remaining_expected = fields_set - matched_expected
+        remaining_input = [key for key in d_ if key not in matched_input]
+        remaining_expected = [key for key in expected if key not in matched_expected]
 
         for key in remaining_input:
             if not remaining_expected:
@@ -82,7 +86,7 @@ def fuzzy_match_keys(
 
             matches = string_similarity(
                 key,
-                list(remaining_expected),
+                remaining_expected,
                 algorithm=similarity_func,
                 threshold=similarity_threshold,
                 return_most_similar=True,
@@ -97,8 +101,8 @@ def fuzzy_match_keys(
             elif handle_unmatched == "ignore":
                 corrected_out[key] = d_[key]
 
-    unmatched_input = set(d_.keys()) - matched_input
-    unmatched_expected = fields_set - matched_expected
+    unmatched_input = [key for key in d_ if key not in matched_input]
+    unmatched_expected = [key for key in expected if key not in matched_expected]
 
     if handle_unmatched == "raise" and unmatched_input:
         raise ValueError(f"Unmatched keys found: {unmatched_input}")
