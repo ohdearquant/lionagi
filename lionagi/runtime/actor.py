@@ -2947,7 +2947,7 @@ def _coerce(spec: Spec, fld: str, value: Any) -> Any:
 def _output_guidance(emits: tuple[Spec, ...], *, brief: bool = False) -> str:
     lines = [
         "OUTPUT",
-        "A field is required unless it shows a default."
+        "Give every field. One that shows a default may be left out when you have nothing to say in it."
         if brief
         else "Finish by filling these with OUT{}. For each output, one <lvar name.field alias> per "
         "field (a list or number field takes a JSON literal), or one <lact name.field alias> whose "

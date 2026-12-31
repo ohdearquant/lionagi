@@ -189,7 +189,7 @@ def listed(n: int) -> Asked:
 
 
 def bounded(n: int) -> Asked:
-    stars, share = 1 + n % 5, 41 + 2 * n
+    stars, share = 1 + n % 5, 41 + 2 * (n % 30)
     text = (
         f"The film got {2 * stars} of 10 points. {share} percent of the readers would see it again."
     )

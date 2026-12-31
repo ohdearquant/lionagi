@@ -1106,7 +1106,8 @@ def form_guidance(output: str, *, commands: bool) -> str:
         "  the lines\n"
         "  EOF)</lact>\n"
         "The results are in the next message, under the aliases, and you go on from there. Calls that do not need each "
-        "other's results go in one turn. A call beside your answer is made too, but you do not see its result.\n\n"
+        "other's results go in one turn. When your answer needs a result, end your turn after the call and answer in a "
+        "later one: an answer is final, and one in the turn of a call is taken before you have seen the result.\n\n"
     )
     return (
         f"{calls if commands else ''}"

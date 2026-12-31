@@ -12,7 +12,7 @@
       "__all__ = (\n    \"ExpansionStrategy\",\n    \"OperationGraphBuilder\",\n    \"flow\",\n    \"flow_stream\",\n    \"FlowEvent\",\n    \"DependencyAwareExecutor\",\n    \"ReactiveExecutor\",\n    \"BranchOperations\",\n    \"Operation\",\n    \"Builder\",\n)"
     ],
     "lionagi/operations/_answer.py": [
-      "__all__ = (\n    \"acted_class\",\n    \"declared\",\n    \"filled\",\n    \"form_class\",\n    \"keyed_class\",\n    \"request_class\",\n    \"response_class\",\n)"
+      "__all__ = (\n    \"MayReason\",\n    \"acted_class\",\n    \"declared\",\n    \"filled\",\n    \"form_class\",\n    \"keyed_class\",\n    \"request_class\",\n    \"response_class\",\n)"
     ],
     "lionagi/operations/_asking.py": [
       "__all__ = (\"ask\", \"form_of\", \"parse_error\", \"reader\", \"turns_of\", \"unparsed\")"
@@ -54,6 +54,7 @@
       "ReActAnalysis"
     ],
     "lionagi/operations/_answer.py": [
+      "MayReason",
       "acted_class",
       "declared",
       "filled",

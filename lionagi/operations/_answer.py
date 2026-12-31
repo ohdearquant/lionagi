@@ -25,6 +25,7 @@ from lionagi.runtime.spec import spec_name
 from .fields import ActionRequestModel, ActionResponseModel, Reason
 
 __all__ = (
+    "MayReason",
     "acted_class",
     "declared",
     "filled",
@@ -44,8 +45,14 @@ def _listed(value: Any) -> list[Any]:
     return _dedupe_operation_fields(to_list(value, dropna=True, flatten=True))
 
 
-class _Reason(BaseModel):
+class MayReason(BaseModel):
+    """A reason that may be left out."""
+
     reason: Reason | None = None
+
+
+class _Reasoned(BaseModel):
+    reason: Reason = Field(description="why the answer is what it is")
 
 
 class _Actions(BaseModel):
@@ -137,7 +144,7 @@ def request_class(
     added: tuple[type[BaseModel], ...] = (),
 ) -> type[BaseModel]:
     """`base` with what a model is asked for beside it."""
-    asked = (*((_Reason,) if reason else ()), *((_Actions,) if actions else ()), *added)
+    asked = (*((MayReason,) if reason else ()), *((_Actions,) if actions else ()), *added)
     return _class(f"{name}Request", base, asked)
 
 
@@ -155,7 +162,7 @@ def form_class(
 ) -> type[BaseModel] | None:
     """What a run asks its model for: `base` itself when nothing is asked for beside it. None when nothing is
     asked for at all."""
-    beside = (*((_Reason,) if reason else ()), *added)
+    beside = (*((_Reasoned,) if reason else ()), *added)
     if base is None and not beside:
         return None
     said = "answer" if base is None else spec_name(base)

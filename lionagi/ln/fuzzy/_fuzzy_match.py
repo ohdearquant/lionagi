@@ -50,7 +50,10 @@ def fuzzy_match_keys(
     # Mapping types expose expected keys via .keys(); other Sequence types are iterable directly.
     # The order of a set of strings changes from one process to the next, and it would decide which of two close
     # keys takes a field. So keys given as a set are sorted, and any others keep their order.
-    expected = dict.fromkeys(sorted(keys, key=str) if isinstance(keys, set | frozenset) else keys)
+    if isinstance(keys, set | frozenset):
+        # by what the string is: a subclass may print two different ones the same
+        keys = sorted(keys, key=lambda k: str.__str__(k) if isinstance(k, str) else str(k))
+    expected = dict.fromkeys(keys)
     if not expected:
         return d_.copy()
 

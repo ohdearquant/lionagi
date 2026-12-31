@@ -35,7 +35,7 @@ async def is_right(asked, said):
 
 @pytest.mark.parametrize("task", TASKS)
 async def test_the_right_answer_is_right_whatever_the_data(task):
-    for n in range(20):
+    for n in range(40):
         asked = compared.TASKS[task](n)
         assert await is_right(asked, replies(asked)), n
 

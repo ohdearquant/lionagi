@@ -72,8 +72,8 @@ the turn that calls a tool is the last, and the results are returned without the
 it should go on from there. With `invoke_actions=False` no tool is run, and `action_requests` holds the calls for your
 program to make.
 
-`reason=True` also asks for the model's reasoning, and `field_models=[Mood]` for the fields of a pydantic class beside
-those of the answer.
+`reason=True` also asks for the model's reasoning, and a model that leaves it out is asked again. `field_models=[Mood]`
+asks for the fields of a pydantic class beside those of the answer.
 
 ## Work in rounds
 

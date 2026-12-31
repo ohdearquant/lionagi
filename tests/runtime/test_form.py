@@ -34,7 +34,7 @@ def read(text):
     return {"sum": json.loads(text)} if text.startswith("{") else None
 
 
-def ask(*replies, **request):
+def ask(*replies, specs=None, **request):
     """One run of the replies, and what each call was sent."""
     actor, said, seen = Actor("a", store=fresh_store()), iter(replies), []
     actor.handler(Note)(lambda req, ctx: f"kept {req.text}")
@@ -44,7 +44,7 @@ def ask(*replies, **request):
         return next(said)
 
     request = RunRequest(inputs=("q",), emits=(Sum,), read=read, **request)
-    return asyncio.run(actor.run(Profile("p"), request, backend)), seen
+    return asyncio.run(actor.run(Profile("p", specs=specs), request, backend)), seen
 
 
 @pytest.mark.parametrize("answer", ['{"total": 3}', "OUT{sum: {total: 3}}"])
@@ -84,4 +84,10 @@ def test_the_model_is_told_only_how_to_call_and_how_to_answer():
     system = seen[0][0]
     assert form_guidance("sum", commands=True) in system and "Three constructs" not in system
     assert "Write a note." in system and "What it comes to." in system
-    assert "<lact" not in form_guidance("sum", commands=False)
+
+
+def test_a_model_without_commands_is_told_only_how_to_answer():
+    _, seen = ask("OUT{sum: {total: 3}}", specs=frozenset())
+    system = seen[0][0]
+    assert form_guidance("sum", commands=False) in system and "What it comes to." in system
+    assert "<lact" not in system and "COMMANDS" not in system

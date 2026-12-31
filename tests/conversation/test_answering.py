@@ -144,6 +144,13 @@ async def test_a_turn_without_an_answer_that_fits_is_followed_by_another(said, t
     assert got == Sum(total=3) and told in made.sent[1][-1]["content"]
 
 
+async def test_a_reason_that_was_asked_for_is_asked_for_again():
+    made = New(THREE, out("sum", total=3, reason={"content": "one and two"}))
+    got = await made.branch.operate(instruction="one", response_format=Sum, reason=True)
+    assert (got.total, got.reason.content) == (3, "one and two")
+    assert "reason" in made.sent[1][-1]["content"]
+
+
 @pytest.mark.parametrize("last, error", [(PROSE, ExtractionError), (WRONG, SchemaRejectedError)])
 async def test_there_are_five_turns_and_then_the_program_says_what_it_gets(last, error):
     ways = {"return_none": None, "return_value": last}

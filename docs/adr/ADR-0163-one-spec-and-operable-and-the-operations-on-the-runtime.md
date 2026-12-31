@@ -134,7 +134,8 @@ made.
 
 - *Calls and an answer.* This is what `operate` asks for today. The calls are run, all of them are waited for, and the answer is returned
   with their results. The runtime by itself waits only for the calls an output points at and cancels the others, so `operate` accepts the
-  output (`RunRequest.accept`) only once every call of the turn has ended.
+  output (`RunRequest.accept`) only once every call of the turn has ended. The model is told that such an answer is taken before it has
+  seen a result, and to answer in a later turn when it needs one.
 - *An answer.* It is returned.
 - *Calls and no answer.* The model reads the results and has another turn. Until now such a reply was a wrong answer.
 - *Neither.* If the text holds a JSON object that fits the class, that is the answer. Many models answer in JSON whatever they are told, and
@@ -151,6 +152,10 @@ read: Callable[[str], dict[str, Any] | None] | None = None
 **The bound is five turns.** Until now `operate` sent at most five requests: one, and four to repair it. A program that wants a model to
 work through many calls has `run` and `ReAct`. After the fifth turn without an answer, `handle_validation` decides as today: the text of the
 last turn as an `UnparsedResponse`, `None`, or the error, with the reason. The other bounds of a run apply as they do in `Branch.run`.
+
+**A reason that was asked for has to be given.** With `reason=True` an answer of `operate` without one does not fit. Of a field that has a
+default the model is told that it may leave it out when it has nothing to say in it. A round of `ReAct` has its analysis, and the reason it
+asks for beside that is such a field.
 
 **What each argument means there:**
 
@@ -221,6 +226,29 @@ this comparison is on its pull request:
   D5 is withdrawn. Step 1 stands without it.
 
 The costs are reported and have no bar.
+
+**The first run missed the bar** on 2026-12-31. The models were claude-haiku-5.5, gpt-6-luna and gemini-4-hydrogen, all through OpenRouter.
+No answer was lost to an error.
+
+| | Old form | New form |
+| --- | --- | --- |
+| Right answers, of 240 | 208 | 222 |
+| Right where a result is needed, of 30 | 0 | 24 |
+| claude-haiku-5.5, of 80 | 69 | 79 |
+| gemini-4-hydrogen, of 80 | 69 | 79 |
+| gpt-6-luna, of 80 | 70 | 64 |
+| Requests | 240 | 287 |
+| Tokens in, tokens out | 137,379 and 49,446 | 112,863 and 42,823 |
+| Turns repaired | 0 | 5 |
+
+gpt-6-luna has six fewer, where four are allowed. It failed in two ways:
+
+- It left out the `reason` in all ten answers of that task, each with the right total. The guidance said that a field with a default is not
+  required, and `reason` had one. The old form showed an example with every field in it.
+- It gave six wrong answers of ten where a result is needed. In five it wrote a total of 0 in the turn of the call, and in one it made no
+  call. The guidance said that a call beside an answer is made too, and not that the answer is then final.
+
+So the guidance is changed as D5 says now, in both places, and all of it is run again.
 
 ### D9: order
 
