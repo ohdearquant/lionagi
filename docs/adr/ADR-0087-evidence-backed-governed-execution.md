@@ -7,7 +7,7 @@
   integration have not shipped
 - **Area**: governance
 - **Date**: 2026-07-09
-- **Relations**: supersedes v0-0039, v0-0041, v0-0042, v0-0043, v0-0044, v0-0045, v0-0046, v0-0047, v0-0048, v0-0049, v0-0050, v0-0051, v0-0052; extends ADR-0086; D1 is prospectively superseded by ADR-0121 while D2-D7 remain authoritative as mapped there
+- **Relations**: supersedes v0-0039, v0-0041, v0-0042, v0-0043, v0-0044, v0-0045, v0-0046, v0-0047, v0-0048, v0-0049, v0-0050, v0-0051, v0-0052; extends ADR-0086; its executor is on 2.0 the actor of the runtime ([ADR-0165](ADR-0165-what-three-earlier-records-mean-for-2-0.md) D4), where the text below says ADR-0121
 
 ## Context
 

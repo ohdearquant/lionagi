@@ -5,8 +5,9 @@
 - **Implementation-status**: not-started
 - **Area**: agent-roles
 - **Date**: 2026-07-09
-- **Relations**: supersedes v0-0074; proposed invocation design is superseded by ADR-0121 if that
-  record is accepted
+- **Relations**: supersedes v0-0074; its executor is on 2.0 the actor of the runtime
+  ([ADR-0165](ADR-0165-what-three-earlier-records-mean-for-2-0.md) D4), where the text below says
+  ADR-0121
 
 ## Review correction (2026-08-16)
 

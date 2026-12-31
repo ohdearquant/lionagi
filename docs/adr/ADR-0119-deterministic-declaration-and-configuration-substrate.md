@@ -14,8 +14,8 @@
   field-layout, sentinel, singleton, annotation, and Pydantic model caches use identity-safe keys;
   mutable `DataClass`/`HashableModel` families are unhashable, and mutable dataclasses and
   operation DTOs key each value they can and compare a keyless value pairwise; registry
-  snapshots, canonical durable
-  serialization remain open; `lionagi.models` is gone, and what this record says of `HashableModel`,
+  snapshots (D6) and canonical durable serialization (D7) are not built and not planned for 2.0
+  ([ADR-0165](ADR-0165-what-three-earlier-records-mean-for-2-0.md) D1, D2); `lionagi.models` is gone, and what this record says of `HashableModel`,
   `FieldModel` and `OperableModel` holds for 1.x
   ([ADR-0159](ADR-0159-the-operations-and-a-flow-over-the-runtime.md) Amendment 11)
 - **Area**: utilities

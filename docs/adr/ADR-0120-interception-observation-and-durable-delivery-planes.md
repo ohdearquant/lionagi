@@ -2,7 +2,10 @@
 
 - **Status**: Accepted, amended 2026-10-16 (see Amendment 1)
 - **Kind**: Aspirational
-- **Implementation-status**: partial — Phase 0 compatibility profiles characterized
+- **Implementation-status**: partial — Phase 0 compatibility profiles characterized, on 1.x; the
+  other phases are not carried out. For 2.0 the planes are those of
+  [ADR-0161](ADR-0161-hooks-and-events-of-a-session.md)
+  ([ADR-0165](ADR-0165-what-three-earlier-records-mean-for-2-0.md) D3)
 - **Area**: hooks
 - **Date**: 2026-08-16
 - **Relations**: extends ADR-0047 (hook mechanism scopes), ADR-0048 (external hooks),
