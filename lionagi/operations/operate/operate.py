@@ -297,6 +297,8 @@ async def _in_a_run(
     if answer.why:
         result = unparsed(answer.text, answer.why, answer.unfit, model_class or form)
         return _no_answer(result, model_class or form, handle_validation)
+    if form is None and not answer.calls:
+        return answer.text  # there is no form to fit, so what the model said is the answer
 
     value = answer.value
     results = [response for _, response in answer.calls if response is not None]

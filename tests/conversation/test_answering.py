@@ -126,6 +126,15 @@ async def test_without_a_form_the_turn_with_a_call_is_the_last():
     assert [r.output for r in got.action_responses] == [3] and len(made.sent) == 1
 
 
+@pytest.mark.parametrize("way", ["return_value", "return_none", "raise"])
+@pytest.mark.parametrize("invoke", [True, False])
+async def test_without_a_form_a_turn_without_a_call_is_returned_as_its_text(invoke, way):
+    made = New(PROSE, tools=[add])
+    given = {"response_format": None, "invoke_actions": invoke, "handle_validation": way}
+    got = await operate(made, **given)
+    assert type(got) is str and got == PROSE and len(made.sent) == 1
+
+
 # --- its turns -----------------------------------------------------------------------------------
 
 
