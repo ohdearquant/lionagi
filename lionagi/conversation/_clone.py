@@ -4,17 +4,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from lionagi.ln import copy
 from lionagi.protocols.generic import ID
 
 from .branch import Branch
 
 __all__ = ("cloned",)
-
-# what a program that folds a long conversation keeps in a Branch's metadata about its messages, by their
-# ids: lists of them, and things kept for each
-_LISTS = ("context_delivered", "context_restored_results")
-_KEPT_FOR = ("context_read_results", "context_fold_calls")
 
 
 def cloned(branch: Branch, sender: Any = None) -> Branch:
@@ -44,27 +38,13 @@ def cloned(branch: Branch, sender: Any = None) -> Branch:
     for message in made.messages:
         message.sender = sender or branch.id
         message.recipient = made.id
-        clipped = str(message.metadata.get("clipped_from"))
-        if clipped in ids:
-            message.metadata["clipped_from"] = ids[clipped]
         content: Any = message.content
         if (linked := ids.get(str(getattr(content, "action_request_id", None)))) is not None:
             content.action_request_id = linked
         if (linked := ids.get(str(getattr(content, "action_response_id", None)))) is not None:
             content.action_response_id = linked
 
-    held = branch.metadata
-    for key in _LISTS:
-        if key in held:
-            made.metadata[key] = [ids[str(uid)] for uid in held[key] if str(uid) in ids]
-    for key in _KEPT_FOR:
-        if key in held:
-            made.metadata[key] = {
-                ids[str(uid)]: copy(kept, deep=True)
-                for uid, kept in held[key].items()
-                if str(uid) in ids
-            }
-    if (view := held.get("current_progression")) is not None:
+    if (view := branch.metadata.get("current_progression")) is not None:
         made.metadata["current_progression"] = [
             ID.get_id(ids[str(uid)]) for uid in view if str(uid) in ids
         ]

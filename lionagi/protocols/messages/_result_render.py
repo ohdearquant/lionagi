@@ -1,15 +1,52 @@
 # Copyright (c) 2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
-"""Request-local assembly of YAML list entries rendered on their source messages."""
+"""What a request shows of a tool's result, rendered on the message that holds it."""
 
+import json
 from dataclasses import dataclass
 from typing import Any
 
 from lionagi.libs.schema.minimal_yaml import minimal_yaml
 
-from ._result_projection import _ProjectionSession
 from .action_response import ActionResponse
+
+_WHOLE = ("success", "error")  # whether the call worked and why not is never cut
+
+
+def _shortened(output: Any, limit: int) -> Any:
+    """`output` with no more than `limit` characters of a text, or of each value of a mapping. A longer one
+    keeps its beginning and its end, and says how long it is. What is neither is not cut."""
+    if isinstance(output, str):
+        return _cut(output, limit)
+    if not isinstance(output, dict):
+        return output
+    return {
+        key: value if key in _WHOLE else _cut_value(value, limit) for key, value in output.items()
+    }
+
+
+def _cut_value(value: Any, limit: int) -> Any:
+    if isinstance(value, str):
+        return _cut(value, limit)
+    try:
+        text = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    except (
+        TypeError,
+        ValueError,
+    ):  # it is shown as YAML, and what JSON does not hold is not measured
+        return value
+    label = "[JSON preview]\n"
+    return value if len(text) <= limit else label + _cut(text, limit - len(label))
+
+
+def _cut(text: str, limit: int) -> str:
+    if len(text) <= limit:
+        return text
+    said = f"\n[... the middle is left out: this has {len(text):,} characters in all ...]\n"
+    kept = limit - len(said)
+    head = 3 * kept // 4
+    return text[:head] + said + text[head - kept :]
 
 
 @dataclass(slots=True)
@@ -21,28 +58,14 @@ class _ResultItem:
     value: Any
 
     @classmethod
-    def collect(cls, response: ActionResponse, projection: _ProjectionSession | None):
+    def collect(cls, response: ActionResponse, limit: int | None):
         content = response.content
         revision = getattr(content, "_render_revision", 0)
         if not hasattr(content, "function"):
             return cls(None, content, revision, None, content)
-        owner = response
-        output = content.output
-        dependencies = None
-        if projection is not None:
-            result = projection.project(response)
-            output = result.output
-            source = projection.source(response)
-            # What a proxy shows stays within the request that selected it.
-            if source.original is not response:
-                owner = None
-            dependencies = (
-                projection.max_chars,
-                source.index,
-                tuple(b.retained for b in result.bodies),
-            )
+        output = content.output if limit is None else _shortened(content.output, limit)
         value = {"function": content.function, "arguments": content.arguments, "output": output}
-        return cls(owner, content, revision, dependencies, value)
+        return cls(response, content, revision, None if limit is None else (limit,), value)
 
     def render(self) -> str:
         def dump():

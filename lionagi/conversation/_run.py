@@ -266,6 +266,7 @@ class _Acting:
             model=self._model,
             record=True,
             feed=self._feed,
+            apart=True,
         )
 
     def _ends(self) -> dict[str, Any]:

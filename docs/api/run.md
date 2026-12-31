@@ -94,8 +94,13 @@ In a long run the oldest results are taken out of what the model is shown, and i
 begins at about 60,000 tokens, or at half of the model's `max_input_tokens` when that is less. The Branch and its
 store keep all of them.
 
-The next call on the Branch begins with the whole conversation again. After a very long run that may be more than the
-model takes, and the call is refused before it is sent. Go on with a new Branch and give it what it needs.
+The next `run` with `tools=` on the Branch begins with the tool results the Branch has, each under the call it is of. When
+they are too many, the oldest are taken out in the same way, and the model can bring one back. So you can go on with the
+same Branch after a very long run.
+
+`chat`, a `run` without tools and the other operations send the whole conversation. When that is more than the model
+takes, the call is refused before it is sent. Go on with a `run` that has tools, or with a new Branch, and give it what it
+needs.
 
 ## Read what was recorded
 

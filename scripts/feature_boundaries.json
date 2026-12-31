@@ -577,10 +577,6 @@
       "layer": "sdk",
       "owner": "messages"
     },
-    "lionagi.protocols.messages._result_projection": {
-      "layer": "sdk",
-      "owner": "messages"
-    },
     "lionagi.protocols.messages._result_render": {
       "layer": "sdk",
       "owner": "messages"

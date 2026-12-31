@@ -89,29 +89,18 @@ async def test_each_tool_result_is_rendered_once_across_compiles(monkeypatch, bo
 
 
 @pytest.mark.asyncio
-async def test_a_changed_bound_retained_count_and_recovery_position_use_current_bytes():
-    from lionagi.protocols.messages._result_projection import _ProjectionError
-
+async def test_another_bound_is_not_answered_with_what_was_rendered_for_the_last():
     branch, results = await _history()
     target = results[-1]
     target.content.output = "0123456789" * 600
     unbounded = _compile(branch)
     previous = None
-    for bound, kept in [(1024, None), (2048, None), (2048, [350]), (1024, [282])]:
-        if kept is not None:
-            target.metadata["context_clip_kept"] = kept
+    for bound in (1024, 2048, 1024):
         warm = _compile(branch, bound=bound)
         assert warm == _compile(branch, bound=bound, cached=False)
         assert warm != previous and warm != unbounded
         previous = warm
-    old_index = len(branch.msgs.progression) - 1
-    branch.msgs.remove(results[0].id)
-    changed_position = _compile(branch, bound=1024)
-    assert f"index={old_index - 1}".encode() in changed_position
-    assert changed_position == _compile(branch, bound=1024, cached=False)
-    target.metadata["context_clip_kept"] = [-1]
-    with pytest.raises(_ProjectionError, match="nonnegative"):
-        _compile(branch, bound=1024)
+    assert _compile(branch) == unbounded
 
 
 @pytest.mark.asyncio

@@ -16,7 +16,7 @@ def test_branch_init_system_message():
 
 
 @pytest.mark.asyncio
-async def test_clone_maps_delivery_and_clipped_original_links_across_two_clones():
+async def test_a_clone_of_a_clone_maps_its_view_and_the_links_of_its_calls():
     from lionagi.protocols.messages import ActionResponse
 
     source = Branch(system="preserve this system at record index zero")
@@ -25,12 +25,10 @@ async def test_clone_maps_delivery_and_clipped_original_links_across_two_clones(
     )
     original = source.msgs.add(ActionResponse.answering(request, "original"))
     copy = ActionResponse(
-        content={"function": "reader", "arguments": {"path": "a.py"}, "output": "clip"},
-        metadata={"clipped_from": str(original.id)},
+        content={"function": "reader", "arguments": {"path": "a.py"}, "output": "clip"}
     )
     source.msgs.add(copy)
     source.metadata["current_progression"] = [source.system.id, copy.id]
-    source.metadata["context_delivered"] = [str(request.id), str(original.id)]
     before = source.to_dict()
     previous = source
     for _ in range(2):
@@ -38,18 +36,12 @@ async def test_clone_maps_delivery_and_clipped_original_links_across_two_clones(
         assert len(cloned.msgs.progression) == len(source.msgs.progression) == 4
         system, cloned_request, cloned_original, cloned_copy = list(cloned.msgs.messages)
         assert cloned.system is system
-        assert cloned_copy.metadata["clipped_from"] == str(cloned_original.id)
         assert cloned_copy.content.action_request_id is None
         assert cloned_request.content.action_response_id == str(cloned_original.id)
         assert cloned_original.content.action_request_id == str(cloned_request.id)
-        assert cloned.metadata["context_delivered"] == [
-            str(cloned_request.id),
-            str(cloned_original.id),
-        ]
         assert list(cloned.progression) == [system.id, cloned_copy.id]
         restored = Branch.from_dict(cloned.to_dict())
-        assert restored.metadata["context_delivered"] == cloned.metadata["context_delivered"]
-        assert restored.msgs.get(cloned_copy.id).metadata["clipped_from"] == str(cloned_original.id)
+        assert list(restored.progression) == list(cloned.progression)
         previous = cloned
     assert source.to_dict() == before
 
