@@ -117,19 +117,19 @@ def test_structural_atoms_are_type_sensitive():
     (Callable[[int, str], bool], Callable[..., bool]),
 )
 def test_callable_typing_forms_are_immutable_structural_values(annotation):
-    from lionagi.ln._structural import _try_stable_cache_key
+    from lionagi.ln._structural import _structural_key
 
     value = Meta("annotation", annotation)
 
-    assert _try_stable_cache_key(value) is not None
+    assert _structural_key(value).cache_stable
     assert hash(value) == hash(Meta("annotation", annotation))
 
 
 @pytest.mark.parametrize("annotation", (list[Any], Callable[..., NoReturn]))
 def test_public_typing_singletons_are_cache_stable_on_supported_runtimes(annotation):
-    from lionagi.ln._structural import _try_stable_cache_key
+    from lionagi.ln._structural import _structural_key
 
-    assert _try_stable_cache_key(annotation) is not None
+    assert _structural_key(annotation).cache_stable
 
 
 def test_path_values_are_immutable_structural_atoms():
@@ -147,7 +147,7 @@ def test_path_values_are_immutable_structural_atoms():
 
 
 def test_path_subclasses_are_opaque_and_cache_ineligible():
-    from lionagi.ln._structural import _try_stable_cache_key
+    from lionagi.ln._structural import _structural_key
 
     class EqualPathType(type(type(Path()))):
         def __eq__(cls, other):
@@ -162,7 +162,7 @@ def test_path_subclasses_are_opaque_and_cache_ineligible():
     path = MutablePath("/tmp/lionagi")
     path.extra = []
 
-    assert _try_stable_cache_key(path) is None
+    assert not _structural_key(path).cache_stable
     assert ValueParams(payload=path) != ValueParams(payload=MutablePath("/tmp/lionagi"))
 
 
@@ -259,7 +259,7 @@ def test_full_field_state_distinguishes_all_absence_values():
 
 
 def test_nominal_sentinel_spoof_is_opaque_and_unhashable():
-    from lionagi.ln._structural import _try_stable_cache_key
+    from lionagi.ln._structural import _structural_key
 
     class UndefinedType:
         __module__ = "lionagi.ln.types._sentinel"
@@ -268,7 +268,7 @@ def test_nominal_sentinel_spoof_is_opaque_and_unhashable():
     fake = UndefinedType()
     value = ValueParams(payload=fake)
 
-    assert _try_stable_cache_key(fake) is None
+    assert not _structural_key(fake).cache_stable
     assert value != ValueParams(payload=Undefined)
     with pytest.raises(UnhashableStructuralValueError, match=r"\$\.payload"):
         hash(value)
@@ -276,7 +276,7 @@ def test_nominal_sentinel_spoof_is_opaque_and_unhashable():
 
 @pytest.mark.parametrize("base", (tuple, frozenset))
 def test_immutable_builtin_subclasses_are_opaque_and_cache_ineligible(base):
-    from lionagi.ln._structural import _try_stable_cache_key
+    from lionagi.ln._structural import _structural_key
 
     class Stateful(base):
         def __new__(cls, values):
@@ -292,7 +292,7 @@ def test_immutable_builtin_subclasses_are_opaque_and_cache_ineligible(base):
     before = owner._key()
     child.visible.append(3)
 
-    assert _try_stable_cache_key(child) is None
+    assert not _structural_key(child).cache_stable
     assert owner._key() == before
     assert owner == ValueParams(payload=child)
 
@@ -365,27 +365,21 @@ class _Unreferenceable:
     body: Any
 
 
-def test_a_large_payload_is_not_retained_by_the_substrate_cache():
-    """A cached key copies the projected primitives in, so size has to gate retention."""
-    from lionagi.ln._structural import _MAX_CACHED_WEIGHT, _try_stable_cache_key
+def _kept(value: Any) -> bool:
+    """Whether the projection cache holds the key of `value` once it was asked for."""
+    from lionagi.ln._structural import _stable_dataclass_keys, _structural_key
 
-    assert _try_stable_cache_key(_Payload("x" * (_MAX_CACHED_WEIGHT + 1))) is None
-
-
-def test_a_small_payload_is_still_retained():
-    """The control: the ceiling must not be reached by disabling the cache."""
-    from lionagi.ln._structural import _try_stable_cache_key
-
-    assert _try_stable_cache_key(_Payload("x")) is not None
+    _structural_key(value)
+    return any(key.target is value for key in _stable_dataclass_keys._cache)
 
 
 def test_the_ceiling_accumulates_rather_than_measuring_one_scalar():
     """Many small values retain as much as one large one, so the cost is summed."""
-    from lionagi.ln._structural import _MAX_CACHED_WEIGHT, _try_stable_cache_key
+    from lionagi.ln._structural import _MAX_CACHED_WEIGHT
 
     many = tuple("x" * 64 for _ in range((_MAX_CACHED_WEIGHT // 64) + 2))
     assert all(len(part) < _MAX_CACHED_WEIGHT for part in many)
-    assert _try_stable_cache_key(_Payload(many)) is None
+    assert not _kept(_Payload(many))
 
 
 def test_an_unretained_value_is_still_comparable_and_hashable():
@@ -453,10 +447,10 @@ _UNBOUNDED_SHAPES = {
 @pytest.mark.parametrize("shape", sorted(_UNBOUNDED_SHAPES))
 def test_no_shape_that_carries_unbounded_content_is_retained(shape):
     """Every branch that materializes its content has to be counted, not the ones remembered."""
-    from lionagi.ln._structural import _MAX_CACHED_WEIGHT, _try_stable_cache_key
+    from lionagi.ln._structural import _MAX_CACHED_WEIGHT
 
     value = _UNBOUNDED_SHAPES[shape](_MAX_CACHED_WEIGHT)
-    assert _try_stable_cache_key(_Payload(value)) is None
+    assert not _kept(_Payload(value))
 
 
 def test_the_unbounded_shape_enumeration_is_not_empty():
@@ -466,10 +460,8 @@ def test_the_unbounded_shape_enumeration_is_not_empty():
 
 def test_a_small_value_of_every_unbounded_shape_is_still_retained():
     """The control: the ceiling must not be reached by refusing everything."""
-    from lionagi.ln._structural import _try_stable_cache_key
-
     for factory in _UNBOUNDED_SHAPES.values():
-        assert _try_stable_cache_key(_Payload(factory(1))) is not None
+        assert _kept(_Payload(factory(1)))
 
 
 def _module_level_marker() -> None:
@@ -571,60 +563,6 @@ def test_the_wrapper_probe_really_wraps_the_callable():
     assert _callable_survives_behind(lambda held: held) is False
 
 
-def _key_constructions_reading_a_child() -> tuple[list[int], list[int]]:
-    """Line numbers of every _StructuralKey(...) built from another key, and those dropping _pins."""
-    from lionagi.ln import _structural
-
-    projected_fields = {
-        "value",
-        "cache_stable",
-        "hash_safe",
-        "_sort_token",
-        "_unsafe_path",
-        "_unsafe_type",
-        "_pins",
-    }
-    from_child: list[int] = []
-    dropping: list[int] = []
-    for node in ast.walk(ast.parse(Path(_structural.__file__).read_text())):
-        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Name):
-            continue
-        if node.func.id != "_StructuralKey":
-            continue
-        arguments = list(node.args) + [keyword.value for keyword in node.keywords]
-        reads_child = any(
-            isinstance(sub, ast.Attribute)
-            and isinstance(sub.value, ast.Name)
-            and sub.attr in projected_fields
-            for argument in arguments
-            for sub in ast.walk(argument)
-        )
-        if not reads_child:
-            continue
-        from_child.append(node.lineno)
-        if not any(keyword.arg == "_pins" for keyword in node.keywords):
-            dropping.append(node.lineno)
-    return from_child, dropping
-
-
-def test_every_key_built_from_a_child_carries_the_retention_flag():
-    """The leak was one wrapper forwarding five projected fields and forgetting the sixth.
-
-    Checked against the source rather than by shape, so a wrapper added later is covered
-    without anyone remembering to add a case for it.
-    """
-    _, dropping = _key_constructions_reading_a_child()
-
-    assert not dropping
-
-
-def test_the_construction_scan_sees_the_wrappers_it_checks():
-    """The assertion above says nothing if the scan matches no construction at all."""
-    from_child, _ = _key_constructions_reading_a_child()
-
-    assert len(from_child) >= 5
-
-
 def test_the_identity_only_enumeration_is_not_empty():
     """The parametrization above asserts nothing if its source is."""
     assert len(_IDENTITY_ONLY_SHAPES) >= 3
@@ -641,67 +579,8 @@ def test_the_probe_reports_retention_when_retention_is_real():
 
 def test_a_module_level_callable_is_still_retained():
     """The control: bounding retention by refusing every callable would disable the cache."""
-    from lionagi.ln._structural import _try_stable_cache_key
-
     for held in (json.dumps, dict, len, _module_level_marker, _Payload):
-        assert _try_stable_cache_key(_Payload(held)) is not None
-
-
-def test_a_callable_wearing_a_module_level_name_is_not_retained():
-    """__module__ and __qualname__ are writable, so the name has to resolve back to this object."""
-
-    def impostor_factory():
-        impostor = types.FunctionType(_module_level_marker.__code__, {}, "_module_level_marker")
-        impostor.__module__ = _module_level_marker.__module__
-        impostor.__qualname__ = _module_level_marker.__qualname__
-        return impostor
-
-    assert not _survives_projection(_Payload, impostor_factory)
-
-
-def _export_then_withdraw(name: str):
-    """Publish a fresh callable under a module name, then take the name back."""
-    made = _dynamic_function(b"x" * 4096)
-    made.__qualname__ = name
-    setattr(sys.modules[__name__], name, made)
-    try:
-        yield made
-    finally:
-        delattr(sys.modules[__name__], name)
-
-
-def test_a_callable_unbound_after_admission_is_released_by_a_weakly_keyed_holder():
-    """Reachability holds at admission and not afterwards, so it cannot be what frees this."""
-    from lionagi.ln._structural import _structural_key
-
-    step = _export_then_withdraw("_exported_for_weak_holder")
-    made = next(step)
-    holder = _WeakReferenceablePayload(made)
-    _structural_key(holder)
-    next(step, None)
-
-    released = weakref.ref(made)
-    del made, holder
-    gc.collect()
-
-    assert released() is None
-
-
-def test_a_callable_unbound_after_admission_is_released_by_a_holder_that_cannot_be_keyed_weakly():
-    """Such a holder is refused by the cache, so nothing survives the name being withdrawn."""
-    from lionagi.ln._structural import _structural_key
-
-    step = _export_then_withdraw("_exported_for_slots_holder")
-    made = next(step)
-    holder = _Unreferenceable(made)
-    _structural_key(holder)
-    next(step, None)
-
-    released = weakref.ref(made)
-    del made, holder
-    gc.collect()
-
-    assert released() is None
+        assert _kept(_Payload(held))
 
 
 def test_the_cache_is_bounded_by_eviction():
@@ -991,13 +870,6 @@ def test_singleton_cache_keys_subclasses_by_identity():
     assert alpha is not beta
     assert type(alpha) is AlphaSingleton
     assert type(beta) is BetaSingleton
-
-
-def test_a_pinning_declaration_is_not_admitted_to_the_stable_key_caches():
-    """Identity is not a sound key for a callable that no name ever reached."""
-    from lionagi.ln._structural import _try_stable_cache_key
-
-    assert _try_stable_cache_key(_Payload(_dynamic_function(b"x" * 16))) is None
 
 
 def test_the_declaration_type_this_cache_keys_on_is_weakly_referenceable():

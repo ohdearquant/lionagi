@@ -215,12 +215,6 @@ class _StructuralKey:
     _sort_token: bytes = field(compare=False, hash=False, repr=False)
     _unsafe_path: str | None = field(compare=False, hash=False, repr=False, default=None)
     _unsafe_type: type[Any] | None = field(compare=False, hash=False, repr=False, default=None)
-    # Whether anything under this key is held by identity alone and is not already held
-    # alive elsewhere. Such a component contributes almost nothing to the weight below
-    # while retaining whatever it captured, so weight cannot price it and it is tracked
-    # apart. It decides admission in `_try_stable_cache_key`: identity is not a sound
-    # key for a callable no name ever reached.
-    _pins: bool = field(compare=False, hash=False, repr=False, default=False)
     _weight: int = field(init=False, compare=False, hash=False, repr=False)
     _hash_value: int = field(init=False, compare=False, hash=False, repr=False)
 
@@ -327,22 +321,6 @@ def _identity_token(value: object) -> bytes:
     return _frame(b"r", _encode_text(str(id(value))))
 
 
-def _reachable_by_name(value: object) -> bool:
-    # Whether the interpreter already holds this callable alive under the name it
-    # advertises. __module__ and __qualname__ are both writable, so the name has to
-    # resolve back to this exact object before it says anything about lifetime.
-    module = sys.modules.get(getattr(value, "__module__", "") or "")
-    qualname = getattr(value, "__qualname__", "") or ""
-    if module is None or not qualname or "<locals>" in qualname:
-        return False
-    target: object = module
-    for part in qualname.split("."):
-        target = getattr(target, part, None)
-        if target is None:
-            return False
-    return target is value
-
-
 def _combine(
     marker: int,
     parts: tuple[_StructuralKey, ...],
@@ -358,7 +336,6 @@ def _combine(
         _sort_token=_frame(token_tag, *(part._sort_token for part in parts)),
         _unsafe_path=unsafe._unsafe_path if unsafe else None,
         _unsafe_type=unsafe._unsafe_type if unsafe else None,
-        _pins=any(part._pins for part in parts),
     )
 
 
@@ -469,7 +446,6 @@ def _project_memoryview(
             _frame(b"t", *(_encode_int(size) for size in view.shape)),
             projected._sort_token,
         ),
-        _pins=projected._pins,
     )
 
 
@@ -582,7 +558,6 @@ def _project(
             _frame(b"e", _identity_token(value_type), projected._sort_token),
             projected._unsafe_path,
             projected._unsafe_type,
-            _pins=projected._pins,
         )
 
     if any(value_type is path_type for path_type in _PATH_TYPES):
@@ -682,7 +657,6 @@ def _project(
                 _sort_token=token,
                 _unsafe_path=(unsafe._unsafe_path if unsafe else path),
                 _unsafe_type=(unsafe._unsafe_type if unsafe else value_type),
-                _pins=any(part._pins for entry in ordered for part in entry),
             )
         finally:
             active.remove(identity)
@@ -825,7 +799,6 @@ def _project(
                 ),
                 _unsafe_path=projected._unsafe_path or path,
                 _unsafe_type=projected._unsafe_type or value_type,
-                _pins=projected._pins,
             )
         finally:
             active.remove(identity)
@@ -848,7 +821,6 @@ def _project(
                 _frame(b"q", _identity_token(value_type), projected._sort_token),
                 projected._unsafe_path,
                 projected._unsafe_type,
-                _pins=projected._pins,
             )
         finally:
             active.remove(identity)
@@ -866,7 +838,6 @@ def _project(
             cache_stable,
             True,
             _frame(b"a", _identity_token(value)),
-            _pins=not _reachable_by_name(value),
         )
 
     if not isinstance(value, Hashable):
@@ -924,24 +895,6 @@ def _structural_key(value: Any) -> _StructuralKey:
 def _dataclass_structural_key(value: Any) -> _StructuralKey:
     """Return a field-value key that preserves Python value equality."""
     return _project(value, "$", set(), value_semantics=True)
-
-
-def _try_stable_cache_key(value: Any) -> _StructuralKey | None:
-    """Return a key only when retaining it cannot snapshot mutable state."""
-    try:
-        key = _structural_key(value)
-    except UnhashableStructuralValueError:
-        return None
-    if not key.cache_stable or key._weight > _MAX_CACHED_WEIGHT:
-        return None
-    # Asked once, at admission: does a name resolve to this callable right now. A name
-    # withdrawn later is outside what this can see, and refusing here would not help --
-    # building the annotation or model takes its own reference to the declaration's
-    # callables, whether or not the result is then cached. What this refuses is a callable
-    # no name ever reached, whose identity a cache cannot key on safely.
-    if key._pins:
-        return None
-    return key
 
 
 def _structural_hash(value: Any) -> int:
