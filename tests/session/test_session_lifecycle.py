@@ -10,48 +10,35 @@ import pytest
 from lionagi import Branch, Session, iModel
 from lionagi.operations.node import Operation
 from lionagi.protocols.generic.event import EventStatus
-from lionagi.protocols.graph.edge import Edge
-from lionagi.protocols.graph.graph import Graph
 
 
 def make_mock_branch(name: str = "TestBranch") -> Branch:
     return Branch(user="test_user", name=name, chat_model=lambda view: "mocked_response")
 
 
-def make_simple_graph(num_nodes: int = 3) -> tuple[Graph, list[Operation]]:
-    ops = [
-        Operation(operation="chat", parameters={"instruction": f"Task {i}"})
-        for i in range(num_nodes)
-    ]
-
-    graph = Graph()
-    for op in ops:
-        graph.add_node(op)
-
-    for i in range(len(ops) - 1):
-        graph.add_edge(Edge(head=ops[i].id, tail=ops[i + 1].id))
-
-    return graph, ops
+def chat(instruction: str, *after: Operation, **given) -> Operation:
+    return Operation(
+        operation="chat",
+        parameters={"instruction": instruction, **given},
+        depends_on=tuple(before.id for before in after),
+    )
 
 
-def make_parallel_graph() -> tuple[Graph, dict[str, Operation]]:
-    ops = {
-        "start": Operation(operation="chat", parameters={"instruction": "Start"}),
-        "branch_a": Operation(operation="chat", parameters={"instruction": "Branch A"}),
-        "branch_b": Operation(operation="chat", parameters={"instruction": "Branch B"}),
-        "merge": Operation(operation="chat", parameters={"instruction": "Merge"}),
-    }
+def make_simple_graph(num_nodes: int = 3) -> tuple[list[Operation], list[Operation]]:
+    ops: list[Operation] = []
+    for i in range(num_nodes):
+        ops.append(chat(f"Task {i}", *ops[-1:]))
 
-    graph = Graph()
-    for op in ops.values():
-        graph.add_node(op)
+    return list(ops), ops
 
-    graph.add_edge(Edge(head=ops["start"].id, tail=ops["branch_a"].id))
-    graph.add_edge(Edge(head=ops["start"].id, tail=ops["branch_b"].id))
-    graph.add_edge(Edge(head=ops["branch_a"].id, tail=ops["merge"].id))
-    graph.add_edge(Edge(head=ops["branch_b"].id, tail=ops["merge"].id))
 
-    return graph, ops
+def make_parallel_graph() -> tuple[list[Operation], dict[str, Operation]]:
+    start = chat("Start")
+    branch_a, branch_b = chat("Branch A", start), chat("Branch B", start)
+    merge = chat("Merge", branch_a, branch_b)
+    ops = {"start": start, "branch_a": branch_a, "branch_b": branch_b, "merge": merge}
+
+    return list(ops.values()), ops
 
 
 # 1. Basic Flow Execution Tests
@@ -67,7 +54,7 @@ class TestBasicFlowExecution:
 
         graph, ops = make_simple_graph(3)
 
-        result = await session.flow(graph, parallel=False, verbose=False)
+        result = await session.flow(graph, parallel=False)
 
         assert result["failed_operations"] == []
         assert len(result["completed_operations"]) == 3
@@ -86,7 +73,7 @@ class TestBasicFlowExecution:
 
         graph, ops = make_parallel_graph()
 
-        result = await session.flow(graph, parallel=True, max_concurrent=3, verbose=False)
+        result = await session.flow(graph, parallel=True, max_concurrent=3)
 
         assert result["failed_operations"] == []
         assert len(result["completed_operations"]) == 4
@@ -95,7 +82,8 @@ class TestBasicFlowExecution:
     @pytest.mark.asyncio
     async def test_flow_context_passing_between_operations(self):
         session = Session()
-        branch = make_mock_branch()
+        sent = []
+        branch = Branch(chat_model=lambda view: sent.append(view[-1].content) or "done")
         session.include_branches(branch)
         session.change_default_branch(branch)
 
@@ -106,19 +94,17 @@ class TestBasicFlowExecution:
                 "context": {"key1": "value1"},
             },
         )
-        op2 = Operation(operation="chat", parameters={"instruction": "Task 2"})
+        op2 = chat("Task 2", op1)
 
-        graph = Graph()
-        graph.add_node(op1)
-        graph.add_node(op2)
-        graph.add_edge(Edge(head=op1.id, tail=op2.id))
+        graph = [op1, op2]
 
         initial_context = {"global_key": "global_value"}
         result = await session.flow(graph, context=initial_context, parallel=False)
 
         assert result["failed_operations"] == []
         assert "global_key" in result["final_context"]
-        assert op2.parameters.get("context") is not None
+        assert "key1" in sent[0] and "global_key" in sent[0]
+        assert f"{op1.id}_result" in sent[1] and "global_key" in sent[1]
 
     @pytest.mark.asyncio
     async def test_flow_with_empty_graph(self):
@@ -126,9 +112,9 @@ class TestBasicFlowExecution:
         branch = make_mock_branch()
         session.include_branches(branch)
 
-        graph = Graph()
+        graph = []
 
-        result = await session.flow(graph, parallel=False, verbose=False)
+        result = await session.flow(graph, parallel=False)
 
         assert result["completed_operations"] == []
         assert result["operation_results"] == {}
@@ -141,10 +127,9 @@ class TestBasicFlowExecution:
         session.include_branches(branch)
 
         op = Operation(operation="chat", parameters={"instruction": "Solo task"})
-        graph = Graph()
-        graph.add_node(op)
+        graph = [op]
 
-        result = await session.flow(graph, parallel=False, verbose=False)
+        result = await session.flow(graph, parallel=False)
 
         assert result["completed_operations"] == [op.id]
         assert op.id in result["operation_results"]

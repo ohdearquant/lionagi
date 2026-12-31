@@ -32,16 +32,11 @@ from .branch import Branch, run_store
 if TYPE_CHECKING:
     from pandas import DataFrame
 
-    from lionagi.ln import AlcallParams
-    from lionagi.operations.flow import (
-        DependencyAwareExecutor,
-        FlowEvent,
-        ReactiveExecutor,
-    )
+    from lionagi.operations.flow import FlowEvent
     from lionagi.operations.node import Operation
     from lionagi.protocols.action.lion_tool import LionTool
     from lionagi.protocols.action.tool import FuncTool
-    from lionagi.protocols.graph.graph import Graph
+    from lionagi.protocols.flow_requests import SpawnRequest
     from lionagi.protocols.memory import MemoryStore
     from lionagi.runtime.actor import AfterFn, BeforeFn
     from lionagi.runtime.bus import Bus, Event, Handler
@@ -94,8 +89,7 @@ class Session(Node, Relational):
 
     Every Branch in a Session has the Session's hooks, `before`, `after` and `before_model`, is heard on its
     `bus`, and has its memory and its store of runs unless the Branch came with its own. A Branch is in one
-    Session at a time; one Branch's answer reaches another as the `context` of its next call, or as an edge of
-    a flow.
+    Session at a time; one Branch's answer reaches another as the `context` of its next call, or in a flow.
 
     `branches` are the ones to begin with, and `default_branch` the one an operation uses when none is named:
     the first of them when it is left out, and a new one when there is none. `store` keeps the record of every
@@ -330,105 +324,76 @@ class Session(Node, Relational):
 
     async def flow(
         self,
-        graph: Graph,
+        graph: Iterable[Operation],
         *,
-        context: dict[str, Any] | None = None,
+        context: Mapping[str, Any] | None = None,
         parallel: bool = True,
-        max_concurrent: int = 5,
-        verbose: bool = False,
+        max_concurrent: int | None = 5,
         default_branch: Branch | ID.Ref | None = None,
-        alcall_params: AlcallParams | None = None,
-        on_progress: Any = None,
         reactive: bool = False,
-        spawn_type: type | None = None,
-        node_builder: Any = None,
+        node_builder: Callable[[SpawnRequest, Operation], Operation | None] | None = None,
         max_spawn: int = 50,
-        executor_ref: dict[str, Any] | None = None,
-        on_branch_created: Callable[[Branch], None] | None = None,
-        spawn_branch_setup: Callable[[Operation, Branch], None] | None = None,
-        on_op_complete: Callable[[Operation], None] | None = None,
         needs_all_success: bool = False,
-        merge_response_context: bool = True,
-        on_operation_starting: Callable[[Operation], Awaitable[None]] | None = None,
-        on_operation_ended: Callable[[Operation], Awaitable[None]] | None = None,
     ) -> dict[str, Any]:
-        """Runs the operations of a graph, each once those it depends on are over.
+        """Runs operations, such as those of a `Builder`, each once those it depends on are over.
 
         An operation that names a Branch runs there. One that depends on others runs on a clone of the flow's
         Branch, `default_branch`, and so does each that depends on none when there are two or more of them and
         they can run at the same time. Operations on one Branch run one at a time. The flow holds its Branch
         until it is over: another call there waits.
 
+        At most `max_concurrent` run at a time, any number with None and one without `parallel`. When one of
+        those it depends on failed, an operation still runs if another did not, unless `needs_all_success`.
+
+        With `reactive` an operation may return a `SpawnRequest`, for which `node_builder` makes the operation to
+        add, or an `EscalationRequest` to be tried again. The flow adds `max_spawn` of both at most.
+
         The flow is a run in `store` and each operation a step of it. What a clone says is told to no
         `on_turn`; its runs are in the store. The flow stops when the store raises a `StoreError`.
         """
-        from lionagi.operations.flow import flow
+        from ._flow import Flow
 
-        return await flow(
-            session=self,
-            graph=graph,
-            branch=self._named_or_default(default_branch),
+        return await Flow(
+            self,
+            graph,
+            self._named_or_default(default_branch),
             context=context,
-            parallel=parallel,
-            max_concurrent=max_concurrent,
-            verbose=verbose,
-            alcall_params=alcall_params,
-            on_progress=on_progress,
+            max_concurrent=max_concurrent if parallel else 1,
+            needs_all_success=needs_all_success,
             reactive=reactive,
-            spawn_type=spawn_type,
             node_builder=node_builder,
             max_spawn=max_spawn,
-            executor_ref=executor_ref,
-            on_branch_created=on_branch_created,
-            spawn_branch_setup=spawn_branch_setup,
-            on_op_complete=on_op_complete,
-            needs_all_success=needs_all_success,
-            merge_response_context=merge_response_context,
-            on_operation_starting=on_operation_starting,
-            on_operation_ended=on_operation_ended,
-        )
+        ).run()
 
     def flow_stream(
         self,
-        graph: Graph,
+        graph: Iterable[Operation],
         *,
-        context: dict[str, Any] | None = None,
-        max_concurrent: int = 5,
-        verbose: bool = False,
+        context: Mapping[str, Any] | None = None,
+        max_concurrent: int | None = 5,
         default_branch: Branch | ID.Ref | None = None,
-        alcall_params: AlcallParams | None = None,
-        spawn_type: type | None = None,
-        node_builder: Any = None,
+        node_builder: Callable[[SpawnRequest, Operation], Operation | None] | None = None,
         max_spawn: int = 50,
+        needs_all_success: bool = False,
     ) -> AsyncGenerator[FlowEvent, None]:
-        """`flow`, as an event for each operation when it is over. The flow does not wait for the program that
-        reads them. Closing this before the end cancels it."""
-        from lionagi.operations.flow import flow_stream
+        """A reactive `flow`, as an event for each operation when it is over. The flow does not wait for the
+        program that reads them. Closing this before the end cancels it."""
+        from ._flow import Flow, streamed
 
-        return flow_stream(
-            session=self,
-            graph=graph,
-            branch=self._named_or_default(default_branch),
-            context=context,
-            max_concurrent=max_concurrent,
-            verbose=verbose,
-            alcall_params=alcall_params,
-            spawn_type=spawn_type,
-            node_builder=node_builder,
-            max_spawn=max_spawn,
+        return streamed(
+            lambda heard: Flow(
+                self,
+                graph,
+                self._named_or_default(default_branch),
+                context=context,
+                max_concurrent=max_concurrent,
+                needs_all_success=needs_all_success,
+                reactive=True,
+                node_builder=node_builder,
+                max_spawn=max_spawn,
+                heard=heard,
+            )
         )
-
-    async def _run_flow(self, executor: DependencyAwareExecutor, branch: Branch) -> dict[str, Any]:
-        from ._flow import ran
-
-        return await ran(self, branch, executor)
-
-    def _stream_flow(
-        self, executor: ReactiveExecutor, branch: Branch
-    ) -> AsyncGenerator[FlowEvent, None]:
-        from ._flow import streaming
-
-        return streaming(self, branch, executor)
 
     # --- hooks and events ---------------------------------------------------------------------
 

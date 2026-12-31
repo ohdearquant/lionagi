@@ -226,8 +226,6 @@ class TestGetClassShortNameFallback:
         [
             "Element",
             "Node",
-            "Graph",
-            "Edge",
             "Message",
             "Instruction",
             "System",
@@ -261,8 +259,8 @@ class TestGetClassShortNameFallback:
         assert result is Instruction
 
     def test_short_name_for_non_node_element_subclass(self):
-        """Log/Edge/Graph are Element subclasses
-        that are NOT Node subclasses, so they never self-register into
+        """Log is an Element subclass
+        that is NOT a Node subclass, so it never self-registers into
         LION_CLASS_REGISTRY. Short-name resolution must still work via the
         built-in-module attribute lookup."""
         from lionagi._class_registry import get_class

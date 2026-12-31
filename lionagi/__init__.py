@@ -14,7 +14,7 @@ if TYPE_CHECKING:
 
     from .conversation import Branch, Session, iModel, load_mcp_tools
     from .ln import alcall, json_dumps, lcall, to_dict, to_list
-    from .operations.builder import OperationGraphBuilder as Builder
+    from .operations.builder import Builder
     from .operations.node import Operation
     from .protocols.action.mcp_config import MCPSecurityConfig
     from .protocols.context_providers import (
@@ -23,8 +23,6 @@ if TYPE_CHECKING:
         ProviderReport,
     )
     from .protocols.generic.element import Element
-    from .protocols.graph.edge import Edge
-    from .protocols.graph.graph import Graph
     from .protocols.graph.node import Node
     from .protocols.memory import InMemoryStore, MemoryItem, MemoryQuery, MemoryStore
     from .protocols.messages import Message
@@ -36,14 +34,12 @@ _LAZY_MAP: dict[str, tuple[str, str | None]] = {
     "Session": ("conversation.session", "Session"),
     "Branch": ("conversation.branch", "Branch"),
     "iModel": ("conversation.model", "iModel"),
-    "Builder": ("operations.builder", "OperationGraphBuilder"),
+    "Builder": ("operations.builder", "Builder"),
     "Operation": ("operations.node", "Operation"),
     "load_mcp_tools": ("conversation", "load_mcp_tools"),
     "MCPSecurityConfig": ("protocols.action.mcp_config", "MCPSecurityConfig"),
     "Element": ("protocols.generic.element", "Element"),
     "Node": ("protocols.graph.node", "Node"),
-    "Edge": ("protocols.graph.edge", "Edge"),
-    "Graph": ("protocols.graph.graph", "Graph"),
     "Message": ("protocols.messages", "Message"),
     "MemoryItem": ("protocols.memory", "MemoryItem"),
     "MemoryQuery": ("protocols.memory", "MemoryQuery"),
@@ -78,10 +74,8 @@ __all__ = (
     "ContextProvider",
     "ContextProviderRegistry",
     "DataClass",
-    "Edge",
     "Element",
     "Field",
-    "Graph",
     "InMemoryStore",
     "MCPSecurityConfig",
     "MemoryItem",

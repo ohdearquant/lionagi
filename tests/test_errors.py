@@ -20,7 +20,6 @@ from lionagi._errors import (
     ObservationError,
     OperationError,
     RateLimitError,
-    RelationError,
     ResourceError,
     ValidationError,
 )
@@ -33,7 +32,6 @@ _EXPECTED_ALL = (
     "ObservationError",
     "ResourceError",
     "RateLimitError",
-    "RelationError",
     "OperationError",
     "ExecutionError",
     "ProviderStreamError",
@@ -221,20 +219,6 @@ class TestRateLimitError:
         assert isinstance(error, LionError)
 
 
-class TestRelationError:
-    def test_initialization(self):
-        error = RelationError("Relation failed")
-        assert error.message == "Relation failed"
-
-    def test_default_message(self):
-        error = RelationError()
-        assert error.message == "LionAGI error"
-
-    def test_inheritance(self):
-        error = RelationError()
-        assert isinstance(error, LionError)
-
-
 class TestOperationError:
     def test_initialization(self):
         error = OperationError("Operation failed")
@@ -364,7 +348,6 @@ class TestErrorSlots:
         (ObservationError, 500),
         (ResourceError, 429),
         (RateLimitError, 429),
-        (RelationError, 500),
         (OperationError, 500),
         (ExecutionError, 500),
     ],
@@ -387,7 +370,6 @@ def test_error_status_codes(error_class, expected_status):
         ObservationError,
         ResourceError,
         RateLimitError,
-        RelationError,
         OperationError,
         ExecutionError,
     ],

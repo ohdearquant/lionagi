@@ -1,32 +1,23 @@
 # Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
-"""Escalation routing tests for ReactiveExecutor.
+"""Escalation routing tests for a reactive flow.
 
 Verifies that an EscalationRequest emitted by a node is consumed by the
-executor, drives the intended routing (higher_tier re-spawn / give_up),
+flow, drives the intended routing (higher_tier re-spawn / give_up),
 and is told on the Session's bus as `flow.operation.escalated`.
 """
 
 from __future__ import annotations
 
 import asyncio
-import sys
 from typing import Any
 
 import pytest
 
-from lionagi import Branch, Session
+from lionagi import Branch, Builder, Operation, Session
 from lionagi.conversation._messages import _instruction_of
-from lionagi.operations import Operation
-from lionagi.operations import flow as _flow
-from lionagi.operations.builder import OperationGraphBuilder
-from lionagi.operations.flow import DependencyAwareExecutor, ReactiveExecutor
-from lionagi.operations.node import create_operation
-from lionagi.protocols._concepts import Condition
 from lionagi.protocols.flow_requests import EscalationRequest, SpawnRequest
-from lionagi.protocols.graph.edge import Edge
-from lionagi.protocols.graph.graph import Graph
 
 
 def _session(**ops):
@@ -44,22 +35,19 @@ def _told(session, kind):
     return [e.payload for e in session.bus.events(f"flow.operation.{kind}")]
 
 
-async def _run_flow(*args, timeout: float = 5.0, **kwargs):
-    return await asyncio.wait_for(_flow(*args, **kwargs), timeout=timeout)
-
-
-flow = _run_flow
+async def flow(session, graph, *, timeout: float = 5.0, **kwargs):
+    """`session.flow` with a deadline, so a flow that hangs fails its test."""
+    return await asyncio.wait_for(session.flow(graph, **kwargs), timeout=timeout)
 
 
 @pytest.mark.asyncio
-async def test_flow_helper_enforces_deadline(monkeypatch):
-    async def wait_forever(*args, **kwargs):
-        await asyncio.Event().wait()
-
-    monkeypatch.setattr(sys.modules[__name__], "_flow", wait_forever)
+async def test_flow_helper_enforces_deadline():
+    class NeverDone:
+        async def flow(self, graph, **kwargs):
+            await asyncio.Event().wait()
 
     with pytest.raises(asyncio.TimeoutError):
-        await _run_flow(timeout=0.01)
+        await flow(NeverDone(), [], timeout=0.01)
 
 
 # higher_tier: re-spawns the op
@@ -78,7 +66,7 @@ async def test_escalation_higher_tier_spawns_child():
 
     session = _session(cheap=cheap)
 
-    builder = OperationGraphBuilder()
+    builder = Builder()
     builder.add_operation("cheap", instruction="original request")
     graph = builder.get_graph()
 
@@ -96,7 +84,7 @@ async def test_escalation_higher_tier_spawns_child():
 
 @pytest.mark.asyncio
 async def test_escalation_retry_replaces_emitter_for_downstream_context():
-    """The retry is spliced between the emitter and its existing dependent."""
+    """What waits for the emitter is given the retry's result, under the emitter's id."""
 
     async def cheap(instruction: str = "", **kw):
         if instruction.startswith("[escalation]"):
@@ -107,7 +95,7 @@ async def test_escalation_retry_replaces_emitter_for_downstream_context():
         return dict(context or {})
 
     session = _session(cheap=cheap, downstream=downstream)
-    builder = OperationGraphBuilder()
+    builder = Builder()
     emitter_id = builder.add_operation(
         "cheap",
         node_id="cheap",
@@ -123,38 +111,21 @@ async def test_escalation_retry_replaces_emitter_for_downstream_context():
 
     result = await flow(session, graph, reactive=True)
 
-    retry = next(
-        node
-        for node in graph.internal_nodes.values()
-        if isinstance(node, Operation) and node.metadata.get("escalated_from") == str(emitter_id)
-    )
-    assert graph.predecessor_ids(retry) == (emitter_id,)
-    assert graph.successor_ids(emitter_id) == (retry.id,)
-    assert graph.predecessor_ids(downstream_id) == (retry.id,)
+    emitter, waits = graph
+    retry = emitter.retry
+    assert retry.depends_on == ()
+    assert waits.depends_on == (emitter_id,)
+    assert result["spawned_ids"] == [retry.id]
 
     downstream_context = result["operation_results"][downstream_id]
-    assert downstream_context == {f"{retry.id}_result": "answer from escalation retry"}
-    assert f"{emitter_id}_result" not in downstream_context
-
-
-class _ResultEquals(Condition):
-    """Edge condition gating on the exact string an upstream op produced."""
-
-    def __init__(self, expected: str) -> None:
-        self.expected = expected
-
-    async def apply(self, context: dict) -> bool:
-        return context.get("result") == self.expected
+    assert downstream_context == {f"{emitter_id}_result": "answer from escalation retry"}
+    assert f"{retry.id}_result" not in downstream_context
 
 
 @pytest.mark.asyncio
 async def test_escalation_retry_result_reaches_conditional_dependent():
-    """A dependent gated on the emitter's result must evaluate the RETRY's
-    result, not the pre-escalation value: the dependent's task starts (and
-    resolves which incoming edge to wait on) before the emitter even runs, so
-    it is already waiting on the emitter's completion by the time the retry
-    is spliced in. It must still end up reading the retry's result rather
-    than the stale one it snapshotted its wait around."""
+    """A dependent gated on the emitter's result is asked about the retry's result, not about the request
+    for it."""
 
     async def cheap(instruction: str = "", **kw):
         if instruction.startswith("[escalation]"):
@@ -165,7 +136,7 @@ async def test_escalation_retry_result_reaches_conditional_dependent():
         return "downstream ran"
 
     session = _session(cheap=cheap, downstream=downstream)
-    builder = OperationGraphBuilder()
+    builder = Builder()
     emitter_id = builder.add_operation(
         "cheap",
         node_id="cheap",
@@ -175,19 +146,11 @@ async def test_escalation_retry_result_reaches_conditional_dependent():
     downstream_id = builder.add_operation(
         "downstream",
         node_id="downstream",
-        depends_on=[],
-    )
-    graph = builder.get_graph()
-    graph.add_edge(
-        Edge(
-            head=emitter_id,
-            tail=downstream_id,
-            condition=_ResultEquals("retry"),
-            label=["depends_on"],
-        )
+        depends_on=[emitter_id],
+        when=lambda results, context: results[emitter_id] == "retry",
     )
 
-    result = await flow(session, graph, reactive=True)
+    result = await flow(session, builder.get_graph(), reactive=True)
 
     assert downstream_id not in result["skipped_operations"]
     assert result["operation_results"][downstream_id] == "downstream ran"
@@ -200,10 +163,7 @@ async def test_escalation_retry_inherits_the_emitter_branch_not_the_session_defa
     The retry clones the emitter's branch rather than the session default.
     The default is the controller's branch, whose catalog includes the job
     control the leaf projection exists to withhold, so falling back to it
-    would widen what the retry can reach rather than narrow it. Nothing else
-    holds that invariant: `independent` reaches graph dependency only, and
-    under `splice_after_emitter` not even that, so a future change routing
-    this through the default would pass every other test in this module."""
+    would widen what the retry can reach rather than narrow it."""
 
     # Unannotated on purpose: this module carries `from __future__ import
     # annotations`, so an annotated signature reaches the schema builder as
@@ -223,7 +183,7 @@ async def test_escalation_retry_inherits_the_emitter_branch_not_the_session_defa
     emitter_branch.msgs.add(_instruction_of(instruction="prior turn only the emitter should see"))
     session.include_branches(emitter_branch)
 
-    builder = OperationGraphBuilder()
+    builder = Builder()
     emitter_id = builder.add_operation(
         "cheap",
         node_id="cheap",
@@ -234,11 +194,9 @@ async def test_escalation_retry_inherits_the_emitter_branch_not_the_session_defa
 
     await flow(session, graph, reactive=True)
 
-    retry = next(
-        node
-        for node in graph.internal_nodes.values()
-        if isinstance(node, Operation) and node.metadata.get("escalated_from") == str(emitter_id)
-    )
+    (emitter,) = graph
+    assert emitter.id == emitter_id
+    retry = emitter.retry
     # Must-not-match control: the emitter's branch carries the tool and the
     # session default does not, so the two candidate bases are actually
     # distinguishable by this assertion.
@@ -251,52 +209,55 @@ async def test_escalation_retry_inherits_the_emitter_branch_not_the_session_defa
     assert "emitter_only_tool" in retry_branch.tools
 
 
-def test_injected_branch_base_is_explicit_and_independent_of_dependency_order():
-    session = _session()
-    graph = Graph()
-    emitter = create_operation("operate", parameters={"instruction": "initial"})
-    child = create_operation("operate", parameters={"instruction": "follow up"})
-    graph.add_node(emitter)
-    graph.add_node(child)
+@pytest.mark.asyncio
+async def test_injected_branch_base_is_explicit_and_independent_of_dependency_order():
+    """An added operation is cloned from the Branch of the one that asked for it, also when it names another
+    to wait for first."""
 
+    async def asks(**kw):
+        return SpawnRequest(instruction="follow up", independent=False)
+
+    async def op(**kw):
+        return "ok"
+
+    session = _session(asks=asks, op=op)
+    first_branch = Branch(name="first-branch")
     emitter_branch = Branch(name="emitter-branch")
-    session.include_branches(emitter_branch)
-    executor = ReactiveExecutor(session=session, graph=graph)
-    executor.operation_branches[emitter.id] = emitter_branch
+    session.include_branches([first_branch, emitter_branch])
+    first = Operation(operation="op", branch_id=first_branch.id)
+    emitter = Operation(operation="asks", branch_id=emitter_branch.id)
+    child = Operation(operation="op", depends_on=(first.id,))
 
-    executor._assign_injected_branch(
-        child,
-        emitter.id,
-        independent=True,
-        base_branch=emitter_branch,
-    )
+    await flow(session, [first, emitter], reactive=True, node_builder=lambda request, by: child)
 
+    assert child.depends_on == (first.id, emitter.id)
     child_branch = session.get_branch(child.branch_id)
     assert child_branch is not emitter_branch
     assert child_branch.metadata["clone_from"] is emitter_branch
 
 
-def test_prepared_context_uses_the_final_replacement_result():
-    session = _session()
-    graph = Graph()
-    emitter = create_operation("operate", parameters={"instruction": "initial"})
-    retry_one = create_operation("operate", parameters={"instruction": "retry one"})
-    retry_two = create_operation("operate", parameters={"instruction": "retry two"})
-    injected = create_operation("operate", parameters={"instruction": "injected"})
-    for operation in (emitter, retry_one, retry_two, injected):
-        graph.add_node(operation)
-    graph.add_edge(Edge(head=emitter.id, tail=injected.id))
+@pytest.mark.asyncio
+async def test_prepared_context_uses_the_final_replacement_result():
+    """After a try of a try, what waits is given the answer of the last one."""
 
-    executor = DependencyAwareExecutor(session=session, graph=graph)
-    executor._escalation_replacement[emitter.id] = retry_one.id
-    executor._escalation_replacement[retry_one.id] = retry_two.id
-    executor.results[emitter.id] = EscalationRequest(reason="blocked")
-    executor.results[retry_one.id] = EscalationRequest(reason="still blocked")
-    executor.results[retry_two.id] = "retry answer"
+    async def cheap(instruction: str = "", **kw):
+        if instruction.startswith("[escalation] still blocked"):
+            return "retry answer"
+        if instruction.startswith("[escalation]"):
+            return EscalationRequest(reason="still blocked")
+        return EscalationRequest(reason="blocked")
 
-    executor._prepare_operation(injected)
+    async def downstream(context: dict[str, Any] | None = None, **kw):
+        return dict(context or {})
 
-    assert injected.parameters["context"] == {f"{retry_two.id}_result": "retry answer"}
+    session = _session(cheap=cheap, downstream=downstream)
+    emitter = Operation(operation="cheap", parameters={"instruction": "initial"})
+    waits = Operation(operation="downstream", depends_on=(emitter.id,))
+
+    result = await flow(session, [emitter, waits], reactive=True)
+
+    assert result["operation_results"][waits.id] == {f"{emitter.id}_result": "retry answer"}
+    assert result["operation_results"][emitter.retry.retry.id] == "retry answer"
 
 
 @pytest.mark.asyncio
@@ -308,7 +269,7 @@ async def test_escalation_higher_tier_is_told():
 
     session = _session(cheap=cheap)
 
-    builder = OperationGraphBuilder()
+    builder = Builder()
     builder.add_operation("cheap")
     graph = builder.get_graph()
 
@@ -323,14 +284,10 @@ async def test_escalation_higher_tier_is_told():
 
 @pytest.mark.asyncio
 async def test_escalation_child_carries_readable_name_and_parent_pointer():
-    """The higher_tier child op is stamped with both `escalated_from` (the
-    parent op id) and `escalated_from_name` (a readable label) — a caller
-    outside operations/ (e.g. attributing the child's CLI transcript back to
-    the node it retries) needs the label without re-deriving it from a
-    possibly-stale reference to the parent op."""
+    """The higher_tier retry is named after the operation it retries, which holds it, and the events name
+    both."""
 
     attempts = 0
-    progress_events: list[tuple[str, str, str]] = []
 
     async def cheap(**kw):
         nonlocal attempts
@@ -341,30 +298,22 @@ async def test_escalation_child_carries_readable_name_and_parent_pointer():
 
     session = _session(cheap=cheap)
 
-    builder = OperationGraphBuilder()
+    builder = Builder()
     parent_id = builder.add_operation("cheap", node_id="cheap")
     graph = builder.get_graph()
 
-    await flow(
-        session,
-        graph,
-        reactive=True,
-        on_progress=lambda op_id, name, status, _elapsed: progress_events.append(
-            (op_id, name, status)
-        ),
-    )
+    await flow(session, graph, reactive=True)
 
-    child = next(
-        n
-        for n in graph.internal_nodes.values()
-        if isinstance(n, Operation) and n.metadata.get("escalated_from") == str(parent_id)
-    )
-    assert child.metadata["escalated_from_name"] == "cheap"
-    assert child.metadata["display_name"] == "cheap escalation retry"
-    assert child.metadata["reference_id"] == str(child.id)
-    assert (str(child.id), "cheap escalation retry", "queued") in progress_events
+    (parent,) = graph
+    child = parent.retry
+    assert parent.name == "cheap"
+    assert child.name == "cheap escalation retry"
+    assert child.metadata == {}
+    queued = [(e["operation"], e["name"]) for e in _told(session, "queued")]
+    assert (str(child.id), "cheap escalation retry") in queued
     (spawned,) = _told(session, "spawned")
-    assert spawned["parent_id"] == child.metadata["escalated_from"] == str(parent_id)
+    assert spawned["operation"] == str(child.id)
+    assert spawned["parent_id"] == str(parent_id)
     assert spawned["independent"] is False
 
 
@@ -387,35 +336,27 @@ async def test_repeated_escalations_have_unique_retrievable_identity():
         ]
 
     session = _session(cheap=cheap)
-    builder = OperationGraphBuilder()
+    builder = Builder()
     parent_id = builder.add_operation("cheap", node_id="cheap", instruction="original")
 
-    await flow(session, builder.get_graph(), reactive=True)
+    result = await flow(session, builder.get_graph(), reactive=True)
 
-    children = [
-        node
-        for node in builder.get_graph().internal_nodes.values()
-        if isinstance(node, Operation) and node.metadata.get("escalated_from") == str(parent_id)
-    ]
+    (parent,) = builder.get_graph()
+    children = [parent.retry, parent.retry.retry]
 
-    assert len(children) == 2
-    assert {child.metadata["escalated_from"] for child in children} == {str(parent_id)}
-    assert {child.metadata["display_name"] for child in children} == {"cheap escalation retry"}
-
-    reference_ids = [child.metadata["reference_id"] for child in children]
-    assert len(set(reference_ids)) == 2
-    assert all(
-        builder.get_node_by_reference(reference_id) is child
-        for reference_id, child in zip(reference_ids, children, strict=True)
-    )
+    assert children[1].retry is None
+    assert result["escalated_operations"] == [parent_id]
+    assert {child.name for child in children} == {"cheap escalation retry"}
+    assert len({child.id for child in children}) == 2
+    spawned = _told(session, "spawned")
+    assert [e["operation"] for e in spawned] == [str(child.id) for child in children]
+    assert [e["parent_id"] for e in spawned] == [str(parent_id)] * 2  # the one that asked
 
 
 @pytest.mark.asyncio
 async def test_escalation_splice_does_not_fail_a_dependent_waiting_on_another_upstream():
-    """A dependent with two upstreams resolves its edges once and waits on
-    the first-listed head. If the other upstream escalates during that wait,
-    the splice removes its original edge; the dependent must still evaluate
-    the retry's result rather than fail on the removed edge."""
+    """A dependent of two, one of which is tried again while the dependent waits for the other, is asked
+    about the retry's result."""
 
     async def slow(**kw: Any):
         await asyncio.sleep(0.2)
@@ -430,20 +371,18 @@ async def test_escalation_splice_does_not_fail_a_dependent_waiting_on_another_up
         return "downstream ran"
 
     session = _session(slow=slow, cheap=cheap, downstream=downstream)
-    builder = OperationGraphBuilder()
+    builder = Builder()
     slow_id = builder.add_operation("slow", node_id="slow", depends_on=[])
     emitter_id = builder.add_operation("cheap", node_id="cheap", depends_on=[], instruction="x")
-    downstream_id = builder.add_operation("downstream", node_id="downstream", depends_on=[])
-    graph = builder.get_graph()
-    graph.add_edge(
-        Edge(
-            head=slow_id,
-            tail=downstream_id,
-            condition=_ResultEquals("unused path"),
-            label=["depends_on"],
-        )
+    downstream_id = builder.add_operation(
+        "downstream",
+        node_id="downstream",
+        depends_on=[slow_id, emitter_id],
+        when=lambda results, context: (
+            results[slow_id] == "unused path" or results[emitter_id] == "retry"
+        ),
     )
-    graph.add_edge(Edge(head=emitter_id, tail=downstream_id, condition=_ResultEquals("retry")))
+    graph = builder.get_graph()
 
     result = await flow(session, graph, reactive=True)
 
@@ -453,9 +392,8 @@ async def test_escalation_splice_does_not_fail_a_dependent_waiting_on_another_up
 
 @pytest.mark.asyncio
 async def test_repeated_escalations_chain_and_the_dependent_gates_on_its_predecessor():
-    """Two escalations of one node form emitter -> retry 1 -> retry 2 ->
-    dependent, and the dependent's condition reads the result of the node
-    that actually precedes it in the graph."""
+    """Two escalations of one node are tried one after the other, and the dependent's condition reads the
+    result of the last try."""
     order: list[str] = []
 
     async def cheap(instruction: str = "", **kw: Any):
@@ -477,28 +415,33 @@ async def test_repeated_escalations_chain_and_the_dependent_gates_on_its_predece
         return "downstream ran"
 
     session = _session(cheap=cheap, downstream=downstream)
-    builder = OperationGraphBuilder()
+    builder = Builder()
     emitter_id = builder.add_operation("cheap", node_id="cheap", depends_on=[], instruction="x")
-    downstream_id = builder.add_operation("downstream", node_id="downstream", depends_on=[])
+    asked: list[Any] = []
+
+    def last_is_the_second(results, context):
+        asked.append(results[emitter_id])
+        return results[emitter_id] == "retry-2"
+
+    downstream_id = builder.add_operation(
+        "downstream",
+        node_id="downstream",
+        depends_on=[emitter_id],
+        when=last_is_the_second,
+    )
     graph = builder.get_graph()
-    graph.add_edge(Edge(head=emitter_id, tail=downstream_id, condition=_ResultEquals("retry-2")))
 
     result = await flow(session, graph, reactive=True)
 
-    pred_ids = [
-        graph.internal_edges[eid].head for eid in graph.node_edge_mapping[downstream_id]["in"]
-    ]
-    assert len(pred_ids) == 1
-    assert result["operation_results"][pred_ids[0]] == "retry-2"
+    emitter, waits = graph
+    first, second = emitter.retry, emitter.retry.retry
+    assert second.retry is None
+    assert asked == ["retry-2"]
+    assert result["operation_results"][first.id] == "retry-1"
+    assert result["operation_results"][second.id] == "retry-2"
     assert downstream_id not in result["skipped_operations"]
     assert order.index("downstream ran") > order.index("retry 2 done")
-    # the second retry follows the first, not the emitter
-    (retry_2,) = pred_ids
-    retry_2_preds = [
-        graph.internal_edges[eid].head for eid in graph.node_edge_mapping[retry_2]["in"]
-    ]
-    assert retry_2_preds != [emitter_id]
-    assert result["operation_results"][retry_2_preds[0]] == "retry-1"
+    assert waits.depends_on == (emitter_id,)
 
 
 # give_up: signals without re-spawning
@@ -515,7 +458,7 @@ async def test_escalation_give_up_does_not_spawn():
 
     session = _session(overloaded=overloaded)
 
-    builder = OperationGraphBuilder()
+    builder = Builder()
     builder.add_operation("overloaded")
     graph = builder.get_graph()
 
@@ -537,7 +480,7 @@ async def test_escalation_give_up_is_told():
 
     session = _session(give_up_op=give_up_op)
 
-    builder = OperationGraphBuilder()
+    builder = Builder()
     builder.add_operation("give_up_op")
     graph = builder.get_graph()
 
@@ -561,7 +504,7 @@ async def test_escalation_default_route_is_higher_tier():
 
     session = _session(unsure=unsure)
 
-    builder = OperationGraphBuilder()
+    builder = Builder()
     builder.add_operation("unsure")
     graph = builder.get_graph()
 
@@ -591,7 +534,7 @@ async def test_escalation_request_deduplicated(given, times):
 
     session = _session(emitter=emitter)
 
-    builder = OperationGraphBuilder()
+    builder = Builder()
     builder.add_operation("emitter")
     graph = builder.get_graph()
 
@@ -617,9 +560,9 @@ async def test_spawn_and_escalation_coexist():
     session = _session(both_emitter=both_emitter, follow_up=follow_up)
 
     def node_builder(req: SpawnRequest, emitter: Operation) -> Operation:
-        return create_operation("follow_up", parameters={})
+        return Operation(operation="follow_up")
 
-    builder = OperationGraphBuilder()
+    builder = Builder()
     builder.add_operation("both_emitter")
     graph = builder.get_graph()
 
@@ -640,7 +583,7 @@ async def test_escalation_via_result_extraction():
 
     session = _session(stuck=stuck)
 
-    builder = OperationGraphBuilder()
+    builder = Builder()
     builder.add_operation("stuck")
     graph = builder.get_graph()
 
@@ -666,7 +609,7 @@ async def test_help_signal_fyi_defaults_to_notify_route():
 
     session = _session(chatty=chatty)
 
-    builder = OperationGraphBuilder()
+    builder = Builder()
     builder.add_operation("chatty")
     graph = builder.get_graph()
 
@@ -680,15 +623,15 @@ async def test_help_signal_fyi_defaults_to_notify_route():
 
 @pytest.mark.asyncio
 async def test_help_signal_blocked_urgency_preserves_higher_tier_default():
-    """Back-compat: urgency='blocked' (the default) preserves the historical
-    higher_tier retry when no explicit route is given."""
+    """urgency='blocked' (the default) gives the higher_tier retry when no
+    explicit route is given."""
 
     async def stuck(**kw):
         return EscalationRequest(reason="blocked", urgency="blocked")
 
     session = _session(stuck=stuck)
 
-    builder = OperationGraphBuilder()
+    builder = Builder()
     builder.add_operation("stuck")
     graph = builder.get_graph()
 
@@ -710,7 +653,7 @@ async def test_help_signal_explicit_route_overrides_urgency_default():
 
     session = _session(soft_but_explicit_giveup=soft_but_explicit_giveup)
 
-    builder = OperationGraphBuilder()
+    builder = Builder()
     builder.add_operation("soft_but_explicit_giveup")
     graph = builder.get_graph()
 

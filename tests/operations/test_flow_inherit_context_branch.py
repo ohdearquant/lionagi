@@ -3,20 +3,18 @@
 
 """``inherit_context`` on an operation that names its own branch.
 
-Pre-allocation reuses an explicit branch as is, so inheritance can only be honoured
+A flow reuses an explicit branch as is, so inheritance can only be honoured
 when that branch is the primary dependency's own. Any other explicit branch is
-refused before an operation runs (ADR-0023 Amendment 2).
+refused before an operation runs (ADR-0164 D2).
 """
 
 from uuid import UUID
 
 import pytest
 
-from lionagi import Branch, Session
+from lionagi import Branch, Builder, Session
 from lionagi._errors import OperationError
 from lionagi.conversation._messages import _instruction_of
-from lionagi.operations.builder import OperationGraphBuilder
-from lionagi.operations.flow import DependencyAwareExecutor, flow
 from lionagi.protocols.generic.event import EventStatus
 from lionagi.protocols.messages import AssistantResponse
 
@@ -42,8 +40,7 @@ def _seed(branch: Branch) -> None:
     branch.msgs.add(AssistantResponse(content={"assistant_response": "first answer"}))
 
 
-def _mark_completed(graph, op_id) -> None:
-    op = graph.internal_nodes[op_id]
+def _mark_completed(op) -> None:
     op.execution.status = EventStatus.COMPLETED
     op.execution.response = "first answer"
 
@@ -55,18 +52,17 @@ async def test_operation_without_a_branch_inherits_the_primary_dependency_conver
     a = _branch("a")
     _seed(a)
     session = _session_with(_branch("default"), a)
-    builder = OperationGraphBuilder()
+    builder = Builder()
     first = builder.add_operation("answer", branch=a, instruction="q1")
-    second = builder.add_aggregation(
-        "answer", source_node_ids=[given(str(first))], inherit_context=True, instruction="q2"
+    second = builder.add_operation(
+        "answer", depends_on=[given(str(first))], inherit_context=True, instruction="q2"
     )
     graph = builder.get_graph()
-    _mark_completed(graph, first)
+    _mark_completed(graph[0])
 
-    executor = DependencyAwareExecutor(session=session, graph=graph)
-    await executor._preallocate_all_branches()
-    resolved = executor._resolve_branch_for_operation(graph.internal_nodes[second])
+    result = await session.flow(graph)
 
+    resolved = session.get_branch(result["operation_branches"][second])
     assert resolved is not a
     assert len(resolved.messages) == 2
 
@@ -76,7 +72,7 @@ async def test_operation_on_another_explicit_branch_is_refused_before_anything_r
     a = _branch("a")
     b = _branch("b")
     session = _session_with(a, b)
-    builder = OperationGraphBuilder()
+    builder = Builder()
     first = builder.add_operation("answer", node_id="draft", branch=a, instruction="q1")
     second = builder.add_operation(
         "answer",
@@ -89,15 +85,15 @@ async def test_operation_on_another_explicit_branch_is_refused_before_anything_r
     graph = builder.get_graph()
 
     with pytest.raises(OperationError) as excinfo:
-        await flow(session, graph, parallel=False)
+        await session.flow(graph, parallel=False)
 
     message = str(excinfo.value)
     assert f"critique ({second})" in message
     assert f"draft ({first})" in message
     assert f"on branch {b.id}" in message
     assert f"on branch {a.id}" in message
-    for op_id in (first, second):
-        assert graph.internal_nodes[op_id].execution.status == EventStatus.PENDING
+    for operation in graph:
+        assert operation.execution.status == EventStatus.PENDING
     assert len(a.messages) == 0
     assert len(b.messages) == 0
 
@@ -107,7 +103,7 @@ async def test_primary_dependency_without_a_branch_counts_as_another_branch():
     a = _branch("a")
     b = _branch("b")
     session = _session_with(a, b)
-    builder = OperationGraphBuilder()
+    builder = Builder()
     first = builder.add_operation("answer", instruction="q1")
     builder.add_operation(
         "answer", depends_on=[first], inherit_context=True, branch=b, instruction="q2"
@@ -115,21 +111,21 @@ async def test_primary_dependency_without_a_branch_counts_as_another_branch():
     graph = builder.get_graph()
 
     with pytest.raises(OperationError, match="on branch None"):
-        await DependencyAwareExecutor(session=session, graph=graph).execute()
+        await session.flow(graph)
 
-    assert graph.internal_nodes[first].execution.status == EventStatus.PENDING
+    assert graph[0].execution.status == EventStatus.PENDING
 
 
 @pytest.mark.asyncio
 async def test_operation_without_a_primary_dependency_is_not_refused():
     b = _branch("b")
     session = _session_with(b)
-    builder = OperationGraphBuilder()
+    builder = Builder()
     solo = builder.add_operation("answer", node_id="solo", branch=b, instruction="q1")
     graph = builder.get_graph()
-    graph.internal_nodes[solo].metadata["inherit_context"] = True
+    graph[0].inherit_context = True
 
-    result = await flow(session, graph, parallel=False)
+    result = await session.flow(graph, parallel=False)
 
     assert solo in result["completed_operations"]
 
@@ -138,14 +134,14 @@ async def test_operation_without_a_primary_dependency_is_not_refused():
 async def test_operation_on_the_primary_dependency_branch_runs_and_shares_it():
     a = _branch("a")
     session = _session_with(a)
-    builder = OperationGraphBuilder()
+    builder = Builder()
     first = builder.add_operation("answer", branch=a, instruction="q1")
     second = builder.add_operation(
         "answer", depends_on=[first], inherit_context=True, branch=a, instruction="q2"
     )
     graph = builder.get_graph()
 
-    result = await flow(session, graph, parallel=False)
+    result = await session.flow(graph, parallel=False)
 
     assert first in result["completed_operations"]
     assert second in result["completed_operations"]
@@ -155,28 +151,28 @@ async def test_operation_on_the_primary_dependency_branch_runs_and_shares_it():
 async def test_a_primary_dependency_given_as_text_is_found():
     a = _branch("a")
     session = _session_with(a)
-    builder = OperationGraphBuilder()
+    builder = Builder()
     first = builder.add_operation("answer", branch=a, instruction="q1")
-    second = builder.add_aggregation(
-        "answer", source_node_ids=[str(first)], inherit_context=True, branch=a, instruction="q2"
+    second = builder.add_operation(
+        "answer", depends_on=[str(first)], inherit_context=True, branch=a, instruction="q2"
     )
 
-    result = await flow(session, builder.get_graph(), parallel=False)
+    result = await session.flow(builder.get_graph(), parallel=False)
 
     assert {first, second} <= set(result["completed_operations"])
 
 
 @pytest.mark.asyncio
-async def test_aggregation_on_another_explicit_branch_is_refused():
+async def test_a_join_on_another_explicit_branch_is_refused():
     a = _branch("a")
     b = _branch("b")
     session = _session_with(a, b)
-    builder = OperationGraphBuilder()
+    builder = Builder()
     first = builder.add_operation("answer", branch=a, instruction="q1")
     other = builder.add_operation("answer", depends_on=[], branch=a, instruction="q2")
-    builder.add_aggregation(
+    builder.add_operation(
         "answer",
-        source_node_ids=[first, other],
+        depends_on=[first, other],
         inherit_context=True,
         branch=b,
         instruction="combine",
@@ -184,7 +180,7 @@ async def test_aggregation_on_another_explicit_branch_is_refused():
     graph = builder.get_graph()
 
     with pytest.raises(OperationError, match="inherit_context is not honoured"):
-        await flow(session, graph, parallel=False)
+        await session.flow(graph, parallel=False)
 
-    for op_id in (first, other):
-        assert graph.internal_nodes[op_id].execution.status == EventStatus.PENDING
+    for operation in graph[:2]:
+        assert operation.execution.status == EventStatus.PENDING

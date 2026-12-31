@@ -51,7 +51,7 @@ def test_request_defaults_and_payload_roundtrip(name):
         request.context["task"] = "first"
         assert other.context == {}
         request.context.clear()
-        assert request.blocking is True
+        assert request.urgency == "blocked"
     else:
         request = model(instruction="inspect sample")
         expected = {
@@ -73,26 +73,3 @@ def test_requests_refuse_extra_fields(name):
     payload["unexpected"] = True
     with pytest.raises(ValidationError, match="extra_forbidden"):
         getattr(flow_requests, name).model_validate(payload)
-
-
-@pytest.mark.parametrize(
-    ("legacy", "urgency"),
-    [("false", "blocked"), ([], "fyi")],
-    ids=["truthy-text", "falsy-list"],
-)
-def test_legacy_blocking_keeps_truthiness_without_mutating_input(legacy, urgency):
-    payload = {"reason": "needs input", "blocking": legacy}
-    request = flow_requests.EscalationRequest.model_validate(payload)
-
-    assert request.urgency == urgency
-    assert request.blocking is (urgency == "blocked")
-    assert payload == {"reason": "needs input", "blocking": legacy}
-    assert "blocking" not in request.model_dump()
-
-
-def test_explicit_urgency_wins_and_blocking_remains_read_only():
-    request = flow_requests.EscalationRequest(reason="continuing", urgency="fyi", blocking="false")
-    assert request.urgency == "fyi"
-    assert request.blocking is False
-    with pytest.raises(AttributeError):
-        request.blocking = True

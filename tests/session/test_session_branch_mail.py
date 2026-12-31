@@ -11,8 +11,6 @@ from lionagi import Branch, Session, iModel
 from lionagi._errors import ItemNotFoundError
 from lionagi.operations.node import Operation
 from lionagi.protocols.generic.event import EventStatus
-from lionagi.protocols.graph.edge import Edge
-from lionagi.protocols.graph.graph import Graph
 from lionagi.protocols.messages import Instruction
 
 

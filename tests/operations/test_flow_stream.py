@@ -9,18 +9,12 @@ import asyncio
 
 import pytest
 
-from lionagi import Session
-from lionagi.operations import FlowEvent, flow_stream
-from lionagi.operations.builder import OperationGraphBuilder
-from lionagi.operations.node import create_operation
+from lionagi import Branch, Builder, Operation, Session
+from lionagi.operations import FlowEvent
 from lionagi.protocols.flow_requests import SpawnRequest
-from lionagi.protocols.graph.edge import Edge
-from lionagi.protocols.graph.graph import Graph
 
 
 def _session(**ops):
-    from lionagi import Branch
-
     s = Session()
     b = Branch(name="root")
     s.include_branches(b)
@@ -40,11 +34,7 @@ async def test_yields_each_op_on_completion():
         return "slow-done"
 
     session = _session(fast=fast, slow=slow)
-    g = Graph()
-    n1 = create_operation("fast", parameters={})
-    n2 = create_operation("slow", parameters={})
-    g.add_node(n1)
-    g.add_node(n2)
+    g = [Operation(operation="fast"), Operation(operation="slow")]
 
     events = []
     async for ev in session.flow_stream(g):
@@ -67,11 +57,11 @@ async def test_spawned_node_streams_its_own_event():
         return "extra-done"
 
     session = _session(spawner=spawner, extra=extra)
-    g = OperationGraphBuilder()
+    g = Builder()
     g.add_operation("spawner")
 
     def node_builder(req, emitter):
-        return create_operation("extra", parameters={})
+        return Operation(operation="extra")
 
     names = []
     spawned_flags = []
@@ -93,9 +83,7 @@ async def test_early_break_does_not_hang():
         return "never"
 
     session = _session(quick=quick, slow=slow)
-    g = Graph()
-    g.add_node(create_operation("quick", parameters={}))
-    g.add_node(create_operation("slow", parameters={}))
+    g = [Operation(operation="quick"), Operation(operation="slow")]
 
     seen = 0
     async with asyncio.timeout(2):  # whole thing must finish well under slow's 10s
@@ -106,11 +94,9 @@ async def test_early_break_does_not_hang():
     assert seen == 1
 
 
-@pytest.mark.parametrize("entry", ["session", "module"])
-def test_a_stream_left_open_at_loop_shutdown_lets_the_loop_close(entry):
+def test_a_stream_left_open_at_loop_shutdown_lets_the_loop_close():
     """A stream abandoned mid-way is closed by the event loop's shutdown, after the loop has
     already cancelled the stream's driver task; closing it must not wait for that driver."""
-    import asyncio
     import threading
 
     async def quick(**kw):
@@ -122,10 +108,8 @@ def test_a_stream_left_open_at_loop_shutdown_lets_the_loop_close(entry):
 
     async def main():
         session = _session(quick=quick, slow=slow)
-        g = Graph()
-        g.add_node(create_operation("quick", parameters={}))
-        g.add_node(create_operation("slow", parameters={}))
-        stream = session.flow_stream(g) if entry == "session" else flow_stream(session, g)
+        g = [Operation(operation="quick"), Operation(operation="slow")]
+        stream = session.flow_stream(g)
         async for _ev in stream:
             break
 
@@ -153,18 +137,10 @@ async def test_dependent_op_streams_after_predecessor():
 
     session = _session(a=a, b=b)
     root = session.default_branch
-    g = Graph()
-    na = create_operation("a", parameters={})
-    nb = create_operation("b", parameters={})
-    # pin both to root so the dependent node keeps the registered ops (a
-    # context-inheritance clone would not carry them — harness detail).
-    na.branch_id = root.id
-    nb.branch_id = root.id
-    g.add_node(na)
-    g.add_node(nb)
-    g.add_edge(Edge(head=na.id, tail=nb.id))  # b depends on a
+    na = Operation(operation="a", branch_id=root.id)
+    nb = Operation(operation="b", branch_id=root.id, depends_on=(na.id,))
 
-    results = [ev.result async for ev in session.flow_stream(g)]
+    results = [ev.result async for ev in session.flow_stream([na, nb])]
     assert results == ["a", "b"]
 
 
@@ -174,16 +150,14 @@ async def test_non_mapping_response_context_reports_failed_progress():
         return {"context": ["not", "a", "mapping"]}
 
     session = _session(bad_context=bad_context)
-    graph = Graph()
-    node = create_operation("bad_context", parameters={})
-    graph.add_node(node)
+    node = Operation(operation="bad_context")
     progress: list[str] = []
 
-    result = await session.flow(
-        graph,
-        parallel=False,
-        on_progress=lambda _op_id, _name, status, _elapsed: progress.append(status),
-    )
+    @session.on("flow.operation.")
+    def hear(event):
+        progress.append(event.kind.removeprefix("flow.operation."))
+
+    result = await session.flow([node], parallel=False)
 
     assert progress == ["queued", "started", "failed"]
     assert node.execution.status.value == "failed"
@@ -196,11 +170,9 @@ async def test_non_mapping_response_context_streams_failed_event():
         return {"context": "not-a-mapping"}
 
     session = _session(bad_context=bad_context)
-    graph = Graph()
-    node = create_operation("bad_context", parameters={})
-    graph.add_node(node)
+    node = Operation(operation="bad_context")
 
-    events = [event async for event in session.flow_stream(graph)]
+    events = [event async for event in session.flow_stream([node])]
 
     assert len(events) == 1
     assert events[0].status == "failed"

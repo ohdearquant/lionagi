@@ -31,7 +31,7 @@
       "__all__ = (\"Compiled\", \"Turn\", \"compile_chat\")"
     ],
     "lionagi/conversation/_flow.py": [
-      "__all__ = (\"Flow\", \"ran\", \"streaming\")"
+      "__all__ = (\"Flow\", \"streamed\")"
     ],
     "lionagi/conversation/_mcp.py": [
       "__all__ = (\"MCPTools\", \"load_mcp_tools\")"
@@ -121,8 +121,7 @@
     ],
     "lionagi/conversation/_flow.py": [
       "Flow",
-      "ran",
-      "streaming"
+      "streamed"
     ],
     "lionagi/conversation/_mcp.py": [
       "MCPTools",

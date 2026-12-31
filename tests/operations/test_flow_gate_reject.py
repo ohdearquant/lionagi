@@ -11,9 +11,8 @@ import asyncio
 
 import pytest
 
-from lionagi import Session
-from lionagi.operations import flow
-from lionagi.operations.builder import OperationGraphBuilder
+from lionagi import Builder, Session
+from lionagi.protocols.generic.event import EventStatus
 
 
 def _session_with_ops(**ops):
@@ -29,7 +28,7 @@ def _session_with_ops(**ops):
     return session
 
 
-def _build_gate_graph(builder: OperationGraphBuilder) -> dict[str, str]:
+def _build_gate_graph(builder: Builder) -> dict[str, str]:
     """producer -> gate(is_gate) -> dep1 -> dep2, plus an unrelated
     sibling -> sibling_child chain that never touches the gate."""
     producer_id = builder.add_operation("producer", depends_on=[])
@@ -89,11 +88,11 @@ async def test_gate_reject_short_circuits_dependents_not_siblings():
     (iii) independent siblings still execute."""
     executed: list[str] = []
     session = _session_with_ops(**_make_ops(executed))
-    builder = OperationGraphBuilder()
+    builder = Builder()
     ids = _build_gate_graph(builder)
     graph = builder.get_graph()
 
-    result = await flow(session, graph, parallel=False, verbose=False)
+    result = await session.flow(graph, parallel=False)
 
     # (i) never executed
     assert "dep1" not in executed
@@ -112,13 +111,13 @@ async def test_gate_reject_short_circuits_dependents_not_siblings():
         [str(ids["dep1"]), str(ids["dep2"])]
     )
 
-    # (ii) skip reason surfaces on both the metadata and the result entry,
+    # (ii) skip reason surfaces on both the operation and the result entry,
     # and the transitively-skipped dep2 still points at the ORIGINAL gate.
     for dep_key in ("dep1", "dep2"):
-        node = graph.internal_nodes[ids[dep_key]]
-        assert node.metadata["skip_reason_code"] == "upstream_gate_reject"
-        assert node.metadata["skip_reason_gate_id"] == str(ids["gate"])
-        assert node.metadata["skip_reason_gate_name"] == "gate"
+        node = next(op for op in graph if op.id == ids[dep_key])
+        assert node.response["reason_code"] == "upstream_gate_reject"
+        assert node.response["gate_id"] == str(ids["gate"])
+        assert node.response["gate_name"] == "gate"
 
         res_entry = result["operation_results"][ids[dep_key]]
         assert res_entry["skipped"] is True
@@ -134,14 +133,14 @@ async def test_gate_reject_short_circuits_dependents_not_siblings():
 
 @pytest.mark.asyncio
 async def test_gate_reject_short_circuits_reactive_executor():
-    """Same short-circuit behavior under the reactive (self-expanding) executor."""
+    """Same short-circuit behavior in a reactive (self-expanding) flow."""
     executed: list[str] = []
     session = _session_with_ops(**_make_ops(executed))
-    builder = OperationGraphBuilder()
+    builder = Builder()
     ids = _build_gate_graph(builder)
     graph = builder.get_graph()
 
-    result = await flow(session, graph, reactive=True, verbose=False)
+    result = await session.flow(graph, reactive=True)
 
     assert "dep1" not in executed
     assert "dep2" not in executed
@@ -158,11 +157,11 @@ async def test_gate_reject_is_case_insensitive():
     """The contract's reject marker tolerates case/whitespace variance."""
     executed: list[str] = []
     session = _session_with_ops(**_make_ops(executed, verdict="  REJECT  "))
-    builder = OperationGraphBuilder()
+    builder = Builder()
     ids = _build_gate_graph(builder)
     graph = builder.get_graph()
 
-    result = await flow(session, graph, parallel=False, verbose=False)
+    result = await session.flow(graph, parallel=False)
 
     assert "dep1" not in executed
     assert ids["dep1"] in result["skipped_operations"]
@@ -190,78 +189,72 @@ async def test_a_rejecting_gate_names_the_reason_code_its_dependents_carry(reaso
         return {"gate_verdict": "reject", "gate_reason_code": reason}
 
     session = _session_with_ops(**{**ops, "gate": gate})
-    builder = OperationGraphBuilder()
+    builder = Builder()
     ids = _build_gate_graph(builder)
     graph = builder.get_graph()
 
-    result = await flow(session, graph, parallel=False, verbose=False)
+    result = await session.flow(graph, parallel=False)
 
     assert "dep1" not in executed and "dep2" not in executed
     for dep_key in ("dep1", "dep2"):
-        node = graph.internal_nodes[ids[dep_key]]
-        assert node.metadata["skip_reason_code"] == code
-        assert node.metadata["skip_reason_gate_id"] == str(ids["gate"])
+        node = next(op for op in graph if op.id == ids[dep_key])
+        assert node.response["reason_code"] == code
+        assert node.response["gate_id"] == str(ids["gate"])
         assert result["operation_results"][ids[dep_key]]["reason_code"] == code
     assert result["gate_rejected_operations"] == [str(ids["gate"])]
 
 
+@pytest.mark.parametrize("recorded", ["not_selected", "upstream_gate_reject"])
 @pytest.mark.asyncio
-async def test_a_node_restored_skipped_by_a_gate_keeps_the_code_it_recorded():
-    """A resumed flow restores a gate's dependent already SKIPPED; the dependent after it
-    carries the code the first run recorded, the default included."""
-    from lionagi.protocols.generic.event import EventStatus
-
-    for recorded in ("not_selected", "upstream_gate_reject"):
-        executed: list[str] = []
-        session = _session_with_ops(**_make_ops(executed))
-        builder = OperationGraphBuilder()
-        ids = _build_gate_graph(builder)
-        graph = builder.get_graph()
-        for key, response in (
-            ("producer", {"baseline": "v1"}),
-            ("gate", {"gate_verdict": "reject", "gate_reason_code": recorded}),
-        ):
-            node = graph.internal_nodes[ids[key]]
-            node.execution.status = EventStatus.COMPLETED
-            node.execution.response = response
-        dep1 = graph.internal_nodes[ids["dep1"]]
-        dep1.execution.status = EventStatus.SKIPPED
-        dep1.metadata.update(
-            skip_reason_code=recorded,
-            skip_reason_gate_id=str(ids["gate"]),
-            skip_reason_gate_name="gate",
-        )
-
-        result = await flow(session, graph, parallel=False, verbose=False)
-
-        assert "dep2" not in executed
-        dep2 = graph.internal_nodes[ids["dep2"]]
-        assert dep2.metadata["skip_reason_code"] == recorded
-        assert result["operation_results"][ids["dep2"]]["reason_code"] == recorded
-
-
-@pytest.mark.asyncio
-async def test_a_node_restored_skipped_for_a_failure_names_no_gate():
-    """A node skipped because a predecessor failed carries no gate id, so a resume
-    never reads its skip as a gate's."""
-    from lionagi.protocols.generic.event import EventStatus
-
+async def test_a_later_flow_keeps_the_code_of_a_gate_that_skipped_in_an_earlier_one(recorded):
+    """What a later flow adds behind an operation a gate skipped carries the code of that skip, the default
+    included."""
     executed: list[str] = []
-    session = _session_with_ops(**_make_ops(executed, verdict="approve"))
-    builder = OperationGraphBuilder()
-    ids = _build_gate_graph(builder)
-    graph = builder.get_graph()
-    for key, response in (("producer", {"baseline": "v1"}), ("gate", {"gate_verdict": "ok"})):
-        node = graph.internal_nodes[ids[key]]
-        node.execution.status = EventStatus.COMPLETED
-        node.execution.response = response
-    dep1 = graph.internal_nodes[ids["dep1"]]
-    dep1.execution.status = EventStatus.SKIPPED
-    dep1.metadata.update(skip_reason_code="upstream_failed", skip_reason_failed_operations=[])
 
-    result = await flow(session, graph, parallel=False, verbose=False)
+    async def gate(**kw):
+        return {"gate_verdict": "reject", "gate_reason_code": recorded}
 
-    assert "skip_reason_gate_id" not in graph.internal_nodes[ids["dep2"]].metadata
+    session = _session_with_ops(**{**_make_ops(executed), "gate": gate})
+    builder = Builder()
+    producer_id = builder.add_operation("producer", depends_on=[])
+    gate_id = builder.add_operation("gate", node_id="gate", depends_on=[producer_id], is_gate=True)
+    dep1_id = builder.add_operation("dep1", depends_on=[gate_id])
+    await session.flow(builder.get_graph(), parallel=False)
+
+    dep2_id = builder.add_operation("dep2", depends_on=[dep1_id])
+    result = await session.flow(builder.get_graph(), parallel=False)
+
+    assert "dep2" not in executed
+    dep2 = builder.get_graph()[-1]
+    assert dep2.response["reason_code"] == recorded
+    assert dep2.response["gate_id"] == str(gate_id)
+    assert result["operation_results"][dep2_id]["reason_code"] == recorded
+
+
+@pytest.mark.asyncio
+async def test_a_later_flow_names_no_gate_for_what_was_skipped_for_a_failure():
+    """An operation skipped because one before it failed carries no gate id, so a later flow never reads its
+    skip as a gate's."""
+    executed: list[str] = []
+
+    async def broken(**kw):
+        raise RuntimeError("broken")
+
+    session = _session_with_ops(**_make_ops(executed, verdict="approve"), broken=broken)
+    builder = Builder()
+    producer_id = builder.add_operation("producer", depends_on=[])
+    gate_id = builder.add_operation("gate", node_id="gate", depends_on=[producer_id], is_gate=True)
+    broken_id = builder.add_operation("broken", depends_on=[gate_id])
+    dep1_id = builder.add_operation("dep1", depends_on=[broken_id])
+    await session.flow(builder.get_graph(), parallel=False)
+
+    builder.add_operation("dep2", depends_on=[dep1_id])
+    result = await session.flow(builder.get_graph(), parallel=False)
+
+    assert "dep1" not in executed and "dep2" not in executed
+    dep2 = builder.get_graph()[-1]
+    assert dep2.response["reason_code"] == "upstream_failed"
+    assert "gate_id" not in dep2.response
     assert result["gate_short_circuited_operations"] == []
 
 
@@ -270,11 +263,11 @@ async def test_non_reject_gate_verdict_changes_nothing():
     """A gate that approves (or any verdict != 'reject') must not skip anything."""
     executed: list[str] = []
     session = _session_with_ops(**_make_ops(executed, verdict="approve"))
-    builder = OperationGraphBuilder()
+    builder = Builder()
     ids = _build_gate_graph(builder)
     graph = builder.get_graph()
 
-    result = await flow(session, graph, parallel=False, verbose=False)
+    result = await session.flow(graph, parallel=False)
 
     assert "dep1" in executed
     assert "dep2" in executed
@@ -285,7 +278,7 @@ async def test_non_reject_gate_verdict_changes_nothing():
 
 @pytest.mark.asyncio
 async def test_gate_without_verdict_field_changes_nothing():
-    """Design constraint #2: a gate whose result has no gate_verdict key at
+    """A gate whose result has no gate_verdict key at
     all (missing field, not just a non-reject value) leaves the flow untouched."""
     executed: list[str] = []
 
@@ -296,11 +289,11 @@ async def test_gate_without_verdict_field_changes_nothing():
     ops = _make_ops(executed)
     ops["gate"] = gate_no_verdict
     session = _session_with_ops(**ops)
-    builder = OperationGraphBuilder()
+    builder = Builder()
     ids = _build_gate_graph(builder)
     graph = builder.get_graph()
 
-    result = await flow(session, graph, parallel=False, verbose=False)
+    result = await session.flow(graph, parallel=False)
 
     assert "dep1" in executed
     assert "dep2" in executed
@@ -326,12 +319,12 @@ async def test_unmarked_node_with_reject_shaped_result_is_not_a_gate():
         return "dep1 ran"
 
     session = _session_with_ops(producer=producer, dep1=dep1)
-    builder = OperationGraphBuilder()
+    builder = Builder()
     producer_id = builder.add_operation("producer", depends_on=[])
     dep1_id = builder.add_operation("dep1", depends_on=[producer_id])  # NOT is_gate
     graph = builder.get_graph()
 
-    result = await flow(session, graph, parallel=False, verbose=False)
+    result = await session.flow(graph, parallel=False)
 
     assert "dep1" in executed
     assert dep1_id in result["completed_operations"]
@@ -341,8 +334,8 @@ async def test_unmarked_node_with_reject_shaped_result_is_not_a_gate():
 
 @pytest.mark.asyncio
 async def test_flow_with_no_gate_nodes_is_unaffected():
-    """A flow with no is_gate nodes at all behaves exactly as before: the new
-    result keys are present but empty, nothing is skipped."""
+    """A flow with no is_gate nodes at all has the gate
+    result keys present but empty, and nothing is skipped."""
     executed: list[str] = []
 
     async def step_a(**kw):
@@ -354,12 +347,12 @@ async def test_flow_with_no_gate_nodes_is_unaffected():
         return "b"
 
     session = _session_with_ops(step_a=step_a, step_b=step_b)
-    builder = OperationGraphBuilder()
+    builder = Builder()
     a_id = builder.add_operation("step_a", depends_on=[])
     b_id = builder.add_operation("step_b", depends_on=[a_id])
     graph = builder.get_graph()
 
-    result = await flow(session, graph, parallel=False, verbose=False)
+    result = await session.flow(graph, parallel=False)
 
     assert executed == ["a", "b"]
     assert sorted(result["completed_operations"]) == sorted([a_id, b_id])
@@ -370,7 +363,7 @@ async def test_flow_with_no_gate_nodes_is_unaffected():
 
 @pytest.mark.asyncio
 async def test_reject_vetoes_diamond_even_when_another_path_is_valid():
-    """A diamond graph where one incoming edge traces to a rejected gate and
+    """A diamond where one dependency traces to a rejected gate and
     the other doesn't: the veto wins over the otherwise-valid path."""
     executed: list[str] = []
 
@@ -391,13 +384,13 @@ async def test_reject_vetoes_diamond_even_when_another_path_is_valid():
         return "join"
 
     session = _session_with_ops(root=root, gate=gate, around=around, join=join)
-    builder = OperationGraphBuilder()
+    builder = Builder()
     root_id = builder.add_operation("root", depends_on=[])
     gate_id = builder.add_operation("gate", depends_on=[root_id], is_gate=True)
     around_id = builder.add_operation("around", depends_on=[root_id])
     join_id = builder.add_operation("join", depends_on=[gate_id, around_id])
 
-    result = await flow(session, builder.get_graph(), parallel=True)
+    result = await session.flow(builder.get_graph(), parallel=True)
 
     assert executed == ["root", "gate", "around"]
     assert join_id in result["skipped_operations"]
@@ -406,9 +399,9 @@ async def test_reject_vetoes_diamond_even_when_another_path_is_valid():
 
 @pytest.mark.asyncio
 async def test_reject_vetoes_diamond_when_valid_path_is_listed_first():
-    """Same diamond as above with the incoming edges built in the opposite
-    order: the veto must not depend on incoming-edge insertion/scan order --
-    the executor must scan every incoming edge before honoring a valid one."""
+    """Same diamond as above with the dependencies listed in the opposite
+    order: the veto must not depend on the order of the dependencies -- the flow
+    must look at every one of them before honoring a valid one."""
     executed: list[str] = []
 
     async def root(**_kw):
@@ -428,13 +421,13 @@ async def test_reject_vetoes_diamond_when_valid_path_is_listed_first():
         return "join"
 
     session = _session_with_ops(root=root, gate=gate, around=around, join=join)
-    builder = OperationGraphBuilder()
+    builder = Builder()
     root_id = builder.add_operation("root", depends_on=[])
     gate_id = builder.add_operation("gate", depends_on=[root_id], is_gate=True)
     around_id = builder.add_operation("around", depends_on=[root_id])
     join_id = builder.add_operation("join", depends_on=[around_id, gate_id])
 
-    result = await flow(session, builder.get_graph(), parallel=True)
+    result = await session.flow(builder.get_graph(), parallel=True)
 
     assert "join" not in executed
     assert join_id in result["skipped_operations"]
@@ -461,11 +454,11 @@ async def test_reject_is_recorded_before_dependents_can_pass_the_barrier():
         return "must not run"
 
     session = _session_with_ops(gate=gate, dependent=dependent)
-    builder = OperationGraphBuilder()
+    builder = Builder()
     gate_id = builder.add_operation("gate", depends_on=[], is_gate=True)
     dependent_id = builder.add_operation("dependent", depends_on=[gate_id])
 
-    result = await flow(session, builder.get_graph(), parallel=True)
+    result = await session.flow(builder.get_graph(), parallel=True)
 
     assert gate_started.is_set()
     assert executed == ["gate"]
@@ -477,7 +470,6 @@ async def test_reactive_spawn_attached_to_rejected_gate_is_skipped():
     """A SpawnRequest that a rejected gate emits as a dependent child inherits
     the gate veto instead of running against the rejected baseline."""
     from lionagi.operations import Operation
-    from lionagi.operations.node import create_operation
     from lionagi.protocols.flow_requests import SpawnRequest
 
     executed: list[str] = []
@@ -496,13 +488,12 @@ async def test_reactive_spawn_attached_to_rejected_gate_is_skipped():
     session = _session_with_ops(gate=gate, child=child)
 
     def node_builder(_req: SpawnRequest, _emitter: Operation) -> Operation:
-        return create_operation("child", parameters={})
+        return Operation(operation="child")
 
-    builder = OperationGraphBuilder()
+    builder = Builder()
     gate_id = builder.add_operation("gate", depends_on=[], is_gate=True)
 
-    result = await flow(
-        session,
+    result = await session.flow(
         builder.get_graph(),
         reactive=True,
         node_builder=node_builder,
@@ -543,7 +534,7 @@ async def test_multiple_gates_long_chain_and_gate_depending_on_gate():
         dependent_gate=dependent_gate,
         work=work,
     )
-    builder = OperationGraphBuilder()
+    builder = Builder()
     gate_a = builder.add_operation("reject_a", depends_on=[], is_gate=True)
     gate_b = builder.add_operation("reject_b", depends_on=[], is_gate=True)
     dependent = builder.add_operation("dependent_gate", depends_on=[gate_a], is_gate=True)
@@ -552,7 +543,7 @@ async def test_multiple_gates_long_chain_and_gate_depending_on_gate():
     for _ in range(20):
         tail = builder.add_operation("work", depends_on=[tail])
 
-    result = await flow(session, builder.get_graph(), parallel=True)
+    result = await session.flow(builder.get_graph(), parallel=True)
 
     assert set(executed) == {"reject_a", "reject_b"}
     assert set(result["gate_rejected_operations"]) == {str(gate_a), str(gate_b)}
@@ -565,8 +556,6 @@ async def test_multiple_gates_long_chain_and_gate_depending_on_gate():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("error_type", [RuntimeError, TimeoutError])
 async def test_failed_gate_vetoes_another_incoming_path_and_keeps_error(error_type):
-    from lionagi.protocols.generic.event import EventStatus
-
     error = error_type("gate turn failed")
     executed = []
 
@@ -578,13 +567,13 @@ async def test_failed_gate_vetoes_another_incoming_path_and_keeps_error(error_ty
         return "ok"
 
     session = _session_with_ops(gate=gate, work=work)
-    builder = OperationGraphBuilder()
+    builder = Builder()
     other = builder.add_operation("work", depends_on=[])
     gate_id = builder.add_operation("gate", depends_on=[], is_gate=True)
     child = builder.add_operation("work", depends_on=[other, gate_id])
     grandchild = builder.add_operation("work", depends_on=[child])
-    result = await session.flow(builder.graph)
-    node = builder.graph.internal_nodes[gate_id]
+    result = await session.flow(builder.get_graph())
+    node = next(op for op in builder.get_graph() if op.id == gate_id)
     assert node.execution.status == EventStatus.FAILED
     assert node.execution.error is error
     assert result["operation_results"][gate_id] == {"error": str(error)}
@@ -595,39 +584,38 @@ async def test_failed_gate_vetoes_another_incoming_path_and_keeps_error(error_ty
 
 @pytest.mark.asyncio
 async def test_cancelled_gate_propagates_and_vetoes_another_incoming_path():
-    import asyncio
-
-    from lionagi.ln.concurrency import CapacityLimiter
-    from lionagi.operations.flow import DependencyAwareExecutor
-    from lionagi.protocols.generic.event import EventStatus
-
     started = asyncio.Event()
     executed = []
+    raised = []
 
     async def gate(**_):
         started.set()
-        await asyncio.Event().wait()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError as error:
+            raised.append(error)
+            raise
 
     async def work(**_):
         executed.append("work")
         return "ok"
 
     session = _session_with_ops(gate=gate, work=work)
-    builder = OperationGraphBuilder()
+    builder = Builder()
     other = builder.add_operation("work", depends_on=[])
-    gate_id = builder.add_operation("gate", depends_on=[], is_gate=True)
-    child = builder.add_operation("work", depends_on=[other, gate_id])
-    executor = DependencyAwareExecutor(session, builder.graph)
-    limiter = CapacityLimiter(2)
-    lookup = builder.graph.internal_nodes
-    await executor._execute_operation(lookup[other], limiter)
-    task = asyncio.create_task(executor._execute_operation(lookup[gate_id], limiter))
+    gate_id = builder.add_operation("gate", depends_on=[other], is_gate=True)
+
+    task = asyncio.create_task(session.flow(builder.get_graph()))
     await asyncio.wait_for(started.wait(), 3)
     task.cancel()
-    with pytest.raises(asyncio.CancelledError) as cancelled:
+    with pytest.raises(asyncio.CancelledError):
         await task
-    assert lookup[gate_id].execution.status == EventStatus.CANCELLED
-    assert lookup[gate_id].execution.error is cancelled.value
-    await executor._execute_operation(lookup[child], limiter)
+    node = next(op for op in builder.get_graph() if op.id == gate_id)
+    assert node.execution.status == EventStatus.CANCELLED
+    assert node.execution.error is raised[0]
+
+    child = builder.add_operation("work", depends_on=[other, gate_id])
+    result = await session.flow(builder.get_graph())
+
     assert executed == ["work"]
-    assert executor.results[lookup[child].id]["reason_code"] == "upstream_gate_reject"
+    assert result["operation_results"][child]["reason_code"] == "upstream_gate_reject"

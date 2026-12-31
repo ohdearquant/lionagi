@@ -9,9 +9,7 @@ from __future__ import annotations
 
 import pytest
 
-from lionagi import Branch, Session
-from lionagi.operations import flow
-from lionagi.operations.builder import OperationGraphBuilder
+from lionagi import Branch, Builder, Session
 from lionagi.protocols.generic.event import EventStatus
 
 
@@ -48,14 +46,14 @@ async def test_a_failed_operation_skips_its_chain_and_names_the_failure(reactive
         publish=_op(executed, "publish"),
         sibling=_op(executed, "sibling"),
     )
-    builder = OperationGraphBuilder()
+    builder = Builder()
     review = builder.add_operation("review", node_id="review", depends_on=[])
     apply = builder.add_operation("apply", node_id="apply", depends_on=[review])
     publish = builder.add_operation("publish", node_id="publish", depends_on=[apply])
     sibling = builder.add_operation("sibling", node_id="sibling", depends_on=[])
     graph = builder.get_graph()
 
-    result = await flow(session, graph, reactive=reactive, verbose=False)
+    result = await session.flow(graph, reactive=reactive)
 
     assert sorted(executed) == ["review", "sibling"]
     assert review in result["failed_operations"]
@@ -69,9 +67,9 @@ async def test_a_failed_operation_skips_its_chain_and_names_the_failure(reactive
             "reason_code": "upstream_failed",
             "failed_operations": origin,
         }
-        node = graph.internal_nodes[node_id]
-        assert node.metadata["skip_reason_code"] == "upstream_failed"
-        assert node.metadata["skip_reason_failed_operations"] == [str(review)]
+        node = next(operation for operation in graph if operation.id == node_id)
+        assert node.response["reason_code"] == "upstream_failed"
+        assert [origin["id"] for origin in node.response["failed_operations"]] == [str(review)]
     assert result["gate_short_circuited_operations"] == []
 
 
@@ -85,14 +83,14 @@ async def test_a_skip_names_every_failed_operation_it_traces_back_to(reactive):
         join=_op(executed, "join"),
         then=_op(executed, "then"),
     )
-    builder = OperationGraphBuilder()
+    builder = Builder()
     first = builder.add_operation("first", node_id="first", depends_on=[])
     second = builder.add_operation("second", node_id="second", depends_on=[])
     join = builder.add_operation("join", node_id="join", depends_on=[first, second])
     after = builder.add_operation("then", node_id="then", depends_on=[join])
     graph = builder.get_graph()
 
-    result = await flow(session, graph, reactive=reactive, verbose=False)
+    result = await session.flow(graph, reactive=reactive)
 
     assert sorted(executed) == ["first", "second"]
     expected = [{"id": str(first), "name": "first"}, {"id": str(second), "name": "second"}]
@@ -118,13 +116,13 @@ async def test_a_dependent_with_a_healthy_path_runs_without_the_failure(reactive
         return "joined"
 
     session = _session_with_ops(good=good, bad=bad, join=join)
-    builder = OperationGraphBuilder()
+    builder = Builder()
     good_id = builder.add_operation("good", depends_on=[])
     bad_id = builder.add_operation("bad", depends_on=[])
     join_id = builder.add_operation("join", depends_on=[good_id, bad_id])
     graph = builder.get_graph()
 
-    result = await flow(session, graph, reactive=reactive, verbose=False)
+    result = await session.flow(graph, reactive=reactive)
 
     assert bad_id in result["failed_operations"]
     assert join_id in result["completed_operations"]
@@ -147,19 +145,19 @@ async def test_a_second_pass_keeps_a_restored_skip_closed_and_names_its_failure(
         publish=_op(executed, "publish"),
         retry=_op(executed, "retry"),
     )
-    builder = OperationGraphBuilder()
+    builder = Builder()
     review = builder.add_operation("review", node_id="review", depends_on=[])
     apply = builder.add_operation("apply", node_id="apply", depends_on=[review])
-    await flow(session, builder.get_graph(), reactive=reactive, verbose=False)
+    await session.flow(builder.get_graph(), reactive=reactive)
     assert executed == ["review"]
 
     publish = builder.add_operation("publish", node_id="publish", depends_on=[apply])
     retry = builder.add_operation("retry", node_id="retry", depends_on=[review])
     graph = builder.get_graph()
-    assert graph.internal_nodes[review].execution.status == EventStatus.FAILED
-    assert graph.internal_nodes[apply].execution.status == EventStatus.SKIPPED
+    assert graph[0].execution.status == EventStatus.FAILED
+    assert graph[1].execution.status == EventStatus.SKIPPED
 
-    result = await flow(session, graph, reactive=reactive, verbose=False)
+    result = await session.flow(graph, reactive=reactive)
 
     assert executed == ["review"], "a node after a restored skip or failure ran"
     assert apply in result["skipped_operations"]

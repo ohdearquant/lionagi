@@ -6,66 +6,33 @@ path. Inline comments stay short; the full contract lives here.
 
 ## `operations/`
 
-**`flow.py`** — `run_dag()` returns `{completed_operations, operation_results,
-final_context, skipped_operations, operation_branches}` always (`operation_branches`
-maps each started operation's id to the id of the Branch it ran on); with `reactive=True` also
-`spawned_operations` (successful-spawn count), `escalated_operations` (emitter
-ids), and `dropped_spawns` (rejected spawn/inject attempts as `{reason,
-assignee, emitter_id, ...}`; reasons: builder_error, null_child, cycle,
-max_spawn_exceeded, duplicate, inherit_context). `spawn_branch_setup`, when
-given, runs after each reactively-spawned node's branch is cloned (reactive
-mode only) — the
-seam for giving a spawned Branch a workspace of its own (the clone otherwise
-keeps the emitter's). `on_op_complete` (reactive mode only)
-runs synchronously at the tail of every node's execution — the only
-race-free point for a caller's `inject()` against the task group's
-convergence.
+**`node.py`** and **`builder.py`** (ADR-0164) — an `Operation` says itself what it waits for, in `depends_on`, and a `Builder`
+is a list of them. What a flow needs is in fields, and `metadata` is the program's own.
 
-A `higher_tier` escalation retry is spliced immediately after its emitter:
-the emitter points to the retry, and the retry takes over the emitter's former
-outgoing edges (including their conditions, labels, and properties). Existing
-dependents therefore wait for the retry and assemble context from its result,
-not from the result that requested escalation. A node that escalates again is
-spliced after the retry already standing in for it, so repeated retries form
-one chain (emitter, retry 1, retry 2, former successors) and a dependent always
-gates on the result of the node that precedes it in the graph. Other reactive
-spawns retain their ordinary dependent/independent behavior.
+**`lionagi/conversation/_flow.py`** (ADR-0164) — the one implementation behind `Session.flow` and `Session.flow_stream`. Every
+operation is a task of its own. It waits for those it depends on, decides whether it runs, takes the turn of its Branch and
+then a place among `max_concurrent`, and runs as a step of the flow's record.
 
-**`flow.py`** gate-reject contract — a node opts into gate
-semantics by setting `operation.metadata["is_gate"] = True` (e.g. via
-`OperationGraphBuilder.add_operation(..., is_gate=True)`). Once that node
-completes, its result is inspected for a top-level `"gate_verdict"` key; if
-the value is the string `"reject"` (case-insensitive), every direct and
-transitive dependent of the gate is short-circuited to SKIPPED instead of
-running against the baseline the gate just rejected. A node that isn't
-marked `is_gate`, or a completed gate whose result has no `gate_verdict` key (or any
-value other than `"reject"`), changes nothing — flows with no gate nodes
-stay byte-identical to before. The veto is transitive and absolute: if any
-incoming edge traces back to a rejecting gate, the dependent is skipped
-regardless of any other otherwise-valid incoming path, and the skip reason
-propagates to that node's own dependents in turn. A rejecting result may also
-carry a top-level `"gate_reason_code"` string, which the skips then carry as
-their reason code; without one the code is `upstream_gate_reject`. A node
-skipped so has `{"skipped": True, "reason_code", "gate_id", "gate_name"}` as its
-result and `skip_reason_code`, `skip_reason_gate_id` and `skip_reason_gate_name`
-in its metadata; restored already SKIPPED, it keeps the code it recorded.
+- All operations are checked before the first starts, and are the flow's until it is over: another flow refuses them.
+- The order of what decides is fixed: a gate that refused, then failures, then `when`.
+- An operation is over for those that wait only after the last try it asked for. `_last` follows `retry` to that try, and
+  everything that is asked of an operation before is asked of its last try. A result is given under the first id.
+- A turn on a Branch is taken before a place, so an operation that waits for its Branch holds no place that another could use.
+- An operation that is cancelled, and a store that does not take a write, set `_ending` before the place is free. So what
+  waited for the place does not start.
+- Every operation that was told as queued is told as over, once, however the flow ends.
 
-A gate that fails, times out, or is cancelled also vetoes its direct and
-transitive dependents with `upstream_gate_reject`, including a dependent with
-another valid incoming edge. The gate retains its own terminal status and
-error. Cancellation propagates to its caller.
+A gate's result is inspected for a top-level `"gate_verdict"`. When that is the text `"reject"`, in any case, or when the gate
+failed or was cancelled, everything that depends on it, directly or over others, is skipped, whatever other way is open. A result may carry a `"gate_reason_code"`. Without one
+the code is `upstream_gate_reject`. The response of an operation skipped so is
+`{"skipped": True, "reason_code", "gate_id", "gate_name"}`, by which a later flow of the same operations knows of the gate.
 
-An operation that fails, in this run or restored already FAILED, opens no path
-to its dependents, and its error is not passed to them as context. A
-dependent left with no valid incoming path is skipped with `upstream_failed`:
-its result is `{"skipped": True, "reason_code": "upstream_failed",
-"failed_operations": [{"id", "name"}, ...]}`, naming the failed operations it
-traces back to, and its metadata carries `skip_reason_code` and
-`skip_reason_failed_operations`. The skip propagates, so a later dependent names
-the same failed operations. On a join that runs on any open path, a
-predecessor whose sibling path is open is not required; a node with no open
-path is. A dependent with another valid incoming path therefore still runs,
-without the failed operation's result.
+An operation that failed gives its error to none. One that is left with no way open is skipped, and its response is
+`{"skipped": True, "reason_code": "upstream_failed", "failed_operations": [{"id", "name"}, ...]}` with the failures it
+traces back to. One that `when` skipped has no response.
+
+The reasons in `dropped_spawns` are `builder_error`, `null_child`, `duplicate`, `max_spawn_exceeded`, `inherit_context`,
+`depends_on` and `branch`.
 
 **`_answer.py`** — the class an answer is read into: `request_class` is what a
 model is asked for, `response_class` adds what is filled in afterwards. The same
@@ -78,7 +45,7 @@ annotations of the class itself.
 
 ## `session/`
 
-**`session.py`** — Every new graph-execution surface must delegate through
+**`session.py`** — Whatever runs a flow does so through
 `Session.flow` or `Session.flow_stream`.
 `Session.memory` is read-only: an explicitly supplied backend, or a
 lazily-created shared `InMemoryStore` on first access; the only way to give a
@@ -150,7 +117,7 @@ declare the same tool name (ADR-0088 D6) — a hard error, not a miss.
 
 ### Collections are Python's own types
 
-A graph keeps its nodes and its edges in dicts by id, a DataLogger keeps its
+A DataLogger keeps its
 logs in a dict by id and gives them as a tuple, and a Branch and a Session give
 tuples (ADR-0162, Amendment 2). A loop over a dict that is changed meanwhile
 raises the dict's own `RuntimeError`, so no item is passed over without a
@@ -201,27 +168,6 @@ rows, in first-appearance order; rows missing a key render that cell empty.
 Row values come from `to_dict(mode="json")`, lionagi's canonical JSON encoding
 (ISO datetimes, shortest round-trippable floats), which is value-equal and
 round-trippable via `Element.from_dict`.
-
-### Graph adjacency cache
-
-`Graph.get_predecessors_cached` / `get_successors_cached` memoize plain-tuple
-adjacency lookups per node id until a mutator invalidates them
-(`add_edge`/`remove_edge`/`remove_node`/`replace_node`/`splice_after`). The
-existence check only runs on a cache miss — a cached entry is proof the node
-was valid when memoized, and `remove_node()` always clears its own cache
-entry in the same call that removes it from `internal_nodes`, so a stale hit
-past removal cannot occur.
-
-The result is a tuple, not a list: the memoized entry is the exact object
-handed back on every cache hit, so a mutable list would let one caller's
-in-place edit (append/clear/sort) corrupt what every other concurrent reader
-of the `Graph` sees — tuples make that aliasing hazard impossible rather than
-relying on callers to treat the result as read-only. This is also zero-copy
-on a cache hit. Cache snapshots are never modified after publication, so a
-hit only dereferences the current snapshot; misses take the graph lock and
-publish a copied snapshot after building the result, and mutators evict
-entries by the same copy-and-replace strategy under that lock, which prevents
-a concurrent miss from publishing stale adjacency.
 
 ### Plugin-shadow diagnostics of a Branch's tools
 
