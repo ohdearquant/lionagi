@@ -561,14 +561,6 @@
       "layer": "foundation",
       "owner": "collections"
     },
-    "lionagi.protocols.graph": {
-      "layer": "sdk",
-      "owner": "graph"
-    },
-    "lionagi.protocols.graph.node": {
-      "layer": "sdk",
-      "owner": "graph"
-    },
     "lionagi.protocols.ids": {
       "layer": "foundation",
       "owner": "identity"

@@ -11,7 +11,7 @@ from lionagi._errors import ItemNotFoundError
 from lionagi.conversation._messages import _instruction_of
 from lionagi.conversation.branch import Branch
 from lionagi.conversation.session import Session
-from lionagi.protocols.graph.node import Node
+from lionagi.protocols.generic.element import Element
 from lionagi.protocols.memory import InMemoryStore
 from lionagi.protocols.messages import RoledMessage
 
@@ -31,7 +31,7 @@ def say(branch, text):
 
 def test_every_name_of_the_1x_session_is_here_or_known_to_be_missing():
     new = {name for name in {*dir(Session), *Session.model_fields} if not name.startswith("_")}
-    new -= {*dir(Node), *Node.model_fields}
+    new -= {*dir(Element), *Element.model_fields}
     old = {*of_1x("said_by_1x")["Session"]}
     added = {"store", "before", "after", "befores", "afters", "on", "bus"}
     added |= {"before_model", "model_befores"}
@@ -429,6 +429,18 @@ def test_a_session_saved_by_1x_is_read(form):
     assert read.get_branch("first").system.content.system_message == "Be brief."
     assert [len(branch.messages) for branch in read.branches] == [1, 2]
     assert Session.from_dict(read.to_dict()).to_dict() == read.to_dict()
+
+
+@pytest.mark.parametrize("form", ["json", "db"])
+def test_what_a_1x_session_held_in_fields_that_are_gone_is_in_its_metadata(form):
+    saved = SAVED[form] | {"content": {"plan": "b"}, "embedding": [0.5, 1.0]}
+    assert {"content", "embedding"} <= set(SAVED[form])  # both empty, as 1.x wrote them
+    read = Session.from_dict(saved)
+    assert read.metadata == {"note": "kept", "content": {"plan": "b"}, "embedding": [0.5, 1.0]}
+    assert not {"content", "embedding"} & set(read.to_dict())
+    assert Session.from_dict(read.to_dict()).metadata == read.metadata
+    # and the dict it was read from is as it was
+    assert saved["embedding"] == [0.5, 1.0]
 
 
 def test_who_the_user_is_is_written_as_text():

@@ -37,7 +37,6 @@ def _module(monkeypatch, name, **attributes):
 
 @pytest.fixture
 def isolated_registry(monkeypatch):
-    monkeypatch.setattr(registry, "LION_CLASS_REGISTRY", {})
     monkeypatch.setattr(registry, "_BUILTIN_MODULES", ())
     monkeypatch.setattr(ln_utils, "_TYPE_CACHE", {})
     monkeypatch.setattr(ln_utils, "_ALLOWED_MODULE_PREFIXES", {"lionagi."})
@@ -71,22 +70,6 @@ def package_with_child(tmp_path, monkeypatch):
 
 
 class TestBuiltinClassFallbackBehavior:
-    def test_exact_registry_hit_precedes_module_loading(self, monkeypatch, isolated_registry):
-        selected = type("Selected", (), {})
-        isolated_registry.LION_CLASS_REGISTRY["Selected"] = selected
-        calls = []
-
-        def unexpected(name, package=None):
-            calls.append(name)
-            raise AssertionError("an exact registry hit must not load a module")
-
-        with monkeypatch.context() as patch:
-            patch.setattr(importlib, "import_module", unexpected)
-            result = isolated_registry.get_class("Selected")
-        assert result is selected
-        assert isolated_registry.LION_CLASS_REGISTRY == {"Selected": selected}
-        assert calls == []
-
     @pytest.mark.parametrize("kind", ["plain", "subclass", "missing"])
     def test_import_failure_does_not_prevent_later_success(
         self, monkeypatch, isolated_registry, kind
@@ -113,7 +96,6 @@ class TestBuiltinClassFallbackBehavior:
             result = isolated_registry.get_class("Selected")
         assert result is selected
         assert calls == [failed_name, found_name]
-        assert isolated_registry.LION_CLASS_REGISTRY == {}
 
     def test_foreign_and_nonclass_attributes_do_not_win_before_a_builtin(
         self, monkeypatch, isolated_registry
@@ -128,7 +110,6 @@ class TestBuiltinClassFallbackBehavior:
         monkeypatch.setattr(
             isolated_registry, "_BUILTIN_MODULES", tuple(module.__name__ for module in modules)
         )
-        isolated_registry.LION_CLASS_REGISTRY["legacy.Selected"] = foreign
         assert isolated_registry.get_class("Selected") is selected
 
     def test_cached_builtin_module_is_read_again_without_caching_its_class(
@@ -143,25 +124,6 @@ class TestBuiltinClassFallbackBehavior:
         module.Selected = second
         assert isolated_registry.get_class("Selected") is second
         assert sys.modules[name] is module
-        assert isolated_registry.LION_CLASS_REGISTRY == {}
-
-    def test_registry_suffix_remains_available_after_failed_builtin_imports(
-        self, monkeypatch, isolated_registry
-    ):
-        selected = type("Selected", (), {"__module__": "external_models"})
-        isolated_registry.LION_CLASS_REGISTRY["legacy.Selected"] = selected
-        monkeypatch.setattr(isolated_registry, "_BUILTIN_MODULES", ("unavailable_builtin",))
-        calls = []
-
-        def fail(name, package=None):
-            calls.append(name)
-            raise ImportError("built-in unavailable")
-
-        with monkeypatch.context() as patch:
-            patch.setattr(importlib, "import_module", fail)
-            result = isolated_registry.get_class("Selected")
-        assert result is selected
-        assert calls == ["unavailable_builtin"]
 
     def test_missing_attribute_does_not_load_a_package_child(
         self, monkeypatch, isolated_registry, package_with_child
@@ -200,7 +162,7 @@ class TestBuiltinClassFallbackBehavior:
         assert type(caught.value) is ValueError
         assert str(caught.value) == (
             "Unable to find class 'AbsentContractClass': a bare name resolves only to a class "
-            "in lionagi's built-in modules or in LION_CLASS_REGISTRY; give its dotted path"
+            "of lionagi's own; give its dotted path"
         )
         assert caught.value.__cause__ is None
         assert caught.value.__context__ is None

@@ -34,7 +34,6 @@ One module per API (`anthropic`, `gemini`, `openai_responses`, `openrouter` for 
 ### Core Primitives (`protocols/`)
 
 - **Element** (`protocols/generic/element.py`): UUID + timestamp + metadata. Base for all objects.
-- **Node** (`protocols/graph/`): Element + content + embedding.
 
 ### Message Types (`protocols/messages/`)
 

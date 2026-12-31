@@ -26,7 +26,6 @@ MODULE_RULES = {
     "lionagi.protocols.memory": ("contracts", "memory_contracts"),
     "lionagi.protocols.generic": ("foundation", "collections"),
     "lionagi.protocols.action": ("sdk", "tools"),
-    "lionagi.protocols.graph": ("sdk", "graph"),
     "lionagi.protocols.messages": ("sdk", "messages"),
     "lionagi.conversation": ("sdk", "conversation"),
     "lionagi.session": ("sdk", "session"),

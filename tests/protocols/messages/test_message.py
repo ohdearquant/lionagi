@@ -6,15 +6,17 @@ from enum import Enum
 from typing import Any
 
 import pytest
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
+from lionagi.protocols.generic.element import Element
 from lionagi.protocols.messages.base import (
     MESSAGE_FIELDS,
     MessageField,
     MessageRole,
     validate_sender_recipient,
 )
-from lionagi.protocols.messages.message import MessageContent, RoledMessage
+from lionagi.protocols.messages.instruction import Instruction
+from lionagi.protocols.messages.message import Message, MessageContent, RoledMessage
 
 
 @dataclass(slots=True)
@@ -204,6 +206,73 @@ def test_message_restore_drops_unused_null_template():
 
     assert "template" not in restored.to_dict()
     assert "template" not in restored.model_fields_set
+
+
+class _Point(BaseModel):
+    x: int = 1
+
+
+@pytest.mark.parametrize(
+    ("content", "written"),
+    [
+        (_Point(), {"x": 1}),
+        ({"a": [1]}, {"a": [1]}),
+        ("text", "text"),
+        (None, None),
+    ],
+)
+def test_any_content_of_a_plain_message_is_written(content, written):
+    message = Message(content=content)
+    assert message.model_dump()["content"] == written
+    assert message.to_dict(mode="json")["content"] == written
+    assert Message.from_dict(message.to_dict()).content == written
+
+
+def test_an_element_as_content_is_written_with_the_name_of_its_class():
+    inner = Element(metadata={"note": "kept"})
+    written = Message(content=inner).to_dict()["content"]
+    assert written == inner.to_dict()
+    assert written["metadata"]["lion_class"] == Element.class_name(full=True)
+
+
+@pytest.mark.parametrize("mode", ["json", "db"])
+@pytest.mark.parametrize("through", [Element, Message, Instruction])
+@pytest.mark.parametrize("embedding", [None, [], [0.5, 1.0]])
+def test_the_embedding_of_a_1x_message_is_in_its_metadata(mode, through, embedding):
+    message = Instruction(content={"instruction": "add"}, metadata={"note": "kept"})
+    saved = message.to_dict(mode=mode) | {"embedding": embedding}
+    read = through.from_dict(saved)
+    assert type(read) is Instruction and read.id == message.id
+    assert read.metadata == {"note": "kept"} | ({"embedding": embedding} if embedding else {})
+    assert "embedding" not in read.to_dict()
+    assert saved["embedding"] == embedding  # the dict it was read from is as it was
+
+
+def test_a_message_that_1x_saved_with_an_embedding_is_read():
+    saved = {  # by lionagi 1.6.1
+        "id": "b7916893-7319-4ab6-bc47-b4cb716c101a",
+        "created_at": 1798699673.634803,
+        "metadata": {"lion_class": "lionagi.protocols.messages.instruction.Instruction"},
+        "content": {"instruction": "hello"},
+        "embedding": [0.25],
+        "sender": "user",
+        "recipient": "assistant",
+        "channel": None,
+        "role": "user",
+    }
+    read = Element.from_dict(saved)
+    assert type(read) is Instruction and str(read.id) == saved["id"]
+    assert read.content.instruction == "hello" and read.metadata == {"embedding": [0.25]}
+    assert (read.sender, read.recipient) == ("user", "assistant")
+
+
+class _Embedded(Message):
+    embedding: list[float] | None = None
+
+
+def test_a_message_class_with_an_embedding_of_its_own_keeps_it():
+    read = Element.from_dict(_Embedded(content="text", embedding=[0.5]).to_dict())
+    assert type(read) is _Embedded and read.embedding == [0.5] and read.metadata == {}
 
 
 def test_roled_message_content_always_message_content():

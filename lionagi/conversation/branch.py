@@ -22,7 +22,6 @@ from lionagi._deprecation import KEPT_USE_REMOVAL_RELEASE
 from lionagi.config import settings
 from lionagi.ln import is_coro_func
 from lionagi.ln._utils import quick_factory
-from lionagi.protocols._concepts import Relational
 from lionagi.protocols.generic import (
     ID,
     DataLogger,
@@ -98,7 +97,7 @@ def run_store(store: Any) -> RunStore | None:
     return store
 
 
-class Branch(Element, Relational):
+class Branch(Element):
     """One conversation: its messages, the model that answers it and the calls it made.
 
     `chat_model` is an `iModel`, a `"provider/model"` text, the dict an `iModel` serializes to, or a backend:
