@@ -1,8 +1,8 @@
 # ADR-0154: The record, the view and the notes
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Kind**: Retrospective
-- **Implementation-status**: partial; lion1 recorded it as operating (the consumed directive on the closure is owed)
+- **Implementation-status**: implemented; lion1 recorded it as operating
 - **Area**: messages-context
 - **Date**: 2026-09-23
 - **Relations**: migrated whole from lion1's record 0007 by [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) Amendment 1 A7; depends on [ADR-0149](ADR-0149-the-run.md), [ADR-0153](ADR-0153-the-notification.md)
@@ -216,7 +216,8 @@ the run goes on.
 Serves C1 to C4. The record is a list of frozen entries with a sequence counter. `fold` walks it
 once, applying the directives in date order, record order among equal dates, and returns view
 entries with a hidden flag and the summary text; `_notify` calls it once per turn for the size, the
-out-of-view diff and the fold event (ADR-0153).
+out-of-view diff and the fold event (ADR-0153), and once more when it has decided a fold and a backend
+that keeps a session has to say what it will hold after it.
 
 - **Landing evidence**: `tests/runtime/test_actor.py` (the fold event, the placeholder, the summary, the
   context figure across a fold), `tests/runtime/test_chat.py` (resume by replaying the chat log),
@@ -237,7 +238,8 @@ a command's directive, and stores none when a ref names nothing on the record.
 - **Landing evidence**: `test_a_hidden_result_is_a_placeholder_and_a_summarized_one_is_not`,
   `test_a_directive_naming_nothing_on_the_record_is_refused_not_stored_empty`; the consumed marks on
   the notification, `meta["consumed"]`: `test_the_consumed_hide_survives_the_log_as_a_directive` and
-  `test_a_consumed_result_never_reaches_the_backend_yet_its_pointer_and_context_show_do`.
+  `test_a_consumed_result_never_reaches_the_backend_yet_its_pointer_and_context_show_do`; those on the
+  closure: `test_a_replay_binds_and_hides_what_a_last_turn_left_on_the_closure`.
 
 ### D3: `notes.py`: a memory store, or the graph's store ^d3
 

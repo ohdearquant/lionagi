@@ -1,8 +1,8 @@
 # ADR-0150: The bounds
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Kind**: Retrospective
-- **Implementation-status**: partial; lion1 recorded it as operating (every bound resolves once at run start and is checked at the turn's start, time and cost again before each handler; the context check and its job error, run.more, extend, the profile's defaults, out as a command and accept as its last hook are under tests; the notification does not name idle turns, cost or refusals, S4)
+- **Implementation-status**: implemented; lion1 recorded it as operating (every bound resolves once at run start and is checked at the turn's start, time and cost again before each handler; the context check and its job error, run.more, extend, the profile's defaults, out as a command, accept as its last hook and the notification's word on every bound are under tests)
 - **Area**: orchestration
 - **Date**: 2026-09-23
 - **Relations**: migrated whole from lion1's record 0003 by [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) Amendment 1 A7; depends on [ADR-0148](ADR-0148-the-actor-and-its-privileges.md), [ADR-0149](ADR-0149-the-run.md)
@@ -81,7 +81,7 @@ backend call is refused as a job error, not a run that ended. The fold runs in t
 notification, after this check; `view_budget` below the budget ([ADR-0154](ADR-0154-the-record-the-view-and-the-notes.md))
 keeps a crossing rare.
 
-### C3: A bound is not an ambush: the model is told what is left, and may ask for more _(enforced: mechanical; owed, S4)_ ^c3
+### C3: A bound is not an ambush: the model is told what is left, and may ask for more _(enforced: mechanical)_ ^c3
 
 - **Subject**: every turn and every `run.more`.
 - **Violated when**: a run ends `Exhausted` on a bound the notification never named, or a `run.more`
@@ -96,8 +96,9 @@ Two asks in one turn are answered in order against one total; a grant never rese
 the clock. The default grants, on A1. A profile that must never extend leaves `run.more` out of its
 subset.
 
-Today the notification names turns, time and the context figure against their bounds; idle turns,
-cost and refusals are not named (S4).
+The header names turns and time, and the cost once the run has a `cost_budget`; the `context:` line
+has the figure of C2. Idle turns and refusals are counts in a row that most turns leave at zero, so
+the header names each once one is counted, and from the start where the first would end the run (S4).
 
 ### C4: `OUT{}` is a command, and `accept` is its last before hook _(enforced: mechanical)_ ^c4
 
@@ -111,7 +112,7 @@ assembles the fields and validates them with the `emits` Spec class
 ([ADR-0148/C1](ADR-0148-the-actor-and-its-privileges.md)). The before hooks run as for any command
 ([ADR-0152](ADR-0152-command-handling-the-bus-and-hooks.md)), `accept` last, after the operator's rewrites. A refusal is
 told and the run continues; only `max_refusals` consecutive refusals end it `Refused`. A later turn
-without `OUT{}` resets the count.
+that is read and holds no `OUT{}` resets the count; one that cannot be read leaves it as it is.
 
 `accept` sees the run beside the output, so a job requiring an effect the output does not name reads
 the record; the runtime infers nothing from an unreferenced command. The record is a prefix: a
@@ -150,6 +151,8 @@ grants. When an actor with the authority exists (a chair, a department head), th
 - **Landing evidence**: `tests/runtime/test_actor.py`:
   `test_a_granted_ask_for_more_turns_continues_past_max_turns`,
   `test_a_refused_ask_leaves_the_bound_and_the_run_ends_at_the_cap_not_at_the_refusal`,
+  `test_the_header_names_the_cost_the_idle_turns_and_the_refusals_against_their_bounds`,
+  `test_a_bound_the_first_idle_turn_or_refusal_would_spend_is_named_from_the_start`,
   `test_two_asks_in_one_turn_are_answered_in_order_against_one_total`,
   `test_an_ask_on_an_unbounded_bound_raises_nothing_and_only_a_count_is_rounded_up`.
 
@@ -158,8 +161,8 @@ grants. When an actor with the authority exists (a chair, a department head), th
 Serves C4. Dispatch assembles and validates `out` before its before hooks. The run's `accept`, when
 set, is their last hook, after the actor's, so it judges the rewritten output. Hooks registered on
 the actor see `out` like any other command; an after hook's replacement on `out` is refused and
-listed under `hooks failed`, so the caller receives the value `accept` approved (a change made in
-place by an after hook is ADR-0152/S8's copy, owed).
+listed under `hooks failed`, so the caller receives the value `accept` approved (an after hook is
+handed a copy, so a change it makes in place reaches nobody, ADR-0152/S8).
 
 - **Landing evidence**: `tests/runtime/test_actor.py`:
   `test_accept_gate_refuses_then_lets_a_later_turn_through` reads `refused:` in the next
@@ -207,8 +210,10 @@ refuse, and the caller receives the value it judged.
   `test_a_command_that_never_returns_is_cancelled_at_the_deadline_and_the_run_ends_by_time` and
   `test_a_deadline_on_the_last_turn_ends_the_run_by_time_not_by_turns` pin it.
 - **S4**: D1-D3 landed with their tests: bound resolution and every check (C1, C2), extension
-  requests and grants (C3), and output dispatch through hooks (C4). Still owed with C3: the
-  notification naming idle turns, cost and refusals with their remainders. `RunRequest` takes every
+  requests and grants (C3), and output dispatch through hooks (C4). Amended 2026-12-31: the
+  notification names idle turns, cost and refusals too, which was owed with C3. Before, a run could
+  end by a `cost_budget` its model had never seen. The cost it names is what counts against the
+  budget, so a call nobody priced is not in it. `RunRequest` takes every
   field by name, so a new bound never shifts another
   (`test_a_run_request_takes_its_fields_by_name_only`). Amended 2026-12-29: a backend that knows what
   a call cost hands it back on its `Reply`, every billed attempt in it, and the run sums it. The

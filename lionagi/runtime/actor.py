@@ -1435,7 +1435,9 @@ class Actor:
                 run.outcome = Success(run.output)
                 break
             await _reap(run)
-            run.record.append(Kind.SYSTEM, _closure(run), turn=run.turn, **_hooks_failed(run))
+            run.record.append(
+                Kind.SYSTEM, _closure(run), turn=run.turn, **_carried(run), **_hooks_failed(run)
+            )
         except BaseException as e:
             await self._broken(run, e, call)
             raise
@@ -1630,23 +1632,9 @@ class Actor:
     async def _tell(self, run: Run) -> None:
         """The turn's notification, onto the record with what the view and a replay read off it."""
         text, folded = await self._notify(run)
-        carried: dict[str, Any] = {}
+        carried = _carried(run)
         if folded is not None:  # the fold event rides its own notification, at its seq
             carried["directive"] = dataclasses.replace(folded, at=run.record.seq)
-        if run.intermediates:  # the hide of what a program consumed, dated at each consumption
-            carried["consumed"] = _consumed(run)
-            run.intermediates.clear()
-        if run.computed:  # the values a program computed, so a replayed record binds them again
-            carried["values"] = tuple((a, *run.values[a]) for a in run.computed)
-            run.computed.clear()
-        if run.bound:  # the values it bound and nothing read yet: their expressions, for a replay
-            carried["bound"] = tuple(
-                (a, seq, expr.lineno, ast.unparse(expr))
-                for a in run.bound
-                if a in run.unread
-                for seq, expr in (run.unread[a],)
-            )
-            run.bound.clear()
         run.record.append(Kind.SYSTEM, text, turn=run.turn, **carried, **_hooks_failed(run))
         if run.turn == 1 and run.context_figure > run.bounds["context_budget"]:
             # over before any backend call: the job is the caller's error, not a run that ended
@@ -2208,7 +2196,8 @@ class Actor:
         clock = _clock(run.elapsed)
         if run.bounds["time_budget"] is not None:
             clock += f"/{_clock(run.bounds['time_budget'])}"
-        lines = [f"<system turn={run.turn}/{run.bounds['max_turns']} time={clock} seq={r.seq}>"]
+        turn = f"{run.turn}/{run.bounds['max_turns']}"
+        lines = [f"<system turn={turn} time={clock}{_counted(run)} seq={r.seq}>"]
         # consumed since the last notification: hidden before the model sees them, folded with the hides
         # this notification will carry, so a show the program made after a consumption stands over it
         # here as it will on the record (ADR-0155/D3) and the figure counts what the backend receives
@@ -2470,6 +2459,43 @@ def _model(backend: Any) -> str:
     return model if isinstance(model, str) and model else type(backend).__name__
 
 
+def _counted(run: Run) -> str:
+    """The header's word on the bounds beside turns and time (ADR-0150/C3): the cost against its budget
+    when the run has one, and the idle turns and the refusals once one is counted, or from the start
+    where the first ends the run."""
+    told = ""
+    if run.bounds["cost_budget"] is not None:
+        told += f" cost={_figure(run.cost)}/{_figure(run.bounds['cost_budget'])}"
+    for name, count, bound in (
+        ("idle", run.idle_turns, "max_idle"),
+        ("refusals", run.refusals, "max_refusals"),
+    ):
+        if count or run.bounds[bound] <= 1:
+            told += f" {name}={count}/{run.bounds[bound]}"
+    return told
+
+
+def _carried(run: Run) -> dict[str, Any]:
+    """What a program left for a replay to read, told once: on the next notification, or on the closure
+    when no turn follows (ADR-0155/D3, D4)."""
+    carried: dict[str, Any] = {}
+    if run.intermediates:  # the hide of what it consumed, dated at each consumption
+        carried["consumed"] = _consumed(run)
+        run.intermediates.clear()
+    if run.computed:  # the values it computed, so a replayed record binds them again
+        carried["values"] = tuple((a, *run.values[a]) for a in run.computed)
+        run.computed.clear()
+    if run.bound:  # the values it bound and nothing read yet: their expressions
+        carried["bound"] = tuple(
+            (a, seq, expr.lineno, ast.unparse(expr))
+            for a in run.bound
+            if a in run.unread
+            for seq, expr in (run.unread[a],)
+        )
+        run.bound.clear()
+    return carried
+
+
 def _consumed(run: Run) -> tuple[Directive, ...]:
     """The hides of what a program consumed since the last notification, dated at each consumption
     (ADR-0155/D3), so a show the program made after one stands over it."""
@@ -2493,6 +2519,11 @@ def _clock(seconds: float) -> str:
     if s < 3600:
         return f"{s // 60}m{s % 60:02d}s"
     return f"{s // 3600}h{(s % 3600) // 60:02d}m"
+
+
+def _figure(cost: float) -> str:
+    """A cost to six places, without the zeros that end it: 0.0123, 5."""
+    return f"{cost:.6f}".rstrip("0").rstrip(".")
 
 
 def _spent(run: Run) -> Spent | None:

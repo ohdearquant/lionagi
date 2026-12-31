@@ -1094,6 +1094,35 @@ def test_a_value_nothing_read_is_bound_again_after_the_log_replays_it_and_reads_
     assert run.output is None and "*bad: line 5: cannot apply / to str and int" in _notices(run)
 
 
+def test_a_replay_binds_and_hides_what_a_last_turn_left_on_the_closure():
+    calls: list = []
+    turn = fenced(
+        'a = echo(text="x")', "v = *a + *a", "b = echo(text=*v)", 'w = "kept"', "OUT{x: *b}"
+    )
+    first = _run(_actor("first", calls), turn)
+    closure = first.record.entries[-1]
+    assert first.output == {"x": "xx"} and closure.content.startswith("<system closure")
+    assert [d.refs for d in closure.meta["consumed"]] == [("a",)]
+    assert closure.meta["values"] == (("v", 2, "xx"),)
+    assert closure.meta["bound"] == (("w", 2, 4, "'kept'"),)
+    history = tuple(
+        entry_of(json.loads(json.dumps(entry_row(e), default=str))) for e in first.record
+    )
+    calls.clear()
+    seen: list = []
+    run = _run(
+        _actor("resumed", calls),
+        fenced("d = echo(text=*v + *w)"),
+        "idle",
+        seen=seen,
+        history=history,
+    )
+    assert run.record.get("d").content.value == "xxkept" and calls == [("echo", "xxkept")]
+    sent = [m.content for m in seen[0]]
+    assert any(c.startswith("[hidden; *name or context.show reopens: _r3 a") for c in sent)
+    assert "[_r4 b echo] xx" in sent  # what the output named stays whole
+
+
 @pytest.mark.parametrize(
     ("expr", "sign"),
     [
