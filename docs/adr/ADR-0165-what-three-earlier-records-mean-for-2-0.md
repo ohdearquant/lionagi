@@ -63,10 +63,13 @@ What D6 was to prevent is that importing a module, or making something in one pa
 | plugins | `PluginRegistry`, one for the process ([ADR-0088](ADR-0088-plugin-system.md)) | everyone, once the machine's user has trusted the plugin |
 | classes that may be loaded | allowed prefixes, one set for the process | everyone, after a call of `register_type_prefix()` |
 
-- **The rule.** Importing a module of lionagi registers nothing. A new kind of registration is kept on the object it is for. One that has
-  to be kept for the process is filled when the program asks for it, never by an import, and its record says why.
-- **One case is left.** A subclass of `Node` still registers its name when the class is made. It goes with `Node`, in step 2 of
-  [ADR-0164](ADR-0164-a-flow-without-a-graph-class.md) D9.
+- **The rule.** Importing a module of lionagi registers nothing, but for the name of a subclass of `Node`, which is registered when the
+  class is made and so by the import of its module. That exception goes with `Node`, in step 2 of
+  [ADR-0164](ADR-0164-a-flow-without-a-graph-class.md) D9. A new kind of registration is kept on the object it is for. One that has to be
+  kept for the process is filled when the program asks for it, never by an import, and its record says why.
+- **What holds it.** `tests/test_import_registers_nothing.py` imports every module of lionagi and finds the allowed prefixes and the plugins
+  as they were. A registry that someone adds for the process is not known to that test: that it gets a record, and a line there, is held by
+  review.
 - **Not kept from D6**: fragments, the owner of each item, versions of a registry, and overrides on record. A tool registered twice on a
   Branch is refused unless the program says `update=True`.
 - **Plugins and the prefixes stay as they are.** Both are for the process on purpose: a plugin is installed for a machine's user, and a
@@ -131,8 +134,9 @@ steps and their order are the same. The table says where each decision of ADR-01
 | D10 outcomes and evidence | The run's record has the request, what the function returned, the result after the hooks and whether it ran (ADR-0152 C5). Evidence for a third party is ADR-0087's and is not built |
 
 - **ADR-0121 becomes superseded by this record.** It was never accepted as a whole and never started. Its three later parts go with it: the
-  accepted amendment on what each worker reports of its MCP servers, and the two proposed ones on grants and on the handoff. All three
-  describe workers that `li` starts, and none of it is built.
+  accepted amendment on what each worker reports of its MCP servers (#2956), and the two proposed ones on grants and on the handoff. All three
+  describe workers that `li` starts, and none of it is built. What 1.x answers when a worker is submitted, `declared_mcp_servers`,
+  `excluded_mcp_servers` and where the configuration was read, is older than the amendments, which name it as what was there already.
 - **What a tool may still do.** The function a program gives as a tool is its own and it can call it. That is no call by lionagi and passes no
   check, as before.
 - **A new way to call a tool** goes through the actor, or the record that adds it says why not. This is the rule P3 found missing.
@@ -160,6 +164,12 @@ An issue is closed when this record is on `main`, with a line that names the dec
   reasons in them hold beyond the code they were written for.
 - Given up: the owner of a registered item, a version of a registry, a digest of a declaration, and one contract for programs that run
   their own tools. A program that needs the last keeps to 1.x, or runs that agent as a function it hands to a Branch as a tool.
+- Given up too: a report by each command-line worker of the MCP servers it really reached, and the refusal of a worker before its first model
+  call when that report is missing or wrong (the accepted amendment of ADR-0121). Someone who starts workers with `li` on 1.x has the servers
+  the submission declared and left out, and the line `[mcp] N server(s) from <file>` with their names that a worker prints when it starts.
+  Both say what the worker was given. Neither says what connected.
+- And given up: that runs which name one resource wait for each other across processes. A caller who needs that takes a lock of its own around
+  the run, such as `flock` on a file.
 - To take D1 or D2 back costs a new record and no change of what is there: both would be additions. To take D4 back would mean a second way to
   call a tool, which is what ADR-0121 was against as well.
 - One duty is new. Whoever adds a registration for the whole process, or a call of a tool that does not go through the actor, has to say why
