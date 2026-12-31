@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-__all__ = ("refuse_operable", "refuse_removed")
+__all__ = ("refuse_operable", "refuse_removed", "refuse_schema")
 
 _STORED = "the Branch's store keeps the record of every call"
 _FORM = "name the form as response_format"
@@ -56,4 +56,17 @@ def refuse_operable(form: object) -> None:
     if isinstance(form, Operable):
         raise TypeError(
             "response_format takes a pydantic class or a dict, and an Operable is the commands of an actor"
+        )
+
+
+def refuse_schema(form: object) -> None:
+    """The keys of a dict are those of the answer, so one that is a JSON schema asks for an answer with a `type` and
+    `properties`."""
+    if isinstance(form, dict) and (
+        (form.get("type") == "object" and isinstance(form.get("properties"), dict))
+        or (form.get("type") == "json_schema" and "json_schema" in form)
+    ):
+        raise TypeError(
+            "response_format is a JSON schema, and a dict names the keys of the answer. Give a pydantic class, or "
+            "a dict such as {'title': 'the title of the page'}"
         )

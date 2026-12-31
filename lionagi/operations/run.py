@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 from collections.abc import AsyncGenerator, Callable, Iterable, Mapping
 from dataclasses import replace
@@ -52,7 +53,7 @@ from lionagi.runtime.actor import (
 )
 
 from ._guards import refuse_operable, refuse_removed
-from .act import _act, _refused
+from .act import _act, _cut_off, _refused
 
 if TYPE_CHECKING:
     from pydantic import JsonValue
@@ -366,7 +367,7 @@ class _Acting:
         the run."""
         place = next(self._asked)  # calls that only read are made together, and end in any order
         try:
-            answer = await self._act(tool, request._given)
+            answer = await self._act(place, tool, request._given)
         except Exception as e:
             self._error = self._error or e
             self._run.interrupt()
@@ -379,7 +380,9 @@ class _Acting:
             raise ToolError(call.error)
         return call.result
 
-    async def _act(self, tool: Tool, arguments: dict[str, Any]) -> ActionResponse | None:
+    async def _act(
+        self, place: int, tool: Tool, arguments: dict[str, Any]
+    ) -> ActionResponse | None:
         """The program is given the request before the call is made, so that it can end the run instead. None
         when it did."""
         branch, feed = self._branch, self._feed
@@ -406,7 +409,13 @@ class _Acting:
         finally:
             if unmade:  # `_heard` leaves the call to the `act`, and there is none
                 branch._action_manager.not_made(tool.function, _written(arguments), unmade)
-        await _act(branch, asked, suppress_errors=True)
+        try:
+            await _act(branch, asked, suppress_errors=True)
+        except asyncio.CancelledError:
+            if (answer := _cut_off(branch, asked)) is not None:
+                self._calls.append((place, called(answer)))
+                feed.put(answer)
+            raise
         answer = branch.msgs.get(asked.content.action_response_id)
         feed.put(answer)
         return answer

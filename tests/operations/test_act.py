@@ -241,7 +241,7 @@ async def test_act_nonraising_failed_call_persists_error_response():
         suppress_errors=True,
     )
 
-    assert result.output is None  # preserve suppress_errors degrade-to-None
+    assert "tool failed without raising" in result.output["error"]
 
     responses = [message for message in branch.messages if isinstance(message, ActionResponse)]
     assert len(responses) == 1

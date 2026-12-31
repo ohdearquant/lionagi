@@ -30,7 +30,8 @@ the limits below are not read.
 | `time_budget` | after that many seconds |
 | `cost_budget` | once its turns have cost that much, as far as the provider says what they cost |
 
-They are read between turns, and the model's `timeout` bounds each turn. A model that does not say what a call cost,
+They are read between turns, and the model's `timeout` bounds each turn. A tool still at work when the `time_budget` is
+over is cancelled, so let one that must not stop halfway handle `asyncio.CancelledError`. A model that does not say what a call cost,
 Codex or one on your own machine, is not held by `cost_budget`: the run logs a warning the first time.
 
 The model is told at each turn what is spent of them, so it can finish before one ends the run.
@@ -87,7 +88,12 @@ assert branch.messages[-1].content.output == "checked"
 ```
 
 `"cancel"` ends the run quietly, and `"break"` raises `LoopBreak` with the reason, which is in
-`lionagi.conversation`. The model is not asked again, and what was recorded stays on the Branch.
+`lionagi.conversation`. The model is not asked again, and what was recorded stays on the Branch. A tool at work when the
+order is left is waited for. Its result is on the Branch, and the run does not give it.
+
+Cancelling the task that reads a run cancels the tool as well. The call then has a result that says it was cancelled
+before it ended and may have done a part of its work, so the next `run` with tools tells the model of it. The same holds
+for a tool that the `time_budget` cuts off.
 
 ## Long runs
 

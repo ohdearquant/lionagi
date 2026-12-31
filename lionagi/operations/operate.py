@@ -11,12 +11,12 @@ from pydantic import BaseModel
 from lionagi._errors import ConfigurationError
 from lionagi.conversation._models import named
 from lionagi.ln import is_pydantic_model_class
-from lionagi.ln.fuzzy import FuzzyMatchKeysParams
 
 from ._answering import Calls
 from ._asking import ask, form_of, request_of, turn, unparsed
 from ._forms import acted_class, declared, filled, form_class, request_class, response_class
-from ._guards import refuse_operable, refuse_removed
+from ._guards import refuse_operable, refuse_removed, refuse_schema
+from ._matching import matching
 from .act import CALL_PARAMS, act
 from .fields import Instruct
 from .types import ExtractionError, HandleValidation, SchemaRejectedError, UnparsedResponse
@@ -68,6 +68,7 @@ async def operate(
     options = dict(options or {})
     refuse_removed("operate", options)
     refuse_operable(response_format)
+    refuse_schema(response_format)
     if instruct is not None:
         given = Instruct(**instruct) if isinstance(instruct, dict) else instruct
         instruction, guidance, context = given.instruction, given.guidance, given.context
@@ -145,7 +146,7 @@ async def operate(
         request,
         form,
         wanted=form if made is None else response_format,
-        params=FuzzyMatchKeysParams() if response_format else None,
+        params=matching() if response_format else None,
         parser=parser,
         calls=calls,
     )

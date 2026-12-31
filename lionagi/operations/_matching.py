@@ -3,6 +3,7 @@
 
 """The JSON of a text, read into a form."""
 
+import re
 from typing import Any
 
 from pydantic import ValidationError
@@ -13,7 +14,29 @@ from lionagi.ln.types import Undefined
 
 from .types import ExtractionError, ParseError, SchemaRejectedError
 
-__all__ = ("in_form", "read_fields")
+__all__ = ("in_form", "matching", "read_fields")
+
+_BETWEEN = re.compile(r"[\W_]+")  # what separates the words of a key
+
+
+def matching(
+    *, similarity_algo: Any = None, similarity_threshold: float | None = None, **settings: Any
+) -> FuzzyMatchKeysParams:
+    """How the keys of an answer are matched to the fields of its form. A key is a field's when the two differ in
+    case and separators only: `is_invalid` is very like `is_valid` and says the opposite, and a model that wrote
+    another key is asked again. A program that names an algorithm or a threshold has keys matched by likeness."""
+    if similarity_algo is None and similarity_threshold is None:
+        return FuzzyMatchKeysParams(similarity_algo=_same_words, **settings)
+    return FuzzyMatchKeysParams(
+        similarity_algo=similarity_algo or "jaro_winkler",
+        similarity_threshold=0.85 if similarity_threshold is None else similarity_threshold,
+        **settings,
+    )
+
+
+def _same_words(one: str, other: str) -> float:
+    one, other = (_BETWEEN.sub("", key).casefold() for key in (one, other))
+    return float(one == other != "")
 
 
 def in_form(text: str, form: Any, params: FuzzyMatchKeysParams | dict | None = None) -> Any:
@@ -38,13 +61,13 @@ def in_form(text: str, form: Any, params: FuzzyMatchKeysParams | dict | None = N
 def read_fields(
     reply: Any, response_format: Any, params: FuzzyMatchKeysParams | dict | bool | None
 ) -> Any:
-    """`reply` under the names of the fields its keys are close to, as `params` say. Without `params` it stays as
+    """`reply` under the names of the fields its keys are matched to, as `params` say. Without `params` it stays as
     it is."""
     if isinstance(params, dict):
-        params = FuzzyMatchKeysParams(**params)
-    if isinstance(params, FuzzyMatchKeysParams):
-        return _by_field(reply, response_format, params.to_dict())
-    return _by_field(reply, response_format, {"handle_unmatched": "force"}) if params else reply
+        params = matching(**params)
+    elif params and not isinstance(params, FuzzyMatchKeysParams):
+        params = matching(handle_unmatched="force")
+    return _by_field(reply, response_format, params.to_dict()) if params else reply
 
 
 def _by_field(reply: Any, response_format: Any, params: dict[str, Any]) -> dict[str, Any]:

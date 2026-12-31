@@ -117,11 +117,16 @@ def _router_value(value: str) -> bool:
 
 class ChatCompletionsError(RuntimeError):
     def __init__(
-        self, message: str, retry_after: float | None = None, over_ceiling: bool = False
+        self,
+        message: str,
+        retry_after: float | None = None,
+        over_ceiling: bool = False,
+        status: int | None = None,
     ) -> None:
         super().__init__(message)
         self.over_ceiling = over_ceiling  # not sent: its input is over the model's input ceiling
         self.retry_after = retry_after  # the refusing response's `Retry-After`, in seconds
+        self.status = status  # the HTTP status it was refused with, also one named in a body
 
 
 OpenRouterError = ChatCompletionsError
@@ -349,7 +354,8 @@ class ChatCompletions:
                         await asyncio.sleep(2.0 * 2**attempt)
                         continue
                     self._bill_failure(spent, error, attempt + 1, t0, account)
-                    raise OpenRouterError(error)
+                    code = err.get("code")
+                    raise OpenRouterError(error, status=code if isinstance(code, int) else None)
                 choice = (data.get("choices") or [{}])[0]
                 message = choice.get("message") or {}
                 text = message.get("content") or ""
@@ -670,7 +676,7 @@ def _post(
         # with no key sent there is nothing of it to find; an empty key would match everywhere
         return _redact(text, key, windows) if key else text
 
-    retry_after = None
+    retry_after = status = None
     ends = time.monotonic() + timeout  # the whole request, body included, within its timeout
     try:
         with _transport._open(req, timeout=timeout) as resp:
@@ -685,7 +691,7 @@ def _post(
             detail = f"(the body could not be read: {type(cut).__name__})"
         finally:
             e.close()
-        error = f"HTTP {e.code}: {detail}"
+        status, error = e.code, f"HTTP {e.code}: {detail}"
     except urllib.error.URLError as e:
         # the transport's text can carry a proxy's or a server's line: redacted like a body
         error = f"request failed: {red(str(e.reason))}"
@@ -700,7 +706,7 @@ def _post(
     if error is not None:
         # raised past the handler, so the error keeps no context: the exception it replaces, whose text
         # or body the provider wrote, is unredacted (lion1 ADR-0009 S32)
-        raise OpenRouterError(error, retry_after=retry_after)
+        raise OpenRouterError(error, retry_after=retry_after, status=status)
     try:
         data = json.loads(raw)
     except (ValueError, RecursionError):

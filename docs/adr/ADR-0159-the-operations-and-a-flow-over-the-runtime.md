@@ -484,6 +484,29 @@ shows the copies as they are. The view a Branch has in `current_progression` sta
 
 **Records this changes.** ADR-0158 D2 and D3 hold for every call but these two. ADR-0130 describes 1.x.
 
+## Amendment 16 (2026-12-31): a call that was cut off has a result
+
+**What went wrong (D5).** A tool can be cancelled while it works: the task that reads the run is cancelled, or the
+`time_budget` is over. The Branch then held the request of the call and nothing after it. The compile of ADR-0158 D3 shows a
+model results and no requests, so the next run told it nothing of the call. A model that had asked for a mail to be sent
+could ask for it again and not know that the first may have gone. In `operate` and `ReAct` not even the request was kept.
+
+**What it does now.** A call that had begun when it was cancelled is recorded as any other is, with a request and a result.
+The result is an error that says it was cancelled before it ended and may have done its work or a part of it.
+
+- This holds for the calls a model makes in `run`, `operate` and `ReAct`. `Branch.act` is a call of the program, which knows
+  that it cancelled it, and records nothing, as before.
+- `on_turn` is told of the call with the turn that made it, so a history kept elsewhere has it too.
+- A run that the `time_budget` ends gives the result to its program before it raises. A run whose reader was cancelled has no
+  one to give it to.
+- A call that had not begun is not recorded. Nor is one that `call_params` of `operate` gave up on: the model is told of that
+  in the same run.
+- A tool that ends although an order to stop was left has its own result on the Branch. The run does not give it, since the
+  order ends the run before the next message (Amendment 2).
+
+1.x keeps no trace of such a call in any of the three. A program that counts the messages after it cancels an operation finds
+two more.
+
 ## Context
 
 ADR-0158 puts `Branch.chat` and `Session` on the runtime. It leaves nine names of `Branch` (`act`,

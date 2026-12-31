@@ -202,9 +202,12 @@ async def test_the_tools_the_model_asks_for_are_called_as_in_1x(strategy):
     answer = "\n".join([*commands(asked), out("cat", **TOM)])
 
     async def ask(branch):
-        return await branch.operate(
+        got = await branch.operate(
             instruction="one", response_format=Cat, actions=True, action_strategy=strategy
         )
+        assert got.action_responses[-1].output["error"] == "no way"
+        got.action_responses[-1].output = None  # 1.x did not say that the call had failed
+        return got
 
     got, (sent,), messages = await as_in_1x(ask, answer, tools=[add, later, broken], form=True)
     assert [r["output"] for r in got["action_responses"]] == [3, {"said": "x"}, None]

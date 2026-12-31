@@ -33,8 +33,12 @@ assert len(branch.messages) == 2
 ```
 
 With `response_format` the answer is an object. When an answer does not have the form, the model is told what is wrong
-with it and answers again, four times at most; `num_parse_retries=0` makes it once. The model is told each field's
+with it and asked again, four times at most, or once with `num_parse_retries=0`. A key of the answer that is not a
+field's, case and separators aside, is left out. The model is told each field's
 default as well, so keep a secret out of a default. The default of a `SecretStr` is shown to it masked.
+
+When none of the answers has the form, `communicate` raises a `ValueError` that quotes the last one. They stay on the
+Branch.
 
 `images` takes addresses or data URLs of pictures, for a model that reads them.
 
@@ -122,7 +126,13 @@ assert len(again.messages) == 2
 ```
 
 What `to_dict` writes holds the messages and a description of the models, and no key. Tools are not in it: register
-them again. `to_json` writes the same as text, which `Branch.from_json` reads. Read back only data you trust.
+them again. `to_json` writes the same as text, which `Branch.from_json` reads. A Branch whose model is a
+function is read back with that function: `Branch.from_json(text, chat_model=my_model)`, and the same with `from_dict`.
+Read back only data you trust.
+
+Hooks are not saved either. A Branch that is read back makes the calls that a `before` hook of the saved one refused,
+until you give it the hook again. Its store is new and in memory. To keep its runs in a file, give it to a Session that
+has one before you use it: `Session(default_branch=again, store=SqliteStore("runs.db"))`.
 
 ## Reference
 

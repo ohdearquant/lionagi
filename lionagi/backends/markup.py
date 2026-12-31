@@ -187,8 +187,8 @@ _LITERALS = ("True", "False", "None")
 # the command-name form the parser reads, and an alias already given in the answer's own text
 _COMMAND = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*")
 _GIVEN = re.compile(r"<lact\s+([A-Za-z_]\w*)")
-# the command a call is written under when it names no tool that was offered: no backend offers a tool
-# of this name, so the runtime refuses it as unknown, the name the provider gave among its arguments
+# the command a call is written under when the name it gives is none the parser reads, or is a command's
+# own where another was offered for it: no backend offers a tool of this name, so the runtime refuses it as unknown, the name the provider gave among its arguments
 _UNOFFERED = "unoffered_tool"
 # the command a call is written under when its arguments do not read as a command's fields, with the
 # command it named and the text it gave: no backend offers a tool of this name either, so the runtime
@@ -208,15 +208,21 @@ def _name(key: str) -> str:
     return key if bare and unicodedata.normalize("NFKC", key) == key else repr(key)
 
 
+def _made_up(name: str, names: dict[str, str]) -> bool:
+    """Whether a call can be written under the name the model gave, which is no tool's."""
+    return bool(_COMMAND.fullmatch(name)) and name not in names.values() and name != _UNREAD
+
+
 def native_calls_text(content: str, calls: list[dict], names: dict[str, str]) -> str:
     """A turn answered through tool schemas the backend offered (lionagi ADR-0157 D3), as one text: the
     answer's text, then each call in the order the provider gave them, written as the <lact> of the
     same command, so the parse, the privilege check, the handler and the record are the ones an LNDL
     answer reaches.
 
-    `names` maps the name each tool was offered under to its command. A call naming anything else, a
-    command's own dotted name among them, goes as `unoffered_tool` with the name it gave, which the
-    runtime refuses as unknown: only an offered name reaches a command. A call's id is its alias when
+    `names` maps the name each tool was offered under to its command. A call that names anything else is
+    written under that name, and the runtime refuses it as unknown and says which name it was. A command's
+    own dotted name goes as `unoffered_tool` with the name it gave, and so does a name the parser would not
+    read or arguments that are no JSON object. A call's id is its alias when
     the parser reads it as one, so the record names it as the provider did; otherwise, or when the id
     is used twice, in the calls or in the text, the alias is derived from the call. Arguments are written
     as Python literals, which the parser reads back as the same values, tag-shaped text inside a string
@@ -241,7 +247,9 @@ def native_calls_text(content: str, calls: list[dict], names: dict[str, str]) ->
             args = json.loads(raw.strip() or "{}", parse_constant=_refused, parse_float=_finite)
         except (ValueError, TypeError, RecursionError):
             args = None
-        if name is None:
+        if name is None and isinstance(args, dict) and _made_up(offered, names):
+            name, written = offered, _written(args)
+        elif name is None:
             name, written = _UNOFFERED, f"name={offered!r}, arguments={raw!r}"
         elif not isinstance(args, dict):
             name, written = _UNREAD, f"name={name!r}, arguments={raw!r}"

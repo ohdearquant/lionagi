@@ -5,6 +5,7 @@ import io
 import json
 
 import pytest
+from pydantic import BaseModel
 
 from lionagi._errors import ExecutionError, InputTokenCapError
 from lionagi.backends import claude_code, codex, openrouter
@@ -29,6 +30,7 @@ from lionagi.protocols.messages import (
 from lionagi.runtime.actor import Actor, JobError, Reply
 from lionagi.runtime.record import Kind
 from lionagi.runtime.runstore import StoreError
+from lionagi.testing import TextResponse, ToolCallResponse, scripted_imodel
 
 from ._programs import Gate, Kept, New, held, settle
 
@@ -41,6 +43,10 @@ def add(a: int, b: int = 2) -> int:
         b: what is added to it
     """
     return a + b
+
+
+class Told(BaseModel):
+    text: str
 
 
 def broken(text: str) -> str:
@@ -317,6 +323,53 @@ async def test_a_call_that_was_not_begun_when_the_run_was_cancelled_is_not_recor
     await asyncio.wait({reader}, timeout=5)
     requests = [m for m in program.branch.messages if isinstance(m, ActionRequest)]
     assert reader.cancelled() and [m.arguments for m in requests] == [{"text": "x"}]
+
+
+MAILS = "<lact a>send(to='ann')</lact>"
+
+
+async def _cancelled(call):
+    task = asyncio.create_task(call)
+    for _ in range(200):
+        await asyncio.sleep(0)
+    task.cancel()
+    await asyncio.wait({task}, timeout=5)
+    assert task.cancelled()
+
+
+@pytest.mark.parametrize("how", ["run", "operate"])
+async def test_the_next_run_tells_the_model_of_a_call_that_was_cut_off(how):
+    async def send(to: str) -> str:
+        await asyncio.sleep(60)
+
+    turns = []
+    program = New(MAILS, "Done.", tools=[send], on_turn=turns.append)
+    branch = program.branch
+    if how == "run":
+        await _cancelled(everything(branch.run("Mail.", tools=True)))
+    else:
+        await _cancelled(branch.operate(instruction="Mail.", actions=True, response_format=Told))
+    request, response = list(branch.messages)[-2:]
+    assert (request.function, request.arguments) == ("send", {"to": "ann"})
+    assert response.output["error"].startswith("cancelled before it ended")
+    assert [(c.name, c.error) for c in turns[-1].calls] == [("send", response.output["error"])]
+
+    await everything(branch.run("Go on.", tools=True))
+    told = " ".join(str(m["content"]) for m in program.sent[1])
+    assert "send(to=" in told and "it may have done its work" in told
+
+
+async def test_a_tool_cut_off_by_the_time_budget_is_given_as_a_result():
+    async def send(to: str) -> str:
+        await asyncio.sleep(60)
+
+    program, seen = New(MAILS, tools=[send]), []
+    with pytest.raises(ExecutionError) as raised:
+        async for message in program.branch.run("Mail.", tools=True, time_budget=0.2):
+            seen.append(message)
+    assert raised.value.details["reason"] == "time"
+    assert seen == list(program.branch.messages)
+    assert seen[-1].output["error"].startswith("cancelled before it ended")
 
 
 async def test_the_calls_of_a_turn_are_made_in_the_order_written():
@@ -1049,3 +1102,13 @@ async def test_a_long_run_stays_within_what_a_small_model_may_hold(limit):
     messages = await everything(Branch(chat_model=model, tools=[read]).run("Go", tools=True))
     assert messages[-1].response == "done" and len(shown) == 70
     assert max(shown) > shown[-1]  # what was read first was taken out on the way
+
+
+async def test_a_tool_name_the_model_made_up_is_refused_under_that_name():
+    model = scripted_imodel(
+        [ToolCallResponse(name="ad", arguments={"a": 1}), TextResponse(content="No.")]
+    )
+    seen = await everything(Branch(chat_model=model, tools=[add]).run("Add.", tools=True))
+    request, response = [m for m in seen if isinstance(m, ActionRequest | ActionResponse)]
+    assert (request.function, request.arguments) == ("ad", {"a": 1})
+    assert response.output["error"] == "unknown command 'ad'"

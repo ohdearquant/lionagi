@@ -15,10 +15,10 @@
       "__all__ = (\n    \"MayReason\",\n    \"acted_class\",\n    \"declared\",\n    \"filled\",\n    \"form_class\",\n    \"keyed_class\",\n    \"request_class\",\n    \"response_class\",\n)"
     ],
     "lionagi/operations/_guards.py": [
-      "__all__ = (\"refuse_operable\", \"refuse_removed\")"
+      "__all__ = (\"refuse_operable\", \"refuse_removed\", \"refuse_schema\")"
     ],
     "lionagi/operations/_matching.py": [
-      "__all__ = (\"in_form\", \"read_fields\")"
+      "__all__ = (\"in_form\", \"matching\", \"read_fields\")"
     ],
     "lionagi/operations/_unrecorded.py": [
       "__all__ = (\"unrecorded\", \"unrecorded_in\")"
@@ -89,10 +89,12 @@
     ],
     "lionagi/operations/_guards.py": [
       "refuse_operable",
-      "refuse_removed"
+      "refuse_removed",
+      "refuse_schema"
     ],
     "lionagi/operations/_matching.py": [
       "in_form",
+      "matching",
       "read_fields"
     ],
     "lionagi/operations/_unrecorded.py": [

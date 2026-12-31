@@ -9,7 +9,6 @@ from pydantic import BaseModel
 
 from lionagi._errors import ConfigurationError
 from lionagi.ln import AlcallParams
-from lionagi.protocols.action.tool import ActionGovernanceDeniedError
 from lionagi.protocols.generic.event import EventStatus
 from lionagi.protocols.messages import ActionRequest, ActionResponse
 from lionagi.settings import SettingsError
@@ -22,6 +21,8 @@ __all__ = ("act",)
 logger = logging.getLogger(__name__)
 
 CALL_PARAMS = AlcallParams(output_dropna=True)  # how calls are made when the program does not say
+
+_CUT = "cancelled before it ended, so it may have done its work or a part of it"
 
 if TYPE_CHECKING:
     from lionagi.conversation import Branch
@@ -60,6 +61,19 @@ async def _not_made(
     if not suppress_errors:
         raise ValueError(error)
     return ActionResponseModel(function=name or "", arguments=args, output={"error": error})
+
+
+def _cut_off(branch: "Branch", request: ActionRequest) -> ActionResponse | None:
+    """Records a call that was cancelled after it had begun, so that the model is told of it later. None for one
+    that has its result."""
+    if request.content.action_response_id is not None:
+        return None
+    if request not in branch.msgs:
+        branch.msgs.add(request)
+    given = {"error": _CUT, "function": request.function, "arguments": request.arguments}
+    return branch.msgs.add(
+        ActionResponse.answering(request, given, sender=branch.id, recipient=branch.id)
+    )
 
 
 async def _refused(branch: "Branch", name: str | None, args: dict, error: str) -> ActionResponse:
@@ -192,12 +206,10 @@ async def _act(
             raise
 
         captured_failure = func_call is not None and func_call.status == EventStatus.FAILED
-        if verbose_action:
-            logger.error("Action %s failed, error: %s.", _request["function"], e)
         if captured_failure or suppress_errors:
             error_msg = f"Error invoking action '{_request['function']}': {e}"
             if suppress_errors:
-                logger.error(error_msg)
+                logger.warning(error_msg)
 
             # Surface the failure in chat history so subsequent rounds
             # (ReAct, LNDL retries) see the error and can self-correct.
@@ -224,15 +236,7 @@ async def _act(
             )
 
         if suppress_errors:
-            # Ordinary failures degrade to output=None when suppressed; governance
-            # denials stay visible in the returned response so the model can adapt.
-            if captured_failure and not isinstance(e, ActionGovernanceDeniedError):
-                return ActionResponseModel(
-                    function=_request.get("function", "unknown"),
-                    arguments=_request.get("arguments", {}),
-                    output=None,
-                )
-
+            # a tool may well return None, so a call that failed says that it did
             return ActionResponseModel(
                 function=_request.get("function", "unknown"),
                 arguments=_request.get("arguments", {}),

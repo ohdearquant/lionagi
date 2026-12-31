@@ -9,11 +9,11 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from lionagi.conversation._models import named
 from lionagi.ln import fuzzy_validate_mapping
-from lionagi.ln.fuzzy import FuzzyMatchKeysParams
 from lionagi.ln.types import Undefined
 
 from ._asking import ask, form_of, request_of, turn, unparsed
-from ._guards import refuse_operable, refuse_removed
+from ._guards import refuse_operable, refuse_removed, refuse_schema
+from ._matching import matching
 from .types import ExtractionError, SchemaRejectedError
 
 if TYPE_CHECKING:
@@ -55,6 +55,7 @@ async def communicate(
     refuse_removed("communicate", options)
     settings = dict(options.pop("fuzzy_match_kwargs", None) or {})
     refuse_operable(response_format)
+    refuse_schema(response_format)
     model, parser = named(chat_model, made=True) or branch.chat_model, named(parse_model, made=True)
     if num_parse_retries > 5:
         warnings.warn(
@@ -99,7 +100,7 @@ async def communicate(
         request,
         form,
         wanted=response_format,
-        params=FuzzyMatchKeysParams(**settings),
+        params=matching(**settings),
         parser=parser,
         turns=num_parse_retries + 2,
     )
@@ -111,6 +112,7 @@ async def communicate(
         kind = ExtractionError if answer.unfit is None else SchemaRejectedError
         error = kind(f"Failed to parse response: {answer.why}", validation_error=answer.unfit)
         raise ValueError(
-            f"Failed to parse model response into {response_format}: {error}"
+            f"Failed to parse model response into {response_format}: {error}. "
+            f"Received (truncated): {repr(answer.text)[:200]}."
         ) from error
     return unparsed(answer.text, answer.why, answer.unfit, response_format)

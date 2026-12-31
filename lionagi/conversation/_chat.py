@@ -436,9 +436,12 @@ def over_tokens(run: Run | None, error: BaseException) -> dict[str, Any] | None:
 
 
 def call_failed(error: BaseException, over: dict[str, Any] | None) -> ExecutionError:
-    """What a program is raised for a model's call that failed. `over` is what `over_tokens` says of the error."""
+    """What a program is raised for a model's call that failed. `over` is what `over_tokens` says of the error.
+    `details["status"]` is the HTTP status a server refused it with."""
     kind = ExecutionError if over is None else InputTokenCapError
-    return kind(f"API call failed: {error}", details=over)
+    status = getattr(error, "status", None)
+    details = {"status": status} if over is None and isinstance(status, int) else over
+    return kind(f"API call failed: {error}", details=details)
 
 
 async def chat(

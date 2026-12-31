@@ -408,6 +408,24 @@ and the operating system are still sent.
 Two alternatives were left. Removing the account from the user's own configuration file changes a file that is not
 lionagi's and signs their other work out. One directory for every run would hold whatever any run wrote there.
 
+## Amendment 13 (2026-12-31): a native call of a name nobody offered keeps that name
+
+**What was there (D3).** A native call that named no offered tool was written as `unoffered_tool(name='ad', arguments='{}')`. The runtime
+refused it with `unknown command 'unoffered_tool'`. So the model read a name it had not written and was not told that `ad` is the
+one that is wrong, and the program had an `ActionRequest` for `unoffered_tool`.
+
+**What it does now.** The call is written under the name the model gave, and the runtime refuses it as it refuses that name in LNDL:
+`unknown command 'ad'`. The request on the Branch, the events and `on_turn` have the name too.
+
+`unoffered_tool` stays for a name that the parser does not read, for arguments that are no JSON object, and for a command called by its
+own dotted name where the provider was given another for it.
+
+This gives a model nothing it could not reach before. The text of the same answer is read for commands, so a name the runtime would run
+could be written there, and the runtime checks every call against the profile whichever way it came.
+
+- **Violated when**: a call of a name that is no tool's and that the parser reads is recorded under another name.
+- **Tests**: `tests/backends/test_markup.py`, `tests/conversation/test_run.py`.
+
 ## Context
 
 The requirement this step answers: lionagi 2 has to reach the many backends and integrations its

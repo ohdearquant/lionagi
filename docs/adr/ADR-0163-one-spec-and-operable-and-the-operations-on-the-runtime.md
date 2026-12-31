@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Kind**: Aspirational
-- **Implementation-status**: implemented; the branch `release/1.x` warns of the names in D7, and not yet of those in Amendment 1
+- **Implementation-status**: implemented; the branch `release/1.x` warns of the names in D7 and in Amendment 1
 - **Area**: operations
 - **Date**: 2026-12-30
 - **Relations**: amends [ADR-0159](ADR-0159-the-operations-and-a-flow-over-the-runtime.md) D1, D2, D3, D10 and Amendment 11,
@@ -380,3 +380,29 @@ Python refuses what they do not declare. One given with a value that asks for no
 where `operate` and `communicate` refused some of those. `ReAct`, `communicate`, `chat` and `run` refuse some that they
 passed to the provider until now. Any other keyword that a method does not declare is an option of its requests, also one with the name of
 an argument of another operation. `ReAct` and `ReActStream` take `action_strategy=`, which only `ReAct_v1` had.
+
+## Amendment 2 (2026-12-31): a key of an answer is a field's by its words, not by its likeness
+
+**What was there.** The JSON of an answer was matched to the fields of its form by likeness (Jaro-Winkler, 0.85), as in 1.x. Two names that say
+the opposite are often more alike than a name and a misspelling of it. Of 26 pairs tried, these gave the field the value of the other key, without
+an error: `is_valid` and `is_invalid`, `allowed` and `disallowed`, `can_ship` and `cannot_ship`, `min_price` and `max_price`, `total_input` and
+`total_output`. The threshold cannot separate them from `reponse`, which scores 0.89 against `response`.
+
+**D9. By default a key is a field's when the two differ in case and separators only.** `minPrice`, `Min Price` and `min-price` are `min_price`.
+Any other key is none of the form's. A required field that is then missing makes the answer one that does not fit, and the model is told and asked
+again (D5). So a misspelled key costs a turn, where a wrong value cost nothing that anybody saw.
+
+A program that wants likeness says so: `similarity_threshold=` or `similarity_algo=` of `Branch.parse`, or the same in the `fuzzy_match_kwargs` of
+`communicate`. `fuzzy_match_keys` and `FuzzyMatchKeysParams` of `lionagi.ln` are as they were.
+
+- **Violated when**: an operation called without these arguments gives a field the value of a key with other words.
+- **Tests**: `tests/operations/test_keys_of_an_answer.py`.
+
+**D10. A JSON schema is refused as `response_format`** by `operate`, `communicate`, `parse` and `ReAct`, before a model is asked. A dict names the
+keys of the answer, so a schema asked for an answer with the keys `type` and `properties`, and gave back a None for each.
+
+- **Violated when**: one of these takes a dict with `type: object` and `properties`, or `type: json_schema`, and asks a model.
+- **Tests**: `tests/operations/test_keys_of_an_answer.py`.
+
+**Rejected**: a higher threshold, since no value separates the pairs above; reading a JSON schema into a class, which is a feature of its own and can
+be added without breaking this.

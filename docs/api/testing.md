@@ -19,6 +19,27 @@ assert await Branch(chat_model=model).chat("Two and two?") == "Four."
 assert "Two and two?" in asked[0]
 ```
 
+The function is given the system message inside the first instruction, as `Guidance: ...`. When an answer in a form is
+asked for, or a tool is offered, a notice of lionagi's own is the last message, so look for a question in all of them.
+
+It calls a tool as a model does, with a command in its reply:
+
+```python
+from lionagi import Branch
+
+
+def add(a: int, b: int) -> int:
+    """Adds two numbers."""
+    return a + b
+
+
+replies = ["<lact c1>add(a=2, b=3)</lact>", "It is 5."]
+branch = Branch(chat_model=lambda messages: replies.pop(0), tools=[add])
+said = [m async for m in branch.run("What is 2 + 3?", tools=True)]
+assert said[-2].content.output == 5
+assert said[-1].response == "It is 5."
+```
+
 ## A script
 
 `TestBranch` makes a Branch that gives the answers of a script in their order, and keeps the requests:
@@ -47,6 +68,9 @@ assert len(TestBranch.scripted(branch).calls) == 2
 `StructuredResponse(data={...})` answers with an object and `ErrorResponse(kind="rate_limit")` with an error. A
 script that has no answer left fails the call. `scripted_imodel` makes the model alone, and `scripted_env` gives a
 script file to a program your test starts.
+
+Each of `calls` is a request as the server would get it: `payload` is its body. With tools or a form, lionagi's own words
+are the system message and the last user message, so look for yours in all of `payload["messages"]`.
 
 ## pytest
 
