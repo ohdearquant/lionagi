@@ -212,8 +212,11 @@ this comparison is on its pull request:
 - **The bar.** Over all three models the new form has at least as many right answers as the old. On no model does it have more than four fewer
   of the 80. The eighth task has a bar of its own, because the old form answers it before it has seen a result and this is what the change
   is for: over the three models, 30 runs, the new form has at least as many right answers to it as the old. All three have to hold.
-- **A miss by one or two answers**, in the total, on a model or on the eighth task, is within chance. The models it concerns are run again once with twenty of each
-  task, in both forms, and the larger sample is what counts, against the same share: eight fewer of 160. There is no third run.
+- **A miss by one or two answers** is within chance and is run again once, with twenty of each task in both forms: that one model if the miss
+  is on a model, all three if it is in the total or on the eighth task. The new runs take the place of the old ones, and all three bars are
+  judged again. The total has at least as many right answers as the old form. A model that was run again has no more than eight fewer of its
+  160. The eighth task has at least as many as the old form over the three models, which is 60 runs when all three were run again. A gain
+  elsewhere does not make up for a miss on any of them. There is no third run.
 - **If it is missed**, step 2 does not land. What failed is written here, and either the guidance is changed and all of it is run again, or
   D5 is withdrawn. Step 1 stands without it.
 
