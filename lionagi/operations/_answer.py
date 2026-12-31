@@ -188,11 +188,14 @@ def filled(cls: type[_M], made: BaseModel | None, **more: Any) -> _M:
     given |= {name: info.get_default(call_default_factory=True) for name, info in left.items()}
     one = cls.model_construct()
     fields = {name: given[name] for name in cls.model_fields}
-    was_set = set() if made is None else made.model_fields_set & fields.keys()
+    extra = None if made is None else made.__pydantic_extra__
+    if extra:  # a key the class of `made` had no field for may be a field here
+        extra = {name: value for name, value in extra.items() if name not in fields}
+    was_set = set() if made is None else made.model_fields_set & {*fields, *(extra or ())}
     object.__setattr__(one, "__dict__", fields)
     object.__setattr__(one, "__pydantic_fields_set__", was_set | more.keys())
     if made is not None:
-        object.__setattr__(one, "__pydantic_extra__", made.__pydantic_extra__)
+        object.__setattr__(one, "__pydantic_extra__", extra)
         object.__setattr__(one, "__pydantic_private__", made.__pydantic_private__)
     return one
 

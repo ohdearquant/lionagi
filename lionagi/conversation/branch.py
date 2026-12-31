@@ -598,6 +598,10 @@ class Branch(Element, Relational):
 
         Nothing is added to the Branch; `chat_and_record` adds both. `progression` shows the model another
         choice of the messages. Any other keyword is an option of the request, over the model's own.
+
+        `plain_content` is sent as it is, in place of everything else the instruction holds. The system message
+        is shown inside the first instruction of a conversation, so one that has `plain_content` is sent without
+        it. What a context provider adds is put before the plain content.
         """
         from lionagi.operations._guards import refuse_operable
 
