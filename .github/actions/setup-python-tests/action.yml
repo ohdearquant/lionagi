@@ -32,8 +32,8 @@ runs:
       shell: bash
       run: sudo apt-get install -y ripgrep
     # pytest-xdist resolves `-n auto` to the number of physical cores when psutil
-    # is installed, and psutil is a dependency. A hosted runner reports two
-    # physical cores for its four logical CPUs, so every leg ran the suite on two
+    # is installed, and the dev group brings it with ipython. A hosted runner reports
+    # two physical cores for its four logical CPUs, so every leg ran the suite on two
     # workers: gw0 and gw1 were the only worker files a leg uploaded. The variable
     # below is the first thing xdist reads for `auto`. A step that passes `-n 0`
     # or a number is not affected.

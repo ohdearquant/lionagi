@@ -65,6 +65,35 @@ A command-line agent, `claude_code` or `codex`, calls the tools inside one turn,
 `max_turns` cannot count that, so it is refused with one. `time_budget` and `cost_budget` are read once the agent's turn
 is over; the model's `timeout`, an hour when left out, ends the turn itself.
 
+## An answer in a form
+
+`operate` gives an object, after five turns at most. For work that takes more of them, give `run` the form, and read the
+last text with `parse`. The model is asked again only when that text does not have the form:
+
+<!-- the model answers: [{"call": "temperature", "arguments": {"city": "Oslo"}}, {"city": "Oslo", "celsius": 4}] -->
+```python
+from pydantic import BaseModel
+
+from lionagi import Branch
+
+
+class Report(BaseModel):
+    city: str
+    celsius: int
+
+
+def temperature(city: str) -> int:
+    """Degrees Celsius in a city now."""
+    return 4
+
+
+branch = Branch(chat_model="openai/gpt-4.1-mini", tools=[temperature])
+async for message in branch.run("How cold is it in Oslo?", tools=True, response_format=Report):
+    pass
+report = await branch.parse(message.response, response_format=Report)
+assert report == Report(city="Oslo", celsius=4)
+```
+
 ## Stop a run
 
 Closing the generator ends the run. From elsewhere, such as a hook or another task, leave the Branch a directive:
