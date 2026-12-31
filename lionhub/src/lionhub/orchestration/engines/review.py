@@ -641,15 +641,35 @@ async def _seed_artifact_turn(agent: Any, messages: tuple[Any, Any]) -> None:
     await agent.msgs.a_add_message(assistant_response=reply.clone())
 
 
-def _verify_instruction(issue: IssueFound, ref: str) -> str:
+def _verify_instruction(
+    issue: IssueFound, ref: str, artifact: str, *, can_execute: bool = True
+) -> str:
+    """The verification prompt of one issue, with the artifact the issue is about.
+
+    ``can_execute`` is whether the verifying leg can run a command; one that cannot is told
+    so, as in :func:`_verify_clean_instruction`.
+    """
+    check = (
+        "Check the claim against the artifact below. "
+        if can_execute
+        else "You have no tools in this turn: do not write tool calls, shell "
+        "commands or function-call markup, and check the claim against the "
+        "artifact text below. "
+    )
     return (
         "Adversarially verify this review issue — try to REFUTE it with the "
-        "strongest counter-argument. Emit a verify_result with issue (the claim "
+        f"strongest counter-argument. {check}Emit a verify_result with issue (the claim "
         f"being verified), ref='{ref}' exactly as given, holds (true only "
         "if it survives refutation) and rationale.\n\n"
         f"- ref: {ref}\n- dimension: {issue.dimension}\n- severity: {issue.severity}\n"
-        f"- location: {issue.location}\n- claim: {issue.description}"
+        f"- location: {issue.location}\n- claim: {issue.description}\n\n"
+        f"# Artifact\n{artifact}"
     )
+
+
+def _can_execute(agent: Any) -> bool:
+    """Whether *agent* can run a command: a CLI leg can, an API leg runs no tool calls."""
+    return bool(getattr(getattr(agent, "chat_model", None), "is_cli", False))
 
 
 def _verify_clean_instruction(
@@ -1259,7 +1279,7 @@ class ReviewEngine(Engine):
                 # exactly but dropped the ref.
                 await run.operate_with_repair(
                     verifier,
-                    _verify_instruction(issue, ref),
+                    _verify_instruction(issue, ref, run.root, can_execute=_can_execute(verifier)),
                     arrived=lambda: self._verification_arrived(run, issue),
                     emits=emits,
                     retries=self.repair_retries,
@@ -1319,9 +1339,7 @@ class ReviewEngine(Engine):
                         artifact,
                         clean,
                         ref,
-                        can_execute=bool(
-                            getattr(getattr(verifier, "chat_model", None), "is_cli", False)
-                        ),
+                        can_execute=_can_execute(verifier),
                     ),
                     arrived=lambda: bool(_fresh()),
                     emits=emits,
