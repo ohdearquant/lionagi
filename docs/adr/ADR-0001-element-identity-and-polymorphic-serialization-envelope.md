@@ -1,6 +1,7 @@
 # ADR-0001: Element identity and polymorphic serialization envelope
 
-- **Status**: Accepted, amended 2026-10-19 and 2026-10-25 (see Amendments 1 and 2)
+- **Status**: Accepted, amended 2026-10-19 and 2026-10-25 (see Amendments 1 and 2), and by
+  [ADR-0166](ADR-0166-what-class-a-saved-element-may-become.md): a class loads itself or a subclass of it
 - **Kind**: Retrospective
 - **Area**: core-data-model
 - **Date**: 2026-07-09
@@ -13,6 +14,9 @@ discriminator, that `Element.from_dict` retries a failed lookup with a direct im
 code keeps no allow-list. A payload could therefore make a reader import any module on its path.
 Recovery now uses the allow-list that `lionagi.ln.load_type_from_string` already applies: `lionagi.`
 plus every prefix added with `lionagi.ln.register_type_prefix()`.
+
+Since [ADR-0164](ADR-0164-a-flow-without-a-graph-class.md) there is no `LION_CLASS_REGISTRY`: step 1 and the
+registry halves of steps 4 and 5 below are past, and the other steps stand.
 
 Decision: `get_class` resolves in this order.
 

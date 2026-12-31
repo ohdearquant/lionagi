@@ -127,9 +127,7 @@ def _system_of(
 def _message(item: Any) -> RoledMessage:
     """`item`, or the message its dict describes."""
     if isinstance(item, dict):
-        from lionagi.protocols.generic.element import Element
-
-        item = Element.from_dict(dict(item))
+        item = RoledMessage.from_dict(item)
     if not isinstance(item, RoledMessage):
         raise TypeError(f"a message, not {type(item).__name__}")
     return item

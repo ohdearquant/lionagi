@@ -1,7 +1,7 @@
 # Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 """Element.from_dict resolves ``lion_class`` importing a module only under an allowed
-prefix, and only to Element subclasses."""
+prefix, and only to the class asked for or one under it."""
 
 from __future__ import annotations
 
@@ -10,21 +10,34 @@ import sys
 import time
 import types
 from pathlib import Path
-from typing import Annotated, Any, ForwardRef, Literal, Optional, Union
+from typing import Annotated, Any, ClassVar, ForwardRef, Literal, Optional, Union
 
 import pytest
 
-from lionagi import _class_registry
+from lionagi import Branch, _class_registry
 from lionagi._class_registry import get_class
 from lionagi._errors import ValidationError
 from lionagi.ln import _utils
 from lionagi.protocols.generic.element import Element
+from lionagi.protocols.messages import Message
 
 _MODULE = "lion_class_loading_probe"
 
 
 class LocalElement(Element):
     note: str = ""
+
+
+class UnderLocalElement(LocalElement):
+    pass
+
+
+class OtherElement(Element):
+    made: ClassVar[int] = 0
+    note: str = ""
+
+    def model_post_init(self, _context):
+        type(self).made += 1
 
 
 class StaticFromDictElement(Element):
@@ -177,6 +190,41 @@ def test_a_type_outside_the_element_hierarchy_is_refused_before_it_is_called():
     with pytest.raises(ValueError, match="not an Element subclass"):
         Element.from_dict(_dumped(f"{__name__}.NotAnElement"))
     assert NotAnElement.called is False
+
+
+def test_a_class_loads_itself_and_what_is_under_it():
+    for kind in (LocalElement, UnderLocalElement):
+        assert type(LocalElement.from_dict(kind(note="kept").to_dict())) is kind
+        assert type(LocalElement.from_json(kind(note="kept").to_json())) is kind
+    assert type(LocalElement.from_dict(Element().to_dict())) is LocalElement
+
+
+@pytest.mark.parametrize("asked", [LocalElement, UnderLocalElement, Message])
+def test_a_class_refuses_saved_data_of_another_before_it_is_made(asked):
+    saved = OtherElement(note="kept").to_dict()
+    OtherElement.made = 0
+    with pytest.raises(ValueError, match=f"is not {asked.__name__} or a subclass of it") as raised:
+        asked.from_dict(saved)
+    assert "OtherElement" in str(raised.value) and "kept" not in str(raised.value)
+    assert OtherElement.made == 0
+    assert type(Element.from_dict(saved)) is OtherElement and OtherElement.made == 1
+
+
+def test_a_class_refuses_saved_data_of_the_class_above_it():
+    with pytest.raises(ValueError, match="is not UnderLocalElement or a subclass of it"):
+        UnderLocalElement.from_dict(LocalElement().to_dict())
+
+
+def test_a_saved_branch_makes_nothing_but_messages_of_its_messages():
+    saved = Branch(system="Be brief.").to_dict()
+    assert len(Branch.from_dict(saved).messages) == 1
+    other = OtherElement().to_dict()
+    saved["messages"]["collections"].append(other)
+    saved["messages"]["progression"]["order"].append(other["id"])
+    OtherElement.made = 0
+    with pytest.raises(ValueError, match="is not Message or a subclass of it"):
+        Branch.from_dict(saved)
+    assert OtherElement.made == 0
 
 
 @pytest.mark.parametrize("lion_class", [7, None, ["a.B"]])

@@ -443,6 +443,18 @@ def test_what_a_1x_session_held_in_fields_that_are_gone_is_in_its_metadata(form)
     assert saved["embedding"] == [0.5, 1.0]
 
 
+def test_metadata_of_the_same_name_as_a_1x_field_of_a_session_stays_as_it_is():
+    saved = SAVED["json"] | {"content": {"plan": "b"}, "metadata": {"content": "mine"}}
+    assert Session.from_dict(saved).metadata == {"content": "mine", "content_1x": {"plan": "b"}}
+
+
+@pytest.mark.parametrize("metadata", [5, "not a mapping", [1]])
+def test_a_1x_field_beside_metadata_that_is_no_mapping_is_refused(metadata):
+    saved = SAVED["json"] | {"content": {"plan": "b"}, "metadata": metadata}
+    with pytest.raises(ValueError, match="^saved metadata must be a mapping, got (int|str|list)$"):
+        Session.from_dict(saved)
+
+
 def test_who_the_user_is_is_written_as_text():
     who = uuid4()
     assert Session(user=who).to_dict()["user"] == str(who)

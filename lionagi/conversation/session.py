@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import contextlib
 from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable, Mapping
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 from uuid import UUID
 
 from pydantic import (
@@ -22,7 +22,7 @@ from lionagi.ln import is_coro_func
 from lionagi.ln._utils import quick_factory
 from lionagi.ln.concurrency import Lock
 from lionagi.protocols.generic import ID
-from lionagi.protocols.generic.element import Element, _set_aside
+from lionagi.protocols.generic.element import Element
 from lionagi.protocols.messages import RoledMessage, SenderRecipient, System
 
 from ._saved import made, stored
@@ -94,6 +94,8 @@ class Session(Element):
     the first of them when it is left out, and a new one when there is none. `store` keeps the record of every
     flow, and of what the Branches do in it and beside it, in memory when none is given.
     """
+
+    _FIELDS_IN_1X: ClassVar[tuple[str, ...]] = ("content", "embedding")
 
     default_branch: Branch | None = None
     name: str = "Session"
@@ -482,8 +484,7 @@ class Session(Element):
         Each Branch is read as `Branch.from_dict` reads it. The hooks, the events, the memory, the
         store and the registered operations are not stored.
         """
-        # a Session of 1.x had these two fields and no use for them
-        known = _set_aside(cls, stored(cls, data, _1X), "content", "embedding")
+        known = cls._without_1x_fields(stored(cls, data, _1X))
         if (held := known.get("branches")) is not None:
             known["branches"] = branches = _read_branches(held)
             if isinstance(default := known.get("default_branch"), str | UUID):

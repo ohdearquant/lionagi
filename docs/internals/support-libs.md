@@ -36,8 +36,8 @@ No class is registered. `get_class` resolves a name in this order:
 Any other name raises `ValueError`. A name with an empty part (`.Foo`, `pkg.`, `pkg..Foo`)
 is refused before any import. When a dotted name under an allowed prefix fails to load and
 no later step resolves it, the error says why loading failed and is chained from that error.
-`Element.from_dict` accepts only an Element subclass from this lookup and raises
-`ValueError` otherwise. It looks for no class when the saved name is that of the class it
+`from_dict` accepts from this lookup only the class it was called on or a subclass of
+it, so `Element.from_dict` takes any Element, and raises `ValueError` otherwise. It looks for no class when the saved name is that of the class it
 was called on.
 
 The error gives the remedy that fits the name:
