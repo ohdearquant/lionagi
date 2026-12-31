@@ -51,6 +51,7 @@ from lionagi.protocols.action.manager import ActionManager
 from lionagi.protocols.action.tool import Tool
 from lionagi.protocols.generic.element import Element
 from lionagi.protocols.generic.event import EventStatus
+from lionagi.protocols.generic.log import Log
 from lionagi.protocols.generic.pile import Pile
 from lionagi.protocols.generic.progression import Progression, prog
 from lionagi.protocols.graph.edge import Edge
@@ -529,15 +530,9 @@ async def keeping_the_reply_of_communicate():
 
 
 @use("cache-control")
-async def keeping_the_reply_of_interpret():
-    await a_branch().interpret("hi", cache_control=True)  # said
-
-
-@use("cache-control")
 async def keeping_the_reply_of_a_call_it_makes():
-    branch = a_branch(text("asked better"), text('{"analysis": "one", "extension_needed": false}'))
-    asked = {"interpret": True, "interpret_kwargs": {"cache_control": True}}
-    await branch.ReAct({"instruction": "go"}, **asked)  # said
+    branch = a_branch(text('{"analysis": "one", "extension_needed": false}'), text("done"))
+    await branch.ReAct({"instruction": "go"}, response_kwargs={"cache_control": True})  # said
 
 
 @use("cache-control")
@@ -545,11 +540,91 @@ async def keeping_one_reply():
     await a_branch().chat("hi", cache_control=True)  # said
 
 
-@use("api-log")
-async def reading_the_log_of_a_call():
-    branch = a_branch()
-    await branch.chat("hi")
-    branch.logs  # said
+INTERPRETS = {"operation": "ReAct"}
+
+
+@use("react-interpret", names="interpret=", **INTERPRETS)
+async def asking_for_a_clearer_prompt():
+    branch = a_branch(
+        text("clearer"), text('{"analysis": "one", "extension_needed": false}'), text("done")
+    )
+    await branch.ReAct({"instruction": "go"}, interpret=True)  # said
+
+
+@use("react-interpret", names="interpret=, interpret_domain=, interpret_style=", **INTERPRETS)
+async def asking_for_a_clearer_prompt_of_a_kind():
+    branch = a_branch(
+        text("clearer"), text('{"analysis": "one", "extension_needed": false}'), text("done")
+    )
+    how = {"interpret_domain": "law", "interpret_style": "short"}
+    await branch.ReAct({"instruction": "go"}, interpret=True, **how)  # said
+
+
+@use(
+    "react-interpret",
+    names="interpret=, interpret_sample=, interpret_model=, interpret_kwargs=",
+    operation="ReActStream",
+)
+async def asking_for_a_clearer_prompt_as_it_goes():
+    branch = a_branch(text('{"analysis": "one", "extension_needed": false}'), text("done"))
+    how = {"interpret_model": a_model(), "interpret_sample": "so", "interpret_kwargs": {"n": 1}}
+    async for _ in branch.ReActStream({"instruction": "go"}, interpret=True, **how):  # said
+        pass
+
+
+@use("method", name="Branch.interpret", instead=_removed.METHODS["Branch.interpret"])
+async def an_operation_that_leaves_by_its_name():
+    session = Session(default_branch=a_branch())
+    await session.run_operation("interpret", text="go")  # said
+
+
+@use("operate-middle", names="middle=", operation="operate")
+async def a_middle_of_its_own():
+    async def middle(branch, instruction, *_, **__):
+        return "answered"
+
+    await a_branch().operate(instruction="go", middle=middle)  # said
+
+
+@use("branch-logs", names="log_config=, logs=")
+def logs_of_a_branch():
+    logs = [Log(content={"function": "add"})]
+    Branch(chat_model=a_model(), log_config={"auto_save_on_exit": False}, logs=logs)  # said
+
+
+@use("branch-logs", names="log_config=")
+def logs_of_a_branch_a_session_makes():
+    session = Session(default_branch=a_branch())
+    session.new_branch(chat_model=a_model(), log_config={"auto_save_on_exit": False})  # said
+
+
+@use("lion-system-message")
+def the_prompt_of_lionagis_own():
+    Branch(chat_model=a_model(), system="Be short.", use_lion_system_message=True)  # said
+
+
+@use("log-settings", names="LOG_CAPACITY, LOG_PERSIST_DIR")
+def the_settings_of_the_logs():
+    given = AppSettings(LOG_PERSIST_DIR=None, LOG_CAPACITY=5)
+    with (
+        mock.patch("lionagi.config.settings", given),
+        mock.patch("lionagi.session.branch.settings", given),
+    ):
+        Branch(chat_model=a_model())  # said
+
+
+@use("branch-to-dict", names="include_logs=")
+def saving_without_the_logs():
+    a_branch().to_dict(include_logs=False)  # said
+
+
+@use(
+    "branch-to-dict",
+    names="include_request_options=, include_log_config=, include_processor_config=",
+)
+def saving_what_only_1_x_has():
+    more = ("include_request_options", "include_log_config", "include_processor_config")
+    a_branch().to_dict(**dict.fromkeys(more, True))  # said
 
 
 @use("run-own-tools")
@@ -619,7 +694,7 @@ async def the_function_of_a_run():
         pass
 
 
-@use("operation-module", name="run_and_collect", method="operate")
+@use("operate-middle", names="middle=", operation="operate")
 async def a_run_as_the_middle_of_operate():
     from lionagi.operations.run.run import run_and_collect
 
@@ -629,8 +704,9 @@ async def a_run_as_the_middle_of_operate():
 @use("operation-module", name="chat", method="chat")
 async def the_function_of_a_chat():
     from lionagi.operations.chat.chat import chat
-    from lionagi.operations.types import ChatParam
 
+    with unwarned():
+        from lionagi.operations.types import ChatParam
     branch = a_branch()
     await chat(branch, "hi", ChatParam())  # said
 
@@ -1528,7 +1604,8 @@ def test_a_use_is_said_once_at_its_line(key, names, program):
 
 def test_each_removal_has_a_use():
     # each `method` has its program in METHODS_THAT_LEAVE
-    assert {use.values[0] for use in USES} | {"method"} == set(REMOVED)
+    # and each fixture in the test of the fixtures
+    assert {use.values[0] for use in USES} | {"testing-fixture"} == set(REMOVED)
 
 
 def _names(package):
@@ -1631,11 +1708,9 @@ def test_what_stays_beside_the_data_classes_is_not_said():
         from lionagi.protocols.action.tool import Tool  # noqa: F401
         from lionagi.protocols.generic import (  # noqa: F401
             ID,
-            DataLogger,
             Element,
             EventStatus,
             Execution,
-            Log,
         )
         from lionagi.protocols.generic.element import validate_order  # noqa: F401
         from lionagi.protocols.generic.event import EventStatus as Status  # noqa: F401
@@ -1647,6 +1722,15 @@ def test_what_stays_beside_the_data_classes_is_not_said():
 A_FIELD = (
     "declare the field in a pydantic class and pass the class as response_format=; in 2.0.0 field_models= "
     "takes such a class too"
+)
+_LOGS = (
+    "read the calls of a model from the store of the Branch, which 2.0.0 has as branch.actor.store, and write "
+    "logs of your own with logging"
+)
+_PATH = "use pathlib.Path, and make its folder with mkdir(parents=True, exist_ok=True)"
+_CONTROL = (
+    'call branch.control("cancel"), ("break") or ("continue") in 2.0.0, which has the class in '
+    "lionagi.conversation"
 )
 A_FORM = "write a pydantic class, or make one with pydantic.create_model"
 # What a program is told for each kind of name that leaves with the hook bus, the signals and the observer, the helpers
@@ -1703,7 +1787,78 @@ TOLD = [
         "register tools with branch.register_tools and read them from branch.tools, which 2.0.0 has",
     ),
     ("lionagi.protocols.action.manager", "load_mcp_tools", "import it from lionagi"),
-    ("lionagi.protocols.generic.log", "LogManager", "use DataLogger, of which it is another name"),
+    *(
+        (module, name, _LOGS)
+        for module in ("lionagi.protocols.generic", "lionagi.protocols.generic.log")
+        for name in ("DataLogger", "DataLoggerConfig", "Log")
+    ),
+    ("lionagi.protocols.generic.log", "LogManager", _LOGS),
+    ("lionagi.protocols.generic.log", "redact_binary_content", "lionagi 1.x keeps it"),
+    ("lionagi.protocols.types", "Log", _LOGS),
+    *(
+        (module, name, _PATH)
+        for module, name in (
+            ("lionagi.ln", "create_path"),
+            ("lionagi.ln", "acreate_path"),
+            ("lionagi.utils", "create_path"),
+        )
+    ),
+    *(
+        ("lionagi.session.control", name, _CONTROL)
+        for name in ("LoopBreak", "LoopControl", "LoopDirective")
+    ),
+    *(
+        (f"lionagi.operations.{path}", name, f"call Branch.{method}, with the same arguments")
+        for path, name, method in (
+            ("act.act", "act", "act"),
+            ("act.act", "prepare_act_kw", "act"),
+            ("communicate.communicate", "communicate", "communicate"),
+            ("communicate.communicate", "prepare_communicate_kw", "communicate"),
+            ("operate.operate", "operate", "operate"),
+            ("operate.operate", "prepare_operate_kw", "operate"),
+            ("parse.parse", "parse", "parse"),
+            ("parse.parse", "prepare_parse_kws", "parse"),
+            ("ReAct.ReAct", "ReAct", "ReAct"),
+            ("ReAct.ReAct", "ReActStream", "ReActStream"),
+            ("ReAct.ReAct", "prepare_react_kw", "ReAct"),
+        )
+    ),
+    *(
+        ("lionagi.operations.interpret.interpret", name, _removed.METHODS["Branch.interpret"])
+        for name in ("interpret", "prepare_interpret_kw")
+    ),
+    ("lionagi.operations.ReAct.ReAct", "ReAct_v1", "call Branch.ReAct"),
+    (
+        "lionagi.operations.ReAct.ReAct",
+        "handle_field_models",
+        "give the forms to Branch.operate with field_models=",
+    ),
+    (
+        "lionagi.operations.ReAct.utils",
+        "ReActAnalysis",
+        "in 2.0.0, import it from lionagi.operations.react",
+    ),
+    *(
+        (
+            "lionagi.operations.types",
+            name,
+            "give the arguments by name to the method of the Branch",
+        )
+        for name in ("ActionParam", "ChatParam", "InterpretParam", "MorphParam", "ParseParam")
+    ),
+    ("lionagi.operations.types", "Middle", REMOVED["operate-middle"][1]),
+    ("lionagi.operations.parse", "ParseFailureKind", "import it from lionagi.operations.types"),
+    (
+        "lionagi.operations.schema.json_structure",
+        "JsonStructure",
+        "import it from lionagi.operations.schema",
+    ),
+    ("lionagi.testing", "MockElement", "write a subclass of Element in the test"),
+    (
+        "lionagi.testing.loaders",
+        "load_test_data",
+        "keep the data in a file of your own and read it with json.loads",
+    ),
     ("lionagi.protocols.graph", "create_node", "lionagi 1.x keeps it"),
     ("lionagi.protocols.flow_requests", "SPAWN_ALLOWED_OPERATIONS", "lionagi 1.x keeps it"),
     (
@@ -1851,10 +2006,12 @@ _WITH_THE_HOOK_BUS = (
     "lionagi.protocols.action.gate",
     "lionagi.protocols.action.tool_hooks",
     "lionagi.protocols.flow_requests",
+    "lionagi.protocols.generic",
     "lionagi.protocols.graph",
     "lionagi.session.observer",
     "lionagi.session.signal",
     "lionagi.settings",
+    "lionagi.testing",
 )
 
 
@@ -1987,6 +2144,38 @@ def test_a_fixture_that_goes_is_said_when_a_test_asks_for_it(request, name):
     assert f"removes lionagi.testing.pytest_plugin.{name}: " in str(warning.message)
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        "async_helpers",
+        "validation_helpers",
+        "test_data_helpers",
+        "test_data_loader",
+        "sample_conversation_data",
+        "sample_api_responses",
+        "sample_error_scenarios",
+        "test_messages",
+        "test_payload",
+        "performance_benchmark",
+    ],
+)
+def test_a_fixture_any_test_can_have_of_its_own_is_said(request, name):
+    from lionagi.testing import pytest_plugin
+
+    # pytest makes a fixture once in its scope, and the project has some of these names of its own
+    fixture = inspect.unwrap(getattr(pytest_plugin, name))
+    fixture = getattr(fixture, "_get_wrapped_function", lambda: fixture)()
+    with unwarned():
+        given = {n: pytest_plugin.TestDataLoader() for n in inspect.signature(fixture).parameters}
+        if "test_data_helpers" in given:
+            given["test_data_helpers"] = pytest_plugin.TestDataHelpers
+    [warning] = heard(lambda: fixture(**given) and None)
+    assert str(warning.message) == (
+        f"lionagi 2.0.0 removes the fixture {name} of lionagi.testing.pytest_plugin: "
+        "write a fixture of your own."
+    )
+
+
 def test_a_fixture_that_stays_is_not_said(request):
     assert not heard(lambda: request.getfixturevalue("scripted_branch") and None)
 
@@ -1997,6 +2186,7 @@ ON = "subscribe to the kind of event with session.on, which 2.0.0 has"
 BEFORE = "check a tool call before it runs with session.before, which 2.0.0 has"
 REGISTER = "register the function with session.before, session.after or session.on, which 2.0.0 has"
 STORE = "subscribe with session.on, and read what each run did from the store of the Session, which 2.0.0 has"
+WRITTEN = "leave it out; in 2.0.0 Branch(store=...) writes each call of a model as it is made"
 TELL = "tell an event of your own with branch.actor.bus.emit, which 2.0.0 has"
 FIELDS = "declare a subclass of Node with the fields you want, and set them"
 
@@ -2009,6 +2199,11 @@ def an_operation():
     operation = Operation(operation="chat", parameters={})
     operation.execution.status = EventStatus.COMPLETED
     return operation
+
+
+async def entering(branch):
+    async with branch:
+        pass
 
 
 async def starting_a_task():
@@ -2052,6 +2247,27 @@ METHODS_THAT_LEAVE = {
     "Branch.on_message_added": (
         lambda s, b: b.on_message_added,
         "give the Branch a function with on_turn=, which 2.0.0 has",
+    ),
+    "Branch.logs": (
+        lambda s, b: b.logs,
+        "read the calls of a model from the store of the Branch, which 2.0.0 has as branch.actor.store, "
+        "and those of tools from Branch.messages",
+    ),
+    "Branch.dump_logs": (lambda s, b: b.dump_logs(), WRITTEN),
+    "Branch.adump_logs": (lambda s, b: b.adump_logs(), WRITTEN),
+    "async with Branch": (lambda s, b: entering(b), WRITTEN),
+    "Branch.aclone": (lambda s, b: b.aclone(), "call clone"),
+    "Branch.interpret": (
+        lambda s, b: b.interpret("go"),
+        "ask for a clearer prompt with Branch.chat, and give the answer as the instruction",
+    ),
+    "Branch.mdls.registry": (
+        lambda s, b: b.mdls.registry,
+        "read Branch.chat_model and Branch.parse_model",
+    ),
+    "Branch.mdls.shutdown": (
+        lambda s, b: b.mdls.shutdown(),
+        "leave it out; in 2.0.0 there is nothing to shut down",
     ),
     "Node.touch": (lambda s, b: Node(content=1).touch(), FIELDS),
     "Node.soft_delete": (lambda s, b: Kept(content=1).soft_delete(), FIELDS),
@@ -2102,6 +2318,17 @@ def test_a_method_that_leaves_is_said_once_where_a_program_uses_it(name):
     [warning] = heard(program)
     assert str(warning.message) == f"lionagi 2.0.0 removes {name}: {instead}."
     assert warning.filename == __file__
+
+
+def test_the_registry_of_models_may_still_be_set():
+    branch, model = a_branch(), a_model()
+
+    def program():
+        branch.mdls.registry = {"chat": model}
+
+    [warning] = heard(program)
+    assert " removes Branch.mdls.registry: " in str(warning.message)
+    assert branch.chat_model is model
 
 
 def test_a_class_of_the_programs_own_is_not_taken_for_a_model_call():
@@ -2197,11 +2424,10 @@ async def an_answer_in_a_form():
     class Answer(BaseModel):
         value: int
 
-    branch = a_branch(text('{"value": 1}'), text('{"value": 2}'), text("asked better"))
+    branch = a_branch(text('{"value": 1}'), text('{"value": 2}'))
     await branch.operate(instruction="go", response_format=Answer, reason=False)
     await branch.communicate("go", response_format=Answer)
     await branch.parse('{"value": 3}', response_format=Answer)
-    await branch.interpret("go")
 
 
 @kept
@@ -2234,10 +2460,20 @@ async def the_tools_of_a_server():
 
 
 @kept
-async def the_logs_of_tools():
+async def loads_what_1_x_saved_with_its_logs():
     branch = a_branch(tools=[add])
     await branch.act({"function": "add", "arguments": {"a": 1}})
-    assert len(branch.logs) == 1
+    with unwarned():
+        saved = branch.to_dict(include_log_config=True)
+    assert saved["logs"] and saved["log_config"]
+    model = branch.chat_model
+    Branch.from_dict(saved, chat_model=model, parse_model=model)
+
+
+@kept
+async def splits_a_branch():
+    session = Session(default_branch=a_branch())
+    await session.asplit(session.default_branch)
 
 
 @kept
@@ -2612,4 +2848,8 @@ class _Odd:
 def test_a_check_takes_whatever_it_is_given(model):
     branch, odd = a_branch(), object()
     given = {"interpret_kwargs": odd, "response_kwargs": 3, "middle": odd, "temperature": odd}
-    assert heard(lambda: _removed.check_call(branch, "ReAct", given, imodel=model)) == []
+    said = heard(lambda: _removed.check_call(branch, "ReAct", given, imodel=model))
+    assert [str(w.message).partition(":")[0] for w in said] == [
+        "lionagi 2.0.0 removes interpret_kwargs= of Branch.ReAct",
+        "lionagi 2.0.0 removes middle= of Branch.ReAct",
+    ]

@@ -1,6 +1,7 @@
 # Copyright (c) 2023-2025, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
+from lionagi._removed import warn_method
 from lionagi.ln import is_same_dtype
 from lionagi.ln.concurrency import gather
 from lionagi.protocols._concepts import Manager
@@ -12,7 +13,7 @@ class iModelManager(Manager):  # noqa: N801 — mirrors iModel naming
     def __init__(self, *args: iModel, **kwargs):
         super().__init__()
 
-        self.registry: dict[str, iModel] = {}
+        self._registry: dict[str, iModel] = {}
         if args:
             if not is_same_dtype(args, iModel):
                 raise TypeError("Input models are not instances of iModel")
@@ -24,16 +25,26 @@ class iModelManager(Manager):  # noqa: N801 — mirrors iModel naming
                 self.register_imodel(name, model)
 
     @property
+    def registry(self) -> dict[str, iModel]:
+        warn_method("Branch.mdls.registry")
+        return self._registry
+
+    @registry.setter
+    def registry(self, value: dict[str, iModel]) -> None:
+        warn_method("Branch.mdls.registry")
+        self._registry = value
+
+    @property
     def chat(self) -> iModel | None:
-        return self.registry.get("chat", None)
+        return self._registry.get("chat", None)
 
     @property
     def parse(self) -> iModel | None:
-        return self.registry.get("parse", None)
+        return self._registry.get("parse", None)
 
     def register_imodel(self, name: str, model: iModel):
         if isinstance(model, iModel):
-            self.registry[name] = model
+            self._registry[name] = model
         else:
             raise TypeError("Input model is not an instance of iModel")
 
@@ -43,6 +54,7 @@ class iModelManager(Manager):  # noqa: N801 — mirrors iModel naming
         import asyncio
         import logging
 
+        warn_method("Branch.mdls.shutdown")
         log = logging.getLogger("lionagi.service")
 
         async def _close_one(name: str, model: iModel) -> None:
@@ -63,9 +75,9 @@ class iModelManager(Manager):  # noqa: N801 — mirrors iModel naming
                     exc_info=True,
                 )
 
-        if not self.registry:
+        if not self._registry:
             return
         await gather(
-            *(_close_one(name, model) for name, model in self.registry.items()),
+            *(_close_one(name, model) for name, model in self._registry.items()),
             return_exceptions=True,
         )

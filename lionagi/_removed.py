@@ -35,10 +35,11 @@ __all__ = (
     "NEW_ON_BRANCH",
     "REMOVED",
     "OldAttribute",
+    "check_branch",
     "check_call",
     "check_in",
+    "check_log_settings",
     "check_loop",
-    "check_logs",
     "check_model",
     "check_observed",
     "check_saved_model",
@@ -112,10 +113,6 @@ REMOVED: dict[str, tuple[str, str]] = {
     "token-usage": (
         "include_token_usage_to_model=True",
         "leave it out; it changes the request at every call, so a provider's prompt cache never applies",
-    ),
-    "api-log": (
-        "the request a Log of a model call holds",
-        "read what was asked and answered from Branch.messages",
     ),
     # ADR-0158 Amendment 1
     "imodel-provider": (
@@ -275,6 +272,33 @@ REMOVED: dict[str, tuple[str, str]] = {
         "looping over Graph.{name}",
         "loop over Graph.{name}.values(), since in 2.0.0 it is a dict by id and looping over it gives the ids",
     ),
+    # ADR-0162 Amendment 4
+    "branch-logs": (
+        "{names} of Branch",
+        "leave it out; in 2.0.0 Branch(store=...) writes each call of a model as it is made",
+    ),
+    "log-settings": (
+        "the settings of the logs, here {names}",
+        "unset them; in 2.0.0 Branch(store=...) writes each call of a model as it is made",
+    ),
+    "branch-to-dict": ("{names} of Branch.to_dict", "leave it out"),
+    "lion-system-message": (
+        "use_lion_system_message= of Branch",
+        "leave it out, and write what the model needs to know in system=",
+    ),
+    "testing-fixture": (
+        "the fixture {name} of lionagi.testing.pytest_plugin",
+        "write a fixture of your own",
+    ),
+    # ADR-0163 Amendment 1
+    "operate-middle": (
+        "{names} of Branch.{operation}",
+        "call a function of your own that takes the Branch, or register it with Session.register_operation",
+    ),
+    "react-interpret": (
+        "{names} of Branch.{operation}",
+        "ask for a clearer prompt with Branch.chat first, and give the answer as the instruction",
+    ),
     # #6069
     "from-dict-other": (
         "loading saved data of a {named} with {asked}.from_dict",
@@ -338,6 +362,15 @@ _QUEUE = "pass the items between two tasks with an asyncio.Queue, or give one Br
 _MESSAGES = (
     "read and change the messages of a Branch through branch.msgs, which has get, add, remove, set_system and "
     "clear in 2.0.0"
+)
+_LOGS = (
+    "read the calls of a model from the store of the Branch, which 2.0.0 has as branch.actor.store, and write "
+    "logs of your own with logging"
+)
+_PATH = "use pathlib.Path, and make its folder with mkdir(parents=True, exist_ok=True)"
+_CONTROL = (
+    'call branch.control("cancel"), ("break") or ("continue") in 2.0.0, which has the class in '
+    "lionagi.conversation"
 )
 # By the module a program takes it from, or a package that module is in, what to use instead of a name. `*` is any
 # other name there.
@@ -403,7 +436,7 @@ LEFT: dict[str, dict[str, str]] = {
         **_from("lionagi.protocols.generic.element", "Element", "ID", "validate_order"),
         "Event": _EVENT,
         **_from("lionagi.protocols.generic.event", "EventStatus", "Execution"),
-        **_from("lionagi.protocols.generic.log", "DataLogger", "DataLoggerConfig", "Log"),
+        **dict.fromkeys(("DataLogger", "DataLoggerConfig", "Log"), _LOGS),
         "Pile": _COLLECTION,
         **dict.fromkeys(("Executor", "Processor"), _EXECUTOR),
         **dict.fromkeys(("Progression", "prog"), _IDS),
@@ -468,7 +501,6 @@ LEFT: dict[str, dict[str, str]] = {
         **_from(
             "lionagi.ln",
             "copy",
-            "create_path",
             "import_module",
             "is_coro_func",
             "is_import_installed",
@@ -490,6 +522,7 @@ LEFT: dict[str, dict[str, str]] = {
             "Unset",
             "UnsetType",
         ),
+        "create_path": _PATH,
         "LIONAGI_HOME": "read the environment variable LIONAGI_HOME, or take ~/.lionagi when it is not set",
         "UNDEFINED": "use Undefined of lionagi.ln.types",
         "get_bins": _STAYS,
@@ -515,6 +548,7 @@ _PROJECT = "2.0.0 reads the user's settings.toml, and no settings file of a proj
 _SIGNAL_HANDLERS = "use loop.add_signal_handler of asyncio"
 _CHECK = "write a function that takes the value and returns True or False"
 
+_WRITTEN = "leave it out; in 2.0.0 Branch(store=...) writes each call of a model as it is made"
 _NODE = "declare a subclass of Node with the fields you want, and set them"
 
 # What to use instead of each method and property that leaves a class which stays (ADR-0161, ADR-0162).
@@ -532,6 +566,15 @@ METHODS: dict[str, str] = {
     "Branch.emit": "tell an event of your own with branch.actor.bus.emit, which 2.0.0 has",
     "Branch.emit_and_log": "tell an event of your own with branch.actor.bus.emit, which 2.0.0 has",
     "Branch.drain_signals": "wait for the events with branch.actor.bus.drain, which 2.0.0 has",
+    "Branch.logs": "read the calls of a model from the store of the Branch, which 2.0.0 has as branch.actor.store, "
+    "and those of tools from Branch.messages",
+    "Branch.dump_logs": _WRITTEN,
+    "Branch.adump_logs": _WRITTEN,
+    "async with Branch": _WRITTEN,
+    "Branch.aclone": "call clone",
+    "Branch.interpret": "ask for a clearer prompt with Branch.chat, and give the answer as the instruction",
+    "Branch.mdls.registry": "read Branch.chat_model and Branch.parse_model",
+    "Branch.mdls.shutdown": "leave it out; in 2.0.0 there is nothing to shut down",
     "Branch.on_message_added": "give the Branch a function with on_turn=, which 2.0.0 has",
     "Node.touch": _NODE,
     "Node.soft_delete": _NODE,
@@ -601,6 +644,7 @@ LEFT["lionagi.session"].update(
         "SessionObserver": _OBSERVER,
         "ToolInvocation": _GATE,
         "OUTBOX": _EXCHANGE,
+        **dict.fromkeys(("LoopBreak", "LoopControl", "LoopDirective"), _CONTROL),
     }
 )
 LEFT["lionagi.protocols.action.manager"] = {
@@ -616,8 +660,10 @@ LEFT["lionagi.protocols.action.tool_hooks"] = {
 LEFT["lionagi.protocols.flow_requests"] = {"SPAWN_ALLOWED_OPERATIONS": _STAYS}
 LEFT["lionagi.protocols.generic"].update(
     {
-        "LogManager": "use DataLogger, of which it is another name",
-        "LogManagerConfig": "use DataLoggerConfig, of which it is another name",
+        **dict.fromkeys(
+            ("DataLogger", "DataLoggerConfig", "Log", "LogManager", "LogManagerConfig"), _LOGS
+        ),
+        "redact_binary_content": _STAYS,
     }
 )
 LEFT["lionagi.protocols.graph"] = dict.fromkeys(("NodeConfig", "create_node"), _STAYS)
@@ -717,7 +763,7 @@ LEFT["lionagi.ln"].update(
         "maybe_await": "await the value when inspect.isawaitable says it can be",
         "move_on_at": "use asyncio.timeout_at, and catch the TimeoutError it raises",
         "race": "use asyncio.wait with return_when=asyncio.FIRST_COMPLETED",
-        "acreate_path": "use create_path of lionagi.ln",
+        **dict.fromkeys(("acreate_path", "create_path"), _PATH),
         "fuzzy_validate_pydantic": "use fuzzy_validate_mapping of lionagi.ln, then model_validate of the model",
         "get_orjson_default": "use get_json_default of lionagi.ln, which 2.0.0 has",
         "retry": "write the loop, and catch what you retry on",
@@ -834,7 +880,60 @@ LEFT["lionagi.operations"] = {
     "Operative": "pass a pydantic class as response_format=",
     "Step": "call Branch.operate with reason=, actions= and a pydantic class as response_format=",
     "Structure": "use JsonStructure of lionagi.operations.schema over a pydantic class that has the fields",
+    # ADR-0163 Amendment 1
+    **{
+        name: f"call Branch.{name}, with the same arguments"
+        for name in ("ReAct", "ReActStream", "act", "communicate", "operate")
+    },
+    **{
+        prepare: f"call Branch.{name}, with the same arguments"
+        for prepare, name in {
+            "prepare_act_kw": "act",
+            "prepare_communicate_kw": "communicate",
+            "prepare_operate_kw": "operate",
+            "prepare_react_kw": "ReAct",
+        }.items()
+    },
+    **dict.fromkeys(("interpret", "prepare_interpret_kw"), METHODS["Branch.interpret"]),
+    "ReAct_v1": "call Branch.ReAct",
+    "handle_field_models": "give the forms to Branch.operate with field_models=",
+    **dict.fromkeys(
+        ("ActionParam", "ChatParam", "InterpretParam", "MorphParam", "ParseParam"),
+        "give the arguments by name to the method of the Branch",
+    ),
+    "Middle": REMOVED["operate-middle"][1],
+    **dict.fromkeys(
+        ("Analysis", "ReActAnalysis"), "in 2.0.0, import it from lionagi.operations.react"
+    ),
+    **dict.fromkeys(("legacy_fallback_text", "legacy_stream_text"), _STAYS),
 }
+LEFT["lionagi.operations.parse"] = {
+    **_from("lionagi.operations.types", "ParseFailureKind"),
+    **dict.fromkeys(("parse", "prepare_parse_kws"), "call Branch.parse, with the same arguments"),
+}
+LEFT["lionagi.operations.schema.json_structure"] = _from(
+    "lionagi.operations.schema", "JsonStructure"
+)
+# ADR-0162 Amendment 4
+LEFT["lionagi.testing"] = {
+    "AsyncTestHelpers": "wait with asyncio.timeout, asyncio.sleep and asyncio.gather in the test",
+    "MockElement": "write a subclass of Element in the test",
+    **dict.fromkeys(
+        ("TestDataHelpers", "ValidationHelpers"), "write an assert, or a function of your own"
+    ),
+    **dict.fromkeys(
+        (
+            "TestDataLoader",
+            "get_api_response",
+            "get_conversation",
+            "get_error_scenario",
+            "load_test_data",
+        ),
+        "keep the data in a file of your own and read it with json.loads",
+    ),
+}
+# pytest reads each name of the plugin; a fixture is said when a test asks for it
+LEFT["lionagi.testing.pytest_plugin"] = {}
 LEFT["lionagi.settings"] = dict.fromkeys(
     (
         "check_project_settings_file",
@@ -1368,6 +1467,18 @@ _ARGUMENTS = {
     "operative": "operate-operative",
     "exclude_fields": "operate-operative",
     "verbose_analysis": "react-verbose",
+    "middle": "operate-middle",
+    **dict.fromkeys(
+        (
+            "interpret",
+            "interpret_domain",
+            "interpret_kwargs",
+            "interpret_model",
+            "interpret_sample",
+            "interpret_style",
+        ),
+        "react-interpret",
+    ),
 }
 _OPERATIONS = (
     "chat",
@@ -1409,10 +1520,14 @@ def check_call(
         return
     if getattr(type(branch), "_over_runtime", False):  # a Branch of 2.0.0 refuses them itself
         return
+    if operation == "interpret":  # it leaves whole
+        name = "Branch.interpret"
+        warn_removed("method", passed_on=True, name=name, instead=METHODS[name])
+        return
     given = {**given, **arguments}
-    for name in ("response_kwargs", "interpret_kwargs"):  # arguments of the calls it makes
-        if isinstance(nested := given.get(name), Mapping):
-            given = {**nested, **given}
+    # arguments of the calls it makes
+    if isinstance(nested := given.get("response_kwargs"), Mapping):
+        given = {**nested, **given}
     found = _by_key(
         _ARGUMENTS, {name: value or None for name, value in given.items() if name in _ARGUMENTS}
     )
@@ -1420,11 +1535,7 @@ def check_call(
         found.setdefault("react-verbose", []).append("verbose_action")
     for key, names in found.items():
         warn_removed(key, passed_on=True, names=_shown(names), operation=operation)
-    middle = str(getattr(given.get("middle"), "__module__", ""))
-    if middle.startswith(("lionagi.operations.run", "lionagi.operations.chat")):
-        name = given["middle"].__name__
-        warn_removed("operation-module", passed_on=True, name=name, method="operate")
-    for name in ("imodel", "chat_model", "analysis_model", "interpret_model"):
+    for name in ("imodel", "chat_model", "analysis_model"):
         if (model := given.get(name)) is not None:
             break
     else:
@@ -1436,13 +1547,22 @@ def check_call(
         _check_options(options, endpoint, run=operation == "run")
 
 
-def check_logs(logs: Iterable[Any]) -> None:
-    """Says it when a program reads logs of which one holds the request of a model call."""
-    if listening(skip=2) and any(
-        isinstance(log.content, dict) and log.content.keys() >= {"payload", "execution"}
-        for log in logs
-    ):
-        warn_removed("api-log", skip=2)
+def check_branch(given: Mapping[str, Any]) -> None:
+    """Says what a program gives a new Branch that 2.0.0 does not have. A Branch that is loaded gives it to itself."""
+    names = [name for name in ("log_config", "logs") if given.get(name) is not None]
+    if names:
+        warn_removed("branch-logs", skip=2, names=_shown(names))
+    if given.get("use_lion_system_message"):
+        warn_removed("lion-system-message", skip=2)
+
+
+def check_log_settings() -> None:
+    """Says the settings of the logs that are set where a program makes a Branch, which reads them."""
+    from lionagi.config import settings
+
+    names = sorted(name for name in settings.model_fields_set if name.startswith("LOG_"))
+    if names:
+        warn_removed("log-settings", passed_on=True, names=", ".join(names))
 
 
 def check_observed(keys: Iterable[Any]) -> None:
