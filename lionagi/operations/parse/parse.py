@@ -1,112 +1,37 @@
 # Copyright (c) 2023-2025, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
-import logging
 from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel
 from pydantic import ValidationError as PydanticValidationError
 
 from lionagi._errors import InputTokenCapError, RequestRefusedError
-from lionagi.ln import (
-    AlcallParams,
-    extract_json,
-    fuzzy_validate_mapping,
-    is_pydantic_model_class,
-    to_list,
-)
+from lionagi.ln import extract_json, is_pydantic_model_class, to_list
 from lionagi.ln.fuzzy import FuzzyMatchKeysParams
-from lionagi.ln.types import Undefined
 from lionagi.operations.schema.json_structure import JsonStructure
 from lionagi.protocols.messages import AssistantResponse
 
+from .._asking import form_of, parse_error, reader, turns_of, unparsed
 from .._defaults import get_default_parse_call as get_default_call
 from .._guards import refuse_operable
+from .._matching import read_fields
 from ..types import (
     ExtractionError,
     HandleValidation,
     ParseError,
     ParseParam,
     SchemaRejectedError,
-    UnparsedResponse,
 )
 
 if TYPE_CHECKING:
     from lionagi.conversation import Branch
 
 
-logger = logging.getLogger(__name__)
-
-_BASE_REFORMAT_GUIDANCE = "follow the required response format, using the model schema as a guide"
-
 # Validation errors list every offending field; keep the tail out of the prompt.
 _MAX_REPORTED_ERROR_CHARS = 800
 
-
-class _ReformatAttempts:
-    """Per-attempt framing for the reformat turn.
-
-    Every reformat turn is a repair of the *same* text, so without this the
-    retry loop reissues a byte-identical request; on a deterministic engine
-    (temperature 0) that cannot produce a different answer, and the caller pays
-    for each repetition. Each turn instead reports the failure that preceded
-    it, so the request differs and the model is told what to fix.
-    """
-
-    __slots__ = ("count", "last_error", "last_exc")
-
-    def __init__(self) -> None:
-        self.count = 0
-        self.last_error: str | None = None
-        self.last_exc: Exception | None = None
-
-    def record_failure(self, exc: Exception) -> None:
-        message = str(exc).strip() or type(exc).__name__
-        if len(message) > _MAX_REPORTED_ERROR_CHARS:
-            message = message[:_MAX_REPORTED_ERROR_CHARS] + " …(truncated)"
-        self.last_error = message
-        self.last_exc = exc
-
-    def failure_kind(self) -> str:
-        """Classify the last failure; unclassified causes count as extraction."""
-        return self.last_exc.kind if isinstance(self.last_exc, ParseError) else "extraction"
-
-    def as_unparsed(self, text: str) -> UnparsedResponse:
-        """Wrap the raw text with why it could not be parsed."""
-        exc = self.last_exc
-        return UnparsedResponse(
-            text,
-            failure_kind=self.failure_kind(),
-            validation_error=(
-                exc.validation_error if isinstance(exc, SchemaRejectedError) else None
-            ),
-            reason=self.last_error,
-        )
-
-    def guidance(self) -> str:
-        self.count += 1
-        parts = [_BASE_REFORMAT_GUIDANCE]
-        if self.last_error:
-            parts.append(
-                f"The previous attempt did not validate: {self.last_error}. "
-                "Correct exactly what that error names — every field it reports "
-                "must carry a value of the required type."
-            )
-        if self.count > 1:
-            parts.append(
-                f"This is attempt {self.count}; earlier attempts failed. Return only "
-                "the JSON object, with no text before or after it."
-            )
-        return " ".join(parts)
-
-
-def _try_propagate_structure(content: Any, parse_param: "ParseParam") -> "ParseParam":
-    """If parse_param has no JsonStructure yet, pull _structure_instance from instruction content."""
-    if not isinstance(parse_param.structure, JsonStructure) and content is not None:
-        si = getattr(content, "_structure_instance", None)
-        if si is not None:
-            return parse_param.with_updates(structure=si)
-    return parse_param
+_ASKED = "Put what the text in the context says into the output. Add nothing that it does not say."
 
 
 def prepare_parse_kws(
@@ -163,175 +88,89 @@ async def parse(
     text: str,
     parse_param: ParseParam,
     return_res_message: bool = False,
-    *,
-    stopped_at_output_limit: bool = False,
 ) -> Any | tuple[Any, AssistantResponse | None]:
-    """Parse ``text`` into the response format of ``parse_param``.
-
-    A text that does not parse is sent to a repair request, which reformats it. With
-    ``stopped_at_output_limit`` the text came from a response that stopped at its output token
-    limit: it is incomplete, so no repair request is sent and ``handle_validation`` decides at
-    once: under ``"raise"`` the error names the stop, and ``"return_value"`` gives the text as an
-    ``UnparsedResponse`` of kind ``"extraction"`` with a ``reason`` describing the stop. Any
-    unparsed return value carries the last failure reason; schema rejections also expose the
-    pydantic exception as ``validation_error``. A text that parses as it is is still used.
-    """
+    """What `text` holds in the form of `parse_param`. A model is asked for it only when the text does not have the
+    form as it is. When that gives none either, `handle_validation` decides: the error, None, or the text as an
+    `UnparsedResponse` with the last reason, and pydantic's error if there was one."""
     structure = parse_param.structure if isinstance(parse_param.structure, JsonStructure) else None
-    attempts = _ReformatAttempts()
+    wanted = parse_param.response_format if structure is None else structure.response_schema()
+    fuzzy = parse_param.fuzzy_match_params
+    try:
+        if structure is not None:
+            result = structure.parse(text, fuzzy_match_params=fuzzy)
+        else:
+            result = _validate_dict_or_model(text, wanted, fuzzy)
+        return (result, None) if return_res_message else result
+    except Exception as e:
+        why, unfit = _said(e), getattr(e, "validation_error", None)
 
-    if structure is not None:
-        try:
-            result = structure.parse(
-                text,
-                fuzzy_match_params=parse_param.fuzzy_match_params,
-            )
-            return result if not return_res_message else (result, None)
-        except Exception as e:
-            attempts.record_failure(e)
+    if not str(text or "").strip():
+        why, unfit = "the response has no text to parse", None
     else:
         try:
-            result = _validate_dict_or_model(
-                text, parse_param.response_format, parse_param.fuzzy_match_params
+            value, message, why, unfit = await _asked_for(
+                branch, text, why, parse_param.with_updates(response_format=wanted), structure
             )
-            return result if not return_res_message else (result, None)
-        except Exception as e:
-            attempts.record_failure(e)
-
-    async def _inner_parse(i):
-        try:
-            _, res = await branch.chat(
-                instruction="reformat text into specified model or structure",
-                guidance=attempts.guidance(),
-                context=[{"text_to_format": text}],
-                request_fields=(
-                    parse_param.response_format
-                    if isinstance(parse_param.response_format, dict)
-                    else None
-                ),
-                response_format=(
-                    parse_param.response_format
-                    if isinstance(parse_param.response_format, BaseModel)
-                    or is_pydantic_model_class(parse_param.response_format)
-                    else None
-                ),
-                imodel=(
-                    branch.parse_model
-                    if parse_param._is_sentinel(parse_param.imodel)
-                    else parse_param.imodel
-                ),
-                sender=branch.user,
-                recipient=branch.id,
-                return_ins_res_message=True,
-            )
-        except (InputTokenCapError, RequestRefusedError) as e:
-            return e  # not raised here, where it would be tried again
-
-        res.metadata["is_parsed"] = True
-        res.metadata["original_text"] = text
-
-        try:
-            if structure is not None:
-                parsed = structure.parse(
-                    res.response,
-                    fuzzy_match_params=parse_param.fuzzy_match_params,
-                )
-            else:
-                parsed = _validate_dict_or_model(
-                    res.response,
-                    parse_param.response_format,
-                    parse_param.fuzzy_match_params,
-                )
-        except Exception as e:
-            attempts.record_failure(e)
+            if message is not None:
+                return (value, message) if return_res_message else value
+        except (InputTokenCapError, RequestRefusedError):
+            # max_input_tokens or a hook refused the request before it was sent. That is no parse failure, and
+            # an unparsed text would let the caller go on as if it were.
             raise
-        return parsed, res
+        except Exception as e:
+            from .._unrecorded import unrecorded
 
-    _call = parse_param.alcall_params or get_default_call()
-    if isinstance(parse_param.alcall_params, dict):
-        _call = AlcallParams(**parse_param.alcall_params)
+            if unrecorded(e):
+                raise
+            why, unfit = _said(e), getattr(e, "validation_error", None)
 
-    try:
-        if stopped_at_output_limit:
-            # The reply is cut off, so a repair request could only reformat what was written and
-            # would send all of it a second time. Fail without one, naming the stop.
-            cut_off = ExtractionError(
-                "the response stopped at its output token limit, so its text is incomplete "
-                "and no repair request was sent"
-            )
-            attempts.record_failure(cut_off)
-            raise cut_off
-        if not str(text or "").strip():
-            # Nothing to reformat. A repair request carries the conversation, so what it would
-            # get back is a new answer written from that, not this reply: a retry under a
-            # repair's name. A reply cut off before it wrote any text ends here.
-            empty = ExtractionError("the response has no text to parse")
-            # The outcome reports this, not what the first attempt made of no text.
-            attempts.record_failure(empty)
-            raise empty
-        result = await _call([0], _inner_parse)
-        if isinstance(result[0], (InputTokenCapError, RequestRefusedError)):
-            raise result[0]
-    except (InputTokenCapError, RequestRefusedError):
-        # The repair request was refused by max_input_tokens or by a hook before it was sent; that is
-        # no parse failure, and an unparsed fallback would let the caller go on as if it were.
-        raise
-    except Exception as e:
-        from .._unrecorded import unrecorded
-
-        if unrecorded(e):
-            raise
-        match parse_param.handle_validation:
-            case "raise":
-                # Keep the message and the ValueError base, so existing handlers
-                # are unaffected, but carry the kind and the pydantic error.
-                failure_cls = (
-                    SchemaRejectedError
-                    if attempts.failure_kind() == "validation"
-                    else ExtractionError
-                )
-                last = attempts.last_exc
-                raise failure_cls(
-                    f"Failed to parse response: {e}",
-                    validation_error=(
-                        last.validation_error if isinstance(last, SchemaRejectedError) else None
-                    ),
-                ) from e
-            case "return_none":
-                return (None, None) if return_res_message else None
-            case "return_value":
-                # Degrade to the raw text as before, but attached to why it
-                # failed — a schema rejection must not look like a parse error.
-                value = attempts.as_unparsed(text)
-                if value.failure_kind == "validation":
-                    logger.warning(
-                        "parse: response was valid JSON but did not satisfy %s; "
-                        "returning raw text. Validation error: %s",
-                        getattr(
-                            parse_param.response_format, "__name__", parse_param.response_format
-                        ),
-                        attempts.last_error,
-                    )
-                return (value, None) if return_res_message else value
-    return (*result[0],) if return_res_message else result[0][0]
+    match parse_param.handle_validation:
+        case "raise":
+            raise parse_error(f"Failed to parse response: {why}", unfit)
+        case "return_none":
+            return (None, None) if return_res_message else None
+        case _:
+            value = unparsed(text, why, unfit, parse_param.response_format)
+            return (value, None) if return_res_message else value
 
 
-def _by_field(reply: Any, response_format: Any, params: dict[str, Any]) -> dict[str, Any]:
-    """The reply under the names of the fields it is matched to.
+def _said(error: Exception) -> str:
+    said = str(error).strip() or type(error).__name__
+    if len(said) > _MAX_REPORTED_ERROR_CHARS:
+        said = said[:_MAX_REPORTED_ERROR_CHARS] + " …(truncated)"
+    return said
 
-    A field that a reply leaves out keeps the default its model declares. It is given `fill_value` when it
-    has no default, when a value to fill with was named, and when the reply has none of the fields.
-    """
-    keys = response_format.model_fields if isinstance(response_format, type) else response_format
-    if not is_pydantic_model_class(response_format) or params.get("fill_value") is not None:
-        return fuzzy_validate_mapping(reply, keys, **params)
-    found = fuzzy_validate_mapping(reply, keys, **{**params, "fill_value": Undefined})
-    left_out = [name for name, value in found.items() if value is Undefined]
-    for name in left_out:
-        if keys[name].is_required() or len(left_out) == len(keys):
-            found[name] = None
-        else:
-            del found[name]
-    return found
+
+async def _asked_for(
+    branch: "Branch", text: str, why: str, param: ParseParam, structure: JsonStructure | None
+) -> tuple[Any, AssistantResponse | None, str, Any]:
+    """What a model makes of the text, with its message; or None twice, why there is none, and the validation error
+    if that is why. No message is added to the Branch."""
+    from lionagi.conversation._answering import answer_in
+    from lionagi.conversation._messages import _instruction_of
+
+    if param._is_sentinel(param.response_format):
+        return None, None, why, None
+    form, made = form_of(param.response_format)
+    answer = await answer_in(
+        form,
+        branch,
+        _instruction_of(
+            _ASKED,
+            context=[{"text": text}, {"what is wrong with it as it is": why}],
+            sender=branch.user,
+            recipient=branch.id,
+        ),
+        read=reader(form, param, structure),
+        model=branch.parse_model if param._is_sentinel(param.imodel) else param.imodel,
+        shown=(),
+        turns=turns_of(param),
+        record=False,
+    )
+    if answer.value is None:
+        return None, None, answer.why, answer.unfit
+    answer.message.metadata.update(is_parsed=True, original_text=text)
+    return made(answer.value), answer.message, "", None
 
 
 def _validate_dict_or_model(
@@ -340,17 +179,11 @@ def _validate_dict_or_model(
     fuzzy_match_params: FuzzyMatchKeysParams | dict | None = None,
 ):
     try:
-        if isinstance(fuzzy_match_params, dict):
-            fuzzy_match_params = FuzzyMatchKeysParams(**fuzzy_match_params)
-
         d_ = extract_json(text, fuzzy_parse=True, return_one_if_single=False)
         dict_ = None
         if d_:
             dict_ = to_list(d_, flatten=True)[0]
-        if isinstance(fuzzy_match_params, FuzzyMatchKeysParams):
-            dict_ = _by_field(dict_, response_format, fuzzy_match_params.to_dict())
-        elif fuzzy_match_params:
-            dict_ = _by_field(dict_, response_format, {"handle_unmatched": "force"})
+        dict_ = read_fields(dict_, response_format, fuzzy_match_params)
         if is_pydantic_model_class(response_format):
             # Isolated from the extraction steps above: by here the JSON was
             # recovered, so anything raised is the schema rejecting the data.

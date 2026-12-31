@@ -17,8 +17,9 @@ from lionagi.operations.fields import Instruct
 from lionagi.operations.ReAct.utils import Analysis, ReActAnalysis
 from lionagi.runtime.record import Kind
 from lionagi.runtime.runstore import StoreError
+from lionagi.runtime.spec import spec_name
 
-from ._programs import Gate, Kept, New, as_in_1x, dumped, kept, settle
+from ._programs import Gate, Kept, New, as_in_1x, command, dumped, held, kept, out, settle
 from .test_operations import JSON, PROSE, TOM, Cat
 from .test_tools import add, broken, later, results
 
@@ -29,8 +30,14 @@ def calls(name, **arguments):
 
 def says(text, *asked, more=False):
     """One round as the model writes it."""
-    given = {"action_requests": list(asked)} if asked else {}
-    return json.dumps({"analysis": text, "extension_needed": more, **given})
+    answer = {"analysis": text, "extension_needed": more}
+    if not asked:
+        return json.dumps(answer)
+    return "\n".join([*commands(asked), out(spec_name(ReActAnalysis), **answer)])
+
+
+def commands(asked):
+    return [command(f"c{n}", a["function"], **a["arguments"]) for n, a in enumerate(asked)]
 
 
 ANSWER = {"answer": "done"}
@@ -63,12 +70,15 @@ async def test_operate_asks_and_returns_what_1x_does(asked, answers, holds):
     async def ask(branch):
         return await branch.operate(instruction="one", **asked)
 
-    got, sent, messages = await as_in_1x(ask, *answers, system="You count.")
+    form = (
+        bool(asked.keys() & {"response_format", "field_models"}) and "skip_validation" not in asked
+    )
+    got, sent, messages = await as_in_1x(ask, *answers, system="You count.", form=form)
     if isinstance(holds, dict):
         assert holds.items() <= got.items()
     else:
         assert got == holds
-    assert sent and len(messages) == 3
+    assert len(messages) == 2 + len(sent) == 2 + len(answers)
 
 
 async def test_an_operation_may_be_asked_in_one_object():
@@ -77,7 +87,7 @@ async def test_an_operation_may_be_asked_in_one_object():
         asked = {"instruct": {"instruction": "two"}, "include_token_usage_to_model": False}
         return await branch.ReAct(**asked)
 
-    got, sent, _ = await as_in_1x(ask, "an answer", says("look"), DONE)
+    got, sent, _ = await as_in_1x(ask, "an answer", says("look"), DONE, form=True)
     assert got == "done" and "Be brief." in str(sent[0]) and len(sent) == 3
     b = New("an answer").branch
     await b.operate(instruct={"instruction": "one"})
@@ -95,7 +105,7 @@ async def test_react_may_be_given_no_instruction():
     async def ask(branch):
         return await branch.ReAct(guidance="Be brief.", include_token_usage_to_model=False)
 
-    got, sent, _ = await as_in_1x(ask, says("a"), DONE)
+    got, sent, _ = await as_in_1x(ask, says("a"), DONE, form=True)
     assert got == "done" and len(sent) == 2
 
 
@@ -139,21 +149,21 @@ async def test_a_context_whose_round_was_removed_is_shown_again():
         given = {"context": {"menu": "soup"}, "include_token_usage_to_model": False}
         return await branch.ReAct(instruction="one", between_rounds=clear, **given)
 
-    _, sent, _ = await as_in_1x(ask, says("a", more=True), says("b"), DONE)
+    _, sent, _ = await as_in_1x(ask, says("a", more=True), says("b"), DONE, form=True)
     assert [str(request).count("soup") for request in sent] == [1, 1, 1]
 
 
 @pytest.mark.parametrize("strategy", ["concurrent", "sequential"])
 async def test_the_tools_the_model_asks_for_are_called_as_in_1x(strategy):
     asked = [calls("add", a=1), calls("later", text="x"), calls("broken", text="way")]
-    answer = json.dumps({**TOM, "action_required": True, "action_requests": asked})
+    answer = "\n".join([*commands(asked), out("cat", **TOM)])
 
     async def ask(branch):
         return await branch.operate(
             instruction="one", response_format=Cat, actions=True, action_strategy=strategy
         )
 
-    got, (sent,), messages = await as_in_1x(ask, answer, tools=[add, later, broken])
+    got, (sent,), messages = await as_in_1x(ask, answer, tools=[add, later, broken], form=True)
     assert [r["output"] for r in got["action_responses"]] == [3, {"said": "x"}, None]
     assert "Says it after the others" in str(sent)
     assert (
@@ -162,13 +172,15 @@ async def test_the_tools_the_model_asks_for_are_called_as_in_1x(strategy):
 
 
 async def test_the_calls_may_be_left_to_the_program():
-    answer = json.dumps({"action_required": True, "action_requests": [calls("add", a=1)]})
-
-    async def ask(branch):
-        return await branch.operate(instruction="one", actions=True, invoke_actions=False)
-
-    got, _, messages = await as_in_1x(ask, answer, tools=[add])
-    assert got == answer and len(messages) == 2
+    made = New(command("c", "add", a=1), tools=[add])
+    got = await made.branch.operate(instruction="one", actions=True, invoke_actions=False)
+    assert dumped(got) == {
+        "action_required": True,
+        "action_requests": [calls("add", a=1)],
+        "action_responses": [],
+    }
+    assert held(made.branch) == ["Instruction", "AssistantResponse"]
+    assert (await made.branch.act(got.action_requests))[0].output == 3
 
 
 @pytest.mark.parametrize(
@@ -190,7 +202,7 @@ async def test_react_asks_and_returns_what_1x_does(how, answers, holds):
         given = {"include_token_usage_to_model": False, **how}
         return await branch.ReAct(instruction="one", **given)
 
-    got, sent, _ = await as_in_1x(ask, *answers, tools=[add], system="You count.")
+    got, sent, _ = await as_in_1x(ask, *answers, tools=[add], system="You count.", form=True)
     assert got == holds and len(sent) == len(answers)
     if "context" in how:
         assert [str(request).count("soup") for request in sent] == [1, 1, 1]
@@ -213,7 +225,7 @@ async def test_react_gives_every_round_and_asks_the_program_between_them(stream)
         return [dumped(got), rounds]
 
     answers = [says("a", more=True), says("b", more=True), says("c"), DONE]
-    (said, rounds), sent, _ = await as_in_1x(ask, *answers)
+    (said, rounds), sent, _ = await as_in_1x(ask, *answers, form=True)
     assert [r["analysis"] for r in said[:-1]] == ["a", "b", "c"] and said[-1] == ANSWER
     assert rounds == [(True, 1), (True, 2)]
     assert "and the other half" in str(sent[1])
@@ -228,8 +240,7 @@ async def test_a_round_that_takes_too_long_in_a_tool_is_a_timeout():
         limit = AlcallParams(retry_timeout=0.05)
         return await branch.operate(instruction="one", actions=True, call_params=limit)
 
-    answer = json.dumps({"action_required": True, "action_requests": [calls("stall")]})
-    got, _, _ = await as_in_1x(ask, answer, tools=[stall])
+    got, _, _ = await as_in_1x(ask, command("c", "stall"), tools=[stall], form=True)
     assert got == "TimeoutError: Function call timed out after 0.05s"
 
 
@@ -248,7 +259,7 @@ async def test_a_tool_the_turn_was_not_offered_is_not_run_and_nobody_is_asked(wh
     def model(view):
         if when != "before":
             b.register_tools(secret)
-        return json.dumps({"action_required": True, "action_requests": [calls("secret")]})
+        return command("c", "secret")
 
     store = Kept()
     b = Branch(chat_model=model, tools=[add], store=store)
@@ -259,7 +270,7 @@ async def test_a_tool_the_turn_was_not_offered_is_not_run_and_nobody_is_asked(wh
         instruction="one", actions=True, tools=["add"] if when == "before" else None
     )
     (answer,) = got.action_responses
-    why = "secret is not a tool this turn was offered; the tools are: add"
+    why = "unknown command 'secret'"
     assert answer.output["error"] == why and ran == []
     assert heard == []
     requested, settled = b.actor.bus.events("command.")
@@ -278,7 +289,7 @@ async def test_react_offers_each_round_what_it_was_given():
     b.register_tools([add, later])
     assert await b.ReAct(instruction="one", tools=["add"]) == "done"
     told = [text for kind, text in kept(b) if kind == "ActionResponse"]
-    assert "later is not a tool this turn was offered" in str(told[0]) and "3" in str(told[1])
+    assert "unknown command 'later'" in "".join(told) and "Output: 3" in "".join(told)
     assert "Says it after" not in str(made.sent)
 
 
@@ -286,11 +297,12 @@ async def test_react_offers_each_round_what_it_was_given():
 
 
 async def shape(store):
-    """The first run, its steps, and the tools called on it."""
+    """The first run, its steps, and the tools called on it or on a step."""
     first = store.opened[0]
     row = await store.result(first)
-    steps = [(s["name"], s["outcome"]) for s in await store.steps(first)]
-    return row, steps, [e.content.spec for e in await results(store, first)]
+    steps = await store.steps(first)
+    tools = [e for run in (first, *(s["run_id"] for s in steps)) for e in await results(store, run)]
+    return row, [(s["name"], s["outcome"]) for s in steps], [e.content.spec for e in tools]
 
 
 async def alone(store):
@@ -310,10 +322,11 @@ async def test_the_rounds_and_their_tools_are_one_run():
         "success",
         '"done"',
     )
-    assert steps == [("chat", "success")] * 3 and tools == ["add"]
-    assert len(store.opened) == 4 and (await store.history(store.opened[0]))[0].content == "one"
-    entries = await store.history(store.opened[0])
-    assert [e.content.value for e in entries if e.kind is Kind.RESULT] == [3]
+    assert steps == [("run", "success")] * 3 and tools == ["add"]
+    # a call is a run of its own, as it is in `run`
+    assert len(store.opened) == 5 and (await store.history(store.opened[0]))[0].content == "one"
+    (result,) = await results(store, store.opened[1])  # the round it was called in
+    assert result.content.value == 3
 
 
 async def test_a_command_line_agent_is_asked_as_any_other_model(monkeypatch):
@@ -322,7 +335,7 @@ async def test_a_command_line_agent_is_asked_as_any_other_model(monkeypatch):
     b = Branch(chat_model="claude_code/sonnet", store=store)
     got = await b.operate(instruction="one", response_format=Cat)
     assert dumped(got) == TOM and b.chat_model.is_cli
-    assert (await shape(store))[1] == [("chat", "success")]
+    assert (await shape(store))[1] == [("run", "success")]
 
 
 @pytest.mark.parametrize(
@@ -372,13 +385,13 @@ async def test_a_last_answer_the_store_did_not_take_stops_the_loop():
 
 
 async def test_the_rounds_are_given_as_they_come_and_the_answer_last():
-    async def ask(branch):
-        given = {"tools": True, "include_token_usage_to_model": False}
-        return [dumped(r) async for r in branch.ReActStream(instruction="one", **given)]
-
     answers = [says("a", calls("add", a=1), more=True), says("b"), DONE]
-    got, _, _ = await as_in_1x(ask, *answers, tools=[add])
-    assert [r["analysis"] for r in got[:2]] == ["a", "b"] and got[2] == ANSWER
+    given = {"tools": True, "include_token_usage_to_model": False}
+    stream = New(*answers, tools=[add]).branch.ReActStream(instruction="one", **given)
+    *rounds, last = [dumped(r) async for r in stream]
+    assert [r["analysis"] for r in rounds] == ["a", "b"] and last == ANSWER
+    results = [[a["output"] for a in r["action_responses"]] for r in rounds]
+    assert results == [[3], []] and [r["action_required"] for r in rounds] == [True, False]
 
     store = Kept()
     made = New(*answers, store=store)
@@ -407,7 +420,7 @@ async def test_closing_it_early_ends_the_loop_and_frees_the_branch():
         async for _ in rounds:
             break
     row, steps, _ = await shape(store)
-    assert row["outcome"] == "cancelled" and steps == [("chat", "success")]
+    assert row["outcome"] == "cancelled" and steps == [("run", "success")]
     assert await made.branch.chat("two") == "after"
     assert await alone(store) and made.branch._lent == [] and store.closed[1] == store.opened[0]
 
@@ -428,15 +441,14 @@ async def test_closing_it_early_closes_what_gives_the_rounds():
     assert closed == [True]
 
 
-async def test_what_the_program_raises_as_the_loop_is_closed_is_raised():
+async def test_what_the_program_raises_as_it_is_told_a_turn_is_raised_to_who_reads():
     def on_turn(turn):
         if turn.role == "assistant":
             raise RuntimeError("no room")
 
     rounds = New(says("a", more=True), on_turn=on_turn).branch.ReActStream(instruction="one")
-    assert (await anext(rounds)).analysis == "a"
     with pytest.raises(RuntimeError, match="no room"):
-        await rounds.aclose()
+        await anext(rounds)
 
 
 async def test_cancelling_who_reads_ends_the_loop():
@@ -509,7 +521,7 @@ async def test_the_program_may_call_the_branch_between_two_rounds(way, timed):
         return got
 
     answers = [says("a", more=True), "I am well", says("b"), DONE]
-    got, sent, _ = await as_in_1x(ask, *answers)
+    got, sent, _ = await as_in_1x(ask, *answers, form=True)
     assert got[1] == "I am well" and got[3] == ANSWER and "I am well" in str(sent[2])
 
     store = Kept()

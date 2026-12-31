@@ -61,6 +61,7 @@ __all__ = (
     "prose",
     "parse",
     "guidance",
+    "form_guidance",
     "LIMIT",
     "Repair",
     "REPAIRS",
@@ -1089,6 +1090,33 @@ def guidance(
         )
         + "A command's alias is unique for the whole run; a value declared again under its alias rebinds it. "
         "Tags are siblings; a complete tag quoted inside a value stays text."
+    )
+
+
+def form_guidance(output: str, *, commands: bool) -> str:
+    """What a model is told of the language when all that is wanted of it is one output, `output`, and perhaps a few
+    calls before it (ADR-0163 D5)."""
+    calls = (
+        "You may call the commands listed below before you answer. A call is written so, where `a1` is an alias you "
+        "pick, another one for each call:\n"
+        "  <lact a1>name(argument=value, ...)</lact>\n"
+        "A value is a literal, the result of an earlier call by its alias, *a1, or a text of several lines, which is "
+        "written as it is:\n"
+        "  <lact a2>name(argument=<<EOF\n"
+        "  the lines\n"
+        "  EOF)</lact>\n"
+        "The results are in the next message, under the aliases, and you go on from there. Calls that do not need each "
+        "other's results go in one turn. When your answer needs a result, end your turn after the call and answer in a "
+        "later one: an answer is final, and one in the turn of a call is taken before you have seen the result.\n\n"
+    )
+    return (
+        f"{calls if commands else ''}"
+        "A program takes your answer from your reply. Write it as a literal of its fields, with text in quotes:\n"
+        f"  OUT{{{output}: {{field: value, ...}}}}\n"
+        "Or write each field before it, as it is and without quotes, which is easier for a long text:\n"
+        f"  <lvar {output}.field b1>value</lvar>\n"
+        f"  OUT{{{output}: [b1, ...]}}\n"
+        "What you write outside of these is not part of the answer."
     )
 
 

@@ -15,10 +15,10 @@ A notebook already runs an event loop. Use `await branch.communicate(...)` in th
 
 ## An answer comes back as text instead of an object
 
-`operate` returns the text when the answer does not have the form of `response_format` even after it was asked for
-again. `handle_validation="raise"` raises instead, and the error says which field was wrong.
+`operate` returns the text of the last turn when none of five had an answer in the form of `response_format`.
+`handle_validation="raise"` raises instead, and the error says which field was wrong.
 
-<!-- the model answers: ["no", "no", "no", "no"] -->
+<!-- the model answers: ["no", "no", "no", "no", "no"] -->
 ```python
 from pydantic import BaseModel
 

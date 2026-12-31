@@ -32,6 +32,13 @@ Scenarios (initial set)
 - cancel_propagation_500: 500 tasks; one fails quickly to trigger cancellation
 - taskgroup_start_1000_noop: start 1000 short-lived tasks
 
+How to run (answers of `operate`)
+
+- `python benchmarks/operate_answers.py ask --out FILE --model PROVIDER/MODEL` asks a model eight tasks ten times and
+  writes whether each answer was right, with its requests and tokens. It calls the provider and costs money.
+- `python benchmarks/operate_answers.py judge --old FILE --new FILE` compares two such files, made with two checkouts of
+  lionagi: for a change to what a model is told or to how its answer is read.
+
 Notes
 
 - Fuzzy utilities benches are available:

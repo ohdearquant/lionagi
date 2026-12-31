@@ -10,7 +10,7 @@ from lionagi.handlers.web import Hit
 from lionagi.protocols.messages import ActionResponse
 from lionagi.runtime import Actor
 
-from ._programs import New, echo
+from ._programs import New, command, echo
 
 
 class Pages:
@@ -73,8 +73,7 @@ async def test_a_run_offers_the_tools_by_the_names_that_were_returned(tmp_path):
 
 async def test_operate_offers_them_too():
     pages = Pages()
-    asked = [{"function": "web_search", "arguments": {"query": "lions"}}]
-    program = New(json.dumps({"action_required": True, "action_requests": asked}))
+    program = New(command("c", "web_search", query="lions"))
     names = web(program.branch, pages)
     await program.branch.operate(instruction="What do lions do?", tools=list(names), actions=True)
     assert pages.asked == ["lions"]

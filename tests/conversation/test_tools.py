@@ -18,7 +18,7 @@ from lionagi.runtime.actor import Handler
 from lionagi.runtime.record import Kind
 from lionagi.runtime.runstore import StoreError
 
-from ._programs import Kept, New, as_in_1x, echo, held, settle
+from ._programs import Kept, New, as_in_1x, command, echo, held, settle
 
 
 def add(a: int, b: int = 2) -> int:
@@ -483,7 +483,7 @@ async def test_a_turn_says_which_of_its_calls_failed():
 
     async def calls(*names, before=None):
         told = []
-        model = New(json.dumps({"action_requests": [asks(name) for name in names]}))
+        model = New("\n".join(command(f"c{n}", name) for n, name in enumerate(names)))
         b = Branch(chat_model=model, tools=[broken, odd, more], on_turn=told.append)
         if before:
             b.before(before)

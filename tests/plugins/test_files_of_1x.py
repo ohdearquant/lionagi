@@ -101,7 +101,7 @@ def test_a_plugin_trusted_in_1x_is_trusted_once_both_files_are_converted(plugin_
 
 CALL = {"function": "add", "arguments": {"a": 1, "b": 2}}
 NATIVE = {"type": "tool_call", "name": "add", "arguments": {"a": 1, "b": 2}}
-WRITTEN = {"type": "structured", "data": {"action_required": True, "action_requests": [CALL]}}
+WRITTEN = {"type": "text", "content": "<lact c>add(a=1, b=2)</lact>"}
 
 
 async def _act(branch):
