@@ -607,6 +607,9 @@ and tells it nothing. **Amended by Amendment 1:** a turn also has the `message` 
 
 ### D7: a flow is a run, and each operation in it is a step
 
+> **[ADR-0164](ADR-0164-a-flow-without-a-graph-class.md) D5 proposes** that one implementation in the Session takes the place
+> of the executor. What this section says of the record, the Branches and the admission of a flow stays.
+
 The executor of `operations/flow.py` is kept, with its conditions, gates, deferral, reactive nodes,
 events and result (**Amendment 13:** the deferral leaves). What changes is where its work is recorded and which Branch an operation runs on.
 

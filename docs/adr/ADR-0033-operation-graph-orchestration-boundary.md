@@ -6,6 +6,9 @@
 - **Date**: 2026-07-09
 - **Relations**: supersedes v0-0083, v0-0095
 
+> **[ADR-0164](ADR-0164-a-flow-without-a-graph-class.md) proposes**, for the 2.0 line, that a flow has no graph class
+> and one implementation. Until it is accepted, and for 1.x after it, this record holds.
+
 ## Context
 
 Lionagi has one operation-graph execution kernel, not separate executors for the

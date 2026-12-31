@@ -145,6 +145,8 @@ its area block.
   over the runtime (sequential number; see Numbering)
 - [ADR-0163](ADR-0163-one-spec-and-operable-and-the-operations-on-the-runtime.md) — One `Spec` and
   `Operable`, and the operations on the runtime (sequential number; see Numbering)
+- [ADR-0164](ADR-0164-a-flow-without-a-graph-class.md) — A flow without a graph class (sequential
+  number; see Numbering)
 
 ### service-providers (0027-0032)
 

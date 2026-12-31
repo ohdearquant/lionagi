@@ -140,7 +140,8 @@ A helper stays when lionagi calls it. Everything else leaves.
 
 ### D2: the classes that stay, and the collections
 
-**Answered: form A, by Amendment 2.**
+**Answered: form A, by Amendment 2.** [ADR-0164](ADR-0164-a-flow-without-a-graph-class.md) D4 proposes that the row of
+`lionagi.protocols.graph` leaves.
 
 These stay at the path the migration guide gives. A second move would cost each program another edit and give it nothing.
 
