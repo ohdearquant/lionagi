@@ -67,8 +67,8 @@ async def _fine(writer):
     writer.write(FINE)
 
 
-def _ask(url=HERE, timeout=5.0):
-    return _transport._post(url, {"x-api-key": KEY}, b"{}", KEY, timeout, lambda body: body)
+def _ask(url=HERE, timeout=5.0, key=KEY):
+    return _transport._post(url, {"x-api-key": key}, b"{}", key, timeout, lambda body: body)
 
 
 def test_calls_in_one_loop_share_a_connection_and_it_is_closed_with_the_loop(monkeypatch):
@@ -82,6 +82,23 @@ def test_calls_in_one_loop_share_a_connection_and_it_is_closed_with_the_loop(mon
     first, second = asyncio.run(go()), asyncio.run(go())
     assert first is not second and first.is_closed and second.is_closed
     assert not _transport._CLIENTS
+
+
+def test_a_cookie_answered_to_one_key_is_not_sent_with_another(monkeypatch):
+    sent = []
+
+    async def answer(self, request):
+        sent.append((request.headers["x-api-key"], request.headers.get("cookie")))
+        return httpx.Response(200, headers={"set-cookie": "sid=first; Path=/"}, json={"ok": True})
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", answer)
+
+    async def go():
+        for key in (KEY, KEY[::-1]):
+            assert (await _ask("https://api.example.com/v1", key=key)).data == {"ok": True}
+
+    asyncio.run(go())
+    assert sent == [(KEY, None), (KEY[::-1], None)]
 
 
 def test_a_connection_the_server_closed_is_not_used_again(monkeypatch):
@@ -177,9 +194,14 @@ def test_the_environments_proxy_takes_a_remote_address_and_never_this_machines(m
     assert asyncio.run(go()) == ["127.0.0.1", "localhost", "::1", "proxy.invalid"]
 
 
-def test_a_proxy_that_cannot_be_used_is_named_as_the_cause(monkeypatch):
-    monkeypatch.setenv("ALL_PROXY", "ftp://proxy.invalid")
-    assert asyncio.run(_ask()).error.startswith("the environment's proxy cannot be used: ")
+@pytest.mark.parametrize(
+    "proxy", ["ftp://me:hushed@proxy.invalid", "http://me:hushed/1@proxy.invalid"]
+)
+def test_a_proxy_that_cannot_be_used_is_named_as_the_cause(monkeypatch, proxy):
+    monkeypatch.setenv("ALL_PROXY", proxy)
+    error = asyncio.run(_ask()).error
+    assert error.startswith("the environment's proxy cannot be used: ")
+    assert "hushed" not in error
 
 
 @pytest.mark.parametrize("status", [301, 302, 303, 307, 308])

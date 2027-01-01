@@ -3,8 +3,7 @@
 - **Status**: Accepted
 - **Kind**: Aspirational
 - **Implementation-status**: implemented; `lionagi.Branch`, `lionagi.Session` and `lionagi.iModel` are the
-  classes of `lionagi.conversation`, and 1.x, on the `release/1.x` branch, warns of each row of D9 and of
-  Amendments 1 and 2 (`lionagi/_removed.py::REMOVED`). P2's
+  classes of `lionagi.conversation`. P2's
   measurement repeated on the runtime: the 400 chats hold 3.49 MB in the in-memory store, where they held
   206 MB, and take 2.40 MB in a SQLite file, where they took 338 MB. The Branch of D5 compares with its last
   4 runs, `_RUNS_KEPT` in `lionagi/conversation/branch.py`
@@ -76,6 +75,18 @@ The last is a loss, and is added to D9:
 The test of Amendment 1 compared two classes on one branch, and leaves with the 1.x one. What 1.x asked and answered
 in its cases was recorded first, and the tests of 2.0.0 compare with the recording.
 
+## Amendment 3 (2027-01-01): one reference between runs, and no wait for a 1.x release
+
+Both changes come from the maintainer's request of 2027-01-01 to remove the constraints this project had set for itself.
+
+- **D5: a run names another run in one way.** `continues` has left the code (#6172). It said that the whole of an earlier run opens
+  this one, and `replays` with `replayed` says how many of its entries do, which covers it. A resumed conversation gives the earlier
+  run's entries as `history` and that run as `replays`, as the next chat of a Branch does. The store writes none of them again, and
+  now checks the reference of a resumed run too.
+- **D9: a name may leave 2.0 before a 1.x release warns of it.** The 2.0.0 candidate waits for no 1.x release. The cost was a second
+  change, on another branch, for each clean-up of this one. What a 1.x program has to change is in the migration guide. The warnings
+  that 1.6.0 and the releases after it give stay in 1.x.
+
 ## Context
 
 ADR-0147 D4 keeps `Branch` and `Session` as the public API of lionagi 2, over the runtime: an
@@ -105,8 +116,7 @@ chats on one conversation, 800 characters a message, through one actor with the 
 206 MB. The runtime holds 13 MB after 100 chats and 52 MB after 200, so what is held grows with the
 square of the number of chats. A SQLite store writes the same rows to disk. The same 400 chats on a
 1.x Branch hold 3 MB without its logs and 45 MB with them: by default it keeps the last 50 calls, each
-with every message it sent. The runtime can replay without writing again, in a run that `continues`
-another, but ADR-0145 D4 keeps that edge for a continuation the caller asks for.
+with every message it sent.
 
 **P3. An actor is never freed.** The runtime finds actors by name in a module's table, which keeps
 them alive: of 50 actors whose last reference was dropped, 50 were still alive after a collection. A
@@ -214,9 +224,8 @@ and is made on the first chat, so a Branch that is only read or loaded loads no 
 
 A run's row gains two fields, `replays` and `replayed`: the id of another run in the same store, and
 how many of the entries of that run's history open this one. The store writes only the entries after
-them, and `history` reads the others through the reference. The reference is about storage and says
-nothing about lineage. `continues` keeps its meaning, the edge of an explicit resume, and a run has one
-of the two or neither. The two fields are written with the run's first entries, in one write, and a
+them, and `history` reads the others through the reference. It is the one
+link between two runs: the next chat of a Branch has it, and so has a run that resumes an earlier one. The two fields are written with the run's first entries, in one write, and a
 store refuses a reference to a run it does not hold or to more entries than it has. The writer also gives
 the last entry it replays, and a store that holds another at that place, by its kind or its content,
 refuses the write.
@@ -235,8 +244,7 @@ length of the conversation. Part 4a repeats P2's measurement, and its 400 chats 
 Removing a run changes no other run's history. Each run that replays the removed one first takes over
 the entries it needs that the removed run wrote, and its reference moves to the run the removed one
 replayed, all in the write that removes it. A store that cannot do this in one write refuses to remove
-a run that another replays, and names the runs that do. A run that another `continues` is not removed
-while that one is held, because the edge says which run was resumed. The runtime's two stores remove
+a run that another replays, and names the runs that do. The runtime's two stores remove
 nothing today, so this binds the first removal either gains, and a host's store from the start.
 
 The table that finds an actor by name holds weak references. An actor stays alive while something
@@ -331,12 +339,10 @@ How the ones with a counterpart in the runtime are carried:
   `to_dict` writes the messages, the model descriptions and the metadata, and no run:
   a store keeps those.
 
-### D9: what a 1.x program loses, and the warning each loss owes
+### D9: what a 1.x program loses
 
-ADR-0145 D1 is a closed list, and its D3 asks for a warning in a released 1.x for each loss. These rows
-are added to that list. ADR-0157 D9 decided most of them without naming the warning. None of these
-warnings is in 1.5.0, so they ship in the next 1.x release, and the 2.0.0 candidate waits for that
-release. **Amendment 1** adds ten rows and **Amendment 2** one.
+**Amended by Amendment 3:** no removal waits for a warning in 1.x. ADR-0157 D9 decided most of these rows. 1.6.0 warns of each.
+**Amendment 1** adds ten rows and **Amendment 2** one.
 
 | Removed in 2.0.0 | Use instead |
 |---|---|
@@ -384,7 +390,6 @@ release. **Amendment 1** adds ten rows and **Amendment 2** one.
   as an id and a status.
 - Reading a long conversation's last run follows one reference per chat. A store may shorten the chain
   by writing a run whole; nothing requires it.
-- A 1.x release has to ship before the 2.0.0 candidate, for its warnings alone.
 - A host's store adapter written before this record needs the two fields of D5 and the endings of D4.
   No release has shipped the protocol.
 
@@ -405,9 +410,8 @@ release. **Amendment 1** adds ten rows and **Amendment 2** one.
   same reason.
 - **Make a record the Branch's conversation.** One place for the truth, but callers edit, remove and
   reorder messages today, and a record that allows this is no account of what a run did.
-- **Let the next chat `continue` the last run.** It would store each entry once with no new field. It
-  is also the edge that says a caller resumed a run, and ADR-0145 D4 says an ordinary next chat
-  records none.
+- **A second field for a run its caller resumed.** It was decided first, as `continues`, and left with Amendment 3: a store had two
+  references to write and to follow, and the second covers both uses.
 - **Keep only the last few runs in memory.** It bounds what is held, but a SQLite store would still
   write the square of the conversation, and a caller would lose runs without being told.
 - **Drop the name `iModel`, as ADR-0157 D9 reads.** It leaves one name fewer. Most 1.x programs would

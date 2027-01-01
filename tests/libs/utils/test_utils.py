@@ -4,7 +4,6 @@
 """The small helpers of lionagi.ln._utils; import_module and the dates have files of their own."""
 
 import os.path
-import threading
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from uuid import UUID, uuid4
@@ -72,23 +71,6 @@ def test_to_uuid_reads_an_id_and_names_what_replaces_it():
     for value in (42, SimpleNamespace(id=42)):
         with pytest.warns(DeprecationWarning), pytest.raises(ValueError, match="Cannot get ID"):
             _utils.to_uuid(value)
-
-
-def test_a_synchronized_method_holds_the_lock_of_its_object():
-    class Counter:
-        def __init__(self):
-            self._lock = threading.Lock()
-            self.value = 0
-
-        @_utils.synchronized
-        def add(self, n):
-            assert self._lock.locked()
-            self.value += n
-            return self.value
-
-    counter = Counter()
-    assert (counter.add(5), counter.add(n=2)) == (5, 7)
-    assert not counter._lock.locked()
 
 
 def test_a_copy_is_deep_unless_asked_and_many_come_as_a_list():

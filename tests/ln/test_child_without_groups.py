@@ -1,4 +1,4 @@
-"""`lionagi.runtime._child` where there are no process groups. Apart from `test_child.py`, which needs
+"""`lionagi.ln._child` where there are no process groups. Apart from `test_child.py`, which needs
 them and is skipped on a system without them: this is the way a program is started there."""
 
 import asyncio
@@ -8,7 +8,7 @@ import sys
 
 import pytest
 
-from lionagi.runtime import _child
+from lionagi.ln import _child
 
 _ECHO = "import sys; sys.stdout.write(sys.stdin.read())"
 _SLEEP = "import time; time.sleep(30)"

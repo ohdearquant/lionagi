@@ -15,7 +15,8 @@ import pytest
 from lionagi.backends import claude_code
 from lionagi.backends import codex as codex_mod
 from lionagi.backends.codex import CHAT, DISABLED, INSTRUCTIONS, KEPT, Codex, CodexError
-from lionagi.runtime import Actor, Message, Profile, RunRequest, _child
+from lionagi.ln import _child
+from lionagi.runtime import Actor, Message, Profile, RunRequest
 
 
 @pytest.fixture(autouse=True)

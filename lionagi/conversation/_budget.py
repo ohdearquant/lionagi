@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from lionagi.backends.catalog import CATALOG
+from lionagi.ln._tokens import count_tokens
 from lionagi.runtime.record import IMAGE_TOKENS
 
 if TYPE_CHECKING:
@@ -97,11 +98,7 @@ class TokenBudget:
 
 
 def token_budget(branch: Branch) -> TokenBudget:
-    """Counts the messages a chat would show, as text, with `o200k_base`. A picture counts for a fixed size.
-    The tokenizer's file is fetched the first time a machine needs it."""
-    import tiktoken
-
-    encoding = tiktoken.get_encoding("o200k_base")
+    """Counts the messages a chat would show, as text. A picture counts for a fixed size."""
     used, messages = 0, branch.msgs
     for uid in branch.progression:
         if uid not in messages:
@@ -112,7 +109,7 @@ def token_budget(branch: Branch) -> TokenBudget:
             text = message.content._format_text_content()
         else:
             text = message.rendered
-        used += len(encoding.encode(text, disallowed_special=()))
+        used += count_tokens(text)
     model = branch.chat_model
     return TokenBudget(used, context_window(model), _text(model, "model"))
 

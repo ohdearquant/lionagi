@@ -1,4 +1,4 @@
-"""`lionagi.runtime._child`: a program's process group is ended while its number is still the
+"""`lionagi.ln._child`: a program's process group is ended while its number is still the
 program's, whichever of its callers started it, and a start cancelled has started nothing."""
 
 import asyncio
@@ -15,7 +15,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from lionagi.runtime import _child
+from lionagi.ln import _child
 
 pytestmark = pytest.mark.skipif(not hasattr(os, "killpg"), reason="process groups are POSIX")
 

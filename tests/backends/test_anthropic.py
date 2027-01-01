@@ -802,6 +802,9 @@ def test_a_refusal_before_dispatch_keeps_the_tail_and_a_cancellation_while_posti
     cut = backend.calls[-1]
     assert backend._tail == "j2"  # the request was out: the provider may hold the prefix
     assert cut["error"] == "cancelled" and cut["attempts"] == 1 and cut["attempt_usage"] == [{}]
+    # the tail is only where the cache is read from: the next call sends the cancelled call's part too
+    told = json.dumps(backend.body([*longer, Message("user", "[j3] last", name="j3")])["messages"])
+    assert all(part in told for part in ("[j1] go", "[j2] on", "[j3] last"))
 
 
 def test_retry_after_as_an_http_date_is_read_against_now_and_every_wait_is_within_the_bound():

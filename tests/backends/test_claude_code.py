@@ -18,7 +18,8 @@ from pydantic import BaseModel
 
 from lionagi.backends import claude_code
 from lionagi.backends.claude_code import ClaudeCode, ClaudeCodeError, ClaudeCodeSession
-from lionagi.runtime import Actor, Exhausted, Kind, Message, Profile, Run, RunRequest, _child
+from lionagi.ln import _child
+from lionagi.runtime import Actor, Exhausted, Kind, Message, Profile, Run, RunRequest
 
 RELEASE = "9.9.9"
 _VERSION = claude_code._version  # the real read of the program's release, for the cases about it

@@ -31,6 +31,8 @@ from typing import TYPE_CHECKING, Any, Literal, get_args
 
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
+from lionagi.ln.fuzzy._string_similarity import levenshtein_distance
+
 from . import lndl
 from ._waits import finished, seen_through
 from .bus import Bus
@@ -2881,18 +2883,8 @@ class _Reader:
 
 def _nearest(name: str, names: Iterable[str]) -> tuple[str, str | None, int | None]:
     """An unknown command name, the nearest name in the subset and their edit distance."""
-    distance, best = min(((_distance(name, n), n) for n in names), default=(None, None))
+    distance, best = min(((levenshtein_distance(name, n), n) for n in names), default=(None, None))
     return name, best, distance
-
-
-def _distance(a: str, b: str) -> int:
-    """Levenshtein: the fewest insertions, deletions and substitutions from `a` to `b`."""
-    row = list(range(len(b) + 1))
-    for i, ca in enumerate(a, 1):
-        prev, row[0] = row[0], i
-        for j, cb in enumerate(b, 1):
-            prev, row[j] = row[j], min(row[j] + 1, row[j - 1] + 1, prev + (ca != cb))
-    return row[-1]
 
 
 def _referenced(program: Program) -> set[str]:

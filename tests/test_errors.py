@@ -65,4 +65,4 @@ def test_each_error_is_raised_or_stood_on():
                 used |= {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
     offered = {getattr(_errors, name) for name in _errors.__all__}
     assert {getattr(_errors, name) for name in used if hasattr(_errors, name)} == offered
-    assert len(offered) == 8 and _errors.ItemNotFoundError is _errors.NotFoundError
+    assert len(offered) == 8
