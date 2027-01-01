@@ -2,10 +2,7 @@
 connection it takes, how long it may last, and where it may go (lionagi ADR-0157 D5)."""
 
 import asyncio
-import contextlib
-import tempfile
 import time
-from pathlib import Path
 
 import httpx
 import pytest
@@ -19,7 +16,9 @@ from lionagi.backends import (
     OpenAIResponses,
     _transport,
 )
+from lionagi.ln import _http
 from lionagi.runtime import Message
+from tests.wire import served
 
 HERE = "http://127.0.0.1:1/v1"
 KEY = "sk-made.up.transport.key.0123"
@@ -33,36 +32,6 @@ def _no_proxy(monkeypatch):
         monkeypatch.delenv(name.lower(), raising=False)
 
 
-@contextlib.asynccontextmanager
-async def _server(monkeypatch, answer):
-    """`answer(writer)` is awaited for each request. Gives the hosts connected to, one for each
-    connection. A socket file stands in for the port, so nothing listens on the network."""
-    connected = []
-
-    async def serve(reader, writer):
-        with contextlib.suppress(asyncio.IncompleteReadError, ConnectionError):
-            while True:
-                head = (await reader.readuntil(b"\r\n\r\n")).lower()
-                await reader.readexactly(int(head.split(b"content-length: ")[1].split(b"\r")[0]))
-                await answer(writer)
-                await writer.drain()
-        writer.close()
-
-    with tempfile.TemporaryDirectory() as folder:
-        path = str(Path(folder) / "s")
-
-        async def connect(self, host, port, **_):
-            connected.append(host)
-            return await self.connect_unix_socket(path)
-
-        monkeypatch.setattr("httpcore._backends.auto.AutoBackend.connect_tcp", connect)
-        server = await asyncio.start_unix_server(serve, path)
-        try:
-            yield connected
-        finally:
-            server.close()
-
-
 async def _fine(writer):
     writer.write(FINE)
 
@@ -73,15 +42,15 @@ def _ask(url=HERE, timeout=5.0, key=KEY):
 
 def test_calls_in_one_loop_share_a_connection_and_it_is_closed_with_the_loop(monkeypatch):
     async def go():
-        async with _server(monkeypatch, _fine) as connected:
+        async with served(monkeypatch, _fine) as connected:
             for _ in range(3):
                 assert (await _ask()).data == {"ok": True}
             assert connected == ["127.0.0.1"]
-            return await _transport._client()
+            return await _http.client()
 
     first, second = asyncio.run(go()), asyncio.run(go())
     assert first is not second and first.is_closed and second.is_closed
-    assert not _transport._CLIENTS
+    assert not _http._CLIENTS
 
 
 def test_a_cookie_answered_to_one_key_is_not_sent_with_another(monkeypatch):
@@ -112,7 +81,7 @@ def test_a_connection_the_server_closed_is_not_used_again(monkeypatch):
             await writer.wait_closed()
             closed.set()
 
-        async with _server(monkeypatch, answer) as connected:
+        async with served(monkeypatch, answer) as connected:
             for _ in range(2):
                 closed.clear()
                 assert (await _ask()).data == {"ok": True}
@@ -150,7 +119,7 @@ def test_an_answer_sent_a_byte_at_a_time_is_cut_at_the_request_timeout(monkeypat
             await asyncio.sleep(0.02)
 
     async def go():
-        async with _server(monkeypatch, drip):
+        async with served(monkeypatch, drip):
             began = time.monotonic()
             answer = await _ask(timeout=0.2)
             assert time.monotonic() - began < 1.5
@@ -171,7 +140,7 @@ def test_a_cancelled_call_closes_its_connection(monkeypatch):
                 writer.write(b" ")
             gone.set()
 
-        async with _server(monkeypatch, silent):
+        async with served(monkeypatch, silent):
             call = asyncio.create_task(_ask())
             await asked.wait()
             call.cancel()
@@ -186,7 +155,7 @@ def test_the_environments_proxy_takes_a_remote_address_and_never_this_machines(m
     monkeypatch.setenv("HTTP_PROXY", "http://proxy.invalid:8080")
 
     async def go():
-        async with _server(monkeypatch, _fine) as connected:
+        async with served(monkeypatch, _fine) as connected:
             for host in ("127.0.0.1", "localhost", "[::1]", "api.example.com"):
                 assert (await _ask(f"http://{host}/v1")).data == {"ok": True}
             return connected

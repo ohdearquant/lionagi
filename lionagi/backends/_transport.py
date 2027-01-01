@@ -13,12 +13,12 @@ import json
 import math
 import re
 import urllib.parse
-from collections.abc import AsyncGenerator, Callable, Collection
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
-from http.cookiejar import CookieJar, DefaultCookiePolicy
 
 import httpx
 
+from lionagi.ln import _http
 from lionagi.ln._tokens import count_tokens
 from lionagi.runtime.record import IMAGE_TOKENS
 
@@ -33,50 +33,6 @@ _PUBLIC = re.compile(r"sk-(?:ant-[a-z]+[0-9]+|or-v[0-9]+)-")
 _RETRY_AFTER_MAX = (
     120.0  # seconds; the longest one wait: a longer `Retry-After` or backoff waits this many
 )
-
-
-def _connect() -> httpx.AsyncClient:
-    """What the backends' requests go out on. No redirect is followed: it would carry the key to an
-    address nobody named. The environment names a proxy for a remote address only, since a key goes to
-    this machine's own over plain http. A connection is kept a minute, so the next turn of a conversation
-    opens none; the time a request may take is `_post`'s. No cookie is kept: requests with different keys
-    share the client, and one key's cookie would go out with another's."""
-    return httpx.AsyncClient(
-        cookies=CookieJar(DefaultCookiePolicy(allowed_domains=[])),
-        follow_redirects=False,
-        limits=httpx.Limits(max_keepalive_connections=100, keepalive_expiry=60.0),
-        timeout=httpx.Timeout(None),
-        mounts={f"all://{host}": None for host in ("localhost", "127.0.0.1", "[::1]")},
-    )
-
-
-# the client of each event loop that sends, with the generator that closes it as the loop ends
-_CLIENTS: dict[
-    asyncio.AbstractEventLoop, tuple[httpx.AsyncClient, AsyncGenerator[httpx.AsyncClient]]
-] = {}
-
-
-async def _until_the_loop_ends(client: httpx.AsyncClient) -> AsyncGenerator[httpx.AsyncClient]:
-    """Yields *client* once. `asyncio.run` closes the generators its loop leaves open before it closes
-    the loop, and this one closes the client's connections there."""
-    try:
-        yield client
-    finally:
-        _CLIENTS.pop(asyncio.get_running_loop(), None)
-        await client.aclose()
-
-
-async def _client() -> httpx.AsyncClient:
-    """The running loop's client: a connection belongs to the loop it was opened on."""
-    loop = asyncio.get_running_loop()
-    if loop not in _CLIENTS:
-        for ended in [known for known in list(_CLIENTS) if known.is_closed()]:
-            _CLIENTS.pop(ended, None)  # closed without closing its generators
-        client = _connect()
-        holder = _until_the_loop_ends(client)
-        _CLIENTS[loop] = client, holder
-        await anext(holder)
-    return _CLIENTS[loop][0]
 
 
 @dataclass(frozen=True)
@@ -115,11 +71,9 @@ async def _post(
         return _redact(text, key, windows) if key else text
 
     try:
-        client = await _client()
-    except (ImportError, ValueError) as e:  # a proxy of a kind httpx cannot use as installed
-        return _Answer({}, error=f"the environment's proxy cannot be used: {e}")
-    except httpx.InvalidURL:  # its text can hold a part of the address, and so of a password
-        return _Answer({}, error="the environment's proxy cannot be used: its address is not a URL")
+        client = await _http.client()
+    except httpx.ProxyError as e:
+        return _Answer({}, error=str(e))
     got: dict[str, str] = {}
     status = None
     try:
