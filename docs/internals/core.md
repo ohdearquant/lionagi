@@ -134,6 +134,12 @@ revision (that's the whole reason the render cache must bypass for it), so a
 cached *unsafe* verdict has no revision to reliably invalidate on; recomputing
 it every call is the only way to keep it honest.
 
+The chat compiler keeps the turn it makes of a stored message in the same cache,
+so a long conversation renders each message once and not once per call. The id of
+the message is part of the key, because a shallow copy shares the cache. A
+message the compile changes, such as an instruction that takes the results before
+it, is a copy and its turn is made anew.
+
 The chat compiler keeps one YAML sequence entry on each action response. The
 merged instruction and the separate prompt-cache result block use the same
 entry. Each compile still projects the current record and merges equal context

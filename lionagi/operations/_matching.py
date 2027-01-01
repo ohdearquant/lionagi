@@ -38,7 +38,12 @@ def matching(
 
 
 def _words(key: str) -> str:
-    return _BETWEEN.sub("", key).lower() or key  # not casefold, which reads `ß` as `ss`
+    # A letter at a time: `lower` of a whole word has two forms of `Σ`, and `casefold` reads `ß` as `ss`
+    return "".join(map(_small, _BETWEEN.sub("", key))) or key
+
+
+def _small(letter: str) -> str:
+    return folded if len(folded := letter.casefold()) == 1 else letter.lower()
 
 
 def _same_words(one: str, other: str) -> float:

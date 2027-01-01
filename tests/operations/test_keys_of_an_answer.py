@@ -4,10 +4,12 @@
 """Which key of a model's JSON gives a field its value."""
 
 import json
+import sys
 
 import pytest
 from pydantic import BaseModel, create_model
 
+from lionagi.operations._matching import _same_words
 from lionagi.operations.types import ExtractionError
 from lionagi.testing import TestBranch
 
@@ -108,6 +110,20 @@ async def test_case_and_separators_do_not_matter(key):
     assert await ask(branch, "operate", Quote) == Quote(min_price=4)
     assert await branch.parse(json.dumps({key: 5}), response_format=Quote) == Quote(min_price=5)
     assert len(TestBranch.calls(branch)) == 1
+
+
+@pytest.mark.parametrize(
+    ("key", "field"), [("ΟΔΟΣ", "οδος"), ("ΟΔΟΣ_Α", "οδοσα"), ("STRAẞE", "straße")]
+)
+async def test_case_does_not_matter_in_any_alphabet(key, field):
+    fields = {field: "a text"}
+    assert await a_branch({key: "x"}).communicate("go", request_fields=fields) == {field: "x"}
+
+
+def test_a_letter_and_its_capital_are_one():
+    letters = [c for c in map(chr, range(sys.maxunicode + 1)) if len(c.upper()) == 1]
+    apart = [c for c in letters if not _same_words(c, c.upper())]
+    assert apart == ["ı"]  # the i without a dot, whose capital is that of the i with one
 
 
 async def test_a_key_of_separators_alone_is_no_field():
