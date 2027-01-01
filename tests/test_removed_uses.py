@@ -586,6 +586,41 @@ async def a_middle_of_its_own():
     await a_branch().operate(instruction="go", middle=middle)  # said
 
 
+A_SCHEMA = {"type": "object", "properties": {"total": {"type": "integer"}}}
+
+
+@use("form-schema", operation="operate")
+async def a_json_schema_as_the_form():
+    branch = a_branch(text('{"total": 3}'))
+    await branch.operate(instruction="go", response_format=A_SCHEMA)  # said
+
+
+@use("form-schema", operation="parse")
+async def a_json_schema_as_the_form_of_a_text():
+    wrapped = {"type": "json_schema", "json_schema": {"schema": A_SCHEMA}}
+    await a_branch().parse('{"type": 1, "json_schema": 2}', response_format=wrapped)  # said
+
+
+@use("form-schema", operation="communicate")
+async def a_json_schema_that_names_no_properties():
+    closed = {"type": "object", "additionalProperties": False}
+    branch = a_branch(text('{"type": 1, "additionalProperties": 2}'))
+    await branch.communicate("go", response_format=closed)  # said
+
+
+@use("form-schema", operation="communicate")
+async def a_json_schema_of_either_form():
+    either = {"anyOf": [A_SCHEMA, {"type": "object"}]}
+    await a_branch(text('{"anyOf": 1}')).communicate("go", response_format=either)  # said
+
+
+@use("form-schema", operation="communicate")
+async def a_json_schema_without_its_type():
+    untyped = {"properties": {"total": {"type": "integer"}}, "required": ["total"]}
+    answer = text('{"properties": 1, "required": 2}')
+    await a_branch(answer).communicate("go", response_format=untyped)  # said
+
+
 @use("branch-logs", names="log_config=, logs=")
 def logs_of_a_branch():
     logs = [Log(content={"function": "add"})]
@@ -1808,7 +1843,11 @@ TOLD = [
         for name in ("LoopBreak", "LoopControl", "LoopDirective")
     ),
     *(
-        (f"lionagi.operations.{path}", name, f"call Branch.{method}, with the same arguments")
+        (
+            f"lionagi.operations.{path}",
+            name,
+            f"call Branch.{method}, with the arguments it declares",
+        )
         for path, name, method in (
             ("act.act", "act", "act"),
             ("act.act", "prepare_act_kw", "act"),
@@ -2468,6 +2507,13 @@ async def loads_what_1_x_saved_with_its_logs():
     assert saved["logs"] and saved["log_config"]
     model = branch.chat_model
     Branch.from_dict(saved, chat_model=model, parse_model=model)
+
+
+@kept
+async def takes_a_schema_for_what_is_not_read():
+    branch = a_branch(text("one"), text("two"))
+    for ask in (branch.operate, branch.communicate):
+        await ask(instruction="go", response_format=A_SCHEMA, skip_validation=True)
 
 
 @kept

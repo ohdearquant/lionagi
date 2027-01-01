@@ -1172,6 +1172,7 @@ class Branch(Element, Relational):
     ) -> BaseModel | dict | str | None:
         """Parse text into a Pydantic model. Does not add messages to context."""
         _pms = {k: v for k, v in locals().items() if k not in ("self", "_pms") and v is not None}
+        check_call(self, "parse", _pms)
         from lionagi.operations.parse.parse import parse, prepare_parse_kws
 
         return await parse(self, **prepare_parse_kws(self, **_pms))

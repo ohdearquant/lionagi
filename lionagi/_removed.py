@@ -293,11 +293,16 @@ REMOVED: dict[str, tuple[str, str]] = {
     # ADR-0163 Amendment 1
     "operate-middle": (
         "{names} of Branch.{operation}",
-        "call a function of your own that takes the Branch, or register it with Session.register_operation",
+        "call a function of your own that takes the Branch",
     ),
     "react-interpret": (
         "{names} of Branch.{operation}",
         "ask for a clearer prompt with Branch.chat first, and give the answer as the instruction",
+    ),
+    # ADR-0163 Amendment 2
+    "form-schema": (
+        "a JSON schema as the response_format= of Branch.{operation}",
+        "give a pydantic class; a dict names the keys of the answer",
     ),
     # #6069
     "from-dict-other": (
@@ -882,11 +887,11 @@ LEFT["lionagi.operations"] = {
     "Structure": "use JsonStructure of lionagi.operations.schema over a pydantic class that has the fields",
     # ADR-0163 Amendment 1
     **{
-        name: f"call Branch.{name}, with the same arguments"
+        name: f"call Branch.{name}, with the arguments it declares"
         for name in ("ReAct", "ReActStream", "act", "communicate", "operate")
     },
     **{
-        prepare: f"call Branch.{name}, with the same arguments"
+        prepare: f"call Branch.{name}, with the arguments it declares"
         for prepare, name in {
             "prepare_act_kw": "act",
             "prepare_communicate_kw": "communicate",
@@ -909,7 +914,9 @@ LEFT["lionagi.operations"] = {
 }
 LEFT["lionagi.operations.parse"] = {
     **_from("lionagi.operations.types", "ParseFailureKind"),
-    **dict.fromkeys(("parse", "prepare_parse_kws"), "call Branch.parse, with the same arguments"),
+    **dict.fromkeys(
+        ("parse", "prepare_parse_kws"), "call Branch.parse, with the arguments it declares"
+    ),
 }
 LEFT["lionagi.operations.schema.json_structure"] = _from(
     "lionagi.operations.schema", "JsonStructure"
@@ -1535,6 +1542,9 @@ def check_call(
         found.setdefault("react-verbose", []).append("verbose_action")
     for key, names in found.items():
         warn_removed(key, passed_on=True, names=_shown(names), operation=operation)
+    reads = operation not in ("chat", "chat_and_record", "run") and not given.get("skip_validation")
+    if reads and _is_schema(given.get("response_format") or given.get("request_type")):
+        warn_removed("form-schema", passed_on=True, operation=operation)
     for name in ("imodel", "chat_model", "analysis_model"):
         if (model := given.get(name)) is not None:
             break
@@ -1545,6 +1555,32 @@ def check_call(
         known = _named_arguments(type(branch))
         options = {n: v for n, v in given.items() if n not in known and n not in _ARGUMENTS}
         _check_options(options, endpoint, run=operation == "run")
+
+
+# what a JSON schema of an object or a list says beside its `type`, never as a text
+_SCHEMA_WORDS = (
+    *("properties", "required", "additionalProperties", "patternProperties", "propertyNames"),
+    *("minProperties", "maxProperties", "items", "prefixItems", "minItems", "maxItems"),
+)
+
+
+def _is_schema(form: Any) -> bool:
+    if not isinstance(form, dict):
+        return False
+    if not form.keys().isdisjoint(("$schema", "$ref", "$defs")):
+        return True
+    kind = form.get("type")
+    if kind == "json_schema":  # as a provider's own argument has it
+        return "json_schema" in form
+    if kind in ("object", "array", "json_object") and len(form) == 1:
+        return True
+    if any(isinstance(form.get(word), list) for word in ("allOf", "anyOf", "oneOf")):
+        return True
+    if kind is None:  # the type may be left out
+        return isinstance(form.get("properties"), dict) and isinstance(form.get("required"), list)
+    return kind in ("object", "array") and any(
+        not isinstance(form.get(word, ""), str) for word in _SCHEMA_WORDS
+    )
 
 
 def check_branch(given: Mapping[str, Any]) -> None:
