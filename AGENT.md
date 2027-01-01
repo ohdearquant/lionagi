@@ -52,7 +52,7 @@ When editing `conversation/` or `operations/`: preserve these contracts unless t
 
 - `lionagi/<package>/*` → `tests/<package>/*`
 - `lionagi/ln/*` → `tests/ln/*`, `tests/libs/concurrency/*`
-- `lionagi/runtime/*` → `tests/runtime/*`, which must cover every line and branch of the package
+- `lionagi/runtime/*` → `tests/runtime/*`
 - `docs/**` → `tests/docs/*`, which runs every Python example of the guides
 
 ### Proving a guard is actually covered

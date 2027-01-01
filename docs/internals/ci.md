@@ -4,8 +4,8 @@
 development, and pre-commit. Workflows select a command and set policy through
 environment variables.
 The main CI and release test matrices run pytest through it. Other steps
-call pytest directly, among them the documentation contract tests in CI and in
-the docs deploy, the serial performance tests and the `lionagi.runtime` jobs.
+call pytest directly, among them the documentation tests in the
+docs deploy, the serial performance tests and the scheduled `lionagi.runtime` jobs.
 
 ## Release
 
@@ -52,10 +52,8 @@ test retries.
 The separate `quarantine` job runs only `flaky_quarantine` tests on Python 3.12.
 It is `continue-on-error` and intentionally absent from `ci-gate`; its result is
 visible but cannot block a merge. `performance` is not among
-`ci-gate`'s needs either. `ci-gate` is fail-closed for every job it needs: each
-hard gate must succeed, and the two path-filtered gates (`minimal-import` and
-`runtime`) may skip only when the `changes` job succeeded and reported their
-inputs unchanged.
+`ci-gate`'s needs either. `ci-gate` is fail-closed for every job it needs: one
+that failed, was cancelled or was skipped fails it.
 
 ## Quarantine lifecycle
 

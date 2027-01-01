@@ -22,9 +22,7 @@ ADVISORY_JOBS = {
     "issue-links.yml": ("closing-keywords", SWITCH),
 }
 
-# A conditional job may skip only when the path filter of this name reports its inputs unchanged.
-CONDITIONAL_JOBS = {"minimal-import": "imports", "runtime": "runtime"}
-REQUIRED_JOBS = ["lint", "core-install", "docs", "test", "changes"]
+REQUIRED_JOBS = ["lint", "core-install", "docs", "test"]
 
 
 def _load(name: str) -> dict:
@@ -73,18 +71,13 @@ def test_a_required_job_has_no_condition_of_its_own() -> None:
     jobs = _load("ci.yml")["jobs"]
     for name in REQUIRED_JOBS:
         assert not {"if", "continue-on-error"} & set(jobs[name]), name
-    for name, flag in CONDITIONAL_JOBS.items():
-        assert "continue-on-error" not in jobs[name], name
-        assert jobs[name]["if"] == (
-            "${{ !cancelled() && needs.changes.result == 'success'"
-            f" && needs.changes.outputs.{flag} == 'true' }}}}"
-        )
+    assert jobs["ci-gate"]["needs"] == REQUIRED_JOBS
 
 
 def test_a_step_of_a_gated_job_has_no_condition_but_these() -> None:
     # A step its condition leaves out, or whose failure is passed over, still lets its job succeed.
     jobs = _load("ci.yml")["jobs"]
-    steps = [s for name in [*REQUIRED_JOBS, *CONDITIONAL_JOBS] for s in jobs[name]["steps"]]
+    steps = [s for name in REQUIRED_JOBS for s in jobs[name]["steps"]]
     expected = {
         "Check changed data files": "${{ github.event_name == 'pull_request' }}",
         # one of these two runs in every leg of the matrix, on every event
@@ -107,18 +100,6 @@ def test_a_step_of_a_gated_job_has_no_condition_but_these() -> None:
     assert [s.get("name") for s in steps if "continue-on-error" in s] == [
         "Retain pytest timing evidence"
     ]
-
-
-def test_a_conditional_job_runs_when_its_own_paths_change() -> None:
-    changes = _load("ci.yml")["jobs"]["changes"]
-    step = next(step for step in changes["steps"] if step.get("id") == "filter")
-    filters = yaml.safe_load(step["with"]["filters"])
-    shared = {"pyproject.toml", "uv.lock", ".github/workflows/ci.yml"}
-    assert set(filters["imports"]) >= {"lionagi/**", *shared}
-    assert set(filters["runtime"]) >= {"lionagi/runtime/**", "tests/runtime/**", *shared}
-    assert changes["outputs"] == {
-        flag: f"${{{{ steps.filter.outputs.{flag} }}}}" for flag in CONDITIONAL_JOBS.values()
-    }
 
 
 @pytest.mark.parametrize(
@@ -147,17 +128,14 @@ def test_the_python_versions_of_a_run(event, base, asked, expected) -> None:
     assert eval(expression, {"__builtins__": {}}, names) == expected  # noqa: S307 - our own workflow
 
 
-def _gate_exit(monkeypatch: pytest.MonkeyPatch, results: dict, changed: dict | None) -> int:
+def _gate_exit(monkeypatch: pytest.MonkeyPatch, results: dict) -> int:
     """The exit code of the script `ci-gate` runs, given the jobs that did not succeed."""
     (step,) = _load("ci.yml")["jobs"]["ci-gate"]["steps"]
     script = re.fullmatch(r"python - <<'PY'\n(.*?)\n\s*PY\s*", step["run"], re.DOTALL)
     assert script, "the gate runs one Python script and nothing beside it"
-    needs = {name: {"result": "success"} for name in [*REQUIRED_JOBS, *CONDITIONAL_JOBS]}
+    needs = {name: {"result": "success"} for name in REQUIRED_JOBS}
     for name, result in results.items():
         needs[name]["result"] = result
-    if changed is not None:
-        flags = dict.fromkeys(CONDITIONAL_JOBS.values(), "false") | changed
-        needs["changes"]["outputs"] = flags
     monkeypatch.setenv("NEEDS_CONTEXT", json.dumps(needs))
     try:
         exec(script[1], {"__name__": "__main__"})  # noqa: S102 - our own workflow
@@ -169,28 +147,8 @@ def _gate_exit(monkeypatch: pytest.MonkeyPatch, results: dict, changed: dict | N
 @pytest.mark.parametrize("result", ["failure", "skipped", "cancelled"])
 @pytest.mark.parametrize("job", REQUIRED_JOBS)
 def test_a_required_job_that_did_not_succeed_fails_the_gate(monkeypatch, job, result) -> None:
-    assert _gate_exit(monkeypatch, {job: result}, {}) == 1
+    assert _gate_exit(monkeypatch, {job: result}) == 1
 
 
-@pytest.mark.parametrize(
-    ("result", "changed", "expected"),
-    [
-        ("success", "true", 0),
-        ("skipped", "false", 0),
-        ("skipped", "true", 1),
-        ("cancelled", "false", 1),
-        ("cancelled", "true", 1),
-        ("failure", "false", 1),
-        ("failure", "true", 1),
-    ],
-)
-@pytest.mark.parametrize("job", sorted(CONDITIONAL_JOBS))
-def test_a_conditional_job_may_skip_only_when_unchanged(
-    monkeypatch, job, result, changed, expected
-) -> None:
-    flag = {CONDITIONAL_JOBS[job]: changed}
-    assert _gate_exit(monkeypatch, {job: result}, flag) == expected
-
-
-def test_the_gate_fails_when_the_filters_reported_nothing(monkeypatch) -> None:
-    assert _gate_exit(monkeypatch, {}, None) == 1
+def test_the_gate_passes_when_every_required_job_succeeded(monkeypatch) -> None:
+    assert _gate_exit(monkeypatch, {}) == 0

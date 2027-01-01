@@ -51,6 +51,7 @@ jobs:
         with:
           # Full history needed to compute a true merge-base for the baseline ref below.
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup Python ${{ matrix.python-version }}
         uses: actions/setup-python@v7
