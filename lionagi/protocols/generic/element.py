@@ -10,7 +10,7 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator
 
-from lionagi._class_registry import _cut, _quoted, get_class
+from lionagi._class_registry import _cut, get_class
 from lionagi.ln import to_dict
 from lionagi.ln._json_dump import get_json_default, json_dumps
 from lionagi.ln._json_load import json_loads
@@ -249,11 +249,11 @@ def _lion_class_type(lion_class: Any, asked: type[Element]) -> type[Element]:
         # get_class's message names the class, cut short, and carries the remedy
         # and, when loading failed, the reason; the name is not repeated here.
         raise ValueError(f"metadata lion_class cannot be loaded: {exc}") from exc
-    if not (isinstance(resolved, type) and issubclass(resolved, Element)):
-        raise ValueError(f"metadata lion_class {_quoted(lion_class)} is not an Element subclass")
+    if not issubclass(resolved, Element):
+        raise ValueError(f"metadata lion_class {_cut(repr(lion_class))} is not an Element subclass")
     if not issubclass(resolved, asked):
         raise ValueError(
-            f"metadata lion_class {_quoted(lion_class)} is not {asked.class_name()} or a subclass of it; "
+            f"metadata lion_class {_cut(repr(lion_class))} is not {asked.class_name()} or a subclass of it; "
             "load it with Element.from_dict, or with its own class"
         )
     return resolved
