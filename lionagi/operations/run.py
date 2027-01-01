@@ -7,13 +7,14 @@ import asyncio
 import logging
 import re
 from collections.abc import AsyncGenerator, Callable, Iterable, Mapping
+from copy import deepcopy
 from dataclasses import replace
 from functools import partial
 from itertools import count
 from operator import itemgetter
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
-from pydantic import BaseModel, PrivateAttr, create_model, model_validator
+from pydantic import BaseModel, RootModel, create_model
 
 from lionagi._errors import ExecutionError, InputTokenCapError
 from lionagi.conversation._chat import (
@@ -34,7 +35,7 @@ from lionagi.conversation._chat import (
 from lionagi.conversation._messages import _instruction_of
 from lionagi.conversation._models import named
 from lionagi.conversation._operation import Feed, LoopBreak, LoopDirective, given
-from lionagi.conversation._tools import _why
+from lionagi.conversation._tools import _Command, _why
 from lionagi.conversation._turns import Notices, ToolCall, Turn, called, over, tell, turn_of
 from lionagi.conversation.model import iModel
 from lionagi.protocols.messages import ActionRequest
@@ -231,7 +232,7 @@ class _Acting:
         self._tools: dict[str, str] = {}  # a command's name to its tool's
         specs = []
         for tool in tools:
-            spec = _spec(tool, branch._action_manager.command(tool).spec)
+            spec = _spec(branch._action_manager.command(tool), self._checks())
             handler = Handler(spec, partial(self._call, tool), effect=self._effect(tool))
             self._tools[self._actor.register(handler).name] = tool.function
             specs.append(spec)
@@ -298,6 +299,10 @@ class _Acting:
             self._ended(run)
 
     # what another kind of run does in its own way
+
+    def _checks(self) -> bool:
+        """Whether a call is checked here. The `act` that makes it checks it."""
+        return False
 
     def _effect(self, tool: Tool) -> str:
         return self._branch._action_manager.command(tool).effect
@@ -382,12 +387,12 @@ class _Acting:
         self._keep(answer)
         return reply
 
-    async def _call(self, tool: Tool, request: _Raw, _: Any) -> Any:
+    async def _call(self, tool: Tool, request: _Given, _: Any) -> Any:
         """What a tool the model calls returns. An error of the tool is the model's to read, and any other ends
         the run."""
         place = next(self._asked)  # calls that only read are made together, and end in any order
         try:
-            answer = await self._act(place, tool, request._given)
+            answer = await self._act(place, tool, request.root)
         except Exception as e:
             self._error = self._error or e
             self._run.interrupt()
@@ -467,7 +472,7 @@ class _Acting:
     async def _refusals(self) -> None:
         """Records them as any call that is not made: a request, and a response that says why."""
         while self._unmade:
-            answer = await _refused(self._branch, *self._unmade.pop(0))
+            answer = _refused(self._branch, *self._unmade.pop(0))
             self._feed.put(self._branch.msgs.get(answer.content.action_request_id))
             self._feed.put(answer)
             self._calls.append((next(self._asked), called(answer)))
@@ -486,34 +491,43 @@ class _Backend(Watched):
         return await self._ask(partial(super().__call__, messages))
 
 
-class _Raw(BaseModel):
-    """A call as the model wrote it: the `act` that makes it reads the arguments itself."""
+class _Given(RootModel[dict[str, Any]]):
+    """The arguments of a call as the model wrote them."""
 
-    _given: dict[str, Any] = PrivateAttr({})
 
-    @model_validator(mode="wrap")
+class _Told(BaseModel):
+    """What a model is told of a tool. What it calls the tool with is handed on as it was written."""
+
+    _checks: ClassVar[bool]
+
     @classmethod
-    def _keep(cls, value: Any, read: Callable[[Any], Any]) -> Any:
-        request = read(value)
-        request._given = value
-        return request
+    def model_validate(cls, obj: Any, **how: Any) -> Any:
+        if cls._checks:
+            super().model_validate(obj, **how)
+        return _Given(obj)
 
 
-def _spec(tool: Tool, spec: Spec) -> Spec:
-    """What the model is told of a tool: its arguments as they are validated, and the words of its schema."""
-    said = tool.tool_schema["function"]
+def _spec(command: _Command, checks: bool) -> Spec:
+    """What the model is told of a tool: its arguments as they are validated, and the words of its schema. Made
+    once, and again when those words have changed."""
+    spec, said = command.spec, command.tool.tool_schema["function"]
+    words, made = command.told.get(checks, (None, None))
+    if words == said:
+        return made
     made = create_model(
         spec.__name__,
-        __base__=(spec, _Raw),
+        __base__=(_Told, spec),
         __doc__=_line(said.get("description")),
         __module__=spec.__module__,
     )
-    name = _UNSAID.sub("_", tool.function)
+    made._checks = checks
+    name = _UNSAID.sub("_", command.tool.function)
     made.__spec_name__ = f"_{name}" if name[0].isdigit() else name
     of = said.get("parameters", {}).get("properties", {})
     for name, field in made.model_fields.items():
         field.description = _line((of.get(name) or {}).get("description")) or None
     made.model_rebuild(force=True)
+    command.told[checks] = deepcopy(said), made
     return made
 
 

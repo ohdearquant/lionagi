@@ -328,7 +328,7 @@ async def test_arguments_are_validated_with_the_model_given_for_a_tool(declare, 
     ) as tools:
         branch = Branch(chat_model=echo, tools=tools)
         said = await outputs(branch, asked("mcp__fake__echo", text="2027-01-01"))
-        with pytest.raises(ValueError, match="text"):
+        with pytest.raises(PermissionError, match="text: Input should be a valid date"):
             await branch.act(asked("mcp__fake__echo", text="soon"), suppress_errors=False)
     assert said == ["2027-01-01"]
     # a default of the model's is the server's to have, as in 1.x

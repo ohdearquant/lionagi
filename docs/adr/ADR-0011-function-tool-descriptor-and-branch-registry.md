@@ -34,7 +34,7 @@ name, and of a default nothing. A model that followed it had to make up a value 
   one.
 - A pydantic class given as the function is told by its own schema.
 - `strict_func_call` refuses an argument the schema does not name and asks for each required one. It no longer asks for an optional
-  one. A schema without `required` requires nothing.
+  one. A schema without `required` requires nothing. (It left with Amendment 2.)
 - This closes row 1 of the delta table. It replaces "Raw schema types", "Raw required set" and "Strict local check" of D2, and what
   D2 and the Notes say of payloads that hold the old form: what 1.x tells a model is on `release/1.x` and does not change there.
 - **Violated when**: a call that fits the schema of a function is refused for its arguments, other than by a validator of the
@@ -46,6 +46,26 @@ has no circle.
 
 **Rejected**: to correct the reader of annotations. It would be a second reader of the same signature, and each type pydantic learns
 would have to be taught to it. And to build the spec in `libs` for the handler to import, since a handler stands on the runtime alone.
+
+## Amendment 2 (2027-01-01): one model for a tool, and one check for a call
+
+The maintainer asked on 2027-01-01 that the project take out the constraints and the duplicate work it had put on itself. A function
+that is a tool had its argument model built twice when it was registered and once more for each run. A call was checked by the run that
+read it, by the names of its arguments when its record was made, and by the actor that ran the function.
+
+**D6. A tool holds one argument model, and a call is checked against it once, by the actor that runs the function.**
+
+- `Tool.spec` is that model: `request_options`, the function when it is a pydantic class, or `function_handler(f).spec`. It is made when
+  it is first asked for. The schema of D5 is written from it.
+- A run tells its model of the tool with a class derived from that model, with the words of the schema. It is made once for a tool, and
+  again when those words change. The run hands on what the model wrote, and the `act` that makes the call checks it.
+- `operate` that is told not to make the calls checks them as it reads them, since no `act` follows.
+- `strict_func_call`, `required_fields` and `minimum_acceptable_fields` leave `Tool`. The model of a function refuses an argument it does
+  not name and asks for each one without a default, which is all `strict_func_call` still did. Of `request_options`, the class itself
+  says whether it takes others. This ends the point of D5 on `strict_func_call`, and "Non-strict local check", "Strict local check" and
+  the two key-set checks of D2.
+- **Violated when**: the arguments of one call are validated twice, or a second model is built to check the calls of one tool.
+- **Tests**: `test_a_tool_has_one_model_and_each_call_one_check` in `tests/conversation/test_tools.py`.
 
 ## Context
 

@@ -89,11 +89,12 @@ class _Said(GenerateJsonSchema):
         pass
 
 
-def _parameters(f_: Any, said: dict[str, str]) -> dict[str, Any]:
+def _parameters(f_: Any, said: dict[str, str], spec: type[BaseModel] | None) -> dict[str, Any]:
     """The JSON schema of what a call of the function is validated against, with what is *said* of each parameter."""
-    from lionagi.handlers import function_handler
+    if spec is None:
+        from lionagi.handlers import function_handler
 
-    spec = function_handler(f_, name="arguments").spec
+        spec = function_handler(f_, name="arguments").spec
     try:
         schema = spec.model_json_schema(schema_generator=_Said)
     except Exception as e:  # a type of the caller's own writes its schema, and may raise anything
@@ -130,6 +131,7 @@ def function_to_schema(
     func_description: str | None = None,
     parametert_description: dict[str, str] | None = None,
     return_obj: bool = False,
+    _spec: type[BaseModel] | None = None,  # the model of the signature, where it is made already
 ) -> dict:
     """Generate an OpenAI-format function schema from type hints and docstrings.
     func_description/parametert_description override extraction from the docstring."""
@@ -144,7 +146,7 @@ def function_to_schema(
     if inspect.isclass(parameters) and issubclass(parameters, BaseModel):
         parameters = parameters.model_json_schema()
     elif not request_options:
-        parameters = _parameters(f_, parametert_description)
+        parameters = _parameters(f_, parametert_description, _spec)
     if strict and parameters is not request_options:  # a given schema is told as it was written
         _ask_for_all(parameters)
 

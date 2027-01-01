@@ -460,6 +460,9 @@ class _Answering(_Acting):
 
     # its calls
 
+    def _checks(self) -> bool:
+        return not self._how.run  # the program is given the calls, and nothing else checks them
+
     def _at_once(self, reply: str = "") -> int:
         if self._how is None or self._how.in_order:
             return 1
@@ -472,7 +475,7 @@ class _Answering(_Acting):
 
     async def _call(self, tool: Tool, request: Any, _: Any) -> Any:
         place = next(self._asked)
-        asked = ActionRequestModel(function=tool.function, arguments=request._given)
+        asked = ActionRequestModel(function=tool.function, arguments=request.root)
         if not self._how.run:
             self._made.append((place, asked, None))
             return _KEPT
@@ -542,7 +545,7 @@ class _Answering(_Acting):
                 self._made.append((place, ActionRequestModel(**given), response))
             if self._record:
                 self._begin()
-                answer = await _refused(self._branch, name, arguments, why)
+                answer = _refused(self._branch, name, arguments, why)
                 self._calls.append((place, called(answer)))
 
 
