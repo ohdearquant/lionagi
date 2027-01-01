@@ -17,7 +17,7 @@ from lionagi.conversation import Branch, MCPTools, _mcp, load_mcp_tools
 from lionagi.protocols.action.mcp_config import MCPSecurityConfig
 from lionagi.protocols.messages import ActionResponse
 
-from ._programs import New, echo, of_1x
+from ._programs import New, echo
 
 SERVER = str(Path(__file__).parents[1] / "backends" / "mcp_fake_server.py")
 TRUSTED = MCPSecurityConfig.trusted()
@@ -113,9 +113,29 @@ async def test_a_run_calls_a_servers_tools(declare, tmp_path):
     ]
 
 
-async def test_a_model_is_told_what_1_x_tells_it(declare):
+async def test_a_tool_is_described_as_its_server_describes_it(declare):
     async with await load_mcp_tools(declare(fake_one="normal"), mcp_security=TRUSTED) as tools:
-        assert {t.function: t.tool_schema for t in tools} == of_1x("said_by_1x")["MCP tools"]
+        said = {t.function: t.tool_schema for t in tools}
+        assert len(said) == 8
+        assert said["mcp__fake-one__echo"] == {
+            "type": "function",
+            "function": {
+                "name": "mcp__fake-one__echo",
+                "description": "Say the text back.\n\nIt says it as many times as asked.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "text": {"type": "string", "description": "what to say"},
+                        "times": {"type": "integer"},
+                    },
+                    "required": ["text"],
+                    "additionalProperties": False,
+                },
+            },
+        }
+        read = said["mcp__fake-one__read-file"]["function"]["parameters"]
+        assert {*read["properties"]} == {"path", "class", "limit", "mode", "model_x", "tags"}
+        assert read["properties"]["limit"] == {"type": ["integer", "null"]}
         named = {t.function: t.func_callable for t in tools}
         assert await named["mcp__fake-one__echo"](text="a") == "a"
         assert await named["mcp__fake-one__shape"](n=1) == "doubled"

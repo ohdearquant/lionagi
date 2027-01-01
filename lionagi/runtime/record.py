@@ -21,6 +21,7 @@ __all__ = (
     "parts_of",
     "parts_text",
     "Entry",
+    "is_head",
     "Op",
     "Directive",
     "Record",
@@ -125,6 +126,12 @@ class Entry:
     def name(self) -> str:
         """The runtime's name: kind prefix plus sequence, `_in3`, `_sys12`, `_m40`, `_r41`."""
         return f"{_PREFIX[self.kind]}{self.seq}"
+
+
+def is_head(entry: Entry) -> bool:
+    """Whether it is the system text of the conversation a run opens with, and no notice of the run's. A model is
+    sent it in the request's system message, with what its profile says there."""
+    return entry.kind is Kind.SYSTEM and entry.meta.get("head") is True
 
 
 Op = Literal["hide", "show", "summarize"]

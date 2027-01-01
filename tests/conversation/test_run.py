@@ -576,12 +576,13 @@ async def test_what_the_model_says_is_shown_to_the_chat_after():
     await program.branch.chat("Sure?")
     run, _, chat = store.opened
     assert (await store.result(chat))["replays"] == run
-    asked, said, now = program.sent[-1]
-    assert said == {
-        "role": "assistant",
-        "content": "It is 3.",
-    }  # the turn that only called adds nothing
-    assert "3" in now["content"] and "Sure?" in now["content"]
+    # the turn that only called adds nothing but what came of it
+    assert [(m["role"], m["content"]) for m in program.sent[-1]] == [
+        ("user", "Instruction: What is 1 + 2?"),
+        ("user", "[add(a=1)] 3"),
+        ("assistant", "It is 3."),
+        ("user", "Instruction: Sure?"),
+    ]
 
 
 async def test_a_failed_call_to_the_model_ends_the_run():

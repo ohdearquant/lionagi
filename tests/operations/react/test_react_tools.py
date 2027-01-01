@@ -57,7 +57,7 @@ async def test_the_result_of_a_call_is_in_the_round_and_in_the_next_request(tool
     got = [(one.function, one.arguments, one.output) for one in analysis.action_responses]
     assert got == results(branch) == [("multiply", {"a": 6, "b": 7}, 42)]
     first, second = requests(branch)
-    assert "output: 42" in second and "output: 42" not in first
+    assert "multiply(a=6, b=7)] 42" in second and "] 42" not in first
 
 
 async def test_every_call_of_a_round_is_answered_by_its_own_tool():
@@ -70,7 +70,7 @@ async def test_every_call_of_a_round_is_answered_by_its_own_tool():
         ("divide", {"a": 84, "b": 8}, 10.5),
         ("get_weather", {"city": "SF"}, "SF: sunny"),
     ]
-    assert all(f"output: {out}" in requests(branch)[1] for out in ("42", "10.5", "'SF: sunny'"))
+    assert all(f"] {out}" in requests(branch)[1] for out in ("42", "10.5", "SF: sunny"))
 
 
 async def test_a_later_round_sees_what_the_round_before_it_got():
@@ -85,8 +85,8 @@ async def test_a_later_round_sees_what_the_round_before_it_got():
     assert await branch.ReAct(instruction="(20 * 3) / 4", tools=True, max_extensions=1) == "15"
     assert [(name, out) for name, _, out in results(branch)] == [("multiply", 60), ("divide", 15)]
     _, second, third = requests(branch)
-    assert "output: 60" in second and "output: 15" not in second
-    assert "output: 15" in third
+    assert "] 60" in second and "] 15" not in second
+    assert "] 15" in third
 
 
 async def test_a_round_that_asks_for_nothing_runs_nothing():

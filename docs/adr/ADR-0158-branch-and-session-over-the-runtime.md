@@ -87,6 +87,22 @@ Both changes come from the maintainer's request of 2027-01-01 to remove the cons
   change, on another branch, for each clean-up of this one. What a 1.x program has to change is in the migration guide. The warnings
   that 1.6.0 and the releases after it give stay in 1.x.
 
+## Amendment 4 (2027-01-01): the system text is the system message, and each message is a turn of its own
+
+The maintainer's decision of 2027-01-01. D2 had a chat send the very messages 1.x sends, and D10 compared them with recordings of 1.x.
+That kept two things a new program has no use for. The system text stood in a user message, though the providers have a place for
+it. And a context provider's block stood with that text, at the head of the request, so each change of the block changed the request
+from its beginning on and a provider's prompt cache read none of it again. D2, D3, D5 and D10 below are changed in place:
+
+- **The system text is the system message**, in a chat and in a run that acts.
+- **Each message of the Branch is one message of the request**, in its order. A result is no part of the instruction after it, and
+  two answers that follow each other are two.
+- **A context provider's blocks are a message right before the instruction**, and a Branch without a system text has them too.
+- **2.0 is tested for what it sends itself.** The recordings of 1.x requests have left. Those of what 1.x saves stay, since 2.0 loads it.
+
+The cost: a 1.x program's model is sent another request for the same conversation, and may answer better or worse. That was not
+measured. The migration guide says what differs.
+
 ## Context
 
 ADR-0147 D4 keeps `Branch` and `Session` as the public API of lionagi 2, over the runtime: an
@@ -154,16 +170,16 @@ Step 4 lands in five parts, each its own change or series:
 | 4d | `Session` (D8) |
 | 4e | the 1.x warnings of D9, on the 1.x release branch |
 
-### D2: a plain chat sends what 1.x sends
+### D2: a plain chat sends the conversation and nothing else
 
 A profile's language gains a third value beside `core` and `program`: `plain`, for a model that is
 told of no command. This amends ADR-0151 C1 and C5, and ADR-0153, for such a profile only. Under it:
 
 - The profile names no spec, and a request names no output. Either one is refused before the run
   opens, so a command is never offered and silently dropped.
-- The head is the profile's own system text, and there is none when that is empty.
+- The head is the profile's own system text and then that of the conversation (D3), and there is none when both are empty.
 - An `INPUT` is a user message and a `TEXT` an assistant message, each with its content as written: no
-  name, no label.
+  name, no label. A `RESULT` is a user message with its call in front of what came of it: `[add(a=1, b=2)] 3`.
 - The turn writes no notification, on the record or to the model, and asks no section for text. The
   bounds on turns, time and cost are checked where they are now. The context bound is not applied:
   there is no notification to tell the model of it, and a request over the model's input ceiling is
@@ -172,20 +188,22 @@ told of no command. This amends ADR-0151 C1 and C5, and ADR-0153, for such a pro
 - The first reply ends the run as `Success` with the text as its output, unless the request has `wait`,
   which keeps the conversation open as it does now. A reply the provider cut at its output limit is
   still the reply, and its entry says it was cut.
-- A replayed history holds `INPUT` and `TEXT` entries only. Any other kind is refused.
+- A replayed history holds `INPUT`, `TEXT` and `RESULT` entries, and may open with the conversation's system text. A notice of a
+  run that acted is refused.
 
-`Branch.chat` runs under a plain profile, so the request it sends is the messages 1.x sends for the
-same call, in the same order with the same text: the system text in front of the first message, action
-results folded into the instruction after them, neighbouring answers merged. D10 tests this equality.
-What an operation that acts sends is step 5's to decide.
+`Branch.chat` runs under a plain profile, so the request it sends is the Branch's system message, each message of the
+conversation in its order, what the context providers say of this call, and the instruction. The next request then begins with the
+whole of this one but for the providers' message, which is what a provider's prompt cache reads again.
+
+A run that acts is sent the same conversation. Its system message is the system text, then what the runtime says of the commands.
 
 ### D3: the Branch's messages are the conversation; a run's record is compiled from them
 
 A Branch keeps its messages as 1.x does: a collection and an order that a caller may read, add to,
 edit, remove from or pass a part of as `progression`. A record is append-only, so it cannot be that
-collection. Each chat compiles the messages it is asked to show into the first entries of its run, a
-user message to an `INPUT` and an assistant message to a `TEXT`, and gives the instruction as the
-run's input. An entry's `meta` names the messages it was compiled from by id, so a reader can go from
+collection. Each chat compiles the messages it is asked to show into the first entries of its run, the system message to a
+`SYSTEM` entry marked as the head, a user message to an `INPUT`, an assistant message to a `TEXT` and the result of a tool to a
+`RESULT`, and gives the instruction as the run's input. An entry's `meta` names the messages it was compiled from by id, so a reader can go from
 a run's record to the Branch's messages.
 
 The message types stay the public types of `lionagi.protocols.messages`. No backend sees them
@@ -231,7 +249,7 @@ refuses the write.
 
 A Branch passes the reference when the conversation it compiled begins with entries an earlier run
 holds, up to the first one that differs. That conversation is compiled from messages, so it holds
-`INPUT` and `TEXT` entries only, as D2 asks. The entry that closes a run comes from no message and is in
+no notice of a run, as D2 asks. The entry that closes a run comes from no message and is in
 no later run's history: what a later run shares is the earlier one's leading entries, its own history,
 its input and its reply. In the ordinary case they are the whole conversation compiled, and a chat
 writes its own input, its reply and its own closing entry. The Branch compares with its last few runs,
@@ -362,10 +380,9 @@ How the ones with a counterpart in the runtime are carried:
 
 ### D10: what shows that a program still works
 
-1. **The requests are equal.** For conversations made at random from every message type, with and
-   without a system message, context, images, a response format and a partial `progression`, the
-   messages the new compile sends equal the ones 1.x compiles. When the 1.x compile is removed, a
-   recorded set of the same cases takes its place.
+1. **The request is the conversation.** `tests/conversation/test_compile.py` says what is sent for every message type, with and
+   without a system message, context, images, a response format and a partial `progression`, and that a request begins with the
+   whole of the one before.
 2. **One suite, two classes.** The 1.x tests of `chat`, `chat_and_record`, messages, cloning and
    serialization run against both classes from one body. A case that must differ names its row in D9.
 3. **The cases of D4**: independent calls that overlap, a nested call, a cancellation while
@@ -376,12 +393,12 @@ How the ones with a counterpart in the runtime are carried:
    and a Branch that is collected once it is dropped, its actor included. A store that can remove a run
    is tested with later runs that replay it.
 5. **A plain run** passes the conformance suite of ADR-0157 D4 on every backend: the same record, no
-   system message but the profile's own, and LNDL in a reply left as text.
+   system message but the profile's and the conversation's own, and LNDL in a reply left as text.
 
 ## Consequences
 
-- A program that only chats sends the same messages in 2.0 as in 1.x, and pays for no token it did not
-  pay for before.
+- A program that only chats is sent nothing of the runtime's own, and pays for no token of it. The shape of its request is not that
+  of 1.x (Amendment 4).
 - The main line carries two `Branch` classes until the change of D1. The shared suite is what keeps a
   1.x fix from being missed in the new one.
 - A Branch's runs are readable one by one, each with its calls, cost and ending, which 1.5.0 has only
@@ -415,6 +432,5 @@ How the ones with a counterpart in the runtime are carried:
 - **Drop the name `iModel`, as ADR-0157 D9 reads.** It leaves one name fewer. Most 1.x programs would
   have to change the line that names their model, for a class whose description 2.0 needs under some
   name anyway.
-- **Put the system text in a system message.** Providers have a place for it, and 1.x puts it in the
-  first user message. It may answer better or worse; it is not the same request, so it is a change to
-  propose by itself, with a measurement.
+- **Keep the system text in the first user message, as 1.x does.** It was decided first, so that a program moving from 1.x has the
+  same answers, and left with Amendment 4.

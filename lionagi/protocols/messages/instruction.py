@@ -158,11 +158,6 @@ class InstructionContent(MessageContent):
         }
 
         doc = {k: v for k, v in doc.items() if v not in (None, "", [], {})}
-        if self.prompt_context:
-            from ._result_render import _ToolResultTail
-
-            if isinstance(self.prompt_context[-1], _ToolResultTail):
-                return self.prompt_context[-1].render_document(doc).strip()
         return minimal_yaml(doc).strip()
 
     @staticmethod

@@ -44,7 +44,7 @@ from lionagi.runtime.actor import (
     RunRequest,
     Stopped,
 )
-from lionagi.runtime.record import Entry, Kind
+from lionagi.runtime.record import Entry, Kind, is_head
 from lionagi.runtime.runstore import InMemoryRunStore, StoreError
 
 from . import _turns
@@ -81,7 +81,12 @@ __all__ = (
 )
 
 _PLAIN = Profile("chat", language="plain")
-_KINDS = {"user": Kind.INPUT, "assistant": Kind.TEXT, "tool": Kind.RESULT}
+_KINDS = {
+    "system": Kind.SYSTEM,
+    "user": Kind.INPUT,
+    "assistant": Kind.TEXT,
+    "tool": Kind.RESULT,
+}
 
 # asked before each request to a model, with the run it is in, the model and what it would be sent: None lets
 # it go, and a text refuses it
@@ -389,11 +394,9 @@ async def opening(
     progression: Iterable[Any] | None = None,
     record: bool = False,
     feed: Feed | None = None,
-    apart: bool = False,
 ) -> Prepared:
     """What a run of the Branch is shown first. `on_turn` is told of an instruction that is recorded. A program
-    that follows the run is given it as soon as it is on the Branch. `apart` is for a run that hides old
-    results: it is given those the Branch has as it has its own."""
+    that follows the run is given it as soon as it is on the Branch."""
     if record:
         await _turns.asked(branch, admission, instruction)
     if feed is not None:
@@ -409,9 +412,7 @@ async def opening(
     notices.before()
     return await _prepared(
         branch,
-        compile_chat(
-            branch, instruction, progression=progression, blocks=blocks, model=model, apart=apart
-        ),
+        compile_chat(branch, instruction, progression=progression, blocks=blocks, model=model),
     )
 
 
@@ -547,17 +548,11 @@ def joined(branch: Branch) -> None:
 
 
 async def _blocks(branch: Branch, instruction: Instruction) -> list[str]:
-    """What the context providers have for this call. They are not asked when the Branch has no system
-    message, which is where a block is shown."""
+    """What the context providers have for this call."""
     providers = branch._context_providers
     if not providers:
         return []
-    if branch.system is None:
-        from lionagi.protocols.context_providers import ProviderReport
-
-        report = ProviderReport(skipped=list(providers.names))
-    else:
-        report = await providers.gather(branch, instruction)
+    report = await providers.gather(branch, instruction)
     branch._last_context_report.set(report)
     branch._last_context_report_fallback = report
     return list(report.blocks)
@@ -570,7 +565,7 @@ async def _prepared(branch: Branch, compiled: Compiled) -> Prepared:
             _KINDS[turn.role],
             turn.content,
             alias=f"earlier{seq}" if turn.role == "tool" else None,
-            meta={"messages": turn.messages},
+            meta={"messages": turn.messages} | ({"head": True} if turn.role == "system" else {}),
         )
         for seq, turn in enumerate(compiled.history)
     )
@@ -606,7 +601,7 @@ async def _replayed(branch: Branch, history: tuple[Entry, ...]) -> tuple[str | N
 
 def held(run: Run) -> Held:
     """The conversation it began with, and of a chat the answer too."""
-    said = takewhile(lambda e: e.kind is not Kind.SYSTEM, run.record.entries)
+    said = takewhile(lambda e: e.kind is not Kind.SYSTEM or is_head(e), run.record.entries)
     return Held(run.id, tuple((e.kind, e.content, e.meta.get("messages")) for e in said))
 
 

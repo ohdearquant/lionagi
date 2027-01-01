@@ -317,7 +317,6 @@ class _Acting:
             progression=self._shown,
             record=True,
             feed=self._feed,
-            apart=True,
         )
 
     def _ends(self) -> dict[str, Any]:
@@ -380,11 +379,7 @@ class _Acting:
         if not isinstance(reply, str):
             raise TypeError(f"the backend answered a {type(reply).__name__}, not text")
         await self._refusals()  # a command-line agent's, which it made in its turn
-        said = lndl.prose(reply)
-        answer = answer_of(branch, self._run.id, backend, said)
-        if not said:
-            answer.metadata["says_nothing"] = True
-        self._keep(answer)
+        self._keep(answer_of(branch, self._run.id, backend, lndl.prose(reply)))
         return reply
 
     async def _call(self, tool: Tool, request: _Given, _: Any) -> Any:

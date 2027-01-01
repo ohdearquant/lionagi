@@ -300,7 +300,6 @@ def kept_as(message: AssistantResponse, value: BaseModel, wrote: str) -> None:
     if wrote != text:
         message.metadata["original_text"] = wrote
         message.content.assistant_response = text
-    message.metadata.pop("says_nothing", None)
     message.metadata.pop("reply_evidence", None)
 
 

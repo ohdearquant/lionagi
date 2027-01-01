@@ -69,14 +69,14 @@ async def test_each_call_of_claude_code_is_the_conversation_as_it_stands(claude)
     assert await b.chat_and_record("one") == f"{TOLD} 1"
     assert await b.chat_and_record("two") == f"{TOLD} 2"
     first, second = claude
-    asked = f"Guidance: Be brief.\n{b.messages[1].rendered}"
+    asked = b.messages[1].rendered
     assert first["prompt"] == transcript(("USER", asked))
     assert second["prompt"] == transcript(
         ("USER", asked), ("ASSISTANT", f"{TOLD} 1"), ("USER", b.messages[3].rendered)
     )
     for call in claude:  # no session is kept, and none is gone back to
         assert call["persist"] is False and "--resume" not in call["args"]
-        assert call["model"] == "haiku" and call["system"] == ""
+        assert call["model"] == "haiku" and call["system"] == "Be brief."
     said = [m.metadata["model_response"] for m in b.messages if "model_response" in m.metadata]
     assert [one["total_cost_usd"] for one in said] == [0.25, 0.25]
 

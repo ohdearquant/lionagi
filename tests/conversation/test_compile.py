@@ -1,7 +1,5 @@
-"""The compile sends the text lionagi 1.x sends (ADR-0158 D2), whatever the conversation holds. The conversations
-are random, each the same in every run, and each request is compared with the one 1.x made of the same conversation."""
+"""What a model is shown of a conversation (ADR-0158 D2): the system message, then each message as a turn of its own."""
 
-import random
 from types import SimpleNamespace
 
 import pytest
@@ -12,169 +10,229 @@ from lionagi.conversation._compile import compile_chat
 from lionagi.conversation._messages import _instruction_of
 from lionagi.conversation.branch import Branch
 from lionagi.protocols.messages import ActionRequest, ActionResponse, AssistantResponse
+from lionagi.runtime.actor import Result
+from lionagi.runtime.record import Image
 
-from ._programs import of_1x
-
-IMAGE = "data:image/png;base64,iVBORw0KGgo="
-TEXTS = ("alpha", "line one\nline two", " ", "", "x: {y}", "你好", "trail \n", "- a\n- b")
+from ._programs import IMAGE, New, command
 
 
 class Shape(BaseModel):
-    a: int
-    b: str = "x"
+    sides: int
 
 
-def instruction(r, make):
-    given = {"instruction": r.choice([r.choice(TEXTS), "do it", None])}
-    if r.random() < 0.4:
-        given["guidance"] = r.choice(["be brief", {"rule": ["a", "b"]}, "", "g\n\n"])
-    if r.random() < 0.4:
-        given["context"] = r.choice([["c1", {"k": 1}], {"only": True}, "plain", [], [1, None]])
-    if r.random() < 0.2:
-        given["images"] = r.choice([[IMAGE], [IMAGE, IMAGE]])
-        given["image_detail"] = r.choice(["low", "high", "auto"])
-    if r.random() < 0.15:
-        given["plain_content"] = r.choice(["raw text", " ", ""])
-    if r.random() < 0.2:
-        given["response_format"] = Shape
-    if r.random() < 0.2:
-        given["tool_schemas"] = [{"type": "function", "function": {"name": "f", "parameters": {}}}]
-    return make(**given)
-
-
-def conversation(r):
-    b = Branch(system=r.choice([None, None, "You are x.", "Sys\n\n"]))
-    for _ in range(r.randrange(9)):
-        kind = r.random()
-        if kind < 0.35:
-            b.msgs.add(instruction(r, _instruction_of))
-        elif kind < 0.65:
-            said = r.choice(["ans", "", "  ", "two\nlines", "z" * 30])
-            b.msgs.add(AssistantResponse.from_response(said))
+def conversation(*said, **given):
+    """A Branch of the messages said: a dict is an instruction, a text an answer, and a tuple a call and what came."""
+    b = Branch(**given)
+    for one in said:
+        if isinstance(one, dict):
+            b.msgs.add(_instruction_of(**one))
+        elif isinstance(one, str):
+            b.msgs.add(AssistantResponse.from_response(one))
         else:
-            asked = ActionRequest(
-                content={
-                    "function": r.choice(["f", "g"]),
-                    "arguments": {"q": r.choice([1, "a", None])},
-                }
-            )
-            came = r.choice(
-                [
-                    "ok",
-                    {"a": 1},
-                    [1, 2],
-                    None,
-                    "",
-                    "w" * 3000,
-                    {"body": "v" * 2500, "success": True},
-                ]
-            )
+            name, arguments, came = one
+            asked = ActionRequest(content={"function": name, "arguments": arguments})
             b.msgs.add(asked)
             b.msgs.add(ActionResponse.answering(asked, came))
     return b
 
 
-def as_sent(content):
-    if isinstance(content, str):
-        return content
-    return [
-        {"type": "text", "text": part}
-        if isinstance(part, str)
-        else {"type": "image_url", "image_url": {"url": part.url, "detail": part.detail}}
-        for part in content
+def shown(b, *, limit=None, **how):
+    """Role and content of each turn of the request that asks `now`."""
+    asked = how.pop("asked", None) or _instruction_of(instruction="now")
+    made = compile_chat(b, asked, model=SimpleNamespace(tool_result_max_chars=limit), **how)
+    return [(t.role, t.content) for t in (*made.history, *made.inputs)]
+
+
+NOW = ("user", "Instruction: now")
+
+
+def test_each_message_is_a_turn_of_its_own_in_the_order_of_the_conversation():
+    b = conversation(
+        {"instruction": "one"},
+        {"instruction": "two"},
+        "first",
+        "second",
+        ("look", {"at": "it", "n": 2}, {"saw": ["a cat"]}),
+        ("look", {}, None),
+        "third",
+        system="You count.",
+    )
+    assert shown(b) == [
+        ("system", "You count."),
+        ("user", "Instruction: one"),
+        ("user", "Instruction: two"),
+        ("assistant", "first"),
+        ("assistant", "second"),
+        ("tool", Result('look(at="it", n=2)', True, {"saw": ["a cat"]})),
+        ("tool", Result("look()", True, None)),
+        ("assistant", "third"),
+        NOW,
     ]
 
 
-def outcome(make):
-    try:
-        return make()
-    except (EmptyOutgoingContentError, ValueError) as e:
-        return type(e).__name__
+def test_every_turn_names_the_message_it_is():
+    b = conversation({"instruction": "one"}, ("look", {}, "a cat"), "yes", system="You count.")
+    asked = _instruction_of(instruction="now")
+    made = compile_chat(b, asked, blocks=["The door is open."])
+    messages = [m for m in b.messages if not isinstance(m, ActionRequest)]
+    assert [t.messages for t in made.history] == [(str(m.id),) for m in messages]
+    assert [t.messages for t in made.inputs] == [(), (str(asked.id),)]
 
 
-def compiled(b, asked, shown, blocks, model):
-    made = compile_chat(b, asked, progression=shown, blocks=blocks or (), model=model)
-    return [[t.role, as_sent(t.content)] for t in (*made.history, *made.inputs)]
+def test_a_call_that_failed_says_why():
+    (_, came), _ = shown(conversation(("look", {}, {"error": "no such place", "function": "look"})))
+    assert not came.ok and came.error == "no such place"
 
 
-def test_plain_content_is_shown_in_place_of_the_system_message():
-    b = Branch(system="You are x.")
-    plain = _instruction_of(instruction="one", plain_content="just this")
-    after = _instruction_of(instruction="two")
-    model = SimpleNamespace(tool_result_max_chars=None)
-    assert compiled(b, plain, None, None, model) == [["user", "just this"]]
-    assert "You are x." in compiled(b, after, None, None, model)[0][1]
-    b.msgs.add(plain)
-    b.msgs.add(AssistantResponse.from_response("yes"))
-    said = [text for _, text in compiled(b, after, None, None, model)]
-    assert said[:2] == ["just this", "yes"] and "You are x." not in said[2]
+def test_a_long_result_and_a_long_argument_are_cut_by_the_limit_of_the_model():
+    b = conversation(("write", {"to": "a", "text": "x" * 3000}, "y" * 3000))
+    (_, whole), _ = shown(b)
+    assert whole.spec == f'write(to="a", text="{"x" * 3000}")' and whole.value == "y" * 3000
+    (_, cut), _ = shown(b, limit=1024)
+    assert len(cut.value) == 1024 and 1024 < len(cut.spec) < 1100
+    assert "this has 3,000 characters" in cut.value and "this has 3,000 characters" in cut.spec
+
+
+def test_an_earlier_instruction_asks_for_no_form_and_offers_no_tool():
+    given = {"response_format": Shape, "tool_schemas": [{"function": {"name": "measure"}}]}
+    b = conversation({"instruction": "one", "guidance": "Be brief.", **given}, "first")
+    assert shown(b)[0] == ("user", "Guidance: Be brief.\nInstruction: one")
+    now = shown(Branch(), asked=_instruction_of(instruction="one", **given))[0][1]
+    assert "sides" in now and "measure" in now
+
+
+def test_plain_content_is_sent_as_it_is_and_the_system_message_too():
+    b = conversation({"instruction": "one", "plain_content": "just this"}, "yes", system="Count.")
+    asked = _instruction_of(instruction="two", plain_content="and that")
+    assert shown(b, asked=asked) == [
+        ("system", "Count."),
+        ("user", "just this"),
+        ("assistant", "yes"),
+        ("user", "and that"),
+    ]
+
+
+def test_an_image_stays_an_image():
+    asked = {"instruction": "look", "images": [IMAGE], "image_detail": "low"}
+    expected = ("user", ("Instruction: look", Image(IMAGE, "low")))
+    assert shown(conversation(asked, "a cat"))[0] == expected
+    assert shown(Branch(), asked=_instruction_of(**asked)) == [expected]
+
+
+def test_the_blocks_of_the_providers_are_a_turn_before_the_instruction():
+    b = conversation({"instruction": "one"}, "first", system="You count.")
+    assert shown(b, blocks=["The door is open.", "It rains."])[-2:] == [
+        ("user", "The door is open.\nIt rains."),
+        NOW,
+    ]
+    assert shown(b, blocks=["  "]) == shown(b)
+
+
+def test_a_progression_chooses_the_messages_and_their_order():
+    b = conversation({"instruction": "one"}, "first", {"instruction": "two"}, system="You count.")
+    system, one, _, two = b.msgs.progression
+    head = ("system", "You count.")
+    assert shown(b, progression=[]) == [head, NOW]
+    # named or not, the system message is the head, once
+    for first in ([], [system]):
+        assert shown(b, progression=[*first, two, one]) == [
+            head,
+            ("user", "Instruction: two"),
+            ("user", "Instruction: one"),
+            NOW,
+        ]
+
+
+def test_what_says_nothing_is_left_out_and_an_instruction_that_was_lost_is_refused():
+    b = conversation("", "  \n", {"plain_content": " "}, system="  ")
+    assert shown(b) == [NOW]
+    with pytest.raises(EmptyOutgoingContentError, match="plain_content_len=1"):
+        shown(b, asked=_instruction_of(instruction="now", plain_content=" "))
+
+
+def test_nothing_stored_is_changed():
+    b = conversation(
+        {"instruction": "one", "response_format": {"a": 1}},
+        ("look", {}, "y" * 2000),
+        system="Count.",
+    )
+    before = [m.to_dict() for m in b.messages]
+    shown(b, limit=1024)
+    assert [m.to_dict() for m in b.messages] == before
 
 
 def test_a_message_keeps_its_turn_until_it_changes():
-    b, model = Branch(), SimpleNamespace(tool_result_max_chars=None)
-    first = _instruction_of(instruction="one", context=[{"notes": ["old"]}])
-    answer = AssistantResponse.from_response("yes")
-    b.msgs.add(first)
-    b.msgs.add(answer)
+    b = conversation(
+        {"instruction": "one", "context": [{"notes": ["old"]}]},
+        "yes",
+        ("look", {}, {"saw": ["a cat"]}),
+    )
+    first, answer, _, came = b.messages
     asked = _instruction_of(instruction="now")
 
-    def history():
-        return compile_chat(b, asked, model=model).history
+    def history(limit=None):
+        return compile_chat(b, asked, model=SimpleNamespace(tool_result_max_chars=limit)).history
 
     kept = history()
     assert all(a is c for a, c in zip(kept, history(), strict=True))
 
     first.content.prompt_context[0]["notes"].append("new")  # deep inside, and seen
     changed = history()
-    assert "new" in changed[0].content and changed[1] is kept[1]
+    assert "new" in changed[0].content and changed[1] is kept[1] and changed[2] is kept[2]
 
-    answer.content = AssistantResponse.from_response(
-        "no"
-    ).content  # another content of the same age
+    came.content.output["saw"].append("a dog")
+    assert history()[2].content.value == {"saw": ["a cat", "a dog"]}
+    assert kept[2].content.value == {"saw": ["a cat"]}  # the record of a run is not changed
+    assert history(1024)[2] is not history()[2]
+
+    # another content of the same age
+    answer.content = AssistantResponse.from_response("no").content
     assert history()[1].content == "no"
 
     other = Branch()  # a shallow copy shares what was rendered, and is another message
     other.msgs.add(copy := first.model_copy(update={"id": asked.id}))
-    (turn,) = compile_chat(
-        other, _instruction_of(instruction="then"), model=model, apart=True
-    ).history[:1]
+    (turn,) = compile_chat(other, _instruction_of(instruction="then")).history
     assert turn.messages == (str(copy.id),) and turn.content == changed[0].content
 
 
-def test_an_empty_progression_shows_no_earlier_message():
-    b = Branch()
-    b.msgs.add(_instruction_of(instruction="before"))
-    b.msgs.add(AssistantResponse.from_response("yes"))
-    asked = _instruction_of(instruction="now")
-    model = SimpleNamespace(tool_result_max_chars=None)
-    said = str(compiled(b, asked, [], None, model))
-    assert "now" in said and "before" not in said
-    assert "before" in str(compiled(b, asked, None, None, model))
+# --- as a model is sent it -------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("hundred", range(2))
-def test_the_request_is_the_one_1x_makes(hundred):
-    made_by_1x, compared = of_1x("requests_of_1x"), 0
-    for seed in range(hundred * 100, hundred * 100 + 100):
-        r = random.Random(seed)
-        b = conversation(r)
-        asked = instruction(r, _instruction_of)
-        shown = [uid for uid in b.msgs.progression if r.random() < 0.6]
-        shown = r.choice([None, None, None, None, shown, shown, []])
-        if shown and r.random() < 0.2:
-            r.shuffle(shown)
-        blocks = r.choice([None, [], ["block one"], ["block a", "block b\nc"], ["  "]])
-        model = SimpleNamespace(tool_result_max_chars=r.choice([None, None, 1024, 2048]))
+def look(at: str) -> str:
+    """Looks."""
+    return f"{at}: a cat"
 
-        stored = [m.to_dict() for m in b.messages]
-        for _ in range(2):  # the first renders the messages, and the second takes what was rendered
-            got = outcome(lambda: compiled(b, asked, shown, blocks, model))  # noqa: B023
-            if "read_result" in str(
-                made_by_1x[seed]
-            ):  # a cut result named a tool that is not in 2.0
-                assert "the middle is left out" in str(got) and "read_result" not in str(got)
-            else:
-                assert got == made_by_1x[seed], f"conversation {seed}"
-        assert [m.to_dict() for m in b.messages] == stored
-        compared += isinstance(got, list)
-    assert compared > 60, "most of the conversations make a request"
+
+async def test_a_chat_is_sent_a_result_under_its_call():
+    p = New("first", "second", system="You count.", tools=[look])
+    await p.branch.chat_and_record("one")
+    await p.branch.act({"function": "look", "arguments": {"at": "home"}})
+    await p.branch.chat("two")
+    assert [(m["role"], m["content"]) for m in p.sent[1]] == [
+        ("system", "You count."),
+        ("user", "Instruction: one"),
+        ("assistant", "first"),
+        ("user", '[look(at="home")] home: a cat'),
+        ("user", "Instruction: two"),
+    ]
+
+
+async def test_a_request_begins_with_the_whole_of_the_one_before():
+    """A provider's cache reads a request again as far as it is the same."""
+    p = New(*"abcd", system="You count.", tools=[look])
+    for n in range(4):
+        await p.branch.chat_and_record(f"question {n}", guidance="Be brief.")
+        await p.branch.act({"function": "look", "arguments": {"at": str(n)}})
+    for before, after in zip(p.sent, p.sent[1:], strict=False):
+        assert after[: len(before)] == before
+
+
+async def test_a_run_has_the_system_message_in_front_of_what_it_is_told_of_its_tools():
+    p = New(command("c", "look", at="home"), "It is a cat.", system="You count.", tools=[look])
+    said = [m async for m in p.branch.run("Go", tools=True)]
+    assert said[-1].response == "It is a cat."
+    for sent in p.sent:
+        head, *rest = sent
+        assert head["role"] == "system" and head["content"].startswith("You count.\n\n")
+        assert "look" in head["content"] and "You count." not in str(rest)
+    assert p.sent[0][0] == p.sent[1][0]

@@ -1,9 +1,7 @@
-"""A Branch with a program for its model, what the model was sent, and what lionagi 1.x sent in its place."""
+"""A Branch with a program for its model, and what the model was sent."""
 
 import asyncio
 import json
-import os
-from pathlib import Path
 
 from pydantic import BaseModel
 
@@ -91,23 +89,6 @@ def assistant(text):
     return {"role": "assistant", "content": text}
 
 
-def of_1x(name):
-    """What the 1.x classes said, written down before they left: `data/<name>.json`. A long text is in the file
-    once, under `texts`, and `{"text": 3}` stands for the fourth of them."""
-    file = json.loads((Path(__file__).parent / "data" / f"{name}.json").read_text())
-
-    def whole(said):
-        if isinstance(said, list):
-            return [whole(one) for one in said]
-        if isinstance(said, dict):
-            if [*said] == ["text"] and isinstance(said["text"], int):
-                return file["texts"][said["text"]]
-            return {key: whole(one) for key, one in said.items()}
-        return said
-
-    return whole(file["said"])
-
-
 def dumped(got):
     if isinstance(got, list):
         return [dumped(one) for one in got]
@@ -127,24 +108,15 @@ def out(name, /, **fields):
     return f"OUT{{{name}: {json.dumps(fields)}}}"
 
 
-async def as_in_1x(ask, *answers, tools=(), form=False, **given):
-    """What `ask` returns or raises, what the model was sent and what the Branch keeps: each is what a 1.x
-    Branch gave in the same test. An answer in a form is asked for in other words since (ADR-0163 D5), so with
-    `form` only the first is."""
+async def came_of(ask, *answers, tools=(), **given):
+    """What `ask` returns or raises, what the model was sent and what the Branch keeps."""
     made = New(*answers, **given)
     made.branch.register_tools(list(tools))
     try:
         got = dumped(await ask(made.branch))
     except Exception as e:
         got = f"{type(e).__name__}: {e}"
-    seen = (got, made.sent, kept(made.branch))
-    test = os.environ["PYTEST_CURRENT_TEST"].rpartition(" ")[0].rpartition("/")[2]
-    in_1x = of_1x("said_by_1x")[test]
-    if form:
-        assert json.loads(json.dumps(got)) == in_1x[0]
-    else:
-        assert json.loads(json.dumps(seen)) == in_1x
-    return seen
+    return got, made.sent, kept(made.branch)
 
 
 def held(branch):

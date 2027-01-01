@@ -317,7 +317,7 @@ class Branch(Element):
 
     @property
     def providers(self) -> ContextProviderRegistry:
-        """What is asked for context before each chat, and shown with the system message."""
+        """What is asked for context before each chat. It is shown before the instruction, and is not kept."""
         if self._context_providers is None:
             from lionagi.protocols.context_providers import ContextProviderRegistry
 
@@ -326,8 +326,7 @@ class Branch(Element):
 
     @property
     def last_context_report(self) -> ProviderReport | None:
-        """What the context providers gave this task's last chat, or else the last chat of any task. Without
-        a system message none is asked, and the report names each as skipped."""
+        """What the context providers gave this task's last chat, or else the last chat of any task."""
         report = self._last_context_report.get()
         return self._last_context_report_fallback if report is None else report
 
@@ -556,9 +555,7 @@ class Branch(Element):
         choice of the messages. `imodel` is another name of `chat_model`. Any other keyword is an option of the
         request, over the model's own.
 
-        `plain_content` is sent as it is, in place of everything else the instruction holds. The system message
-        is shown inside the first instruction of a conversation, so one that has `plain_content` is sent without
-        it. What a context provider adds is put before the plain content.
+        `plain_content` is sent as it is, in place of everything else the instruction holds.
         """
         from lionagi.operations._guards import refuse_form
 
