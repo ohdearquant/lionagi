@@ -4,7 +4,19 @@
 - **Kind**: Retrospective
 - **Area**: messages-context
 - **Date**: 2026-07-09
-- **Relations**: none
+- **Relations**: amended with [ADR-0158](ADR-0158-branch-and-session-over-the-runtime.md) Amendment 4
+
+## Amendment 1 (2027-01-01): the blocks are a message right before the instruction
+
+The maintainer's decision of 2027-01-01, which ADR-0158 Amendment 4 records for the whole request. The blocks were written into the system
+text, at the head of the first instruction. Two things followed from that place:
+
+- A block that changed from one call to the next changed the request from its beginning on, so a provider's prompt cache read none of the
+  conversation again.
+- A Branch without a system message had no place for a block, so its providers were not asked (P7).
+
+Now the blocks are one user message right before the instruction, and the providers of every Branch are asked. P5, P7, D4, D5, the
+Consequences and deltas 1 and 5 are changed in place. What ADR-0127 added to D4 for one provider's system blocks is part of 1.x only.
 
 ## Context
 
@@ -15,8 +27,8 @@ than recorded user and assistant turns.
 **P1 — Optional retrieval must add no work to branches that do not use it.** Most branches have no
 registered providers. Creating provider infrastructure or running a gather pass on every turn would
 add overhead to the default path. `Branch.providers` therefore creates the registry lazily, and the
-operation path tests the private registry without forcing creation (`lionagi/session/branch.py`;
-`lionagi/operations/chat/_prepare.py`).
+operation path tests the private registry without forcing creation (`lionagi/conversation/branch.py`;
+`lionagi/conversation/_chat.py`).
 
 **P2 — External context sources fail independently of the model turn.** A provider may consult
 memory, search, a local corpus, or an external service. Failure in one source should not suppress
@@ -35,8 +47,8 @@ low-priority block jump ahead merely because it was evaluated later.
 
 **P5 — Injection must be ephemeral.** The active compiler needs the selected text for one call, but
 `Branch.messages` must not acquire retrieved context as a fake user or system turn. The
-implementation threads selected blocks directly from chat or run into request preparation through
-the keyword-only `context_blocks` argument. No injection block is stored on `Branch`.
+selected blocks go from the gather pass straight into the compile of that one request. No injection block
+is stored on `Branch`. The record of the run keeps what its model was sent, and so the blocks too.
 
 **P6 — Attribution exists, but only as in-memory diagnostics.** `ProviderReport` captures retained
 raw blocks, provider names and token counts, skipped names, and failed names. The calling task keeps
@@ -44,16 +56,15 @@ its most recent report, while the branch also retains the most recently complete
 a compatibility fallback with last-writer semantics. Reports carry no turn identifier, conflate
 skip reasons, and are not persisted or emitted to run metadata.
 
-**P7 — The current render target requires a system message.** Provider blocks are inserted into the
-system-guidance fold. A branch without `branch.msgs.system` skips every registered provider without
-invocation and reports all names as skipped. This avoids wasted retrieval but makes system presence
-an implicit eligibility rule.
+**P7 — A block needs a place of its own in the request.** It is neither the program's system text nor what the
+caller asks, and it may be another text in the next call. Right before the instruction it leaves everything
+before it as it was, and needs no system message to stand in. (**Amendment 1**: it stood in the system text.)
 
 **P8 — Post-action writeback has one production entry point, not a general turn lifecycle.** The
 registry exposes optional provider `writeback` hooks. `operate()` invokes them after non-empty
 action responses are produced; direct chat, communicate-without-actions, and run do not. The hook
 is failure-contained but has no report or exactly-once guarantee
-(`lionagi/operations/operate/operate.py`).
+(`lionagi/operations/operate.py`).
 
 **P9 — Context providers and memory stores are separate seams.** `ContextProviderRegistry` imports
 no `MemoryStore` and imposes no source backend. A provider may use `branch.memory`, a search service,
@@ -64,7 +75,7 @@ or another source, but provider selection and memory lifecycle are not the same 
 | Ownership and registration | D1: Store one lazily-created ordered registry on each Branch. |
 | Retrieval and failure behavior | D2: Invoke providers sequentially, contain provider exceptions, and ignore empty results. |
 | Caps and priority | D3: Apply per-provider and total rendered-token limits after retrieval, select by descending priority, and render retained blocks in registration order. |
-| Turn integration | D4: Gather before chat/run compilation and pass retained blocks call-locally into request preparation only when a system render target exists. |
+| Turn integration | D4: Gather before the request is compiled, and put the retained blocks into it as one message right before the instruction. |
 | Attribution | D5: Retain a task-local `ProviderReport` plus a branch-level latest-completed compatibility fallback. |
 | Source independence | D6: Keep the provider protocol independent of `MemoryStore` and concrete adapters. |
 | Post-action writeback | D7: Invoke optional async writeback hooks from the operate action-result path and contain their failures. |
@@ -76,10 +87,8 @@ This ADR deliberately does **not** decide:
 - canonical source-attributed prompt encoding; ADR-0007 specifies the aspirational compiler shape,
   while this retrospective ADR records the current concatenation exactly;
 - a timeout, retry, concurrency, or cost policy for provider invocation; none exists in the shipped
-  registry;
-- durable report retention, redaction, or privacy policy; these remain explicit deltas; or
-- whether systemless branches should invoke providers. The current skip is descriptive, not an
-  aspirational resolution.
+  registry; or
+- durable report retention, redaction, or privacy policy; these remain explicit deltas.
 
 See also ADR-0016 D3, which records the same provider registry from the Branch-aggregate side
 (lifetime, cloning, and persistence semantics alongside the other branch-scoped extensions).
@@ -141,7 +150,7 @@ class _Entry:
 Branch ownership is:
 
 ```python
-# lionagi/session/branch.py
+# lionagi/conversation/branch.py
 class Branch(...):
     _context_providers: ContextProviderRegistry | None = PrivateAttr(None)
     _last_context_report: ContextVar[Any] = PrivateAttr(
@@ -190,7 +199,7 @@ It does not use parallel tasks.
 
 Exact retrieval cases:
 
-- **Empty registry:** returns a new report with four empty lists and imports no tokenizer.
+- **Empty registry:** returns a new report with empty lists and loads no tokenizer.
 - **Successful non-empty string:** tokenizes the string and enters it into budget selection.
 - **`None` or an empty string:** contributes no block and no fired, skipped, or failed outcome.
   Empty results are therefore invisible in the report.
@@ -217,14 +226,12 @@ not an assertion that provider latency is harmless.
 The token measurement is:
 
 ```python
-tokens = TokenCalculator.tokenize(text)
+tokens = count_tokens(text)  # lionagi/ln/_tokens.py
 ```
 
-Only a validated string reaches this measurement. With no explicit encoding or tokenizer,
-`TokenCalculator` resolves the default through `get_encoding_name(None)`, which falls back to
-`o200k_base`. Tokenization exceptions are contained inside `TokenCalculator.tokenize()` and return
-a count of zero. The budget is therefore a local rendered-text estimate, not the exact token count
-for every eventual model.
+Only a validated string reaches this measurement. It counts the tokens of the `o200k_base` encoding, or a
+quarter of the text's bytes where that encoding cannot be loaded. The budget is therefore a local
+rendered-text estimate, not the exact token count for every model.
 
 Admission has two stages.
 
@@ -274,83 +281,45 @@ setting.
 Priority is not a relevance score and is not normalized. It is a caller-assigned admission order
 used only under budget pressure.
 
-### D4 — Gather before compilation and thread blocks call-locally
+### D4 — Gather before compilation, and show the blocks right before the instruction
 
-The shared chat/run helper is:
-
-```python
-# lionagi/operations/chat/_prepare.py
-async def _apply_context_providers(
-    branch: Branch,
-    instruction: JsonValue | Instruction,
-    param: ChatParam,
-    *,
-    ins: Instruction | None = None,
-) -> tuple[Instruction | None, ProviderReport | None]: ...
-```
-
-The active call sequence is:
+(**Changed by Amendment 1.**) A chat and a run that acts are prepared by one function, `opening` in
+`lionagi/conversation/_chat.py`. Before the conversation is compiled it asks the registry, if the Branch has one with a provider in it:
 
 ```mermaid
 sequenceDiagram
     participant O as chat or run
-    participant B as Branch
     participant R as ContextProviderRegistry
-    participant C as _prepare_run_kwargs
-    O->>B: inspect private registry
+    participant B as Branch
+    participant C as compile_chat
     alt no registered providers
-        B-->>O: (None, None)
-    else no system message
-        O->>B: publish skipped report task-locally and branch-wide
-        B-->>O: (None, report)
-    else system message present
-        O->>R: gather(branch, pre-built instruction)
+        O->>C: compile without blocks
+    else
+        O->>R: gather(branch, instruction)
         R-->>O: ProviderReport
         O->>B: publish report task-locally and branch-wide
-        B-->>O: (instruction, report)
+        O->>C: compile with report.blocks
     end
-    O->>C: prepare request with context_blocks=report.blocks
-    C-->>O: instruction and model kwargs
+    C-->>O: history, then the inputs of the run
 ```
 
 Exact turn semantics:
 
-- **No registry or empty registry:** `_apply_context_providers()` returns `(None, None)` and does not
-  modify either report view. The ordinary preparation path uses the instruction built by the
-  caller.
-- **Systemless branch:** the helper does not build an instruction and does not call any provider.
-  It publishes `ProviderReport(skipped=registry.names)` to both report views and returns
-  `(None, report)`.
-- **Systemful branch:** chat and run build the current `Instruction` once before gathering and pass
-  that exact object to every provider. The helper publishes the returned report and returns
-  `(instruction, report)`.
-- **Call-local threading:** chat (`lionagi/operations/chat/chat.py`) and run
-  (`lionagi/operations/run/run.py`) pass `report.blocks` directly to the keyword-only
-  `context_blocks` parameter of `_prepare_run_kwargs()`. Concurrent calls therefore do not share,
-  overwrite, or clear an injection slot on the branch.
-- **Rendering:** `_prepare_run_kwargs()` joins `context_blocks` with exactly one newline, then
-  computes `branch.msgs.system.rendered + injected + guidance`. It adds no guaranteed delimiter
-  between the system string and first block or between the last block and guidance. Non-string
-  guidance first renders through minimal YAML.
-- **History placement:** with retained history, that system/injection/guidance value becomes the
-  guidance of the first historical instruction; with no retained history, it becomes guidance on
-  the current instruction.
-- **Gather failure outside normal containment:** `_apply_context_providers()` is awaited before the
-  request is prepared in both callers. An unexpected error escaping `gather()` prevents compilation
-  and does not publish a report for that pass.
-- **Durability:** direct `chat()` does not auto-record any messages; `communicate()` records its
-  instruction and assistant response after invocation; `run()` records the instruction before
-  streaming. None receives the call-local block list in its durable content. The injected text
-  exists only in the ephemeral content copy rendered into model kwargs.
+- **No registry or empty registry:** no provider is asked, and neither report view is modified.
+- **With or without a system message:** the providers are asked. Each is given the Branch and the very instruction of the call.
+- **Call-local:** the blocks are handed from the report to the compile and nowhere else. Concurrent calls do not share, overwrite or
+  clear a slot on the Branch.
+- **Rendering:** the blocks are joined with one newline and are one user message. Nothing says which provider wrote a block.
+- **Placement:** the message stands after the conversation and right before the instruction. Blocks that are whitespace only make no
+  message.
+- **Once for a run:** a run that acts asks the providers when it begins, and not again before each of its turns.
+- **Gather failure outside normal containment:** an unexpected error that escapes `gather()` ends the run before a request is sent, and
+  no report is published for that pass.
+- **Durability:** no message of the Branch holds a block, so the next request does not have it. The run's record in the store does,
+  since it holds what the model was sent.
 
 The budget therefore limits injected text sent to the model, not the stored history and not the
 cost of calling providers.
-
-**Amended by ADR-0127:** for providers that accept a native system block and cache by prompt
-prefix and only while the prompt-caching option is on: context blocks gathered for a conversation
-stay in the request, unchanged, as the system blocks after the stable block, instead of appearing only on
-the instruction whose history first carries them; threading stays call-local. With the option off
-nothing here changes.
 
 ### D5 — `ProviderReport` is a mutable-list, task-local diagnostic with a compatibility fallback
 
@@ -364,9 +333,10 @@ class ProviderReport:
     fired: list[dict] = field(default_factory=list)
     skipped: list[str] = field(default_factory=list)
     failed: list[str] = field(default_factory=list)
+    degraded: list[dict[str, str]] = field(default_factory=list)
 ```
 
-The dataclass is frozen only at the attribute level. Its four lists remain mutable; `gather()`
+The dataclass is frozen only at the attribute level. Its lists remain mutable; `gather()`
 appends to them while building the result, and callers can mutate them afterward.
 
 Exact attribution semantics:
@@ -378,10 +348,11 @@ Exact attribution semantics:
   token count;
 - `failed` contains names whose `provide()` raised `Exception` or returned a non-string, without the
   exception value in the report; the warning log carries traceback details;
+- each degraded entry has `provider_name` and `reason`: a provider that sets a text as its `degradation_reason` worked with less than it
+  should have, and what it returned is used all the same;
 - `None` and empty-string provider results have no outcome row;
 - duplicate provider names make correlation ambiguous because entries have no stable entry ID;
-- a systemless turn lists every registered name in `skipped`, also without a distinct reason;
-- every completed provider-bearing or systemless provider pass publishes the same report to a
+- every completed provider pass publishes the same report to a
   `ContextVar` for its calling task and to a branch-level compatibility fallback;
 - `branch.last_context_report` returns the current task's report when present, preserving attribution
   for overlapping callers. If the current task has no report, it returns the branch-level fallback,
@@ -392,8 +363,8 @@ Exact attribution semantics:
 - the report has no timestamp, turn/message ID, duration, budget total, redaction marker, or durable
   sink.
 
-Raw selected blocks remain in memory through the task-local and branch-level report references even
-after the call-local `context_blocks` argument falls out of scope. Call-local threading is therefore
+Raw selected blocks remain in memory through the task-local and branch-level report references after the
+call, and in the run's record for as long as its store keeps the run. That no message holds them is therefore
 not a privacy or erasure guarantee.
 
 ### D6 — Provider selection is independent of memory storage
@@ -476,10 +447,8 @@ non-empty action responses and a registry are present.
 - All providers run before the total budget drops any result, so the budget does not constrain
   retrieval cost.
 - The default 2000-token cap and tokenizer are not calibrated to the selected model.
-- Systemless branches silently change eligibility: all providers are reported skipped and none is
-  called.
-- Direct concatenation provides neither guaranteed section separators nor source names in the
-  model-visible text.
+- The blocks are joined without the names of their sources, so the model cannot tell one provider's text
+  from another's.
 - Task-local and latest-pass reports lose history, conflate outcomes, and retain raw selected text
   in mutable lists.
 - Writeback has a narrower lifecycle than its “post-turn” label suggests and no idempotency or
@@ -502,11 +471,11 @@ non-empty action responses and a registry are present.
 
 | # | Delta | Size | Issue |
 |---|-------|------|-------|
-| 1 | Add source-attributed data envelopes and separators between system text, each provider block, and guidance; acceptance requires retrieved text to remain syntactically isolated from instructions and exact-boundary regression tests for one and multiple providers across chat and run. | S | (filled at issue-open time) |
+| 1 | Say in the message which provider each block is of; acceptance requires exact-boundary regression tests for one and multiple providers across chat and run. That the blocks stand apart from the system text and the instruction is done (Amendment 1). | S | (filled at issue-open time) |
 | 2 | Replace loose report lists with one typed outcome per registered provider covering rendered, empty, per-provider limit, total-budget exclusion, and failure; acceptance requires stable reason codes, token counts where available, and registration-order correlation. | M | (filled at issue-open time) |
 | 3 | Define report retention and redaction, then emit a per-turn report reference to run metadata or logs; acceptance requires multi-turn attribution without persisting raw provider text unless the selected policy explicitly permits it. | M | (filled at issue-open time) |
 | 4 | Name the existing total limit as a rendered-token budget and decide whether invocation cost also needs a bound; acceptance requires documentation of the chosen semantics and preflight eligibility or cost controls if invocation must be bounded. | M | (filled at issue-open time) |
-| 5 | Decide the systemless-branch policy; acceptance requires chat and run either to compile a documented context envelope without a system message or to expose the current skip behavior as a stable public contract. | S | (filled at issue-open time) |
+| 5 | Done by Amendment 1: a Branch without a system message has its providers asked. | | |
 | 6 | Define the lifecycle of provider writeback; acceptance requires either one documented post-turn invocation point with exactly-once-per-turn tests or renaming the hook as an explicitly caller-driven utility. | M | (filled at issue-open time) |
 
 ## Alternatives considered
@@ -554,13 +523,10 @@ shipped minimum because raw `blocks` may contain sensitive source text and no re
 contract existed. The delta table preserves a report-reference design that must settle those
 questions first.
 
-### Synthesize a system envelope on systemless branches
+### Put the blocks at the end of the system message
 
-This would make providers work uniformly and avoid system presence as an eligibility condition. It
-was not taken because the current injection point is specifically the system-guidance fold; adding
-another provider-visible role or guidance shape changes prompt semantics. The choice remains
-explicitly open in delta 5 and ADR-0007 provides a target compiler capable of carrying blocks
-without relying on that fold.
+A provider's system message is a place for text that is not the user's. It lost because that message is the head of the request, and a
+block that changes there makes the prompt cache read nothing of the conversation after it.
 
 ### Invoke writeback after every chat and run turn
 
@@ -572,7 +538,5 @@ idempotency contract rather than adding calls with empty or incompatible payload
 ## Notes
 
 Implementation anchors: `lionagi/protocols/context_providers.py`,
-`lionagi/operations/chat/_prepare.py`, `lionagi/operations/chat/chat.py`,
-`lionagi/operations/run/run.py`, `lionagi/operations/operate/operate.py`,
-`lionagi/operations/types.py`, `lionagi/session/branch.py`, and
-`lionagi/service/token_calculator.py`.
+`lionagi/conversation/_chat.py` (`opening`), `lionagi/conversation/_compile.py`,
+`lionagi/conversation/branch.py`, and `lionagi/operations/operate.py`.
