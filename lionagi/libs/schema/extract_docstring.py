@@ -2,95 +2,65 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import inspect
+import re
 from collections.abc import Callable
+from itertools import takewhile
 from typing import Literal
+
+# The line above the parameters, and a line that ends the description: `Args:`, `Returns:` or `:returns: text`.
+# A role is part of the text: :class:`Book`, :py:class:`Book`.
+_ARGS = re.compile(r"(args|arguments|params|parameters)\s*:?\s*", re.IGNORECASE)
+_SECTION = re.compile(
+    r"(args|arguments|params|parameters|returns?|yields?|raises)\s*:\s*|:\w[^:]*:(?![\w:]*`).*",
+    re.I,
+)
+# `name (type): text`, where several names may share a text, and `:param type name: text`
+_GOOGLE = re.compile(r"(\*{0,2}\w+(?:\s*,\s*\*{0,2}\w+)*)\s*(?:\(.*?\)\s*)?:\s*(.*)")
+_REST = re.compile(r":param\s+(?:[^:]*\s)?\*{0,2}(\w+)\s*:\s*(.*)")
 
 
 def extract_docstring(
     func: Callable, style: Literal["google", "rest"] = "google"
 ) -> tuple[str | None, dict[str, str]]:
-    """Extract function description and parameter descriptions from a Google- or
-    reST-style docstring. Raises ValueError if style is unsupported."""
+    """The first paragraph of a function's docstring as one line, None where there is none, and what the
+    docstring says of each parameter. Raises ValueError for a style that is neither "google" nor "rest"."""
     style = str(style).strip().lower()
-
-    if style == "google":
-        func_description, params_description = _extract_docstring_details_google(func)
-    elif style == "rest":
-        func_description, params_description = _extract_docstring_details_rest(func)
-    else:
+    if style not in ("google", "rest"):
         raise ValueError(f'{style} is not supported. Please choose either "google" or "reST".')
-    return func_description, params_description
+    lines = (inspect.getdoc(func) or "").splitlines()
+    first = takewhile(lambda line: line.strip() and not _SECTION.fullmatch(line), lines)
+    said = _google(lines) if style == "google" else _rest(lines)
+    return " ".join(line.strip() for line in first) or None, said
 
 
-def _extract_docstring_details_google(
-    func: Callable,
-) -> tuple[str | None, dict[str, str]]:
-    """Extract description and parameter map from a Google-style docstring."""
-    docstring = inspect.getdoc(func)
-    if not docstring:
-        return None, {}
-    lines = docstring.split("\n")
-    func_description = lines[0].strip()
-
-    lines_len = len(lines)
-
-    params_description = {}
-    param_start_pos = next(
-        (
-            i + 1
-            for i in range(1, lines_len)
-            if (
-                (a := str(lines[i]).strip().lower()).startswith("args")
-                or a.startswith("parameters")
-                or a.startswith("params")
-                or a.startswith("arguments")
-            )
-        ),
-        0,
-    )
-    current_param = None
-    for i in range(param_start_pos, lines_len):
-        if lines[i] == "":
-            continue
-        elif lines[i].startswith(" "):
-            param_desc = lines[i].split(":", 1)
-            if len(param_desc) == 1:
-                params_description[current_param] += f" {param_desc[0].strip()}"
-                continue
-            param, desc = param_desc
-            param = param.split("(")[0].strip()
-            params_description[param] = desc.strip()
-            current_param = param
-        else:
-            break
-    return func_description, params_description
+def _google(lines: list[str]) -> dict[str, str]:
+    start = next((i for i, line in enumerate(lines, 1) if _ARGS.fullmatch(line)), len(lines))
+    section = takewhile(lambda line: not line or line[0].isspace(), lines[start:])
+    said: dict[str, str] = {}
+    names: list[str] = []
+    left = None  # where the names stand; what is further in goes on with the text before it
+    for line in filter(str.strip, section):
+        text = line.strip()
+        indent = len(line) - len(line.lstrip())
+        left = indent if left is None else left
+        found = _GOOGLE.fullmatch(text) if indent <= left else None
+        if found:
+            names, text = re.findall(r"\w+", found[1]), found[2]
+            said.update(dict.fromkeys(names, ""))
+        said.update({name: f"{said[name]} {text}".strip() for name in names})
+    return said
 
 
-def _extract_docstring_details_rest(
-    func: Callable,
-) -> tuple[str | None, dict[str, str]]:
-    """Extract description and parameter map from a reST-style docstring."""
-    docstring = inspect.getdoc(func)
-    if not docstring:
-        return None, {}
-    lines = docstring.split("\n")
-    func_description = lines[0].strip()
-
-    params_description = {}
-    current_param = None
-    for raw in lines[1:]:
-        line = raw.strip()
-        if line.startswith(":param"):
-            param_desc = line.split(":", 2)
-            _, param, desc = param_desc
-            param = param.split()[-1].strip()
-            params_description[param] = desc.strip()
-            current_param = param
-        elif line and raw[:1].isspace() and current_param is not None:
-            params_description[current_param] = (
-                f"{params_description[current_param]} {line}".lstrip()
-            )
-        elif line:
-            current_param = None
-
-    return func_description, params_description
+def _rest(lines: list[str]) -> dict[str, str]:
+    said: dict[str, str] = {}
+    name = None
+    for line in filter(str.strip, lines):
+        text = line.strip()
+        if found := _REST.fullmatch(text):
+            name, text = found.groups()
+            said[name] = ""
+        elif not line[0].isspace():
+            name = None
+        if name is not None:
+            said[name] = f"{said[name]} {text}".strip()
+    return said

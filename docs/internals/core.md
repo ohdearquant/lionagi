@@ -4,6 +4,16 @@ Invariants, protocol contracts, and design rationale for lionagi's core
 packages that don't belong inline as long-form comments. Organized by module
 path. Inline comments stay short; the full contract lives here.
 
+## What imports what
+
+`tests/test_imports.py` has one row for each module and folder directly under `lionagi`, with the others it may import, and it
+fails both for an import that is not in the row and for a row that names one too many (ADR-0122 Amendment 1).
+`tests/test_dependencies.py` does the same for other packages and `pyproject.toml`.
+
+`tests/contracts/test_boundary_compatibility.py` compares the public names, settings, environment variables and extras with the
+files in `tests/contracts/data/boundary_compatibility/`. When one changes on purpose, run that file as a script and commit what
+it writes.
+
 ## `operations/`
 
 **`node.py`** and **`builder.py`** (ADR-0164) — an `Operation` says itself what it waits for, in `depends_on`, and a `Builder`
@@ -100,7 +110,7 @@ with the tool it was matched to, whatever is registered by the time it runs.
 `_resolve_plugin_tool` (ADR-0088 D3): on a registry miss, asks the
 plugin registry whether a trusted, enabled, version-compatible plugin
 declares the tool. Import of `lionagi.plugins` is deferred until an actual
-miss (see `tests/test_import_laziness.py`); resolution and trust are
+miss (see `tests/test_imports.py`); resolution and trust are
 re-checked fresh on every call, never cached onto `self.registry`, so a
 plugin disabled or edited mid-session stops being reachable immediately.
 Raises `PluginToolCollisionError` unmodified when two enabled plugins
