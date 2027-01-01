@@ -5,30 +5,22 @@ import dataclasses
 import json
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from enum import Enum as _Enum
+from functools import partial
 from typing import Any, Literal
 
 from .._json_load import JSONDecodeError, _too_deep_at, json_loads
 from ._fuzzy_json import fuzzy_json
 
+# Matched by name, so that pydantic is not imported for it
+_UNDEFINED = {"Undefined", "UndefinedType", "PydanticUndefined", "PydanticUndefinedType"}
 
-def _is_na(obj: Any) -> bool:
-    if obj is None:
-        return True
-    # Avoid importing pydantic types; match by typename to stay lightweight
-    tname = type(obj).__name__
-    return tname in {
-        "Undefined",
-        "UndefinedType",
-        "PydanticUndefined",
-        "PydanticUndefinedType",
-    }
+
+def _is_enum(obj: Any) -> bool:
+    return isinstance(obj, type) and issubclass(obj, _Enum)
 
 
 def _enum_class_to_dict(enum_cls: type[_Enum], use_enum_values: bool) -> dict[str, Any]:
-    members = dict(enum_cls.__members__)  # cheap, stable
-    if use_enum_values:
-        return {k: v.value for k, v in members.items()}
-    return {k: v for k, v in members.items()}
+    return {k: v.value if use_enum_values else v for k, v in enum_cls.__members__.items()}
 
 
 def _parse_str(
@@ -48,8 +40,7 @@ def _parse_str(
         return xmltodict.parse(s, **kwargs)
 
     if fuzzy_parse:
-        with contextlib.suppress(NameError):
-            return fuzzy_json(s, **kwargs)  # type: ignore[name-defined]
+        return fuzzy_json(s, **kwargs)
     if not kwargs:
         return json_loads(s)
     # Decoder options (``cls``, ``parse_float`` and the rest) are the caller's, so the standard
@@ -83,92 +74,26 @@ def _object_to_mapping_like(
     return dict(obj)
 
 
-def _enumerate_iterable(it: Iterable) -> dict[int, Any]:
-    return {i: v for i, v in enumerate(it)}
+def _walked(obj: Any, depth: int, convert: Callable[[Any], Any] | None, enum_values: bool) -> Any:
+    """`obj` with what is in it walked `depth` levels down. An object of another class is what `convert` makes of it.
 
-
-def _preprocess_recursive(
-    obj: Any,
-    *,
-    depth: int,
-    max_depth: int,
-    recursive_custom_types: bool,
-    str_parse_opts: dict[str, Any],
-    prioritize_model_dump: bool,
-) -> Any:
-    if depth >= max_depth:
-        return obj
-
+    A string in it is a value and not serialized data, so it is left as it is."""
     t = type(obj)
-
-    # A string inside the structure is a value, not serialized data: it is returned as it is.
-    # Only a top-level string input is parsed, by ``_convert_top_level_to_dict``.
-    if t is str:
+    if depth <= 0 or t is str:
         return obj
+
+    def inside(value: Any) -> Any:
+        return _walked(value, depth - 1, convert, enum_values)
 
     if isinstance(obj, Mapping):
-        return {
-            k: _preprocess_recursive(
-                v,
-                depth=depth + 1,
-                max_depth=max_depth,
-                recursive_custom_types=recursive_custom_types,
-                str_parse_opts=str_parse_opts,
-                prioritize_model_dump=prioritize_model_dump,
-            )
-            for k, v in obj.items()
-        }
-
-    if isinstance(obj, list | tuple | set | frozenset):
-        items = [
-            _preprocess_recursive(
-                v,
-                depth=depth + 1,
-                max_depth=max_depth,
-                recursive_custom_types=recursive_custom_types,
-                str_parse_opts=str_parse_opts,
-                prioritize_model_dump=prioritize_model_dump,
-            )
-            for v in obj
-        ]
-        if t is list:
-            return items
-        if t is tuple:
-            return tuple(items)
-        if t is set:
-            return set(items)
-        if t is frozenset:
-            return frozenset(items)
-
-    if isinstance(obj, type) and issubclass(obj, _Enum):
-        try:
-            enum_map = _enum_class_to_dict(
-                obj,
-                use_enum_values=str_parse_opts.get("use_enum_values", True),
-            )
-            return _preprocess_recursive(
-                enum_map,
-                depth=depth + 1,
-                max_depth=max_depth,
-                recursive_custom_types=recursive_custom_types,
-                str_parse_opts=str_parse_opts,
-                prioritize_model_dump=prioritize_model_dump,
-            )
-        except Exception:
-            return obj
-
-    if recursive_custom_types:
+        return {k: inside(v) for k, v in obj.items()}
+    if t in (list, tuple, set, frozenset):
+        return t(map(inside, obj))
+    if _is_enum(obj):
+        return inside(_enum_class_to_dict(obj, enum_values))
+    if convert is not None:
         with contextlib.suppress(Exception):
-            mapped = _object_to_mapping_like(obj, prioritize_model_dump=prioritize_model_dump)
-            return _preprocess_recursive(
-                mapped,
-                depth=depth + 1,
-                max_depth=max_depth,
-                recursive_custom_types=recursive_custom_types,
-                str_parse_opts=str_parse_opts,
-                prioritize_model_dump=prioritize_model_dump,
-            )
-
+            return inside(convert(obj))
     return obj
 
 
@@ -185,13 +110,13 @@ def _convert_top_level_to_dict(
     if isinstance(obj, set):
         return {v: v for v in obj}
 
-    if isinstance(obj, type) and issubclass(obj, _Enum):
+    if _is_enum(obj):
         return _enum_class_to_dict(obj, use_enum_values)
 
     if isinstance(obj, Mapping):
         return dict(obj)
 
-    if _is_na(obj):
+    if obj is None or type(obj).__name__ in _UNDEFINED:
         return {}
 
     if isinstance(obj, str):
@@ -220,14 +145,14 @@ def _convert_top_level_to_dict(
             if isinstance(converted, Iterable) and not isinstance(
                 converted, str | bytes | bytearray
             ):
-                return _enumerate_iterable(converted)
+                return dict(enumerate(converted))
             return dict(converted)
 
     except Exception:  # noqa: S110  # intentional: exhausts every conversion strategy before giving up
         pass
 
     if isinstance(obj, Iterable) and not isinstance(obj, str | bytes | bytearray):
-        return _enumerate_iterable(obj)
+        return dict(enumerate(obj))
 
     with contextlib.suppress(Exception):
         if dataclasses.is_dataclass(obj):
@@ -275,25 +200,14 @@ def to_dict(
                 raise ValueError("max_recursive_depth must be less than or equal to 10")
             max_depth = max_recursive_depth
 
-        # Prepare one small dict to avoid repeated arg passing and lookups
-        str_parse_opts = {
-            "fuzzy_parse": fuzzy_parse,
-            "str_type": str_type,
-            "parser": parser,
-            "use_enum_values": use_enum_values,  # threaded for enum class in recursion
-            **kwargs,
-        }
-
         obj = input_
         if recursive:
-            obj = _preprocess_recursive(
-                obj,
-                depth=0,
-                max_depth=max_depth,
-                recursive_custom_types=not recursive_python_only,
-                str_parse_opts=str_parse_opts,
-                prioritize_model_dump=prioritize_model_dump,
-            )
+            convert = None
+            if not recursive_python_only:
+                convert = partial(
+                    _object_to_mapping_like, prioritize_model_dump=prioritize_model_dump
+                )
+            obj = _walked(obj, max_depth, convert, use_enum_values)
 
         return _convert_top_level_to_dict(
             obj,
@@ -305,7 +219,7 @@ def to_dict(
             **kwargs,
         )
 
-    except Exception as e:
+    except Exception:
         if suppress or input_ == "":
             return {}
-        raise e
+        raise

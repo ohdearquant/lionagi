@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, ClassVar, Literal
+from typing import Any, Literal
 
 from ..types import KeysLike, Params, Unset
 from ._string_similarity import (
@@ -84,7 +84,7 @@ def fuzzy_match_keys(
             if not remaining_expected:
                 break
 
-            matches = string_similarity(
+            match = string_similarity(
                 key,
                 remaining_expected,
                 algorithm=similarity_func,
@@ -92,14 +92,11 @@ def fuzzy_match_keys(
                 return_most_similar=True,
             )
 
-            if matches:
-                match = matches
+            if match:
                 corrected_out[match] = d_[key]
                 matched_expected.add(match)
                 matched_input.add(key)
                 remaining_expected.remove(match)
-            elif handle_unmatched == "ignore":
-                corrected_out[key] = d_[key]
 
     unmatched_input = [key for key in d_ if key not in matched_input]
     unmatched_expected = [key for key in expected if key not in matched_expected]
@@ -113,10 +110,7 @@ def fuzzy_match_keys(
 
     elif handle_unmatched in ("fill", "force"):
         for key in unmatched_expected:
-            if fill_mapping and key in fill_mapping:
-                corrected_out[key] = fill_mapping[key]
-            else:
-                corrected_out[key] = fill_value
+            corrected_out[key] = (fill_mapping or {}).get(key, fill_value)
 
         # For "fill" mode, also keep unmatched original keys
         if handle_unmatched == "fill":
@@ -131,8 +125,6 @@ def fuzzy_match_keys(
 
 @dataclass(slots=True, init=False, frozen=True, eq=False)
 class FuzzyMatchKeysParams(Params):
-    _func: ClassVar[Any] = fuzzy_match_keys
-
     similarity_algo: SIMILARITY_TYPE | SimilarityFunc = "jaro_winkler"
     similarity_threshold: float = 0.85
 

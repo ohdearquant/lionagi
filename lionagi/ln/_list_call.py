@@ -7,6 +7,44 @@ T = TypeVar("T")
 __all__ = ("lcall",)
 
 
+def _one_function(func: Any) -> Callable[..., Any]:
+    if callable(func):
+        return func
+    held = list(func) if isinstance(func, Iterable) else []
+    if len(held) == 1 and callable(held[0]):
+        return held[0]
+    raise ValueError("func must be callable, or an iterable that holds exactly one callable")
+
+
+def _as_items(input_: Any, **options: bool) -> list[Any]:
+    """The items the function is called with. A model is one of them, also when no option is set."""
+    from pydantic import BaseModel
+
+    if any(on for name, on in options.items() if name != "flatten_tuple_set"):
+        from ._to_list import to_list
+
+        return to_list(input_, **options)
+    if isinstance(input_, BaseModel):
+        return [input_]
+    try:
+        return list(input_)
+    except TypeError:
+        return [input_]
+
+
+def _as_answer(
+    out: list[Any], *, flatten: bool, dropna: bool, unique: bool, flatten_tuple_set: bool
+) -> list[Any]:
+    """What the function gave, each as it is when no option is set."""
+    if not (flatten or dropna or unique):
+        return out
+    from ._to_list import to_list
+
+    return to_list(
+        out, flatten=flatten, dropna=dropna, unique=unique, flatten_tuple_set=flatten_tuple_set
+    )
+
+
 def lcall(
     input_: Iterable[T] | T,
     func: Callable[[T], R] | Iterable[Callable[[T], R]],
@@ -24,59 +62,26 @@ def lcall(
     **kwargs: Any,
 ) -> list[R]:
     """Sync map of func over input with optional input/output flatten/dropna/unique transforms."""
-    from ._to_list import to_list
-
-    if not callable(func):
+    func = _one_function(func)
+    output = {
+        "flatten": output_flatten,
+        "dropna": output_dropna,
+        "unique": output_unique,
+        "flatten_tuple_set": output_flatten_tuple_set,
+    }
+    _as_answer([], **output)  # options that do not go together are refused before the first call
+    items = _as_items(
+        input_,
+        flatten=input_flatten,
+        dropna=input_dropna,
+        unique=input_unique,
+        flatten_tuple_set=input_flatten_tuple_set,
+        use_values=input_use_values,
+    )
+    out: list[Any] = []
+    for item in items:
         try:
-            func_list = list(func)
-            if len(func_list) != 1 or not callable(func_list[0]):
-                raise ValueError("func must contain exactly one callable function.")
-            func = func_list[0]
-        except TypeError as e:
-            raise ValueError("func must be callable or iterable with one callable.") from e
-
-    if output_unique and not (output_flatten or output_dropna):
-        raise ValueError("unique_output requires flatten or dropna for post-processing.")
-
-    if input_flatten or input_dropna or input_unique or input_use_values:
-        # Route through to_list whenever any input transform is requested, not
-        # only on flatten/dropna: otherwise input_use_values is ignored (a
-        # mapping yields its keys) and input_unique is silently dropped instead
-        # of raising the documented "unique=True requires flatten=True".
-        input_ = to_list(
-            input_,
-            flatten=input_flatten,
-            dropna=input_dropna,
-            unique=input_unique,
-            flatten_tuple_set=input_flatten_tuple_set,
-            use_values=input_use_values,
-        )
-    else:
-        if not isinstance(input_, list):
-            try:
-                input_ = list(input_)
-            except TypeError:
-                input_ = [input_]
-
-    out = []
-    append = out.append
-
-    for item in input_:
-        try:
-            result = func(item, *args, **kwargs)
-            append(result)
+            out.append(func(item, *args, **kwargs))
         except InterruptedError:
             return out
-        except Exception:
-            raise
-
-    if output_flatten or output_dropna:
-        out = to_list(
-            out,
-            flatten=output_flatten,
-            dropna=output_dropna,
-            unique=output_unique,
-            flatten_tuple_set=output_flatten_tuple_set,
-        )
-
-    return out
+    return _as_answer(out, **output)
