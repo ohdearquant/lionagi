@@ -8,7 +8,7 @@ from pydantic import BaseModel
 from lionagi._errors import ExecutionError
 from lionagi.conversation._messages import _instruction_of
 
-from ._programs import IMAGE, OTHER, New, assistant, held, user
+from ._programs import IMAGE, OTHER, New, assistant, held, retrieved, user
 
 
 async def test_a_chat_asks_and_adds_nothing():
@@ -150,12 +150,29 @@ class Notes:
         return self.text
 
 
+async def test_a_run_with_tools_is_shown_what_was_retrieved_as_a_chat_is():
+    def look() -> str:
+        """Looks."""
+        return "a cat"
+
+    p = New("I see.", tools=[look])
+    p.branch.providers.register(Notes("The door is open."), name="door")
+    p.branch.providers.register(Notes("It rains."), name="weather")
+    async for _ in p.branch.run("Hi", tools=True):
+        pass
+    door, rain = ("door", "The door is open."), ("weather", "It rains.")
+    said = retrieved((*door, "7f6ceb55b490f4bb"), (*rain, "6f58a7623963538d"))["content"]
+    assert p.sent[0][1:3] == [user(f"[_in0] {said}"), user("[_in1] Instruction: Hi")]
+
+
 async def test_a_context_providers_block_is_shown_before_the_instruction_and_not_kept():
     p = New("ok", "ok")
     assert p.branch.last_context_report is None
     p.branch.providers.register(Notes("The door is open."), name="door")
     await p.branch.chat_and_record("Hi")
-    assert p.sent == [[user("The door is open."), user("Instruction: Hi")]]
+    assert p.sent == [
+        [retrieved(("door", "The door is open.", "7f6ceb55b490f4bb")), user("Instruction: Hi")]
+    ]
     assert p.branch.last_context_report.blocks == ["The door is open."]
     assert [f["provider_name"] for f in p.branch.last_context_report.fired] == ["door"]
     # it is asked again for each chat, and nothing of it is in the messages
@@ -164,7 +181,7 @@ async def test_a_context_providers_block_is_shown_before_the_instruction_and_not
     assert p.sent[1] == [
         user("Instruction: Hi"),
         assistant("ok"),
-        user("The door is shut."),
+        retrieved(("door", "The door is shut.", "a4649aa06ad4e22d")),
         user("Instruction: And now?"),
     ]
 
