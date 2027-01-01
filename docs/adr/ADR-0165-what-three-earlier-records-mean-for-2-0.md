@@ -41,7 +41,7 @@ Out of scope:
 - [ADR-0044](ADR-0044-agent-prompt-directives-and-executable-permissions.md) and
   [ADR-0087](ADR-0087-evidence-backed-governed-execution.md), both proposed and not started. A permission policy that is written as data, and
   evidence that a third party can check, are features 2.0 may still get. Where they name the executor of ADR-0121, read the actor (D4).
-- [ADR-0122](ADR-0122-feature-boundaries-and-optional-runtime-profiles.md), whose checks run on `main`.
+- [ADR-0122](ADR-0122-feature-boundaries-and-optional-runtime-profiles.md), whose Amendment 1 says what of it holds in 2.0.
 
 ## Decision
 

@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Kind**: Aspirational
-- **Implementation-status**: Phase 0 partial. The compatibility fixture (item 1), import graph (item 2), owner and layer inventory (item 3), and report-only checker (item 6) are implemented. The [default-runtime import-effects baseline](../internals/feature-boundaries.md#default-runtime-import-effects-baseline) is recorded. Item 4 remains partial while the 72 imports cut short at platform identification await a capture with that call available. Target owners per shared symbol (item 5) and a follow-up issue per existing finding (item 6) remain pending.
+- **Implementation-status**: implemented as Amendment 1 says; what it leaves out is not planned. The inventory and the report of Phase 0 are on `release/1.x`
 - **Area**: governance
 - **Date**: 2026-08-16
 - **Relations**: depends on ADR-0119 (deterministic declaration and configuration substrate);
@@ -683,3 +683,48 @@ callers.
 
 This minimizes constructor changes. It lost because import-time environment parsing and feature
 coupling remain, and “optional” values do not establish who resolves or validates them.
+
+## Amendment 1 (2027-01-01): the boundaries of 2.0 are a table that a test holds
+
+**What was there.** This record was written for a package with a command line, a server, Studio, a state database and concrete providers in it. Those are on
+`release/1.x`, and `main` is the library. What came over of D6 was the first step of Phase 0: a file that put each module in one of the five layers by hand, a
+script that wrote the file, and a script that read it in CI and printed what went against the order. It printed 21 imports on every run and ended with 0.
+Most of them were not wrong. The file had `lionagi/backends` among the optional adapters, above the conversation, and a Branch is made of a backend and the
+runtime (ADR-0158). A report that is always the same and never fails is read by nobody, and a new import that was wrong would have been the twenty-second line.
+
+**D9. Each part of lionagi has a row with the parts it may import.** A part is a module or a folder directly under `lionagi`. The rows are in
+`tests/test_imports.py`, and a test compares them with every import in the code, at any depth.
+
+- **Exact.** An import that is not in the row fails, and so does a row with a part that is no longer imported. So the table is what the code does, and a
+  change of it is a line in the diff that a reviewer sees.
+- **An order.** The rows have no circle. At the bottom are `ln`, `runtime`, `migration` and the errors, which import nothing else of lionagi. `backends` and
+  `handlers` stand on `runtime` alone (ADR-0147 Amendment 1, ADR-0157 D1 and Amendment 3). Then come `libs`, `protocols`, `plugins` and the settings, then
+  `conversation`, then `operations`, and `testing` on top.
+- **Three go against it**: `conversation` to `operations`, because `Branch.operate` and its like are methods whose work is in `operations`;
+  `conversation` to `testing`, for the scripted model of a test; and `protocols` to `conversation`, for one annotation. Each is inside a function or read by
+  a type checker alone, and the test fails when one of them runs as its module is loaded.
+- **What it can not see** is a module whose name the program puts together. `lionagi/ln/_lazy_init.py` does that for names of the package that asks.
+- **Loading.** `import lionagi` loads `ln` and the version and no package but `typing_extensions`, and the runtime, the backends and the handlers load nothing
+  else of lionagi. A new process shows both.
+
+What of the other decisions holds on `main`:
+
+| Decision | In 2.0 |
+| --- | --- |
+| D1, five layers | D9. An import inside a function or for a type checker counts, as D1 said |
+| D2, composition roots | The library has none. That an import activates nothing is ADR-0165 D1 |
+| D3, profiles | Three packages are required. `rich`, `pandas`, `xml` and `mcp-http` are extras, and `tests/test_dependencies.py` compares both with the imports |
+| D4, one loader and `MissingFeatureError` | Not built and not planned. Four extras of one package each need no loader. A package that is not installed is an `ImportError` with its name |
+| D5, settings by feature | The features it names are on `release/1.x`. ADR-0165 D1 says where a registration is kept |
+| D6, the gates | The graph is D9. CI installs the package with no extra and imports its public parts. A matrix of extras and a hash of a manifest are not planned |
+| D7, one distribution | Holds |
+| D8, compatibility | ADR-0145 says it for 2.0 |
+
+The phases and the acceptance criteria are for the package of August 2026 and are not worked off on `main`.
+
+- **Violated when**: a part imports another that its row does not name; a row names one that is not imported; two parts are each under the other; or one of
+  the three that go against the order runs when its module is loaded.
+- **Tests**: `tests/test_imports.py`, `tests/test_dependencies.py`.
+
+**Rejected**: to put the right layers into the file and let the script fail. The layers of 2.0 are one short table, and the script, its file and the one that
+writes it are 1,480 lines. And a tool that checks imports from a configuration, which would be a new dependency for the same table.
