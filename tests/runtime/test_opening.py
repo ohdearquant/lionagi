@@ -93,7 +93,9 @@ def test_a_run_keeps_the_entries_made_for_it_and_copies_those_of_a_request():
     assert given.get("first") is given.by_seq(0) and history[0].meta == {"k": [1]}
 
 
-@pytest.mark.parametrize("own", [{"inputs": ("q",)}, {"history": conversation("q")}])
+@pytest.mark.parametrize(
+    "own", [{"inputs": ("q",)}, {"history": conversation("q")}, {"replays": "r"}]
+)
 def test_a_request_that_prepares_names_no_conversation_of_its_own(own):
     actor = Actor("o", store=fresh_store())
     runs = opened(actor)
@@ -115,25 +117,6 @@ def test_a_conversation_that_does_not_compile_ends_the_run_and_is_on_its_row():
     assert [asyncio.run(actor.store.calls(r.id)) for r in runs] == [[], []] and actor.runs == {}
 
 
-def test_a_run_that_continues_another_may_prepare_what_it_replays():
-    actor = Actor("o", store=fresh_store())
-    first = ask(actor, lambda run: Prepared(inputs=("one",)))
-    history = conversation("one", "a")
-    # the store reads the run it continues whole, so what is replayed is all of it, or not its record
-    run = ask(
-        actor,
-        lambda run: Prepared(history=history, inputs=("two",)),
-        continues=first.id,
-    )
-    assert contents(asyncio.run(actor.store.messages(run.id)) and run.record)[:4] == [
-        "one",
-        "a",
-        "two",
-        "a",
-    ]
-    assert [m["text"] for m in asyncio.run(actor.store.messages(run.id))][:2] == ["two", "a"]
-
-
 # --- entries by reference ----------------------------------------------------------------------
 
 
@@ -153,7 +136,6 @@ def test_a_chat_writes_its_own_entries_and_reads_the_others_through_the_run_befo
         assert [m["seq"] for m in own] == [held, held + 1, held + 2]  # input, reply, how it ended
         row = asyncio.run(actor.store.result(run.id))
         assert (row["replays"], row["replayed"]) == ((last, held) if last else (None, None))
-        assert row["continues"] is None
         history = asyncio.run(actor.store.history(run.id))
         assert contents(history) == contents(run.record) and [e.seq for e in history] == list(
             range(len(run.record))
@@ -210,12 +192,25 @@ def test_a_reference_that_does_not_fit_the_history_is_refused(given, why):
         ask(actor, lambda run: Prepared(history=conversation("q", "a"), **given))
 
 
-def test_a_run_continues_another_or_replays_one_and_never_both():
+def test_a_request_names_the_run_its_history_is_of_and_how_much_of_it():
     actor = Actor("o", store=fresh_store())
-    one = ask(actor, lambda run: Prepared(inputs=("q",)))
-    given = Prepared(history=conversation("q", "a"), replays=one.id, replayed=2)
-    with pytest.raises(ValueError, match="never both"):
-        ask(actor, lambda run: given, continues=one.id)
+    store = actor.store
+    one = asyncio.run(actor.run(PLAIN, RunRequest(inputs=("q",)), lambda m: "a"))
+
+    def after(said, **how):
+        request = RunRequest(history=conversation(*said), inputs=("next",), **how)
+        run = asyncio.run(actor.run(PLAIN, request, lambda m: "b"))
+        assert contents(asyncio.run(store.history(run.id))) == contents(run.record)
+        row = asyncio.run(store.result(run.id))
+        return row["replays"], row["replayed"], asyncio.run(store.messages(run.id))[0]["seq"]
+
+    assert after(("q", "a"), replays=one.id) == (one.id, 2, 2)
+    assert after(("q", "A"), replays=one.id, replayed=1) == (one.id, 1, 1)
+    assert after((), replays=one.id) == (None, None, 0)
+    with pytest.raises(StoreError, match="whose entry at seq 1 is another"):
+        after(("q", "A"), replays=one.id)
+    with pytest.raises(ValueError, match="^1 entries are replayed from a run that is not named"):
+        after(("q", "a"), replayed=1)
 
 
 def test_a_store_refuses_a_reference_to_what_it_does_not_hold():
@@ -352,27 +347,6 @@ def test_a_run_with_no_entry_of_its_own_holds_what_it_replays():
     given = Prepared(history=conversation("q", "a"), replays=one.id, replayed=2)
     run = asyncio.run(actor.run(PLAIN, RunRequest(prepare=lambda run: given), backend))
     assert run.output == "done"
-
-
-def test_a_run_that_continues_another_and_wrote_nothing_holds_that_ones_entries():
-    store = fresh_store()
-    one = ask(Actor("o", store=store), lambda run: Prepared(inputs=("q",)))  # q, a, how it ended
-    bare = SimpleNamespace(id="bare", actor=one.actor, profile=one.profile, bounds={})
-    asyncio.run(store.open(bare, continues=one.id))
-    assert asyncio.run(store.messages("bare")) == []
-    given = Prepared(history=conversation("q", "a"), inputs=("next",), replays="bare", replayed=2)
-    run = ask(Actor("other", store=store), lambda run: given, reply="b")
-    assert contents(asyncio.run(store.history(run.id)))[:4] == ["q", "a", "next", "b"]
-    over = Prepared(history=conversation("q", "a", "b", "c"), replays="bare", replayed=4)
-    with pytest.raises(StoreError, match="replays 4 entries of run bare, which has 3"):
-        ask(Actor("other", store=store), lambda run: over)
-    # two runs that continue each other hold nothing, and the question ends
-    for name, before in (("loop-a", "loop-b"), ("loop-b", "loop-a")):
-        looped = SimpleNamespace(id=name, actor=one.actor, profile=one.profile, bounds={})
-        asyncio.run(store.open(looped, continues=before))
-    given = Prepared(history=conversation("q"), replays="loop-a", replayed=1)
-    with pytest.raises(StoreError, match="which has 0"):
-        ask(Actor("other", store=store), lambda run: given)
 
 
 # --- the ending --------------------------------------------------------------------------------
