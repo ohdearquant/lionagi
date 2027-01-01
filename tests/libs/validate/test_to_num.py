@@ -386,3 +386,31 @@ class TestToNumProcessingErrorContext:
     def test_percentage_exceeds_bound_raises_with_context(self):
         with pytest.raises(ValueError, match="Error processing"):
             to_num("50%", upper_bound=0.3)
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("just 0.8", 0.8),
+        ("subject to change: 80%", 0.8),
+        ("information 0.8", 0.8),
+        ("finance 4/5", 0.8),
+        ("x3j 2", 3.0),
+        ("about -inf", float("-inf")),
+        ("z = -2j", -2j),
+        ("x-inf", float("-inf")),
+        ("x-2j", -2j),
+        ("1+2j", 1 + 2j),
+        ("3-5jobs", 3.0),
+        ("1e1+2jobs", 10.0),
+    ],
+)
+def test_a_letter_inside_a_word_is_no_number(text, expected):
+    assert to_num(text) == expected
+
+
+@pytest.mark.parametrize("bound", ["upper_bound", "lower_bound"])
+def test_nan_is_within_no_bound(bound):
+    assert math.isnan(to_num("NaN"))
+    with pytest.raises(ValueError, match="bound"):
+        to_num("NaN", **{bound: 0})
