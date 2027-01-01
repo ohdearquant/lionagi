@@ -38,7 +38,7 @@ def matching(
 
 
 def _words(key: str) -> str:
-    return _BETWEEN.sub("", key).casefold() or key
+    return _BETWEEN.sub("", key).lower() or key  # not casefold, which reads `ß` as `ss`
 
 
 def _same_words(one: str, other: str) -> float:

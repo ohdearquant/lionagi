@@ -91,9 +91,13 @@ async def test_the_fields_of_a_request_are_matched_by_their_words():
 
 
 @pytest.mark.parametrize(
-    ("key", "field"), [("दान", "दिन"), ("C++", "c"), ("v10", "v1.0"), ("!important", "important")]
+    ("key", "field"),
+    [
+        *(("दान", "दिन"), ("C++", "c"), ("v10", "v1.0"), ("!important", "important")),
+        ("strasse", "straße"),
+    ],
 )
-async def test_a_mark_that_is_no_separator_makes_another_key(key, field):
+async def test_another_letter_or_mark_makes_another_key(key, field):
     fields = {field: "a text"}
     assert await a_branch({key: "x"}).communicate("go", request_fields=fields) == {}
 
