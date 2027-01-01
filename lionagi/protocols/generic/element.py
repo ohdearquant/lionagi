@@ -323,7 +323,7 @@ def validate_order(order: Any) -> list[UUID]:
         elif isinstance(cur, str):
             out.append(UUID(cur))
         elif isinstance(cur, list | tuple | set):
-            stack.extend(reversed(cur))
+            stack.extend(reversed([*cur]))  # a set has no order to go back through
         else:
             raise ValueError("Invalid item in order.")
 

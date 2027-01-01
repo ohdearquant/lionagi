@@ -1,9 +1,4 @@
-# Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
-# SPDX-License-Identifier: Apache-2.0
-
-"""Tests for env-var activation of the scripted provider."""
-
-from __future__ import annotations
+"""The scripted model as environment variables choose it."""
 
 import json
 import os
@@ -14,82 +9,45 @@ from lionagi import Branch, iModel
 from lionagi.testing import (
     ENV_PROVIDER,
     ENV_SCRIPT_PATH,
-    SCRIPTED_PROVIDER,
     is_scripted_provider_active,
     resolve_script_path,
     scripted_env,
     subprocess_env,
 )
 
-
-@pytest.fixture
-def clean_env(monkeypatch):
-    """Strip all scripted-provider env vars for the test body."""
-    for key in (ENV_PROVIDER, "LIONAGI_CHAT_MODEL", ENV_SCRIPT_PATH):
-        monkeypatch.delenv(key, raising=False)
+ENV_MODEL = "LIONAGI_CHAT_MODEL"
+NAMES = (ENV_PROVIDER, ENV_MODEL, ENV_SCRIPT_PATH)
 
 
-class TestEnvResolution:
-    def test_is_scripted_provider_active_false_by_default(self, clean_env):
-        assert is_scripted_provider_active() is False
-
-    def test_is_scripted_provider_active_true_with_env(self, clean_env, monkeypatch):
-        monkeypatch.setenv(ENV_PROVIDER, SCRIPTED_PROVIDER)
-        assert is_scripted_provider_active() is True
-
-    def test_is_scripted_provider_active_case_insensitive(self, clean_env, monkeypatch):
-        monkeypatch.setenv(ENV_PROVIDER, "Scripted")
-        assert is_scripted_provider_active() is True
-
-    def test_resolve_script_path_none_when_unset(self, clean_env):
-        assert resolve_script_path() is None
-
-    def test_resolve_script_path_returns_path(self, clean_env, monkeypatch, tmp_path):
-        path = tmp_path / "s.json"
-        path.write_text("{}")
-        monkeypatch.setenv(ENV_SCRIPT_PATH, str(path))
-        assert resolve_script_path() == path
+@pytest.fixture(autouse=True)
+def _none_is_set(monkeypatch):
+    for name in NAMES:
+        monkeypatch.delenv(name, raising=False)
 
 
-class TestContextManager:
-    def test_scripted_env_sets_and_restores(self, clean_env, tmp_path):
-        path = tmp_path / "s.json"
-        path.write_text("{}")
-
-        assert ENV_PROVIDER not in os.environ
-        with scripted_env(path):
-            assert os.environ[ENV_PROVIDER] == SCRIPTED_PROVIDER
-            assert os.environ[ENV_SCRIPT_PATH] == str(path)
-        assert ENV_PROVIDER not in os.environ
-
-    def test_scripted_env_restores_prior_value(self, clean_env, monkeypatch, tmp_path):
-        path = tmp_path / "s.json"
-        path.write_text("{}")
-        monkeypatch.setenv(ENV_PROVIDER, "openai")
-
-        with scripted_env(path):
-            assert os.environ[ENV_PROVIDER] == SCRIPTED_PROVIDER
-        assert os.environ[ENV_PROVIDER] == "openai"
-
-
-class TestSubprocessEnv:
-    def test_returns_layered_dict(self, tmp_path):
-        path = tmp_path / "s.json"
-        path.write_text("{}")
-        base = {"SOMETHING": "x"}
-        env = subprocess_env(path, base=base)
-        assert env["SOMETHING"] == "x"
-        assert env[ENV_PROVIDER] == SCRIPTED_PROVIDER
-        assert env[ENV_SCRIPT_PATH] == str(path)
-
-
-async def test_a_scripted_model_reads_the_script_the_environment_names(
-    clean_env, monkeypatch, tmp_path
+@pytest.mark.parametrize(("provider", "active"), [("Scripted", True), ("openai", False)])
+def test_it_is_chosen_inside_the_block_and_what_was_set_is_set_again(
+    monkeypatch, tmp_path, provider, active
 ):
-    path = tmp_path / "s.json"
-    path.write_text(
-        json.dumps({"version": 1, "responses": [{"type": "text", "content": "from-env"}]})
-    )
+    assert not is_scripted_provider_active() and resolve_script_path() is None
+    monkeypatch.setenv(ENV_PROVIDER, provider)
+    assert is_scripted_provider_active() is active
+    before = dict(os.environ)
+    path = tmp_path / "script.json"
+    with pytest.raises(KeyError), scripted_env(path, "m"):
+        assert is_scripted_provider_active() and resolve_script_path() == path
+        assert dict(os.environ) == subprocess_env(path, "m", before) == subprocess_env(path, "m")
+        raise KeyError
+    assert dict(os.environ) == before
+    assert subprocess_env(path, "m", {"A": "b"}) == {
+        "A": "b",
+        **dict(zip(NAMES, ["scripted", "m", str(path)], strict=True)),
+    }
+
+
+async def test_a_scripted_model_reads_the_script_the_environment_names(monkeypatch, tmp_path):
+    path = tmp_path / "script.json"
+    path.write_text(json.dumps({"responses": [{"type": "text", "content": "from-env"}]}))
     monkeypatch.setenv(ENV_SCRIPT_PATH, str(path))
     branch = Branch(chat_model=iModel(provider="scripted", model="m"))
     assert await branch.chat("Hi") == "from-env"

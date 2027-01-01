@@ -234,5 +234,6 @@ def test_an_argument_that_left_is_refused_by_its_name(left):
 
 def test_the_two_template_arguments_are_taken_with_a_warning():
     for name in ("system_template", "system_template_context"):
-        with pytest.warns(DeprecationWarning, match=f"^{name} is deprecated"):
-            New(**{name: {"a": 1}})
+        with pytest.warns(DeprecationWarning, match=f"^{name} is deprecated") as said:
+            assert held(New(**{name: {"a": 1}}).branch) == []
+        assert len(said) == 1
