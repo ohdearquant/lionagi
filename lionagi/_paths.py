@@ -9,6 +9,7 @@ import subprocess
 from pathlib import Path
 
 from lionagi._errors import ConfigurationError
+from lionagi._removed import module_leaves
 
 __all__ = (
     "AmbiguousProfileNameError",
@@ -252,3 +253,5 @@ def _resolve_profile_path(
 
 # Private alias for callers that imported the old name.
 _find_lionagi_dirs = find_lionagi_dirs
+
+module_leaves(__name__)
