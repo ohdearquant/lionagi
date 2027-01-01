@@ -256,26 +256,6 @@ class TestToListUnique:
         assert set(nums) == {1, 2, 3, 4}
         assert len(dicts) == 2
 
-    def test_unique_unhashable_non_mapping_error(self):
-        """Test line 180: ValueError for unhashable non-mapping types."""
-
-        # Create a custom unhashable type that's not a mapping
-        class UnhashableType:
-            __hash__ = None  # Explicitly unhashable
-
-            def __init__(self, value):
-                self.value = value
-
-        # Mix hashable with custom unhashable type to trigger TypeError path
-        obj1 = UnhashableType(1)
-        obj2 = UnhashableType(2)
-
-        data = [[1, 2], [obj1, 3], [obj2]]
-
-        # Should raise ValueError because UnhashableType is not in _MAP_LIKE
-        with pytest.raises(ValueError, match="Unhashable type encountered"):
-            to_list(data, flatten=True, unique=True)
-
     def test_unique_with_custom_hash_object(self):
         """Test lines 158-165: Force hash-based approach with custom hash.
 

@@ -54,15 +54,16 @@ of three things tells it:
 - **Its description** says that it runs commands or scripts, or spawns processes.
 - **What it takes** is a text of the model's own as a command, or as the arguments or the script of a program it also
   takes. `_COMMAND` has the names of a command, and `_TOGETHER` the pairs. Case and signs such as `_`, `-` and `.` tell no
-  names apart. A pattern is tried with `_`, `-` or nothing between the words of a name, and any other sign that it spells out counts as `_`. A list to
-  choose from (`enum`, `const`) is no text of the model's own. It does name a program, though, whatever is on it: no list
-  of interpreters is kept here, which would have to be complete.
+  names apart. A list to choose from (`enum`, `const`) is no text of the model's own. It does name a program, though,
+  whatever is on it: no list of interpreters is kept here, which would have to be complete.
+- **A pattern** of `patternProperties` counts as every name that begins as it does, and as all of them when it does not say
+  how a name begins. The rest of it is not read, and it is never run: it comes from the server.
 
 The schema is read at every depth, whatever the keyword. A part that is never applied, such as a definition nobody refers
 to, counts like any other, so a keyword that JSON Schema does not have yet hides nothing. What is refused without a need
 is taken by naming it. So is a tool whose schema has more than `_MAX_VALUES` values at all its depths, which is not read
-to the end. A list or an object is counted before it is walked, and a pattern counts for twenty. What is not seen is a tool that runs commands and says so nowhere: that the server is one to
-trust is what `allow_commands` and `allow_urls` are for.
+to the end. A list or an object is counted before it is walked. What is not seen is a tool that runs
+commands and says so nowhere: that the server is one to trust is what `allow_commands` and `allow_urls` are for.
 
 ## lionagi/testing/
 

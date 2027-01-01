@@ -11,7 +11,7 @@ import os
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from itertools import chain, product
+from itertools import product
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -85,20 +85,11 @@ _TOGETHER = (
     (_SHELLS, frozenset({"code", "input", "text"})),
 )
 _KEYS = {key.replace("_", ""): key for pair in _TOGETHER for keys in pair for key in keys}
-# Each of them as a pattern is tried on it, with `_`, `-` or nothing between any two of its words
-_SPELLED = [
-    ("".join(chain(*zip(key.split("_"), (*by, ""), strict=True))), key)
-    for key in _KEYS.values()
-    for by in product(("_", "-", ""), repeat=key.count("_"))
-]
-# A sign that a pattern spells out, or a space, after what is no sign: how a group begins and how often a part repeats
-_SIGN = re.compile(
-    r"(\(\?(?:P?<\w+>|<?[=!]|[:>])?|\{\d*,?\d*\})|\\(?:\W|s)|\[[.*+?^$|(){}]+\]|[^\w\\()\[\]{}.*+?^$|-]"
-)
+# What every name that a pattern lets in begins with: a sign, a letter or a digit that the pattern writes as it is
+_BEGINS = re.compile(r"\^((?:[A-Za-z0-9_-]|\\[^\w\s])*)([*?{]?)")
 _SCALARS = frozenset({"boolean", "integer", "null", "number"})
 # How many values of a schema are read, at any depth. A tool of a server has some tens.
 _MAX_VALUES = 20_000
-_A_PATTERN = 20  # how many values one of its patterns counts for, each being tried on every name
 
 
 def _words(text: str) -> str:
@@ -133,15 +124,15 @@ def _takes(schema: object) -> tuple[set[str], set[str]] | None:
             properties, patterns = part.get("properties"), part.get("patternProperties")
         named_here = properties if isinstance(properties, Mapping) else {}
         patterns = patterns if isinstance(patterns, Mapping) else {}
-        values += len(part) + _A_PATTERN * len(patterns)
-        if values + len(named_here) > _MAX_VALUES:
+        values += len(part)
+        if values + len(named_here) + len(patterns) > _MAX_VALUES:
             return None
         left.extend(part if isinstance(part, list) else part.values())
         for name, value in named_here.items():
             if (key := _KEYS.get(_joined(str(name)))) is not None:
                 add(key, value)
         for pattern, value in patterns.items():
-            for key in _matched(pattern):
+            for key in _let_in(str(pattern)):
                 add(key, value)
     return named, written
 
@@ -152,15 +143,13 @@ def _may_be_text(schema: object) -> bool:
     return not kinds or not all(isinstance(k, str) and k in _SCALARS for k in kinds)
 
 
-def _matched(pattern: str) -> Iterable[str]:
-    """Which of `_KEYS` a pattern lets in. No sign tells two names apart, so one it spells out counts as `_`."""
-    try:
-        tried = [
-            re.compile(p, re.I) for p in {pattern, _SIGN.sub(lambda sign: sign[1] or "_", pattern)}
-        ]
-    except re.error:
-        return _KEYS.values()
-    return {key for spelled, key in _SPELLED if any(p.search(spelled) for p in tried)}
+def _let_in(pattern: str) -> Iterable[str]:
+    """Which of `_KEYS` a pattern may let in: all that begin as it does, and all there are when it does not say how a
+    name begins. The rest of it is not read, since there is always one more way to write a sign."""
+    begins = ""
+    if (found := _BEGINS.match(pattern)) and "|" not in pattern:
+        begins = _joined(found[1][:-1] if found[2] else found[1])
+    return [key for joined, key in _KEYS.items() if joined.startswith(begins)]
 
 
 def _why_not(name: str, schema: object, description: object) -> str | None:

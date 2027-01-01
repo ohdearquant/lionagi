@@ -531,12 +531,15 @@ program may take it by naming it.**
     and `line`, `string` or `text` after it, so `cmdLine`, `command_string` and `shell_command` are commands;
   - the `args`, `argv` or `arguments` of a `binary`, `command`, `executable`, `interpreter`, `program` or `shell` that it also takes;
   - the `script` or `stdin` of a program or a shell, or the `code`, `input` or `text` of a shell.
-- Case and signs such as `_`, `-` and `.` make no difference in a name. A pattern (`patternProperties`) is tried on each of these names
-  with `_`, `-` or nothing between its words, and any other sign that it spells out counts as `_`. A choice from a list is no text of the model's own. A program counts in a pair
-  whether the model writes it or picks it from a list, and whatever is on the list: `bash` may be, and a list of the programs that run others
-  would never be complete. So a tool that gives a linter any arguments is refused as well, until it is named.
+- Case and signs such as `_`, `-` and `.` make no difference in a name. A choice from a list is no text of the model's own. A
+  program counts in a pair whether the model writes it or picks it from a list, and whatever is on the list: `bash` may be, and a
+  list of the programs that run others would never be complete. So a tool that gives a linter any arguments is refused as well, until it is named.
+- A pattern (`patternProperties`) counts as every one of these names that begins as it does. What it begins with is the letters, digits
+  and signs that it writes out right after `^`. `^x-` and `^https?://` let none of the names in. A pattern that does not say how a name
+  begins, such as `.*` or `^[a-z]+$`, counts as all of them. The rest of a pattern is not read: a sign can be written as a code, a
+  range or a negated class, and a list of these ways would never be complete.
 - A schema of more than 20,000 values, at all its depths together, is not read to the end, and its tool is refused until it is named. A
-  list or an object is counted before it is walked, and a pattern counts for twenty. So no server holds up a load by the size of a schema.
+  list or an object is counted before it is walked. So no server holds up a load by the size of a schema.
 - `MCPSecurityConfig(command_tools=...)` takes the names of the tools that are wanted all the same, as they are registered,
   `mcp__<server>__<tool>`. The error of a refusal has the name to write. Naming a tool starts no server and reaches no address.
 - A name is that of one tool of one server: the first `__` after `mcp__` ends the server's name. A server whose own name has `__` in

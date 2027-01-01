@@ -3,23 +3,15 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Hashable, MutableMapping
+from collections.abc import Callable, Collection, MutableMapping
 from dataclasses import MISSING, dataclass, fields
 from enum import Enum as _Enum
-from functools import lru_cache
-from typing import Any, ClassVar, Literal, Self, cast
+from typing import Any, ClassVar, Literal, Self
 from weakref import finalize
 
 from typing_extensions import TypedDict, override
 
-from .._structural import (
-    UnhashableStructuralValueError,
-    _dataclass_structural_key,
-    _IdentityKey,
-    _structural_hash,
-    _structural_key,
-)
-from ._sentinel import Undefined, Unset, _compat_policy, _SentinelPolicy
+from ._sentinel import Undefined, Unset, _says_nothing
 
 __all__ = (
     "Enum",
@@ -50,7 +42,7 @@ class KeysDict(TypedDict, total=False):
 class ModelConfig:
     """Serialization and validation flags for Params/DataClass subclasses."""
 
-    # Sentinel handling (controls what gets excluded from to_dict)
+    # What to_dict leaves out beside Undefined and Unset
     none_as_sentinel: bool = False
     empty_as_sentinel: bool = False
 
@@ -101,29 +93,13 @@ def _validate_declared_fields(
     instance: Any,
     set_field: Callable[[Any, str, Any], None],
 ) -> None:
-    sentinel_predicate = _sentinel_predicate(instance)
+    config = instance._config
     for name in _field_layout(type(instance)).names:
-        _validate_declared_field(
-            instance,
-            name,
-            set_field,
-            sentinel_predicate=sentinel_predicate,
-        )
-
-
-def _validate_declared_field(
-    instance: Any,
-    name: str,
-    set_field: Callable[[Any, str, Any], None],
-    *,
-    sentinel_predicate: Callable[[Any], bool] | None = None,
-) -> None:
-    value = getattr(instance, name, Undefined)
-    sentinel_predicate = sentinel_predicate or _sentinel_predicate(instance)
-    if instance._config.strict and sentinel_predicate(value):
-        raise ValueError(f"Missing required parameter: {name}")
-    if instance._config.prefill_unset and value is Undefined:
-        set_field(instance, name, Unset)
+        value = getattr(instance, name, Undefined)
+        if config.strict and instance._is_sentinel(value):
+            raise ValueError(f"Missing required parameter: {name}")
+        if config.prefill_unset and value is Undefined:
+            set_field(instance, name, Unset)
 
 
 def _declared_fields_to_dict(
@@ -131,15 +107,22 @@ def _declared_fields_to_dict(
     exclude: Collection[str] | None,
 ) -> dict[str, Any]:
     excluded = frozenset(exclude or ())
-    sentinel_predicate = _sentinel_predicate(instance)
     data: dict[str, Any] = {}
     for name in _field_layout(type(instance)).names:
         if name in excluded:
             continue
         value = getattr(instance, name, Undefined)
-        if not sentinel_predicate(value):
+        if not instance._is_sentinel(value):
             data[name] = instance._normalize_value(value)
     return data
+
+
+def _same_fields(one: Any, other: Any) -> bool:
+    for name in _field_layout(type(one)).names:
+        mine, its = getattr(one, name, Undefined), getattr(other, name, Undefined)
+        if mine is not its and not mine == its:
+            return False
+    return True
 
 
 def _declared_field_state(instance: Any) -> dict[str, Any]:
@@ -160,45 +143,6 @@ def _apply_serialization_mode(
 
         return _to_json_value(data)
     raise ValueError(f"Unsupported serialization mode: {mode!r}")
-
-
-@lru_cache(maxsize=256)
-def _config_sentinel_policy(
-    owner_key: _IdentityKey,
-    _config_identity: int,
-    config: ModelConfig,
-) -> _SentinelPolicy:
-    """Compile one lexically-owned class policy outside the field hot path."""
-    owner = cast(type[Any], owner_key.target)
-    return _compat_policy(
-        site=f"{owner.__module__}.{owner.__qualname__}._config",
-        none_as_sentinel=config.none_as_sentinel,
-        empty_as_sentinel=config.empty_as_sentinel,
-    )
-
-
-def _effective_config_sentinel_policy(model_type: type[Any]) -> _SentinelPolicy:
-    """Resolve the live lexical owner before consulting the compiled-policy cache."""
-    config = model_type._config
-    owner = next(base for base in model_type.__mro__ if base.__dict__.get("_config") is config)
-    return _config_sentinel_policy(_IdentityKey(owner), id(config), config)
-
-
-def _is_config_sentinel(model_type: type[Any], value: Any) -> bool:
-    """Apply the effective immutable ModelConfig through its compiled policy."""
-    return _effective_config_sentinel_policy(model_type).is_sentinel(value)
-
-
-def _sentinel_predicate(instance: Any) -> Callable[[Any], bool]:
-    """Batch the stock policy while preserving the public override seam."""
-    predicate = instance._is_sentinel
-    implementation = getattr(predicate, "__func__", predicate)
-    if (
-        implementation is Params._is_sentinel.__func__
-        or implementation is DataClass._is_sentinel.__func__
-    ):
-        return _effective_config_sentinel_policy(type(instance)).is_sentinel
-    return predicate
 
 
 @dataclass(slots=True, frozen=True, init=False, eq=False)
@@ -227,7 +171,9 @@ class Params:
 
     @classmethod
     def _is_sentinel(cls, value: Any) -> bool:
-        return _is_config_sentinel(cls, value)
+        return _says_nothing(
+            value, none=cls._config.none_as_sentinel, empty=cls._config.empty_as_sentinel
+        )
 
     @classmethod
     def _normalize_value(cls, value: Any) -> Any:
@@ -271,16 +217,12 @@ class Params:
             mode,
         )
 
-    def _key(self) -> Hashable:
-        return _structural_key(self)
-
     def __hash__(self) -> int:
-        return _structural_hash(self)
+        return hash((type(self), *self._field_state().values()))
 
     def __eq__(self, other: object) -> bool:
-        if self is other:
-            return True
-        return type(self) is type(other) and self._key() == cast(Params, other)._key()
+        """Whether the other is of the same class and its fields are equal."""
+        return type(self) is type(other) and _same_fields(self, other)
 
     def with_updates(self, **kwargs: Any) -> Self:
         """Return a new instance with updated fields."""
@@ -297,9 +239,7 @@ class Params:
 class DataClass:
     """Unhashable mutable dataclass with sentinel-aware serialization.
 
-    Configure serialization through ``_config = ModelConfig(...)``. Subclasses
-    declaring ``eq=False`` retain exact-type public-field structural equality;
-    ordinary dataclass subclasses retain their generated equality.
+    Configure serialization through ``_config = ModelConfig(...)``.
     """
 
     _config: ClassVar[ModelConfig] = ModelConfig()
@@ -334,7 +274,9 @@ class DataClass:
 
     @classmethod
     def _is_sentinel(cls, value: Any) -> bool:
-        return _is_config_sentinel(cls, value)
+        return _says_nothing(
+            value, none=cls._config.none_as_sentinel, empty=cls._config.empty_as_sentinel
+        )
 
     @classmethod
     def _normalize_value(cls, value: Any) -> Any:
@@ -376,20 +318,8 @@ class DataClass:
     __hash__ = None
 
     def __eq__(self, other: object) -> bool:
-        """Compare readable declared field state of instances from the same class.
-
-        A cyclic value or a deleted nested field compares unequal.
-        """
-        if self is other:
-            return True
-        if type(self) is not type(other):
-            return False
-        try:
-            return _dataclass_structural_key(self._field_state()) == _dataclass_structural_key(
-                cast(DataClass, other)._field_state()
-            )
-        except (AttributeError, UnhashableStructuralValueError):
-            return False
+        """Whether the other is of the same class and its fields are equal."""
+        return type(self) is type(other) and _same_fields(self, other)
 
 
 # Concrete key-container types accepted by fuzzy_match_keys. Bare ``str`` is
@@ -397,27 +327,9 @@ class DataClass:
 KeysLike = list[str] | tuple[str, ...] | set[str] | frozenset[str] | KeysDict
 
 
-# Slots are written out so `__weakref__` is among them: the projection cache keys
-# declarations by identity and stores only what it can hold weakly, so without it an
-# entry would pin the metadata and whatever it carries, a validator included.
-@dataclass(frozen=True, eq=False)
+@dataclass(frozen=True, slots=True)
 class Meta:
     """Immutable metadata container for field templates and other configurations."""
 
-    __slots__ = ("key", "value", "__weakref__")
-
     key: str
     value: Any
-
-    def _key(self) -> Hashable:
-        return _structural_key(self)
-
-    @override
-    def __hash__(self) -> int:
-        return _structural_hash(self)
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        if self is other:
-            return True
-        return type(self) is type(other) and self._key() == cast(Meta, other)._key()

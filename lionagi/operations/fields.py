@@ -10,7 +10,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator
 
 from lionagi.ln import extract_json, to_dict, to_list
-from lionagi.ln.types._sentinel import _compat_not_sentinel
+from lionagi.ln.types._sentinel import _says_nothing
 
 logger = logging.getLogger(__name__)
 
@@ -134,16 +134,7 @@ class Instruct(BaseModel):
             "context": context,
             "reason": reason,
         }
-        given = {
-            k: v
-            for k, v in overrides.items()
-            if _compat_not_sentinel(
-                v,
-                site="lionagi.operations.fields.Instruct.handle",
-                none_as_sentinel=True,
-                empty_as_sentinel=True,
-            )
-        }
+        given = {k: v for k, v in overrides.items() if not _says_nothing(v, none=True, empty=True)}
         return cls.model_validate({**(instruct or {}), **given})
 
 

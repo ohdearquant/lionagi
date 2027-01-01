@@ -136,22 +136,25 @@ def test_a_command_is_known_however_it_is_written(written):
 @pytest.mark.parametrize(
     "pattern",
     [
-        r"^shell[.]cmd$",
-        r"^shell[\s.]cmd$",
-        r"^shell cmd$",
-        r"^(?:shell)\.(?P<rest>cmd)$",
-        r"^(?!x\.)shell/cmd$",
-        r"^[!-~]{3,20}$",
+        *(r"^shell[.]cmd$", r"^shell\x2ecmd$", r"^shell\u002ecmd$", r"^shell\056cmd$"),
+        *(r"^shell\tcmd$", r"^shell cmd$", r"^shell[\x2e]cmd$", r"^shell\.\.cmd$"),
+        *(r"^shell[.-9]cmd$", r"^shell[^-_a-z]cmd$", r"^shell(?![_-]).cmd$", r"^(?:shell)\.cmd$"),
+        *(r"^shell\Wcmd$", r"^\.cmd$", r"^cmdx?$", r"^cmdx*$", r"^cmdx{0,2}$", r"^x?cmd$"),
+        *(r"^x|cmd", r"x", r"^", "", r"^\x63md$", r"^[c]md$", r"^(?!x)", r"[a-z]+"),
     ],
 )
-def test_a_sign_that_a_pattern_spells_out_hides_no_command(pattern):
+def test_a_pattern_that_may_let_a_command_in_counts_as_one(pattern):
     _refused("what it takes", schema={"patternProperties": {pattern: TEXT}})
 
 
 @pytest.mark.parametrize(
-    "pattern", [r"^x\.y$", r"^\.env$", r"^[.]shell[.]y$", r"^https?://", r"^a{2,3}:b$"]
+    "pattern",
+    [
+        *(r"^x\.y$", r"^\.env$", r"^https?://", r"^note[.]text$", r"^X-", r"^env_", r"^user.*$"),
+        *(r"^command_count$", r"^cmdx+$", r"^cmd_id_\d+$", r"^2[0-9]{3}$"),
+    ],
 )
-def test_a_sign_makes_no_command_of_another_name(pattern):
+def test_a_pattern_that_begins_as_no_command_does_is_taken(pattern):
     validate_mcp_tool_admission("maintenance", {"patternProperties": {pattern: TEXT}}, None)
 
 
@@ -189,8 +192,8 @@ def test_a_schema_deeper_than_python_calls_is_read():
             _object(**dict.fromkeys(map(str, range(19_999)), True)),
         ),
         (
-            {"patternProperties": {f"^x{n}$": True for n in range(952)}},
-            {"patternProperties": {f"^x{n}$": True for n in range(953)}},
+            {"patternProperties": {f"^x{n}$": True for n in range(19_999)}},
+            {"patternProperties": {f"^x{n}$": True for n in range(20_000)}},
         ),
     ],
     ids=["a list of values", "a list of schemas", "properties", "patterns"],
