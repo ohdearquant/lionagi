@@ -17,7 +17,7 @@ from lionagi.ln._json_load import json_loads
 from lionagi.ln._utils import now_utc
 from lionagi.ln.types import not_sentinel
 
-from .._concepts import Collective, Observable, Ordering
+from .._concepts import Observable
 
 __all__ = (
     "Element",
@@ -339,9 +339,9 @@ class ID(Generic[E]):
     ID: TypeAlias = UUID
     Item: TypeAlias = E | Element  # type: ignore
     Ref: TypeAlias = UUID | E | str  # type: ignore
-    IDSeq: TypeAlias = Sequence[UUID] | Ordering[E]  # type: ignore
-    ItemSeq: TypeAlias = Sequence[E] | Collective[E]  # type: ignore
-    RefSeq: TypeAlias = ItemSeq | Sequence[Ref] | Ordering[E]  # type: ignore
+    IDSeq: TypeAlias = Sequence[UUID]
+    ItemSeq: TypeAlias = Sequence[E]
+    RefSeq: TypeAlias = ItemSeq | Sequence[Ref]  # type: ignore
 
     @staticmethod
     def get_id(item: E) -> UUID:

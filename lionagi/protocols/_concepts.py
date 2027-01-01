@@ -1,38 +1,9 @@
 # Copyright (c) 2023-2025, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
-from abc import ABC, abstractmethod
-from typing import Generic, Protocol, TypeVar, runtime_checkable
+from typing import Protocol, runtime_checkable
 
-E = TypeVar("E")
-
-
-__all__ = (
-    "Observer",
-    "Manager",
-    "Sendable",
-    "Observable",
-    "Collective",
-    "Ordering",
-)
-
-
-class Observer(ABC):  # noqa: B024
-    """Base for all observers."""
-
-    pass
-
-
-class Manager(Observer):
-    """Base for all managers."""
-
-    pass
-
-
-class Sendable(ABC):  # noqa: B024
-    """Sendable entities must define 'sender' and 'recipient'."""
-
-    pass
+__all__ = ("Observable",)
 
 
 @runtime_checkable
@@ -50,27 +21,3 @@ class Observable(Protocol):
     def id(self) -> object:
         """Unique, durable identifier."""
         ...
-
-
-class Collective(ABC, Generic[E]):
-    """Base for collections of elements."""
-
-    @abstractmethod
-    def include(self, item, /):
-        pass
-
-    @abstractmethod
-    def exclude(self, item, /):
-        pass
-
-
-class Ordering(ABC, Generic[E]):
-    """Base for element orderings."""
-
-    @abstractmethod
-    def include(self, item, /):
-        pass
-
-    @abstractmethod
-    def exclude(self, item, /):
-        pass

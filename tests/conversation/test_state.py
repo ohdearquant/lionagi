@@ -5,6 +5,7 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
+import tiktoken
 
 from lionagi.conversation import LoopDirective
 from lionagi.conversation._budget import TokenBudget, context_window
@@ -107,7 +108,11 @@ def test_a_budget_counts_the_messages():
     branch.msgs.add(
         AssistantResponse(content={"assistant_response": "four"}, sender="user", recipient="user")
     )
-    assert (branch.token_budget.used, branch.token_budget.limit) == (66, 128_000)
+    shown = ["Be brief.", "Instruction: one two three", "four"]
+    assert [message.rendered.strip() for message in branch.messages] == shown
+    count = tiktoken.get_encoding("o200k_base").encode
+    seen = sum(len(count(message.rendered)) for message in branch.messages)
+    assert (branch.token_budget.used, branch.token_budget.limit) == (seen, 128_000)
 
 
 def test_a_budget_leaves_out_what_the_view_hides():

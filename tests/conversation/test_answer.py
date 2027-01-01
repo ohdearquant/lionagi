@@ -28,7 +28,6 @@ from pydantic import (
 from lionagi.ln import BoundedLRUCache
 from lionagi.operations import _forms
 from lionagi.operations._forms import declared, filled, request_class, response_class
-from lionagi.operations.schema import JsonStructure
 from lionagi.runtime.actor import Operable
 
 from ._programs import New
@@ -97,14 +96,9 @@ def test_a_filled_answer_holds_all_that_pydantic_keeps_in_an_instance():
 
 
 @pytest.mark.parametrize("base", [Report, WithResults])
-@pytest.mark.parametrize("route", ["operate", "structure"])
-def test_the_results_are_not_asked_of_the_model(route, base):
-    if route == "operate":
-        request = request_class("Boundary", base, actions=True)
-        response = response_class("Boundary", request, actions=True)
-    else:
-        structure = JsonStructure(base, actions=True, name="Boundary")
-        request, response = structure.request_schema(), structure.response_schema()
+def test_the_results_are_not_asked_of_the_model(base):
+    request = request_class("Boundary", base, actions=True)
+    response = response_class("Boundary", request, actions=True)
 
     assert (request.__name__, response.__name__) == ("BoundaryRequest", "BoundaryResponse")
     assert issubclass(request, base) and issubclass(response, request)
@@ -220,8 +214,6 @@ def test_the_same_form_and_fields_give_the_same_class():
     twin = type("Report", (BaseModel,), {"__annotations__": {"value": int}})
     assert request_class("Report", twin) is not request_class("Report", Report)
     assert request_class("Report", Report, reason=True) is not request_class("Report", Report)
-    first, second = (JsonStructure(Report, actions=True, name="Same") for _ in range(2))
-    assert first.request_schema() is second.request_schema()
 
 
 def test_a_size_of_zero_makes_a_new_class_each_time(monkeypatch):

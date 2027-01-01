@@ -57,6 +57,16 @@ def test_nothing_that_leaves_with_1x_is_imported(path):
     assert refused(path.read_text()) == []
 
 
+def test_the_messages_import_no_operation():
+    """ADR-0163 Amendment 3: the operations stand on the protocols, and not the other way round."""
+    folder = pathlib.Path(package.__file__).parents[1] / "protocols"
+    sources = sorted(folder.rglob("*.py"))
+    assert "instruction.py" in {path.name for path in sources}
+    for path in sources:
+        named = [module for module, _ in imported(ast.parse(path.read_text()), "lionagi.protocols")]
+        assert not [module for module in named if within(module, LATER)], path
+
+
 def test_the_reading_above_finds_each_kind_of_import():
     assert {"branch.py", "model.py", "_chat.py"} <= {p.name for p in SOURCES}
     source = """

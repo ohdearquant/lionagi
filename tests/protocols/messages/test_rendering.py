@@ -76,10 +76,6 @@ class TestInstructionContentAdditions:
         c = InstructionContent(instruction="hello world")
         assert c.instruction == "hello world"
 
-    def test_structure_stored(self):
-        c = InstructionContent(instruction="x", structure="json")
-        assert c.structure is not None
-
     def test_role_property(self):
         from lionagi.protocols.messages.message import MessageRole
 

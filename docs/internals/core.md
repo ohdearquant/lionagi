@@ -85,15 +85,10 @@ address.
 **`messages/instruction.py`** — `_DATA_IMAGE_RE`: only a bitmap MIME
 allowlist is accepted for inline image data URIs, payload must be non-empty
 base64; active-content types (HTML, JS, SVG — can carry scripts) and other
-`data:` schemes are rejected by design. `InstructionContent.__init__` builds
-the structure from the tracked copy, not the caller's dict — a structure
-holding the caller's alias would let external mutation change rendering
-without advancing the content revision. `__getstate__` excludes the private
-structure (may cache a dynamically-created request-model class that can't be
-serialized); `__setstate__` restores through `__setattr__` (so mutable render
-inputs are re-wrapped) then rebuilds the private structure from the restored
-`response_format` — keeping the copied structure would leave the renderer
-reading a dict detached from the restored public field. `to_dict` includes
+`data:` schemes are rejected by design. `_SHOWN` keeps, for each class given as
+`response_format`, the schema and the example a request shows of it; it is keyed
+weakly, so a class made while the program runs goes with its last message. A
+dict is read from the tracked copy each time, never from the caller's. `to_dict` includes
 `response_format` only when it's a plain dict (JSON-serializable); excluded
 for type/`BaseModel` references, which can't round-trip through
 `to_dict` → `from_dict`.

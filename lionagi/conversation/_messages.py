@@ -53,7 +53,6 @@ def _instruction_of(
     image_detail: Literal["low", "high", "auto"] | None = None,
     response_format: Any = None,
     tool_schemas: Any = None,
-    structure: Any = None,
     sender: Any = None,
     recipient: Any = None,
 ) -> Instruction:
@@ -70,7 +69,6 @@ def _instruction_of(
             ("image_detail", image_detail),
             ("response_format", response_format),
             ("tool_schemas", tool_schemas),
-            ("structure", structure),
             ("sender", sender),
             ("recipient", recipient),
         )

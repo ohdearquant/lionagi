@@ -58,14 +58,14 @@ def test_render_cache_is_message_identity_scoped_across_branches():
     assert second_message._render_cache["chat"] is second_before
 
 
-def test_response_format_structure_derives_from_tracked_copy():
+def test_a_response_format_is_shown_from_the_tracked_copy():
     schema = {"answer": {"type": "string", "description": "before"}}
     branch = Branch()
     message = branch.msgs.add(_instruction_of(instruction="historic", response_format=schema))
     chat_msgs(branch.msgs)
 
-    # Mutating the caller's original dict is invisible: the structure was
-    # built from the tracked copy, so cached and uncached renderings agree.
+    # Mutating the caller's original dict is invisible: what is shown
+    # comes from the tracked copy, so cached and uncached renderings agree.
     schema["answer"]["description"] = "external-alias-edit"
     cached = chat_msgs(branch.msgs)
     uncached = chat_msgs(branch.msgs, _use_render_cache=False)
@@ -247,7 +247,7 @@ def test_message_deepcopy_and_pickle_roundtrip():
 
 
 @pytest.mark.parametrize("via", ["deepcopy", "pickle"])
-def test_copied_dict_response_format_stays_wired_to_structure(via: str):
+def test_a_copied_dict_response_format_is_shown_as_it_is_now(via: str):
     import copy
     import pickle
 
@@ -264,9 +264,7 @@ def test_copied_dict_response_format_stays_wired_to_structure(via: str):
     else:
         clone = pickle.loads(pickle.dumps(message))
 
-    # The restored private structure must read the restored public field, so a
-    # public mutation on the copy changes the rendered schema.
-    assert clone.content._structure_instance.base_dict is clone.content.response_format
+    # What is shown is read off the field of the copy, so a change of it there is seen.
     revision = clone.content._render_revision
     clone.content.response_format["answer"]["description"] = "after"
     assert clone.content._render_revision > revision
