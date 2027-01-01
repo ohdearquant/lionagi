@@ -58,12 +58,20 @@ class Compiled:
 class _Entry:
     """A stored message as it stands, or a copy of its content once the compile has changed it."""
 
-    __slots__ = ("_copy", "_source", "ids")
+    __slots__ = ("_copy", "_ids", "_source")
 
     def __init__(self, source: Message, *, copy: MessageContent | None = None) -> None:
         self._source = source
         self._copy = copy
-        self.ids: tuple[str, ...] = (str(source.id),)
+        self._ids: tuple[str, ...] | None = None
+
+    @property
+    def ids(self) -> tuple[str, ...]:
+        return (str(self._source.id),) if self._ids is None else self._ids
+
+    @ids.setter
+    def ids(self, ids: tuple[str, ...]) -> None:
+        self._ids = ids
 
     @property
     def content(self) -> Any:
@@ -80,15 +88,23 @@ class _Entry:
             self._copy = self._copy.with_updates(**updates)
         return self._copy
 
-    def render(self) -> str | list[dict[str, Any]]:
+    def turn(self) -> Turn | None:
+        """What it is in the request, None when it says nothing. A stored message as it stands keeps its
+        turn for the next request until its content changes. The id is part of what is kept: a shallow copy
+        of a message shares its cache."""
         if self._copy is not None:
-            rendered = self._copy.rendered
-        else:
-            content = self._source.content
-            kind = "prepared_assistant" if self.answered else "prepared_instruction"
-            rendered = self._source._render_cached(kind, lambda: _as_history(content, {}).rendered)
+            return self._turn()
+        return self._source._render_cached("turn", self._turn, dependencies=(self._source.id,))
+
+    def _turn(self) -> Turn | None:
+        content = self._copy
+        if content is None:
+            content = _as_history(self._source.content, {})
+        rendered = content.rendered
         # whitespace alone says nothing, and some providers refuse a whole request for an empty text
-        return "" if isinstance(rendered, str) and not rendered.strip() else rendered
+        if not (rendered.strip() if isinstance(rendered, str) else rendered):
+            return None
+        return Turn("assistant" if self.answered else "user", _parts(rendered), self.ids)
 
 
 def _as_history(content: Any, updates: dict[str, Any]) -> Any:
@@ -226,22 +242,21 @@ def compile_chat(
         if isinstance(entry, Turn):
             turns.append(entry)
             continue
-        rendered = entry.render()
+        turn = entry.turn()
         if entry is current:
             before_current = len(turns)
-            if not rendered:
+            if turn is None:
                 _check_nothing_asked(instruction.content)
-        if not rendered:
+        if turn is None:
             continue
-        content = entry.content
-        if block and isinstance(content, InstructionContent):
+        if block and isinstance(content := entry.content, InstructionContent):
             if content.plain_content:
-                content = entry.change(plain_content=f"{block}\n{content.plain_content}")
+                entry.change(plain_content=f"{block}\n{content.plain_content}")
             else:
                 guidance = _guidance(content)
-                content = entry.change(guidance=f"{block}\n{guidance}" if guidance else block)
-            rendered, block = content.rendered, ""
-        turns.append(Turn("assistant" if entry.answered else "user", _parts(rendered), entry.ids))
+                entry.change(guidance=f"{block}\n{guidance}" if guidance else block)
+            turn, block = entry.turn(), ""
+        turns.append(turn)
     return Compiled(tuple(turns[:before_current]), tuple(turns[before_current:]))
 
 

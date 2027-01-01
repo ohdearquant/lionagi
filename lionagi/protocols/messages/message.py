@@ -10,7 +10,6 @@ from pydantic import BaseModel, Field, PrivateAttr, field_serializer, field_vali
 from lionagi import ln
 from lionagi.ln.types import DataClass, ModelConfig
 
-from .._concepts import Sendable
 from ..generic.element import Element
 from .base import (
     MessageRole,
@@ -224,7 +223,7 @@ class MessageContent(DataClass):
         raise NotImplementedError("Subclasses must implement from_dict method.")
 
 
-class Message(Element, Sendable):
+class Message(Element):
     """Base class for all messages; subclasses fix their role via _role ClassVar."""
 
     _role: ClassVar[MessageRole] = MessageRole.UNSET
@@ -358,18 +357,18 @@ class Message(Element, Sendable):
         id(), which could cross-wire non-overlapping objects reusing an address).
         Bypasses the cache entirely when content holds a value the revision
         tracker cannot observe in-place mutation of."""
-        content = self.content
+        content, cache = self.content, self.__pydantic_private__["_render_cache"]
         if not self._content_is_render_safe(content):
             return render()
 
         revision = getattr(content, "_render_revision", 0)
         key = revision if dependencies is None else (revision, dependencies)
-        cached = self._render_cache.get(variant)
+        cached = cache.get(variant)
         if cached is not None and cached[0] is content and cached[1] == key:
             return _copy_rendered(cached[2])
 
         rendered = render()
-        self._render_cache[variant] = (content, key, _copy_rendered(rendered))
+        cache[variant] = (content, key, _copy_rendered(rendered))
         return rendered
 
     def _content_is_render_safe(self, content: Any) -> bool:
@@ -378,7 +377,8 @@ class Message(Element, Sendable):
         verdict has no revision to reliably invalidate on, so it's recomputed
         every call. See docs/internals/core.md#message-render-cache-safety."""
         revision = getattr(content, "_render_revision", 0)
-        verdict = self._untracked_mutable_safe
+        # read where pydantic keeps it: its attribute lookup is the slow part of a cache that hits
+        verdict = self.__pydantic_private__["_untracked_mutable_safe"]
         if verdict is not None and verdict[0] is content and verdict[1] == revision:
             return True
 
