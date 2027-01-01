@@ -1,8 +1,21 @@
+from pydantic import BaseModel
+
 from lionagi import Branch, Builder, Operation, Session, iModel
-from lionagi.operations.fields import LIST_INSTRUCT_FIELD_MODEL, Instruct
 from lionagi.protocols.types import AssistantResponse
 
 CC_WORKSPACE = ".khive/workspace"
+
+
+class Step(BaseModel):
+    """What one researcher is asked to do."""
+
+    instruction: str
+    guidance: str | None = None
+    context: str | None = None
+
+
+class Plan(BaseModel):
+    steps: list[Step]
 
 
 def create_cc(
@@ -31,10 +44,10 @@ Task: Quickly Investigate the codebase in the specified directory and provide a 
 ---START
 read into the specified dir, glance over the key components and pay attention to architecture, 
 design patterns, and any notable features. Think deeply about the codebase and give three parallel
-instructions, as part of the structured output (`instruct_model`) in the final response message.
+instructions, as the `steps` of the structured output in the final response message.
 
 ---Then
-The instruct models will be run in parallel by each researcher branch, and I will provide you with 
+The steps will be run in parallel by each researcher branch, and I will provide you with 
 the researchers' findings for you to continue your investigation.
 
 ---Finally
@@ -62,25 +75,23 @@ async def main():
         builder = Builder("CodeInvestigator")
         root = builder.add_operation(
             "operate",
-            instruct=Instruct(
-                instruction=prompt,
-                context="lionagi",
-            ),
+            instruction=prompt,
+            context="lionagi",
             reason=True,
-            field_models=[LIST_INSTRUCT_FIELD_MODEL],
+            response_format=Plan,
         )
 
         result = await session.flow(builder.get_graph())
 
-        instruct_model: list[Instruct] = result["operation_results"][root].instruct_model
+        plan: Plan = result["operation_results"][root]
         research_nodes = []
 
-        for i in instruct_model:
+        for step in plan.steps:
             node = builder.add_operation(
                 "communicate",
                 depends_on=[root],
                 chat_model=create_cc("researcher"),
-                **i.to_dict(),
+                **step.model_dump(exclude_none=True),
             )
             research_nodes.append(node)
 
