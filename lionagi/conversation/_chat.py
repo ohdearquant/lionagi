@@ -547,15 +547,16 @@ def joined(branch: Branch) -> None:
     branch._unheard = None if hears is None else branch._actor.bus.subscribe("*", hears)
 
 
-async def _blocks(branch: Branch, instruction: Instruction) -> list[str]:
-    """What the context providers have for this call."""
+async def _blocks(branch: Branch, instruction: Instruction) -> list[tuple[str, str]]:
+    """What the context providers have for this call: the name of each and its text."""
     providers = branch._context_providers
     if not providers:
         return []
     report = await providers.gather(branch, instruction)
     branch._last_context_report.set(report)
     branch._last_context_report_fallback = report
-    return list(report.blocks)
+    names = (one["provider_name"] for one in report.fired)
+    return list(zip(names, report.blocks, strict=True))
 
 
 async def _prepared(branch: Branch, compiled: Compiled) -> Prepared:
