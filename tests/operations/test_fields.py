@@ -1,7 +1,7 @@
 # Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for lionagi.operations.fields: ActionRequestModel.create and lists of the forms."""
+"""The actions a text asks for, and a list of the forms."""
 
 import pytest
 from pydantic import BaseModel
@@ -14,113 +14,78 @@ from lionagi.operations.fields import (
     Reason,
 )
 
-# ActionRequestModel.create — lines 235-297
 
-
-class TestActionRequestModelCreate:
-    def test_create_from_valid_json_string(self):
-        """JSON string with function/arguments is parsed into a model list."""
-        json_str = '{"function": "add", "arguments": {"a": 1, "b": 2}}'
-        result = ActionRequestModel.create(json_str)
-        assert isinstance(result, list)
-        assert len(result) == 1
-        assert result[0].function == "add"
-        assert result[0].arguments == {"a": 1, "b": 2}
-
-    def test_create_from_dict_content(self):
-        """Dict content is treated as a single JSON block."""
-        content = {"function": "greet", "arguments": {"name": "world"}}
-        result = ActionRequestModel.create(content)
-        assert len(result) == 1
-        assert result[0].function == "greet"
-
-    def test_create_from_base_model_instance(self):
-        """A BaseModel instance is model_dumped and parsed."""
-
-        class MyRequest(BaseModel):
-            function: str = "fn"
-            arguments: dict = {"x": 1}
-
-        obj = MyRequest()
-        result = ActionRequestModel.create(obj)
-        assert len(result) == 1
-        assert result[0].function == "fn"
-        assert result[0].arguments == {"x": 1}
-
-    def test_create_returns_empty_list_for_unparseable_string(self):
-        """Strings with no extractable JSON return empty list."""
-        result = ActionRequestModel.create("this is plain text with no JSON")
-        assert result == []
-
-    def test_create_returns_empty_list_for_missing_arguments(self):
-        """JSON with function but no arguments is skipped."""
-        json_str = '{"function": "fn_no_args"}'
-        result = ActionRequestModel.create(json_str)
-        assert result == []
-
-    def test_create_normalises_action_prefixed_keys(self):
-        """action_function / action_arguments key prefixes are stripped."""
-        content = {
-            "action_function": "call_me",
-            "action_arguments": {"p": "v"},
-        }
-        result = ActionRequestModel.create(content)
-        # key normalisation strips "action_" so function/arguments are found
-        assert len(result) == 1
-        assert result[0].function == "call_me"
-
-    def test_create_handles_nested_function_dict(self):
-        """When function value is a dict with 'name', unwraps to string."""
-        content = {
-            "function": {"name": "nested_fn"},
-            "arguments": {"key": "val"},
-        }
-        result = ActionRequestModel.create(content)
-        assert len(result) == 1
-        assert result[0].function == "nested_fn"
-
-    def test_create_from_python_code_block_fallback(self):
-        """```python blocks are tried as fallback JSON extraction."""
-        content = '```python\n{"function": "py_fn", "arguments": {"x": 1}}\n```'
-        result = ActionRequestModel.create(content)
-        # may or may not parse depending on extract_json; at minimum returns a list
-        assert isinstance(result, list)
-
-    def test_create_exception_returns_empty_list(self):
-        """Exception inside create is caught and empty list returned."""
-        result = ActionRequestModel.create(None)
-        assert result == []
+class Asked(BaseModel):
+    function: str = "f"
+    arguments: dict = {"n": 1}
 
 
 @pytest.mark.parametrize(
-    ("first", "duplicate", "distinct"),
+    "said",
+    [
+        '{"function": "f", "arguments": {"n": 1}}',
+        '```python\n{"function": "f", "arguments": {"n": 1}}\n```',
+        {"function": "f", "arguments": {"n": 1}},
+        {"function": "f", "arguments": '{"n": 1}'},
+        {"function": {"name": "f"}, "arguments": {"n": 1}},
+        {"action_function": "f", "action_arguments": {"n": 1}},
+        {"recipient_name": "f", "parameters": {"n": 1}},
+        Asked(),
+    ],
+    ids=["text", "python", "dict", "as text", "nested", "action_", "recipient_", "model"],
+)
+def test_an_action_is_read_in_each_way_a_model_writes_it(said):
+    assert ActionRequestModel.create(said) == [ActionRequestModel(function="f", arguments={"n": 1})]
+
+
+def test_each_block_of_a_text_is_an_action():
+    block = '```json\n{{"function": "{}", "arguments": {{"n": 1}}}}\n```'
+    made = ActionRequestModel.create(f"{block.format('f')}\nand\n{block.format('g')}")
+    assert [one.function for one in made] == ["f", "g"]
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "only words",
+        '{"function": "f"}',
+        {"arguments": {"n": 1}},
+        {"function": "f", "arguments": {}},
+        {"function": "f", "arguments": "words"},
+        {},
+        None,
+    ],
+    ids=str,
+)
+def test_what_asks_for_no_action_gives_none(said):
+    assert ActionRequestModel.create(said) == []
+
+
+@pytest.mark.parametrize(
+    ("form", "one", "other"),
     [
         (
-            ActionRequestModel(function="f", arguments={"value": 1}),
-            ActionRequestModel(function="f", arguments={"value": 1}),
-            ActionRequestModel(function="f", arguments={"value": 2}),
+            ActionRequestModel,
+            {"function": "f", "arguments": {"n": 1}},
+            {"function": "f", "arguments": {"n": 2}},
         ),
         (
-            ActionResponseModel(function="f", output={"value": 1}),
-            ActionResponseModel(function="f", output={"value": 1}),
-            ActionResponseModel(function="f", output={"value": 2}),
+            ActionResponseModel,
+            {"function": "f", "output": {"n": 1}},
+            {"function": "f", "output": {"n": 2}},
         ),
-        (
-            Reason(title="same"),
-            Reason(title="same"),
-            Reason(title="different"),
-        ),
+        (Reason, {"title": "same"}, {"title": "different"}),
     ],
 )
-def test_listable_models_deduplicate_keeping_the_first(first, duplicate, distinct):
-    result = _listed([first, duplicate, distinct])
-
-    assert result == [first, distinct]
-    assert result[0] is first
+def test_a_list_of_the_forms_keeps_the_first_of_those_that_are_equal(form, one, other):
+    first, same, distinct = form(**one), form(**one), form(**other)
+    listed = _listed([first, same, distinct])
+    assert listed == [first, distinct]
+    assert listed[0] is first
 
 
 def test_what_the_module_offers():
-    assert set(fields.__all__) == {
+    assert {*fields.__all__} == {
         "ActionRequestModel",
         "ActionResponseModel",
         "Reason",

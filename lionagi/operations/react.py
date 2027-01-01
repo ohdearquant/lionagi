@@ -20,6 +20,7 @@ from lionagi.conversation._models import named
 from lionagi.libs.schema.minimal_yaml import minimal_yaml
 from lionagi.libs.validate.common_field_validators import validate_model_to_type
 from lionagi.protocols.messages._context import _react_context
+from lionagi.protocols.messages.instruction import Instruction
 
 from ._forms import MayReason
 from ._guards import refuse_operable, refuse_removed, refuse_schema
@@ -206,7 +207,7 @@ async def ReAct(  # noqa: N802
 async def ReActStream(  # noqa: N802
     branch: Branch,
     *,
-    instruction: Instruction | JsonValue = None,
+    instruction: JsonValue = None,
     guidance: JsonValue = None,
     context: JsonValue = None,
     tools: Any = None,
@@ -235,15 +236,20 @@ async def ReActStream(  # noqa: N802
     refuse_operable(response_format)  # now, and not when the rounds are over
     refuse_operable(final_format)
     refuse_schema(final_format)
-    if isinstance(
-        instruction, Mapping
-    ):  # the first argument of 1.x was one object with the whole task
+    # The first argument of 1.x was one object with the whole task. An instruction is put into more than one prompt here,
+    # so a message that is one already is not taken.
+    if isinstance(instruction, Instruction) or (
+        isinstance(instruction, Mapping) and "instruction" in instruction
+    ):
         raise TypeError(
             "ReAct() takes the task as instruction=, guidance= and context=, and not in one object"
         )
     if instruction is None:
         said = {"guidance": guidance, "context": context}
         instruction = str({name: value for name, value in said.items() if value is not None})
+    elif not isinstance(instruction, str):
+        # As `operate` shows one. YAML ends a bare number with a line of dots.
+        instruction = minimal_yaml(instruction).strip().removesuffix("\n...")
     model = named(analysis_model, made=True) or branch.chat_model
     if max_extensions and max_extensions > _MOST_ROUNDS:
         logger.warning("max_extensions should not exceed 100; defaulting to 100.")

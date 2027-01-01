@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 
 import pytest
 
@@ -38,12 +39,16 @@ async def test_an_error_is_raised_after_its_delay():
         assert await branch.chat("Hi") == "next response"
 
 
-async def test_a_call_cancelled_in_its_delay_took_its_answer_from_the_script():
-    branch = Branch(chat_model=_model(10_000))
-    task = asyncio.create_task(branch.chat("Hi"))
-    async with asyncio.timeout(5):
+def test_a_call_cancelled_in_its_delay_took_its_answer_from_the_script():
+    async def cancelled() -> None:
+        branch = Branch(chat_model=_model(10_000))
+        task = asyncio.create_task(branch.chat("Hi"))
         await asyncio.sleep(0.05)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
         assert await branch.chat("Hi") == "next response"
+
+    began = time.monotonic()
+    asyncio.run(cancelled())  # it joins the thread of the call, which must not wait out the delay
+    assert time.monotonic() - began < 5

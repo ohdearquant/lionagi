@@ -4,11 +4,13 @@
 """What `ReAct` and `ReActStream` do with the arguments they declare."""
 
 import inspect
+from copy import copy
 
 import pytest
 
 from lionagi import Branch
 from lionagi.operations import react
+from lionagi.protocols.messages import Instruction
 from lionagi.testing import TestBranch
 
 ROUND = '{"analysis": "a", "extension_needed": false}'
@@ -33,11 +35,37 @@ async def test_the_task_is_what_the_model_is_asked():
     assert "count the ships" in branch.messages[0].content.instruction
 
 
-async def test_a_task_in_one_object_is_refused_before_a_model_is_asked():
+@pytest.mark.parametrize(
+    "task",
+    [
+        {"instruction": "count the ships", "guidance": "be exact"},
+        Instruction(content={"instruction": "count the ships"}),
+    ],
+    ids=["dict", "message"],
+)
+async def test_a_task_in_one_object_is_refused_before_a_model_is_asked(task):
     branch = a_branch()
     with pytest.raises(TypeError, match="instruction=, guidance= and context="):
-        await branch.ReAct({"instruction": "count the ships"})
+        await branch.ReAct(task)
     assert TestBranch.calls(branch) == [] and branch.messages == ()
+
+
+@pytest.mark.parametrize(
+    ("instruction", "shown"),
+    [
+        ({"question": "how many", "of": ["ships"]}, "question: how many\nof:\n- ships"),
+        (["count", "sort"], "- count\n- sort"),
+        (3, "3"),
+    ],
+    ids=["object", "list", "number"],
+)
+async def test_an_instruction_may_be_any_json_value(instruction, shown):
+    was = copy(instruction)
+    branch = a_branch()
+    assert await branch.ReAct(instruction) == "done"
+    assert instruction == was  # the caller's own is not written to
+    first, last = (m.content.instruction for m in branch.messages if isinstance(m, Instruction))
+    assert first.startswith(shown + "\n\n") and shown in last
 
 
 async def test_the_answer_may_skip_its_validation():

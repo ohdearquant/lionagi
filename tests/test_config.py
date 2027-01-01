@@ -1,203 +1,145 @@
-# Copyright (c) 2023-2025, HaiyangLi <quantocean.li at gmail dot com>
+# Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for configuration module."""
-
-import os
-from unittest.mock import patch
+"""The settings: where each is read from and which source wins, what a dotenv file can hold, and the secrets."""
 
 import pytest
 from pydantic import SecretStr, ValidationError
 
+from lionagi._paths import LIONAGI_HOME
 from lionagi.config import AppSettings, settings
 
-
-class TestAppSettings:
-    def test_singleton_pattern(self):
-        assert AppSettings._instance is settings
-        assert settings is not None
-
-    def test_frozen_settings(self):
-        with pytest.raises(ValidationError):  # ValidationError from Pydantic
-            settings.LIONAGI_CHAT_MODEL = "gpt-5"
-
-    def test_default_values(self):
-        config = AppSettings()
-        assert config.LIONAGI_CHAT_PROVIDER == "openai"
-        assert config.LIONAGI_CHAT_MODEL == "gpt-4.1-mini"
-
-    def test_api_keys_default_to_none_without_env(self):
-        # Note: This test may not pass if environment has API keys set
-        # Testing that the field can be None or SecretStr
-        config = AppSettings()
-        # API keys can be None or SecretStr depending on environment
-        assert config.OPENAI_API_KEY is None or isinstance(config.OPENAI_API_KEY, SecretStr)
-        assert config.ANTHROPIC_API_KEY is None or isinstance(config.ANTHROPIC_API_KEY, SecretStr)
-        assert config.PERPLEXITY_API_KEY is None or isinstance(config.PERPLEXITY_API_KEY, SecretStr)
+MODEL = "LIONAGI_CHAT_MODEL"
 
 
-class TestGetSecret:
-    def test_get_secret_with_secret_str(self):
-        config = AppSettings(OPENAI_API_KEY=SecretStr("test_key_123"))
-        result = config.get_secret("OPENAI_API_KEY")
-        assert result == "test_key_123"
-
-    def test_get_secret_missing_key_raises_error(self):
-        config = AppSettings()
-        with pytest.raises(AttributeError, match="not found in settings"):
-            config.get_secret("NONEXISTENT_KEY")
-
-    def test_get_secret_none_value_raises_error(self):
-        # Create config explicitly with None for a key
-        config = AppSettings(PERPLEXITY_API_KEY=None)
-        # Only test if the key is actually None
-        if config.PERPLEXITY_API_KEY is None:
-            with pytest.raises(ValueError, match="is not set"):
-                config.get_secret("PERPLEXITY_API_KEY")
-        else:
-            # If env has the key set, just verify it returns a string
-            result = config.get_secret("PERPLEXITY_API_KEY")
-            assert isinstance(result, str)
-
-    def test_get_secret_ollama_returns_ollama(self):
-        config = AppSettings()
-        result = config.get_secret("OLLAMA_API_KEY")
-        assert result == "ollama"
-
-    def test_get_secret_ollama_missing_returns_ollama(self):
-        config = AppSettings()
-        result = config.get_secret("some_ollama_key")
-        assert result == "ollama"
-
-    def test_get_secret_string_value(self):
-        # Create a config with a custom string value
-        # Note: In practice, API keys should be SecretStr
-        with patch.dict(os.environ, {"OPENAI_API_KEY": "plain_text_key"}, clear=False):
-            config = AppSettings()
-            if config.OPENAI_API_KEY is not None:
-                result = config.get_secret("OPENAI_API_KEY")
-                assert isinstance(result, str)
+@pytest.fixture(autouse=True)
+def nothing_set(monkeypatch, tmp_path):
+    """No setting in the environment, and a working directory without a file."""
+    for name in AppSettings.model_fields:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.chdir(tmp_path)
 
 
-class TestEnvironmentVariableLoading:
-    def test_load_from_env_openai_key(self):
-        with patch.dict(os.environ, {"OPENAI_API_KEY": "env_key_123"}, clear=False):
-            config = AppSettings()
-            if config.OPENAI_API_KEY is not None:
-                assert config.get_secret("OPENAI_API_KEY") == "env_key_123"
-
-    def test_load_from_env_custom_model(self):
-        with patch.dict(os.environ, {"LIONAGI_CHAT_MODEL": "gpt-4"}, clear=False):
-            config = AppSettings()
-            assert config.LIONAGI_CHAT_MODEL == "gpt-4"
-
-    def test_case_insensitive_loading(self):
-        with patch.dict(os.environ, {"lionagi_chat_model": "custom-model"}, clear=False):
-            config = AppSettings()
-            assert config.LIONAGI_CHAT_MODEL == "custom-model"
-
-    def test_extra_fields_ignored(self):
-        with patch.dict(os.environ, {"UNKNOWN_SETTING": "value"}, clear=False):
-            config = AppSettings()
-            assert not hasattr(config, "UNKNOWN_SETTING")
+@pytest.fixture
+def home_dotenv():
+    """The `.env` of the home of the tests, removed after the test that writes it."""
+    path = LIONAGI_HOME / ".env"
+    if path.exists():
+        pytest.skip(f"{path} already exists; this test does not replace a file it did not write")
+    LIONAGI_HOME.mkdir(parents=True, exist_ok=True)
+    yield path
+    path.unlink(missing_ok=True)
 
 
-class TestEnvFileLoading:
-    def test_the_files_in_the_order_they_are_read(self):
-        assert [path.name for path in AppSettings.DOTENV_FILES] == [
-            ".env",
-            ".env",
-            ".env.local",
-            ".secrets.env",
-        ]
-
-    @pytest.mark.parametrize(
-        ("text", "value"),
-        [
-            ("K=v", "v"),
-            ("export K = v  # a comment", "v"),
-            ("'K'=v#kept", "v#kept"),
-            ("K='a # b\\n'", "a # b\\n"),
-            ('K="a\\n\\"b\\"\nc"  # d', 'a\n"b"\nc'),
-            ("K=", ""),
-            ("K", None),
-            ("k=v", "v"),
-            ("K=1\nK=2", "2"),
-            ("A=x\nK=${A}-${MISSING:-y}-${MISSING}", "x-y-"),
-            ("K=${FROM_ENVIRONMENT}", "there"),
-            ("K='open\nK=v", "v"),
-            ('K="v" more\n', None),
-            ("# K=v\n\n=v\n", None),
-            ("\u00e9=1\r\nK=\u4e2d\r\n", "\u4e2d"),
-        ],
-    )
-    def test_what_a_dotenv_file_can_hold(self, tmp_path, monkeypatch, text, value):
-        monkeypatch.setenv("FROM_ENVIRONMENT", "there")
-        monkeypatch.delenv("MISSING", raising=False)
-        monkeypatch.chdir(tmp_path)
-        (tmp_path / ".env").write_bytes(text.encode())
-
-        assert AppSettings().dotenv_value("K") == value
-
-    def test_a_setting_from_a_file_has_its_type(self, tmp_path, monkeypatch):
-        monkeypatch.chdir(tmp_path)
-        (tmp_path / ".env").write_text(
-            "lionagi_chat_model=mine\nLIONAGI_CHAT_PROVIDER\nGROQ_API_KEY=a.made.up.key\n"
-        )
-        config = AppSettings()
-
-        assert (config.LIONAGI_CHAT_PROVIDER, config.LIONAGI_CHAT_MODEL) == ("openai", "mine")
-        assert "a.made.up.key" not in repr(config)
-        assert config.get_secret("GROQ_API_KEY") == "a.made.up.key"
-        assert AppSettings(LIONAGI_CHAT_MODEL="given").LIONAGI_CHAT_MODEL == "given"
+# --- where a setting comes from ------------------------------------------------------------------------
 
 
-class TestSettingsIntegration:
-    def test_settings_is_frozen_instance(self):
-        assert isinstance(settings, AppSettings)
-        with pytest.raises(ValidationError):
-            settings.LIONAGI_CHAT_MODEL = "new-model"
-
-    def test_multiple_api_keys_independent(self):
-        with patch.dict(
-            os.environ,
-            {
-                "OPENAI_API_KEY": "openai_key",
-                "ANTHROPIC_API_KEY": "anthropic_key",
-            },
-            clear=False,
-        ):
-            config = AppSettings()
-            if config.OPENAI_API_KEY and config.ANTHROPIC_API_KEY:
-                assert config.get_secret("OPENAI_API_KEY") == "openai_key"
-                assert config.get_secret("ANTHROPIC_API_KEY") == "anthropic_key"
+def test_without_a_source_a_setting_has_its_default():
+    made = AppSettings()
+    assert (made.LIONAGI_CHAT_PROVIDER, made.LIONAGI_CHAT_MODEL) == ("openai", "gpt-4.1-mini")
+    others = set(AppSettings.model_fields) - {"LIONAGI_CHAT_PROVIDER", MODEL}
+    assert {getattr(made, name) for name in others} == {None}
 
 
-class TestSecretStrHandling:
-    def test_secret_str_created_from_env(self):
-        with patch.dict(os.environ, {"OPENAI_API_KEY": "secret_value"}, clear=False):
-            config = AppSettings()
-            if config.OPENAI_API_KEY is not None:
-                assert isinstance(config.OPENAI_API_KEY, SecretStr)
+def test_each_source_wins_over_the_one_before_it(home_dotenv, tmp_path, monkeypatch):
+    files = [home_dotenv, *(tmp_path / name for name in (".env", ".env.local", ".secrets.env"))]
+    assert AppSettings()._dotenv_files == tuple(files)
+    for file in files:
+        file.write_text(f"{MODEL}={file.name} of {file.parent.name}\n")
+        assert AppSettings().LIONAGI_CHAT_MODEL == f"{file.name} of {file.parent.name}"
+    monkeypatch.setenv(MODEL, "environment")
+    assert AppSettings().LIONAGI_CHAT_MODEL == "environment"
+    assert AppSettings(LIONAGI_CHAT_MODEL="given").LIONAGI_CHAT_MODEL == "given"
 
-    def test_secret_str_not_exposed_in_repr(self):
-        config = AppSettings(OPENAI_API_KEY=SecretStr("secret"))
-        repr_str = repr(config)
-        assert "secret" not in repr_str.lower() or "**" in repr_str
 
-    def test_secret_str_get_value(self):
-        secret = SecretStr("my_secret")
-        config = AppSettings(OPENAI_API_KEY=secret)
-        assert config.get_secret("OPENAI_API_KEY") == "my_secret"
+def test_a_name_is_read_in_any_case_and_an_unknown_one_is_left(monkeypatch):
+    monkeypatch.setenv(MODEL.lower(), "mine")
+    monkeypatch.setenv("UNKNOWN_SETTING", "x")
+    made = AppSettings()
+    assert made.LIONAGI_CHAT_MODEL == "mine" and not hasattr(made, "UNKNOWN_SETTING")
+
+
+def test_the_files_are_those_of_the_directory_the_settings_were_made_in(tmp_path, monkeypatch):
+    (tmp_path / ".env").write_text("K=here")
+    (tmp_path / "other").mkdir()
+    (tmp_path / "other/.env").write_text("K=there")
+    made = AppSettings()
+    monkeypatch.chdir(tmp_path / "other")
+    assert (made.dotenv_value("K"), AppSettings().dotenv_value("K")) == ("here", "there")
+
+
+def test_the_settings_of_lionagi_are_one_object_that_does_not_change():
+    assert AppSettings._instance is settings and isinstance(settings, AppSettings)
+    with pytest.raises(ValidationError, match="frozen"):
+        settings.LIONAGI_CHAT_MODEL = "other"
+
+
+# --- a dotenv file -------------------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
-    "provider,model_key,default_model",
+    ("text", "value"),
     [
-        ("openai", "LIONAGI_CHAT_MODEL", "gpt-4.1-mini"),
+        ("K=v", "v"),
+        ("export K = v  # a comment", "v"),
+        ("'K'=v#kept", "v#kept"),
+        ("K='a # b\\n'", "a # b\\n"),
+        ('K="a\\n\\"b\\"\nc"  # d', 'a\n"b"\nc'),
+        ("K=", ""),
+        ("K", None),
+        ("k=v", "v"),
+        ("K=1\nK=2", "2"),
+        ("A=x\nK=${A}-${MISSING:-y}-${MISSING}", "x-y-"),
+        ("K=${FROM_ENVIRONMENT}", "there"),
+        ("K='open\nK=v", "v"),
+        ('K="v" more\n', None),
+        ("# K=v\n\n=v\n", None),
+        ("\u00e9=1\r\nK=\u4e2d\r\n", "\u4e2d"),
     ],
 )
-def test_provider_defaults(provider, model_key, default_model):
-    """Test default models for different providers."""
-    config = AppSettings()
-    assert getattr(config, model_key) == default_model
+def test_what_a_dotenv_file_can_hold(tmp_path, monkeypatch, text, value):
+    monkeypatch.setenv("FROM_ENVIRONMENT", "there")
+    monkeypatch.delenv("MISSING", raising=False)
+    (tmp_path / ".env").write_bytes(text.encode())
+    assert AppSettings().dotenv_value("K") == value
+
+
+def test_a_name_without_a_value_leaves_the_default(tmp_path):
+    (tmp_path / ".env").write_text("LIONAGI_CHAT_PROVIDER\n")
+    assert AppSettings().LIONAGI_CHAT_PROVIDER == "openai"
+
+
+# --- the secrets ---------------------------------------------------------------------------------------
+
+
+def test_a_secret_is_read_by_its_name_and_not_shown(tmp_path, monkeypatch):
+    (tmp_path / ".env").write_text("GROQ_API_KEY=from.a.file")
+    monkeypatch.setenv("OPENAI_API_KEY", "from.environment")
+    made = AppSettings(ANTHROPIC_API_KEY=SecretStr("as.given"))
+    for name, value in (
+        ("GROQ_API_KEY", "from.a.file"),
+        ("OPENAI_API_KEY", "from.environment"),
+        ("ANTHROPIC_API_KEY", "as.given"),
+    ):
+        assert isinstance(getattr(made, name), SecretStr)
+        assert made.get_secret(name) == value and value not in repr(made)
+
+
+def test_ollama_needs_no_secret():
+    for name in ("OLLAMA_API_KEY", "some_ollama_key"):
+        assert AppSettings().get_secret(name) == "ollama"
+    assert AppSettings(OLLAMA_API_KEY="its.own").get_secret("OLLAMA_API_KEY") == "its.own"
+
+
+@pytest.mark.parametrize(
+    ("name", "error", "why"),
+    [
+        ("OPENAI_API_KEY", ValueError, "is not set"),
+        ("NO_SUCH_KEY", AttributeError, "not found in settings"),
+        (MODEL, TypeError, "is not a secret"),
+        ("DOTENV_FILES", TypeError, "is not a secret"),
+    ],
+)
+def test_what_is_no_secret_or_not_set_is_refused(name, error, why):
+    with pytest.raises(error, match=f"'{name}' {why}"):
+        AppSettings().get_secret(name)

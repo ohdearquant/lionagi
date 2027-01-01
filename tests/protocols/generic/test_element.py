@@ -1,155 +1,184 @@
+# Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
+# SPDX-License-Identifier: Apache-2.0
+
+"""An Element: what it has, and how it is written and read back, with the messages, which are Elements."""
+
+import json
 from datetime import UTC, datetime
-from uuid import UUID, uuid4
+from types import MappingProxyType
+from uuid import UUID
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
+from pydantic import ValidationError
 
-from lionagi.protocols.generic import element as element_mod
-from lionagi.protocols.generic.element import ID, Element, validate_order
+from lionagi.protocols.generic import element
+from lionagi.protocols.generic.element import Element
+from lionagi.protocols.messages import (
+    ActionRequest,
+    ActionResponse,
+    AssistantResponse,
+    Instruction,
+    System,
+)
 
-
-def test_UUID_creation():
-    id_type = uuid4()
-    assert isinstance(id_type, UUID)
-
-
-def test_UUID_validation():
-    uuid_str = "123e4567-e89b-42d3-a456-426614174000"
-    id_type = ID.get_id(uuid_str)
-    assert str(id_type) == uuid_str
-
-
-def test_element_creation():
-    element = Element()
-    assert isinstance(element.id, UUID)
-    assert isinstance(element.created_at, float)
-    assert isinstance(element.metadata, dict)
+ONE = UUID("550e8400-e29b-41d4-a716-446655440000")
+NOON = datetime(2024, 6, 1, 12, tzinfo=UTC)
 
 
-def test_element_metadata_validation():
-    element = Element(metadata={"key": "value"})
-    assert element.metadata == {"key": "value"}
+class Item(Element):
+    value: int = 0
 
 
-def test_element_timestamp(monkeypatch):
-    # A moving clock: created_at must be stamped fresh from the clock at each
-    # construction and advance between instances — the freshness/ordering property,
-    # not merely equality to a chosen value.
-    t0 = datetime(2024, 6, 1, 12, 0, 0, tzinfo=UTC)
-    t1 = datetime(2024, 6, 1, 12, 0, 5, tzinfo=UTC)
-    monkeypatch.setattr(element_mod, "now_utc", lambda: t0)
-    first = Element()
-    monkeypatch.setattr(element_mod, "now_utc", lambda: t1)
-    second = Element()
-    assert first.created_at == t0.timestamp()
-    assert second.created_at == t1.timestamp()
-    assert second.created_at > first.created_at
+# --- what it has ---------------------------------------------------------------------------------------
 
 
-def test_element_equality():
-    element1 = Element()
-    element2 = Element()
-    assert element1 != element2
-    assert element1 == element1
+def test_each_has_an_id_the_time_it_was_made_and_metadata(monkeypatch):
+    times = [NOON, NOON.replace(hour=13)]
+    monkeypatch.setattr(element, "now_utc", lambda: times.pop(0))
+    first, second = Element(), Element(created_at=None)
+    assert first.created_datetime == NOON and second.created_datetime == NOON.replace(hour=13)
+    assert isinstance(first.id, UUID) and first.id != second.id
+    assert first.metadata == {} and first.metadata is not second.metadata
+    for name in ("id", "created_at"):
+        with pytest.raises(ValidationError, match="frozen"):
+            setattr(first, name, getattr(second, name))
 
 
-def test_to_dict_and_to_json_take_include_and_exclude():
-    element = Element()
-    for mode in ("python", "json"):
-        assert element.to_dict(mode=mode, include={"id"}) == {"id": str(element.id)}
-    assert set(element.to_dict(exclude={"metadata"})) == {"id", "created_at"}
+def test_two_with_one_id_are_equal_whatever_else_they_hold():
+    one, same, other = Item(id=ONE, value=1), Element(id=str(ONE)), Item(value=1)
+    assert one == same and hash(one) == hash(same) == hash(ONE)
+    assert one != other and one != ONE
+    assert bool(one) is True
 
 
-def test_element_to_dict():
-    element = Element()
-    element_dict = element.to_dict()
-    assert isinstance(element_dict, dict)
-    assert "id" in element_dict
-    assert "created_at" in element_dict
-    assert "metadata" in element_dict
+@pytest.mark.parametrize(
+    "given",
+    [
+        NOON,
+        NOON.timestamp(),
+        int(NOON.timestamp()),
+        str(NOON.timestamp()),
+        "2024-06-01T12:00:00+00:00",
+        "2024-06-01 12:00:00",  # no zone: UTC
+        "2024-06-01T14:00:00+02:00",
+    ],
+    ids=str,
+)
+def test_a_time_is_read_in_each_way_it_is_written(given):
+    made = Element(created_at=given)
+    assert type(made.created_at) is float and made.created_datetime == NOON
 
 
-def test_validate_order():
-    element1 = Element()
-    element2 = Element()
-    order = validate_order([element1, element2])
-    assert len(order) == 2
-    assert order[0] == element1.id
-    assert order[1] == element2.id
+@pytest.mark.parametrize(
+    ("given", "why"),
+    [
+        ({"created_at": "no time"}, "Invalid datetime string: no time"),
+        ({"created_at": [1]}, "Invalid created_at"),
+        ({"id": "no id"}, "badly formed"),
+        ({"metadata": {"lion_class": "other.Class"}}, "Metadata class mismatch"),
+        ({"other": 1}, "Extra inputs are not permitted"),
+    ],
+)
+def test_what_it_cannot_hold_is_refused(given, why):
+    for make in (lambda: Element(**given), lambda: Element.model_validate(given)):
+        with pytest.raises(ValidationError, match=why):
+            make()
 
 
-def test_id_class():
-    element = Element()
-    assert ID.get_id(element) == element.id
-    assert ID.is_id(element.id) is True
-    assert ID.is_id("invalid") is False
+def test_metadata_is_a_dict_of_what_it_is_given():
+    assert Element(metadata={"a": 1}).metadata == {"a": 1}
+    assert Element(metadata=None).metadata == {}
+    assert Element(metadata=Item(id=ONE)).metadata["id"] == str(ONE)
 
 
-def test_element_from_dict():
-    element = Element()
-    element_dict = element.to_dict()
-    new_element = Element.from_dict(element_dict)
-    assert new_element.id == element.id
-    assert new_element.created_at == element.created_at
-    assert new_element.metadata == element.metadata
-
-
-def test_invalid_UUID_validation():
-    with pytest.raises(ValueError):
-        UUID("invalid-uuid")
-
-
-def test_element_metadata_class_mismatch():
-    with pytest.raises(ValueError):
-        Element(metadata={"lion_class": "invalid.class"})
-
-
-def test_element_invalid_timestamp():
-    with pytest.raises(ValueError):
-        Element(created_at="invalid-timestamp")
-
-
-def test_validate_order_invalid_input():
-    with pytest.raises(ValueError):
-        validate_order([1, 2, 3])
-
-
-def test_element_hash():
-    element = Element()
-    assert hash(element) == hash(element.id)
-
-
-def test_element_bool():
-    element = Element()
-    assert bool(element) is True
-
-
-def test_element_class_name():
+def test_a_class_is_named_alone_or_with_its_module():
     assert Element.class_name() == "Element"
     assert Element.class_name(full=True) == "lionagi.protocols.generic.element.Element"
 
 
-def test_element_from_dict_accepts_db_node_metadata_without_mutating_input():
-    import uuid
+# --- written and read ----------------------------------------------------------------------------------
 
-    from lionagi.protocols.generic.element import Element
+SAVED = [
+    (Item(value=3, metadata={"tag": [1]}), None),
+    (
+        System(content={"system_message": "Be brief.", "system_datetime": "2024-01-01T12:00"}),
+        "system",
+    ),
+    (
+        Instruction(
+            content={"instruction": "Do.", "guidance": "Well.", "context": ["a", {"b": 1}]}
+        ),
+        "user",
+    ),
+    (AssistantResponse(content={"assistant_response": "Done."}, sender="assistant"), "assistant"),
+    (
+        ActionRequest(content={"function": "f", "arguments": {"x": 1}, "action_response_id": "r"}),
+        "action",
+    ),
+    (
+        ActionResponse(content={"function": "f", "output": {"n": 3}, "action_request_id": "q"}),
+        "action",
+    ),
+    (ActionResponse(content={"function": "f", "error": "it broke"}), "action"),
+]
 
-    original_data = {
-        "id": str(uuid.uuid4()),
-        "created_at": 1700000000.0,
-        "node_metadata": {
-            "lion_class": "lionagi.protocols.generic.element.Element",
-            "a": 1,
-            "b": "hello",
-        },
-    }
-    original_node_metadata = dict(original_data["node_metadata"])
 
-    elem = Element.from_dict(original_data)
+@pytest.mark.parametrize("mode", ["python", "json", "db"])
+@pytest.mark.parametrize(("one", "role"), SAVED, ids=[type(one).__name__ for one, _ in SAVED])
+def test_each_is_read_back_as_it_was_written(one, role, mode):
+    saved = one.to_dict(mode=mode)
+    assert ("node_metadata" in saved, "metadata" in saved) == (mode == "db", mode != "db")
+    assert saved.get("role") == role
+    assert mode == "python" or json.loads(json.dumps(saved)) == saved
+    for read in (type(one).from_dict(saved), Element.from_dict(saved)):
+        assert type(read) is type(one) and read.to_dict() == one.to_dict()
+        assert read.metadata == one.metadata
 
-    assert elem.metadata.get("a") == 1
-    assert elem.metadata.get("b") == "hello"
-    assert "lion_class" not in elem.metadata
-    assert original_data["node_metadata"] == original_node_metadata
+
+@given(
+    st.integers(-10_000, 10_000),
+    st.dictionaries(st.text(min_size=1, max_size=8), st.integers(-(2**63), 2**63 - 1), max_size=5),
+)
+@settings(max_examples=30)
+def test_any_value_and_metadata_are_read_back(value, metadata):
+    one = Item(value=value, metadata=metadata)
+    for read in (Item.from_dict(one.to_dict(mode="db")), Item.from_json(one.to_json())):
+        assert (read.id, read.created_at, read.value) == (one.id, one.created_at, value)
+        assert read.metadata == metadata
+
+
+def test_what_json_cannot_hold_is_written_in_python_alone():
+    """An integer past 64 bits, and a number that JSON would write as null."""
+    for value, error in ((-(2**63) - 1, TypeError), (float("inf"), ValueError)):
+        one = Element(metadata={"a": value})
+        assert one.to_dict()["metadata"]["a"] == value
+        for mode in ("json", "db"):
+            with pytest.raises(error):
+                one.to_dict(mode=mode)
+
+
+def test_a_part_of_it_is_written():
+    one = Element(id=ONE)
+    for mode in ("python", "json"):
+        assert one.to_dict(mode=mode, include={"id"}) == {"id": str(ONE)}
+    assert set(one.to_dict(exclude={"metadata"})) == {"id", "created_at"}
+    assert one.to_dict(mode="db", include={"id"}) == {"id": str(ONE), "node_metadata": {}}
+    assert "meta" in one.to_dict(mode="db", db_meta_key="meta")
+    assert json.loads(one.to_json(mode="db")) == one.to_dict()
+    assert isinstance(one.to_json(decode=False), bytes)
+    with pytest.raises(ValueError, match="Unsupported mode: xml"):
+        one.to_dict(mode="xml")
+
+
+@pytest.mark.parametrize("key", ["metadata", "node_metadata"])
+def test_what_it_is_read_from_stays_as_it_is(key):
+    metadata = {"lion_class": Element.class_name(full=True), "a": 1}
+    saved = {"id": str(ONE), key: MappingProxyType(metadata)}
+    read = Element.from_dict(saved)
+    assert (read.id, read.metadata) == (ONE, {"a": 1})
+    assert "lion_class" in metadata and set(saved) == {"id", key}
 
 
 @pytest.mark.parametrize("key", ["metadata", "node_metadata"])

@@ -129,12 +129,32 @@ EXAMPLE = (
 )
 
 
-def _run(
+async def _ran(
     actor: Actor, *turns: str, profile: Profile = PROGRAM, seen: list | None = None, **request
 ):
     request.setdefault("inputs", ("go",))
     request.setdefault("max_turns", len(turns))
-    return asyncio.run(actor.run(profile, RunRequest(**request), scripted(*turns, seen=seen)))
+    return await actor.run(profile, RunRequest(**request), scripted(*turns, seen=seen))
+
+
+def _run(actor: Actor, *turns: str, **given):
+    return asyncio.run(_ran(actor, *turns, **given))
+
+
+def _at_once(**checks) -> None:
+    """Runs every check in one loop, since each only waits for a deadline of its own. All of them end, and each
+    that failed is raised with its name."""
+
+    async def every() -> list:
+        return await asyncio.gather(*checks.values(), return_exceptions=True)
+
+    failed = []
+    for name, ended in zip(checks, asyncio.run(every()), strict=True):
+        if isinstance(ended, BaseException):
+            ended.add_note(f"in the check {name!r}")
+            failed.append(ended)
+    if failed:
+        raise BaseExceptionGroup(f"{len(failed)} of {len(checks)} checks failed", failed)
 
 
 _SETTLE = actor_module._settle.__code__  # the settle's own code, read before any test wraps it
@@ -619,94 +639,115 @@ def test_a_programs_output_waits_for_a_command_it_does_not_name_and_the_budget_b
 ):
     # ADR-0149 C1 and S4: a program's walk settles every command it launched before its OUT{} assembles,
     # one the output does not name included; only the tag form's OUT{} waits for what it names alone
-    ends: list = []
-    run = _run(
-        _waiting_actor("unnamed", ends), fenced("side = wait(seconds=0.3)", 'OUT{done: "yes"}')
-    )
-    assert isinstance(run.outcome, Success) and run.output == {"done": "yes"}
-    assert ends == [("wait", 0.3, "ran")] and run.elapsed >= 0.3
-    assert _results(run) == {"side": (True, None, "started")}
+    turn = fenced("side = wait(seconds=60)", 'OUT{done: "yes"}')
+    out = fenced("OUT{done: *lazy}")
+
+    async def it_waits() -> None:
+        ends: list = []
+        short = fenced("side = wait(seconds=0.3)", 'OUT{done: "yes"}')
+        run = await _ran(_waiting_actor("unnamed", ends), short)
+        assert isinstance(run.outcome, Success) and run.output == {"done": "yes"}
+        assert ends == [("wait", 0.3, "ran")] and run.elapsed >= 0.3
+        assert _results(run) == {"side": (True, None, "started")}
+
     # so one that outlives the time budget holds the output to the deadline, where it is cut and the run
     # is out of time with no output: the budget bounds `Success`
-    ends.clear()
-    cuts: list = []
-    turn = fenced("side = wait(seconds=60)", 'OUT{done: "yes"}')
-    run = _run(_waiting_actor("unnamed-long", ends, limits, cuts), turn, time_budget=1)
-    assert (
-        run.outcome == Exhausted(turns=1, reason="time")
-        and run.output is None
-        and run.refusals == 1
-    )
-    assert ends == [("wait", 60.0, "cut")] and run.elapsed >= 1
-    _cut_at_the_deadline(cuts)
-    assert _results(run) == {"side": (False, "cancelled before it finished", "completion unknown")}
-    assert run.pending == {} and run.tasks == set()
+    async def to_the_deadline() -> None:
+        ends: list = []
+        cuts: list = []
+        run = await _ran(_waiting_actor("unnamed-long", ends, limits, cuts), turn, time_budget=1)
+        assert run.outcome == Exhausted(turns=1, reason="time")
+        assert run.output is None and run.refusals == 1
+        assert ends == [("wait", 60.0, "cut")] and run.elapsed >= 1
+        _cut_at_the_deadline(cuts)
+        assert _results(run) == {
+            "side": (False, "cancelled before it finished", "completion unknown")
+        }
+        assert run.pending == {} and run.tasks == set()
+
     # its OUT{}, refused for the spent budget, counts as any refusal does: with one allowed, it is refused
-    ends.clear()
-    run = _run(_waiting_actor("unnamed-one-refusal", ends), turn, time_budget=1, max_refusals=1)
-    assert run.outcome == Refused("the time_budget of 1 is spent", 1) and run.output is None
-    assert ends == [("wait", 60.0, "cut")]
+    async def the_one_refusal() -> None:
+        ends: list = []
+        actor = _waiting_actor("unnamed-one-refusal", ends)
+        run = await _ran(actor, turn, time_budget=1, max_refusals=1)
+        assert run.outcome == Refused("the time_budget of 1 is spent", 1) and run.output is None
+        assert ends == [("wait", 60.0, "cut")]
+
     # and with two allowed, it is refused as the second when one was refused before it
-    ends.clear()
-    first = fenced('OUT{done: "first"}')
-    run = _run(
-        _waiting_actor("unnamed-second-refusal", ends),
-        first,
-        turn,
-        time_budget=1,
-        max_refusals=2,
-        accept=lambda r, o: "not the first" if o["done"] == "first" else None,
-    )
-    assert run.outcome == Refused("the time_budget of 1 is spent", 2) and run.output is None
-    assert ends == [("wait", 60.0, "cut")]
+    async def the_second_refusal() -> None:
+        ends: list = []
+        run = await _ran(
+            _waiting_actor("unnamed-second-refusal", ends),
+            fenced('OUT{done: "first"}'),
+            turn,
+            time_budget=1,
+            max_refusals=2,
+            accept=lambda r, o: "not the first" if o["done"] == "first" else None,
+        )
+        assert run.outcome == Refused("the time_budget of 1 is spent", 2) and run.output is None
+        assert ends == [("wait", 60.0, "cut")]
+
     # and in a later turn with none refused before it, its field read from what an earlier turn settled
-    ends.clear()
-    settled, late = (
-        fenced("a = wait(seconds=0.3)"),
-        fenced("side = wait(seconds=60)", "OUT{done: *a}"),
-    )
-    run = _run(
-        _waiting_actor("settled-earlier", ends), settled, late, time_budget=1, max_refusals=1
-    )
-    assert run.outcome == Refused("the time_budget of 1 is spent", 1) and run.output is None
-    assert ends == [("wait", 0.3, "ran"), ("wait", 60.0, "cut")]
+    async def from_an_earlier_turn() -> None:
+        ends: list = []
+        run = await _ran(
+            _waiting_actor("settled-earlier", ends),
+            fenced("a = wait(seconds=0.3)"),
+            fenced("side = wait(seconds=60)", "OUT{done: *a}"),
+            time_budget=1,
+            max_refusals=1,
+        )
+        assert run.outcome == Refused("the time_budget of 1 is spent", 1) and run.output is None
+        assert ends == [("wait", 0.3, "ran"), ("wait", 60.0, "cut")]
+
     # an OUT{} whose own field still computes at the deadline never assembles: it is cut with its turn and
     # is no refusal, so even with one allowed the run ends out of time
-    ends.clear()
-    cuts.clear()
-    lazy, out = fenced("lazy = [DO wait(seconds=60)][0]"), fenced("OUT{done: *lazy}")
-    run = _run(
-        _waiting_actor("unassembled", ends, limits, cuts), lazy, out, time_budget=1, max_refusals=1
-    )
-    assert (
-        run.outcome == Exhausted(turns=2, reason="time")
-        and run.output is None
-        and run.refusals == 0
-    )
-    assert ends == [("wait", 60.0, "cut")] and run.elapsed >= 1
-    _cut_at_the_deadline(cuts)
+    async def never_assembled() -> None:
+        ends: list = []
+        cuts: list = []
+        run = await _ran(
+            _waiting_actor("unassembled", ends, limits, cuts),
+            fenced("lazy = [DO wait(seconds=60)][0]"),
+            out,
+            time_budget=1,
+            max_refusals=1,
+        )
+        assert run.outcome == Exhausted(turns=2, reason="time")
+        assert run.output is None and run.refusals == 0
+        assert ends == [("wait", 60.0, "cut")] and run.elapsed >= 1
+        _cut_at_the_deadline(cuts)
+
     # the deadline is the run's, not each turn's, the retries of refused OUT{}s included: an earlier
     # turn's time is spent from it. Two refusals in a row stand as the last turn's walk starts; its cut
     # field adds none, and a turn that reached no OUT{} breaks the row. The first second is spent before
     # the last turn's wait starts, so a limit given the whole budget again would end a second or more past
     # the run's; of the other six, a loop stalled for up to five seconds still finishes the first wait
     # inside the budget, with a second left for the turns' own work
-    ends.clear()
-    cuts.clear()
-    spent = fenced("first = wait(seconds=1)", 'OUT{done: "first"}')
-    held = fenced("lazy = [DO wait(seconds=60)][0]", 'OUT{done: "second"}')
-    run = _run(
-        _waiting_actor("spent-before", ends, limits, cuts),
-        spent,
-        held,
-        out,
-        time_budget=7,
-        max_refusals=3,
-        accept=lambda r, o: "not yet" if o["done"] in ("first", "second") else None,
+    async def spent_before() -> None:
+        ends: list = []
+        cuts: list = []
+        run = await _ran(
+            _waiting_actor("spent-before", ends, limits, cuts),
+            fenced("first = wait(seconds=1)", 'OUT{done: "first"}'),
+            fenced("lazy = [DO wait(seconds=60)][0]", 'OUT{done: "second"}'),
+            out,
+            time_budget=7,
+            max_refusals=3,
+            accept=lambda r, o: "not yet" if o["done"] in ("first", "second") else None,
+        )
+        assert run.outcome == Exhausted(turns=3, reason="time") and run.refusals == 0
+        assert ends == [("wait", 1.0, "ran"), ("wait", 60.0, "cut")] and run.elapsed >= 7
+        _cut_at_the_deadline(cuts)
+
+    _at_once(
+        it_waits=it_waits(),
+        to_the_deadline=to_the_deadline(),
+        the_one_refusal=the_one_refusal(),
+        the_second_refusal=the_second_refusal(),
+        from_an_earlier_turn=from_an_earlier_turn(),
+        never_assembled=never_assembled(),
+        spent_before=spent_before(),
     )
-    assert run.outcome == Exhausted(turns=3, reason="time") and run.refusals == 0
-    assert ends == [("wait", 1.0, "ran"), ("wait", 60.0, "cut")] and run.elapsed >= 7
-    _cut_at_the_deadline(cuts)
 
 
 # every OUT{} the deadline can find (ADR-0149 S6), by the turn it is in, the refusals in a row before it,
@@ -722,10 +763,7 @@ _S6_CELLS = [
 ]
 
 
-@pytest.mark.parametrize(("at", "prior", "cap", "field"), _S6_CELLS)
-def test_an_output_the_deadline_finds_is_refused_and_counted_or_cut_with_its_turn(
-    limits, at, prior, cap, field
-):
+async def _s6(limits: list, at: str, prior: int, cap: int, field: str) -> None:
     ends: list = []
     cuts: list = []
     turns = []
@@ -754,7 +792,7 @@ def test_an_output_the_deadline_finds_is_refused_and_counted_or_cut_with_its_tur
     # loaded machine that stalls every turn's call for up to a second still settles them and starts the
     # last turn's wait inside the budget
     budget = len(turns) + 1
-    run = _run(
+    run = await _ran(
         _waiting_actor(f"s6-{at}-{prior}-{cap}-{field}", ends, limits, cuts),
         *turns,
         time_budget=budget,
@@ -775,6 +813,10 @@ def test_an_output_the_deadline_finds_is_refused_and_counted_or_cut_with_its_tur
     assert run.output is None and ends[-1:] == [("wait", 60.0, "cut")] and run.elapsed >= budget
     _cut_at_the_deadline(cuts)
     assert all(end == "ran" for _, _, end in ends[:-1])
+
+
+def test_an_output_the_deadline_finds_is_refused_and_counted_or_cut_with_its_turn(limits):
+    _at_once(**{"-".join(map(str, cell)): _s6(limits, *cell) for cell in _S6_CELLS})
 
 
 def test_a_command_launched_after_the_deadline_cut_the_turn_never_runs_and_is_seen_through(caplog):

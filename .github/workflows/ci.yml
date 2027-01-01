@@ -445,7 +445,6 @@ jobs:
             - 'lionagi/__init__.py'
             - 'tests/runtime/**'
             - 'tests/conftest.py'
-            - 'tests/_shared_conftest.py'
             - 'pyproject.toml'
             - 'uv.lock'
             - '.github/workflows/ci.yml'

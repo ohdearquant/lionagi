@@ -12,10 +12,8 @@ from typing import Any
 import pytest
 
 import lionagi
-from lionagi import _class_registry
-from lionagi._class_registry import get_class
-from lionagi.ln import _utils
-from lionagi.protocols.generic.element import Element
+from lionagi._class_registry import _BUILTIN_MODULES, get_class
+from lionagi.protocols.generic.element import Element, _lion_class_type
 from lionagi.protocols.messages import (
     ActionRequest,
     ActionResponse,
@@ -40,9 +38,17 @@ MESSAGES = [
 ]
 
 
-@pytest.mark.parametrize("kind", [Element, Message, *map(type, MESSAGES)])
+@pytest.mark.parametrize(
+    "kind", [Element, Message, lionagi.Branch, lionagi.Session, *map(type, MESSAGES)]
+)
 def test_a_class_of_lionagi_is_found_by_its_full_name_and_its_bare_one(kind):
     assert get_class(kind.class_name(full=True)) is get_class(kind.__name__) is kind
+
+
+def test_each_name_that_old_data_may_hold_is_found():
+    assert {n: get_class(n).__name__ for n in _BUILTIN_MODULES} == {
+        n: "Message" if n == "RoledMessage" else n for n in _BUILTIN_MODULES
+    }
 
 
 def test_a_class_of_a_program_is_found_by_its_full_name():
@@ -50,44 +56,35 @@ def test_a_class_of_a_program_is_found_by_its_full_name():
 
 
 @pytest.mark.parametrize(
-    "name", ["NoSuchClass", "", "lionagi.protocols.generic.element.NoSuchClass", None]
+    "name", ["NoSuchClass", "", "lionagi.protocols.generic.element.NoSuchClass"]
 )
 def test_a_name_of_no_class_is_refused_with_the_name(name):
     with pytest.raises(ValueError, match=f"Unable to find class.*{name}"):
         get_class(name)
 
 
-def test_an_error_that_is_no_import_error_is_refused_with_its_words(monkeypatch):
-    failure = RuntimeError("it broke")
-
-    def fails(*args, **given):
-        raise failure
-
-    monkeypatch.setattr(_class_registry, "load_type_from_string", fails)
+@pytest.mark.parametrize("name", ["Branch", "lionagi.session.branch.Branch"])
+def test_a_module_of_lionagi_that_cannot_be_imported_is_the_reason_given(monkeypatch, name):
+    monkeypatch.setitem(sys.modules, "lionagi.conversation.branch", None)
     with pytest.raises(
-        ValueError, match="Unable to find class .*loading it failed: it broke"
+        ValueError, match=f"Unable to find class '{name}'.*conversation.branch"
     ) as no:
-        get_class("lionagi.broken_module.Thing")
-    assert no.value.__cause__ is failure
+        get_class(name)
+    assert isinstance(no.value.__cause__, ImportError)
 
 
-def test_a_module_that_does_not_import_says_why(tmp_path, monkeypatch):
-    package = tmp_path / "zz_broken"
-    package.mkdir()
-    (package / "__init__.py").write_text("")
-    (package / "models.py").write_text("raise ImportError('it needs a package')\n")
-    monkeypatch.syspath_prepend(str(tmp_path))
-    prefixes = {*_utils._DEFAULT_ALLOWED_PREFIXES}
-    monkeypatch.setattr(_utils, "_ALLOWED_MODULE_PREFIXES", prefixes)
-    monkeypatch.setattr(_utils, "_TYPE_CACHE", {})
-    _utils.register_type_prefix("zz_broken.")
-    try:
-        with pytest.raises(ValueError, match="it needs a package") as no:
-            get_class("zz_broken.models.Thing")
-    finally:
-        for name in ("zz_broken.models", "zz_broken"):
-            sys.modules.pop(name, None)
-    assert isinstance(no.value.__cause__.__cause__, ImportError)
+class Loud(str):
+    def __repr__(self):
+        raise AssertionError("not asked")
+
+
+def test_a_name_is_quoted_without_a_repr_of_its_own():
+    with pytest.raises(ValueError, match="Unable to find class 'NoSuchClass'") as no:
+        get_class(Loud("NoSuchClass"))
+    assert no.value.__cause__ is None  # a bare name is not loaded from anywhere
+    for name, asked in (("pathlib.Path", Element), (Element.class_name(full=True), Message)):
+        with pytest.raises(ValueError, match=f"lion_class '{name}' is not"):
+            _lion_class_type(Loud(name), asked)
 
 
 # --- what was saved --------------------------------------------------------------------------------

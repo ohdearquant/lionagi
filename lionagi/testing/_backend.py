@@ -44,8 +44,11 @@ _ERRORS = {
     "value_error": "",
 }
 # the answer chosen for the call under way: chosen on the event loop, so calls made at once take the
-# script's answers in the order they were made, and given by the thread that stands for the request
-_CHOSEN: ContextVar[list[tuple[ResponseEntry, RecordedCall]]] = ContextVar("_CHOSEN")
+# script's answers in the order they were made, and given by the thread that stands for the request. The
+# event is set once the call is over, so a cancelled one does not wait out the delay of its answer
+_CHOSEN: ContextVar[tuple[list[tuple[ResponseEntry, RecordedCall]], threading.Event]] = ContextVar(
+    "_CHOSEN"
+)
 
 
 class ScriptPlayer:
@@ -111,20 +114,22 @@ class Scripted(ChatCompletions):
         except ScriptExhaustedError as e:
             self._bill_failure([], str(e), 0, time.monotonic())
             raise
-        token = _CHOSEN.set(chosen)
+        over = threading.Event()
+        token = _CHOSEN.set((chosen, over))
         try:
             return await super()._call(messages, limit)
         finally:
+            over.set()
             _CHOSEN.reset(token)
 
     def _send(self, by: float | None, payload: bytes, key: str | None, timeout: float) -> dict:
-        chosen = _CHOSEN.get()
+        chosen, over = _CHOSEN.get()
         try:
             entry, call = chosen.pop() if chosen else self._player.take(json.loads(payload))
         except ScriptExhaustedError as e:  # at another try
             raise ChatCompletionsError(str(e)) from None
         if isinstance(entry, ErrorResponse):
-            time.sleep(min(entry.delay_ms / 1000, timeout))
+            over.wait(min(entry.delay_ms / 1000, timeout))
             said = _ERRORS[entry.kind]
             status = int(said[5:8]) if said.startswith("HTTP ") else None
             raise ChatCompletionsError(said + entry.message, status=status)

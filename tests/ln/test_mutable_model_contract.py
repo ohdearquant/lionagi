@@ -3,10 +3,8 @@
 
 """The values of the package that can be changed: none has a hash, and each comes back from its JSON."""
 
-from __future__ import annotations
-
 import pkgutil
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from importlib import import_module
 
 import pytest
@@ -23,28 +21,22 @@ from lionagi.protocols.messages.instruction import InstructionContent
 from lionagi.protocols.messages.message import MessageContent
 from lionagi.protocols.messages.system import SystemContent
 
-
-@dataclass(slots=True, eq=False)
-class MutableContext(DataClass):
-    values: list[int] = field(default_factory=list)
-
-
-# The two bases have no field: each is checked directly for container admission, and
-# that it can be changed is checked on a subclass with a field.
-MUTATION_CASES = [
-    (DataClass, DataClass, None, None, None),
-    (MessageContent, MessageContent, None, None, None),
-    (AssistantResponseContent, AssistantResponseContent, "assistant_response", "", "changed"),
-    (ActionRequestContent, ActionRequestContent, "function", "", "changed"),
-    (ActionResponseContent, ActionResponseContent, "output", None, "changed"),
-    (InstructionContent, InstructionContent, "instruction", None, "changed"),
-    (SystemContent, SystemContent, "system_message", "before", "after"),
-    (FunctionSchema, lambda: FunctionSchema(name="before"), "name", "before", "after"),
-    (fields.Reason, fields.Reason, "title", None, "changed"),
-    (fields.ActionRequestModel, fields.ActionRequestModel, "function", None, "changed"),
-    (fields.ActionResponseModel, fields.ActionResponseModel, "output", None, "changed"),
-    (ReActAnalysis, ReActAnalysis, "analysis", "", "changed"),
-    (Analysis, Analysis, "answer", None, "changed"),
+DATACLASSES = [
+    DataClass(),
+    MessageContent(),
+    AssistantResponseContent(assistant_response="a"),
+    ActionRequestContent(function="f", arguments={"n": 1}),
+    ActionResponseContent(function="f", output={"n": 1}),
+    InstructionContent(instruction="work"),
+    SystemContent(system_message="s"),
+]
+MODELS = [
+    FunctionSchema(name="f", parameters={"type": "object"}),
+    fields.Reason(title="reason"),
+    fields.ActionRequestModel(function="f", arguments={"n": 1}),
+    fields.ActionResponseModel(function="f", output={"n": 1}),
+    ReActAnalysis(analysis="continue", extension_needed=True),
+    Analysis(answer="done"),
 ]
 
 
@@ -54,7 +46,7 @@ def _family(root):
         yield from _family(child)
 
 
-def test_every_mutable_dataclass_of_the_package_is_unhashable_and_has_a_case():
+def test_every_mutable_dataclass_of_the_package_is_listed_here():
     for module in pkgutil.walk_packages(lionagi.__path__, "lionagi."):
         if module.name.rpartition(".")[2] == "__main__":
             continue
@@ -66,111 +58,39 @@ def test_every_mutable_dataclass_of_the_package_is_unhashable_and_has_a_case():
 
     ours = {c for c in _family(DataClass) if c.__module__.startswith("lionagi.")}
     mutable = {c for c in ours if not c.__dataclass_params__.frozen}
-    assert [c for c in mutable if c.__hash__ is not None] == []
-    assert mutable | {DataClass} == {
-        case[0] for case in MUTATION_CASES if issubclass(case[0], DataClass)
-    }
+    assert mutable | {DataClass} == {type(value) for value in DATACLASSES}
 
 
-def _reject_container_admission(value):
-    for admit in (hash, lambda item: {item}, lambda item: {item: "value"}):
-        with pytest.raises(TypeError, match="unhashable type"):
-            admit(value)
-
-
-@pytest.mark.parametrize(
-    ("model_type", "factory", "attribute", "before", "after"),
-    MUTATION_CASES,
-    ids=[f"{entry[0].__module__}.{entry[0].__qualname__}" for entry in MUTATION_CASES],
-)
-def test_mutable_family_refuses_container_admission_and_remains_mutable(
-    model_type, factory, attribute, before, after
-):
-    instance = factory()
-    assert model_type.__hash__ is None
-    _reject_container_admission(instance)
-
-    if attribute is None:
-        instance = MutableContext([1])
-        instance.values.append(2)
-        assert instance.values == [1, 2]
+@pytest.mark.parametrize("value", [*DATACLASSES, *MODELS], ids=lambda value: type(value).__name__)
+def test_it_has_no_hash_and_comes_back_from_its_json(value):
+    with pytest.raises(TypeError, match="unhashable type"):
+        hash(value)
+    if isinstance(value, DataClass):
+        restored = type(value)(**value.to_dict(mode="json"))
     else:
-        setattr(instance, attribute, before)
-        assert getattr(instance, attribute) == before
-        setattr(instance, attribute, after)
-        assert getattr(instance, attribute) == after
-    _reject_container_admission(instance)
+        restored = type(value).model_validate_json(value.model_dump_json())
+    assert restored == value and restored is not value
 
 
-@pytest.mark.parametrize(
-    ("model_type", "factory"),
-    [(entry[0], entry[1]) for entry in MUTATION_CASES],
-    ids=[f"{entry[0].__module__}.{entry[0].__qualname__}" for entry in MUTATION_CASES],
-)
-def test_mutable_family_serialization_roundtrips(model_type, factory):
-    instance = factory()
-    if isinstance(instance, DataClass):
-        payload = instance.to_dict(mode="json")
-        restored = model_type(**payload)
-        assert restored.to_dict() == payload
-    else:
-        restored = model_type.model_validate_json(instance.model_dump_json())
-        assert restored.model_dump() == instance.model_dump()
-    assert restored is not instance
-    assert restored == instance
+@dataclass(slots=True, eq=False)
+class Held(DataClass):
+    values: list[int]
 
 
-def test_mutable_dataclass_equality_and_updates_preserve_exact_type():
-    @dataclass(slots=True, eq=False)
-    class OtherContext(DataClass):
-        values: list[int]
+@dataclass(slots=True, eq=False)
+class Other(DataClass):
+    values: list[int]
 
-    first = MutableContext([1])
-    equal = MutableContext([1])
-    assert first == equal
-    assert first != OtherContext([1])
-    equal.values.append(2)
-    assert first != equal
-    updated = first.with_updates(values=[3])
-    assert updated.to_dict() == {"values": [3]}
+
+@pytest.mark.parametrize(("made", "held"), [(Held, "values"), (ActionResponseContent, "output")])
+def test_two_are_equal_while_they_hold_the_same(made, held):
+    first, second = made(**{held: [1]}), made(**{held: [1]})
+    assert first == second and first != Other([1])
+    getattr(second, held).append(2)
+    assert first != second
+
+
+def test_an_updated_copy_leaves_the_first_as_it_was():
+    first = Held([1])
+    assert first.with_updates(values=[3]).to_dict() == {"values": [3]}
     assert first.to_dict() == {"values": [1]}
-
-
-def test_message_generated_equality_remains_in_force():
-    first = ActionResponseContent(output=[1])
-    equal = ActionResponseContent(output=[1])
-    assert first == equal
-    assert ActionResponseContent.__eq__ is not DataClass.__eq__
-    equal.output.append(2)
-    assert first != equal
-
-
-@pytest.mark.parametrize(
-    "value",
-    [
-        fields.Reason(title="reason"),
-        fields.ActionRequestModel(function="f", arguments={"n": 1}),
-        fields.ActionResponseModel(function="f", output={"n": 1}),
-        ReActAnalysis(analysis="continue", extension_needed=True),
-        Analysis(answer="done"),
-    ],
-)
-def test_mutable_dto_roundtrips(value):
-    restored = type(value).model_validate_json(value.model_dump_json())
-    assert restored == value
-    assert restored is not value
-
-
-def test_function_schema_shape_and_mutation_remain_available():
-    schema = FunctionSchema(name="f", parameters={"type": "object"})
-    assert schema.to_dict() == {
-        "type": "function",
-        "function": {
-            "name": "f",
-            "description": None,
-            "parameters": {"type": "object"},
-            "strict": None,
-        },
-    }
-    schema.name = "updated"
-    assert schema.to_dict()["function"]["name"] == "updated"

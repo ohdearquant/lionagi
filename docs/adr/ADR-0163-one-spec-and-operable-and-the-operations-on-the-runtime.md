@@ -466,7 +466,8 @@ agree. `operate` read the object and nothing beside it, and `ReAct` let what sto
 
 **D12. A task is given as `instruction=`, `guidance=` and `context=`, and in no other way.** A model that plans the next step writes it in a class of the
 program's own, with the fields that program needs, and the program passes them by name. In a run with tools the model starts the next step itself, as a
-command.
+command. `instruction` may be any JSON value, and each operation shows the model one that is not text as YAML. `ReAct` refuses an object that holds
+`instruction`, which is how 1.x took a whole task.
 
 | Name | Use instead |
 | --- | --- |

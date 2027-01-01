@@ -94,7 +94,12 @@ def _parameters(f_: Any, said: dict[str, str]) -> dict[str, Any]:
     from lionagi.handlers import function_handler
 
     spec = function_handler(f_, name="arguments").spec
-    schema = spec.model_json_schema(schema_generator=_Said)
+    try:
+        schema = spec.model_json_schema(schema_generator=_Said)
+    except Exception as e:  # a type of the caller's own writes its schema, and may raise anything
+        raise TypeError(
+            f"No JSON schema can be made of the parameters of {f_.__name__!r}: {e}"
+        ) from e
     for name, one in schema.get("properties", {}).items():
         if text := said.get(name):
             one["description"] = text

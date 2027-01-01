@@ -23,8 +23,7 @@
       "__all__ = (\n    \"__version__\",\n    \"BaseModel\",\n    \"Branch\",\n    \"Builder\",\n    \"ContextProvider\",\n    \"ContextProviderRegistry\",\n    \"DataClass\",\n    \"Element\",\n    \"Field\",\n    \"InMemoryStore\",\n    \"MCPSecurityConfig\",\n    \"MemoryItem\",\n    \"MemoryQuery\",\n    \"MemoryStore\",\n    \"Message\",\n    \"Operation\",\n    \"Params\",\n    \"ProviderReport\",\n    \"Session\",\n    \"Undefined\",\n    \"Unset\",\n    \"alcall\",\n    \"iModel\",\n    \"json_dumps\",\n    \"lcall\",\n    \"ln\",\n    \"load_mcp_tools\",\n    \"logger\",\n    \"to_dict\",\n    \"to_list\",\n)"
     ],
     "lionagi/_class_registry.py": [
-      "__all__ = (\"get_class\",)",
-      "_LAZY = (\n    \"its module is imported and may supply the name through a module-level \"\n    \"__getattr__, which is called only for a module under an allowed prefix; allow \"\n    \"its package with lionagi.ln.register_type_prefix(), giving its prefix with the \"\n    'trailing dot (\"mypkg.\")'\n)"
+      "__all__ = (\"get_class\",)"
     ],
     "lionagi/_deprecation.py": [
       "__all__ = (\"KEPT_USE_REMOVAL_RELEASE\", \"REMOVAL_RELEASE\")"
@@ -33,7 +32,7 @@
       "__all__ = (\n    \"LionError\",\n    \"NotFoundError\",\n    \"OperationError\",\n    \"ExecutionError\",\n    \"RequestRefusedError\",\n    \"ConfigurationError\",\n    \"EmptyOutgoingContentError\",\n    \"InputTokenCapError\",\n    \"ItemNotFoundError\",\n)"
     ],
     "lionagi/_paths.py": [
-      "__all__ = (\n    \"LIONAGI_HOME\",\n    \"LionagiHomeRelativeError\",\n    \"ensure_lionagi_dir\",\n    \"find_lionagi_dirs\",\n    \"is_account_lionagi_dir\",\n    \"is_user_lionagi_dir\",\n)"
+      "__all__ = (\n    \"LIONAGI_HOME\",\n    \"find_lionagi_dirs\",\n    \"is_account_lionagi_dir\",\n    \"is_user_lionagi_dir\",\n)"
     ],
     "lionagi/settings.py": [
       "__all__ = (\n    \"LionagiHomeNotAbsoluteError\",\n    \"SettingsError\",\n    \"SettingsLocationError\",\n    \"SettingsNotConvertedError\",\n    \"user_settings_path\",\n)"
@@ -54,8 +53,6 @@
       "RequestRefusedError"
     ],
     "lionagi/_paths.py": [
-      "LionagiHomeRelativeError",
-      "ensure_lionagi_dir",
       "find_lionagi_dirs",
       "is_account_lionagi_dir",
       "is_user_lionagi_dir"

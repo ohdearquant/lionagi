@@ -828,7 +828,7 @@ class Branch(Element):
 
     async def ReAct(  # noqa: N802
         self,
-        instruction: Instruction | JsonValue = None,
+        instruction: JsonValue = None,
         guidance: JsonValue = None,
         context: JsonValue = None,
         tools: Any = None,
@@ -868,7 +868,7 @@ class Branch(Element):
 
     async def ReActStream(  # noqa: N802
         self,
-        instruction: Instruction | JsonValue = None,
+        instruction: JsonValue = None,
         guidance: JsonValue = None,
         context: JsonValue = None,
         tools: Any = None,
