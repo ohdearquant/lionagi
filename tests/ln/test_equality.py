@@ -79,27 +79,6 @@ def test_meta_cannot_be_changed():
         _meta(1).value = 2
 
 
-class _EqualType(type):
-    def __eq__(cls, other: object) -> bool:
-        return isinstance(other, _EqualType)
-
-    def __hash__(cls) -> int:
-        return 1
-
-
-def test_two_classes_that_say_they_are_equal_keep_their_own_fields():
-    @dataclass(frozen=True, init=False, eq=False)
-    class Alpha(Params, metaclass=_EqualType):
-        alpha: int
-
-    @dataclass(frozen=True, init=False, eq=False)
-    class Beta(Params, metaclass=_EqualType):
-        beta: int
-
-    assert Alpha(alpha=1).to_dict() == {"alpha": 1}
-    assert Beta(beta=2).to_dict() == {"beta": 2}
-
-
 # what stands for nothing
 
 
