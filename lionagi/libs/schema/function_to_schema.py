@@ -2,10 +2,12 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import inspect
+import json
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pydantic.json_schema import GenerateJsonSchema
+from pydantic_core import PydanticOmit
 
 from lionagi.libs.schema.extract_docstring import extract_docstring
 from lionagi.libs.validate.common_field_validators import validate_model_to_type
@@ -69,8 +71,21 @@ class _Said(GenerateJsonSchema):
     def field_title_should_be_set(self, schema: Any) -> bool:
         return False
 
-    def handle_invalid_for_json_schema(self, schema: Any, error_info: str) -> dict[str, Any]:
-        return {}
+    def generate_inner(self, schema: Any) -> dict[str, Any]:
+        try:
+            return super().generate_inner(schema)
+        except PydanticOmit:  # pydantic's own sign to leave out a member of a union
+            raise
+        except Exception:
+            return {}
+
+    def default_schema(self, schema: Any) -> dict[str, Any]:
+        try:
+            told = super().default_schema(schema)
+            json.dumps(told.get("default"), allow_nan=False)
+            return told
+        except Exception:
+            return self.generate_inner(schema["schema"])
 
     def emit_warning(self, kind: Any, detail: str) -> None:
         pass
@@ -82,7 +97,7 @@ def _parameters(f_: Any, said: dict[str, str]) -> dict[str, Any]:
 
     spec = function_handler(f_, name="arguments").spec
     schema = spec.model_json_schema(schema_generator=_Said)
-    for name, one in schema["properties"].items():
+    for name, one in schema.get("properties", {}).items():
         if text := said.get(name):
             one["description"] = text
     return {

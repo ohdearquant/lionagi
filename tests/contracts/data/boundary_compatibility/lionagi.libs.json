@@ -27,12 +27,6 @@
       "has_traversal",
       "validate_bare_name"
     ],
-    "lionagi/libs/schema/as_readable.py": [
-      "as_readable",
-      "format_dict",
-      "in_console",
-      "in_notebook"
-    ],
     "lionagi/libs/schema/breakdown_pydantic_annotation.py": [
       "breakdown_pydantic_annotation"
     ],
@@ -55,19 +49,6 @@
       "validate_model_to_type",
       "validate_nullable_jsonvalue_field",
       "validate_nullable_string_field"
-    ],
-    "lionagi/libs/validate/to_num.py": [
-      "apply_bounds",
-      "apply_precision",
-      "convert_complex",
-      "convert_percentage",
-      "convert_special",
-      "convert_type",
-      "extract_numbers",
-      "infer_type",
-      "parse_number",
-      "to_num",
-      "validate_num_type"
     ],
     "lionagi/libs/validate/validate_boolean.py": [
       "validate_boolean"

@@ -118,5 +118,7 @@ def test_an_instruction_is_read_back_from_what_it_writes():
     )
     written = sent.to_dict(mode="json")
     assert written["content"] == {"instruction": "add", "prompt_context": ["/x"]}
+    assert sent.content.to_dict(mode="json") == written["content"]
+    assert sent.content.to_dict()["prompt_context"] == [Path("/x")]
     read = Instruction.from_dict(written)
     assert read.id == sent.id and read.to_dict(mode="json") == written

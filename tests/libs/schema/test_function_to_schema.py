@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import json
 import warnings
 from collections.abc import Callable
+from enum import Enum
 from typing import Annotated, Any, Literal
 
 import pytest
 from pydantic import BaseModel, Field
 
 from lionagi.libs.schema.function_to_schema import FunctionSchema, function_to_schema
+from lionagi.protocols.action.tool import Tool
 
 
 class Form(BaseModel):
@@ -151,6 +154,51 @@ def test_what_json_has_no_word_for_is_left_out():
         warnings.simplefilter("error")
         given = _told(each)["parameters"]
     assert given["properties"] == {"do": {}, "at": {}} and given["required"] == ["do"]
+
+
+class Byte(Enum):
+    HIGH = b"\xff"
+
+
+class Raw(BaseModel):
+    data: bytes = b"\xff"
+
+
+class Mute:
+    def __repr__(self):
+        raise RuntimeError("no text")
+
+
+ring = []
+ring.append(ring)
+
+
+@pytest.mark.parametrize(
+    "default",
+    [b"\xff", {b"\xff": 1}, Byte.HIGH, Raw(), Mute(), ring, float("inf"), float("nan")],
+    ids=["bytes", "key", "enum", "model", "mute", "ring", "inf", "nan"],
+)
+def test_a_default_json_has_no_word_for_is_left_out_and_the_type_stays(default):
+    def read(size: int = default, flags=default):
+        pass
+
+    tool = Tool(func_callable=read)
+    given = tool.tool_schema["function"]["parameters"]
+    assert given["properties"] == {"size": {"type": "integer"}, "flags": {}}
+    assert given["required"] == []
+
+
+def test_a_type_json_has_no_word_for_is_left_out_alone():
+    def read(kind: Byte, one: Literal[b"\xff"], by_name: dict[str, Raw], size: int | None = None):
+        pass
+
+    given = _told(read)["parameters"]
+    assert given["required"] == ["kind", "one", "by_name"]
+    assert given["properties"]["one"] == {}
+    assert given["properties"]["by_name"]["additionalProperties"] == {"$ref": "#/$defs/Raw"}
+    assert given["$defs"]["Raw"]["properties"] == {"data": {"type": "string", "format": "binary"}}
+    assert given["properties"]["size"]["default"] is None
+    json.dumps(given, allow_nan=False)
 
 
 def test_a_function_no_call_could_be_validated_for_is_refused():
