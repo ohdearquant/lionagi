@@ -19,7 +19,6 @@ from pydantic import (
 )
 
 from lionagi.ln import BoundedLRUCache, copy, is_pydantic_model_class, to_list
-from lionagi.ln._to_list import _dedupe_operation_fields
 from lionagi.runtime.spec import spec_name
 
 from .fields import ActionRequestModel, ActionResponseModel, Reason
@@ -42,7 +41,7 @@ _UNSAID = re.compile(r"\W+")
 
 
 def _listed(value: Any) -> list[Any]:
-    return _dedupe_operation_fields(to_list(value, dropna=True, flatten=True))
+    return to_list(value, dropna=True, flatten=True, unique=True)
 
 
 class MayReason(BaseModel):

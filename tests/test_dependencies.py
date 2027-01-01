@@ -18,7 +18,6 @@ DISTRIBUTION = {"yaml": "pyyaml", "pydantic_core": "pydantic", "_pytest": "pytes
 # imported only where the program calls for one, and named by no extra: the user installs it
 BROUGHT_BY_THE_USER = {
     "ipython",
-    "msgspec",
     "pytest",
     "pyyaml",
     "rapidfuzz",

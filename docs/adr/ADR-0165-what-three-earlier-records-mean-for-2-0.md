@@ -89,7 +89,7 @@ compared by a hash or signed. `ln.hash_dict()` is for sets and dicts inside one 
 - **When it comes.** A feature that compares, signs or caches something across processes defines the bytes it hashes, in its own record. The
   rules of D7 are the place to start: a domain and a version inside the bytes, no hash of Python's own, nothing hashed that has an unresolved
   value, and no function hashed by its name alone.
-- **ADR-0119 is otherwise as it was.** D1 to D5 and D8 hold for what 2.0 has kept of them, `Undefined`, `Unset`, `Params` and
+- **ADR-0119 is otherwise as it was**, but for its Amendment 1, which makes equality plain. D1 to D5 and D8 hold for what 2.0 has kept of them, `Undefined`, `Unset`, `Params` and
   `DataClass`. [ADR-0163](ADR-0163-one-spec-and-operable-and-the-operations-on-the-runtime.md) says what became of `Spec` and `Operable`.
 
 ### D3: hooks and events are those of ADR-0161

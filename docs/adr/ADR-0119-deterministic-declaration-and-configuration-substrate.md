@@ -13,7 +13,8 @@
   projection, production declarations use the explicit `eq=False` authority, and declaration,
   field-layout, sentinel, singleton, annotation, and Pydantic model caches use identity-safe keys;
   mutable `DataClass`/`HashableModel` families are unhashable, and mutable dataclasses and
-  operation DTOs key each value they can and compare a keyless value pairwise; registry
+  operation DTOs key each value they can and compare a keyless value pairwise; what equality
+  and the two sentinel flags are in 2.0 says [Amendment 1](#amendment-1-2026-12-31-equality-is-pythons-and-any-class-may-set-the-two-flags); registry
   snapshots (D6) and canonical durable serialization (D7) are not built and not planned for 2.0
   ([ADR-0165](ADR-0165-what-three-earlier-records-mean-for-2-0.md) D1, D2); `lionagi.models` is gone, and what this record says of `HashableModel`,
   `FieldModel` and `OperableModel` holds for 1.x
@@ -139,6 +140,8 @@ None       # the caller explicitly supplied null / no value
 Identity, not truthiness, distinguishes sentinels. `False`, `0`, `""`, and empty containers are
 ordinary values unless a domain-specific adapter explicitly declares otherwise. New core
 configuration must not enable `none_as_sentinel` or `empty_as_sentinel`.
+
+> **[Amendment 1](#amendment-1-2026-12-31-equality-is-pythons-and-any-class-may-set-the-two-flags) replaces the closed list below for 2.0.**
 
 Those two flags survive for compatibility adapters whose old contracts already collapse those
 values, and the set of adapters allowed to set them is a closed enumerated list, not a capability
@@ -293,6 +296,8 @@ not sort declared field arrays, index key arrays, hook stages, policy chains, or
 order carries meaning.
 
 ### D4 — Equality and hash use one structural projection
+
+> **[Amendment 1](#amendment-1-2026-12-31-equality-is-pythons-and-any-class-may-set-the-two-flags) replaces this decision for 2.0.**
 
 `Params`, `Spec`, `Meta`, and immutable registry values expose one private recursive projection.
 It separates three questions that raw Python tuples conflate: whether two values are structurally
@@ -724,6 +729,8 @@ The foundation suite adds the following required matrices.
 
 **Equality/hash**
 
+> **[Amendment 1](#amendment-1-2026-12-31-equality-is-pythons-and-any-class-may-set-the-two-flags) replaces this list for 2.0.**
+
 - equal dictionaries with different insertion order produce equal `Meta` values, while both
   remain explicitly unhashable because the live dictionaries are mutable;
 - unequal values remain unequal even under an injected hash collision;
@@ -872,3 +879,59 @@ The word “BaseModel” is intentionally absent from the foundational ownership
 continue to export Pydantic's `BaseModel`, but it is a framework type, not the architectural base
 for configuration, mutable execution state, identity, schema declarations, and persistence rows
 all at once.
+
+## Amendment 1 (2026-12-31): equality is Python's, and any class may set the two flags
+
+**What was there.** D4 gave `Params`, `DataClass`, `Meta` and `Spec` an equality of their own: each value was first rewritten into a tagged, sorted key,
+and the keys were compared. `lionagi/ln/_structural.py` did that, with a cache of 10,000 keys, a limit on their size and two environment variables. It was
+made for what stood on it: the hash of a schema, composed registries and the cache of `Spec`. None of them is in 2.0
+([ADR-0165](ADR-0165-what-three-earlier-records-mean-for-2-0.md) D1, D2; [ADR-0163](ADR-0163-one-spec-and-operable-and-the-operations-on-the-runtime.md)
+D1). What was left compared two messages and removed duplicates from a list. The cache never kept a `Params` or a `DataClass`, because it asked for a weak
+reference and neither can have one. So every `==` built both keys again.
+
+D1 let only the classes on a list inside lionagi set `none_as_sentinel` and `empty_as_sentinel`. Both are public fields of the public `ModelConfig`, and a
+class of a program that set one got a `ValueError`.
+
+**D9. Two values are equal when they are of one class and their fields are equal.** That is the whole rule, for `Params`, `DataClass` and `Meta`.
+
+- **Equal** is what Python says of the fields. `Params(1)` equals `Params(1.0)` and `Params(True)`, as the numbers do, where 1.x told them apart. The
+  comparison stops at the first field that differs. When two fields can not be compared, as two arrays, `==` raises what they raise.
+- **A hash** is the hash of the class and the fields. A field that has none gives Python's own `TypeError`, where there was an
+  `UnhashableStructuralValueError`. A `DataClass` has no hash, as before.
+- **A subclass** may let `@dataclass` write its equality. Both say the same, so the rule of D4 that a subclass declares `eq=False` is gone, with the check
+  of D8 that held it.
+- **Duplicates.** `to_list(unique=True)` keeps the first of each group of equal values, in order. A value with a hash is looked up. One without is compared
+  with the others that have none, so a list of n such values costs up to n*(n-1)/2 comparisons. Two values that can not be compared, such as two arrays, are
+  both kept. An error of a value's own `__hash__` is raised unless it is a `TypeError` or a `ValueError`. The requests and results of an answer are listed by
+  the same function.
+- **The two flags** may be set by any class, and a subclass inherits them. `is_sentinel(value)` and `not_sentinel(value)` know `Undefined` and `Unset` and
+  take nothing else.
+- **`hash_obj`** gave `to_list` its keys and is now for programs alone. It gives equal contents one int. Two equal dicts with the keys `1` and `"1"`
+  had two, by the order they were filled in. A value that holds itself is a `TypeError`, a pydantic model too. What it, `to_list` and `alcall` did for a `Struct` of msgspec is gone: to them it is an object like any other, and `import lionagi` no longer
+  loads msgspec where it is installed.
+
+| Name | Use instead |
+| --- | --- |
+| `UnhashableStructuralValueError` of `lionagi.ln` and `lionagi.ln.types` | `TypeError` |
+| `none_as_sentinel=`, `empty_as_sentinel=` of `is_sentinel` and `not_sentinel`, which refused `True` | nothing |
+| `LIONAGI_STRUCTURAL_CACHE_SIZE`, `LIONAGI_STRUCTURAL_CACHE_VALUE_LIMIT` | nothing: there is no cache |
+| `strict=` of `hash_obj` | leave it out: it hashed a copy, with the same result |
+| `LazyInit` of `lionagi.ln`, which only these modules used | `functools.cache` |
+| `forget` of `BoundedLRUCache`, which only the cache of keys used | `weak_values=True`, which drops an entry with its value |
+
+They have rows in the guide, and a release of 1.x warns of the names and of `strict=` before the final 2.0.0 (ADR-0145 D3).
+
+**What it costs.** Comparing two `Params` takes 0.2 microseconds where it took 21. A list of up to some hundred values without a hash is cleared of
+duplicates faster than before. Past that the pairs add up: 1,000 different dicts take 6 ms where they took 2, and 3,000 different `DataClass` values 0.6 s
+where they took 35 ms. lionagi does this for the tool calls and instructions of one answer. A program with thousands of values gives each a hash, or keys
+them itself.
+
+**What of D1, D4 and D8 still holds.** The three absent states and how each is written. A mutable value has no hash, and values of two classes are never
+equal. Declaration order, and the checks of D8 on defaults, order and imports.
+
+- **Violated when**: two values of one class with equal fields are unequal; a class outside lionagi is refused one of the flags; or `to_list(unique=True)`
+  drops a value that is equal to none it kept.
+- **Tests**: `tests/ln/test_equality.py`, `tests/libs/hash/test_hash_obj.py`.
+
+**Rejected**: keeping the tagged key and repairing its cache, which would keep 900 lines for telling `1` from `1.0`; and a hash made from the contents of
+a dict, which changes when the dict does.
