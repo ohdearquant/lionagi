@@ -9,9 +9,9 @@
   [ADR-0152](ADR-0152-command-handling-the-bus-and-hooks.md); amends
   [ADR-0158](ADR-0158-branch-and-session-over-the-runtime.md) D8 and
   [ADR-0159](ADR-0159-the-operations-and-a-flow-over-the-runtime.md) D1; for 2.0.0 replaces the in-process parts of
-  [ADR-0047](ADR-0047-hook-mechanism-scopes-and-canonical-ownership.md),
-  [ADR-0086](ADR-0086-local-tool-controls-and-session-authorization.md) and
-  [ADR-0120](ADR-0120-interception-observation-and-durable-delivery-planes.md)
+  [ADR-0047](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0047-hook-mechanism-scopes-and-canonical-ownership.md),
+  [ADR-0086](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0086-local-tool-controls-and-session-authorization.md) and
+  [ADR-0120](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0120-interception-observation-and-durable-delivery-planes.md)
 
 ## Amendment 1 (2026-12-27): a hook before each request to a model
 

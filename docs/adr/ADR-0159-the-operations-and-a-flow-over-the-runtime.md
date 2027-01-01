@@ -13,7 +13,7 @@
   [ADR-0158](ADR-0158-branch-and-session-over-the-runtime.md) D1 and D8,
   [ADR-0149](ADR-0149-the-run.md) D1 and [ADR-0145](ADR-0145-lionagi-2-0-0-compatibility.md) D1 and D6,
   and adds rows to ADR-0145 D1; carries out ADR-0145 Amendment 3; keeps
-  [ADR-0022](ADR-0022-composed-branch-operation-pipeline.md) and
+  [ADR-0022](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0022-composed-branch-operation-pipeline.md) and
   [ADR-0023](ADR-0023-dependency-aware-operation-graph-execution-kernel.md)
 
 ## Amendment 1 (2026-12-26): what writing the operations on the new Branch settled

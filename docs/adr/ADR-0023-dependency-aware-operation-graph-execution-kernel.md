@@ -724,7 +724,7 @@ not ask for, and `expand_from_result()` already refuses an unknown source the sa
 - Reversing D1 or D2 is high-cost because graph definitions and all flow callers depend on them.
   Changing D4 collision policy is medium-cost and requires migration guidance for consumers.
   Replacing D6 internals is feasible if the result/event contracts and static-kernel reuse remain.
-- Focused static, reactive, stream, parallelism, pause, and node tests support `τ ≈ 0.9`; they do not
+- The static, reactive, stream, parallelism, pause, and node tests do not
   establish crash consistency or portability to every async backend.
 
 ## Current-vs-ideal delta

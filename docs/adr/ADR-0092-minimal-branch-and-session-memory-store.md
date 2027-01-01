@@ -446,13 +446,6 @@ D3 changes the zero-config behavior; reversing D4 changes ownership and cross-br
 cleaning the D5 fields/column requires settings compatibility and a state-schema migration but
 does not alter the memory protocol itself.
 
-Counting the item/query schema, protocol, reference store, `Pile`, `Branch`, and `Session` gives
-six components. The protocol depends on the schema; the store depends on the schema and `Pile`;
-`Branch` depends on the protocol and store; and `Session` depends on the protocol, store, and
-`Branch`. Thus `κ = 8 / (6 × 5) = 0.27`. Static test-surface assessment is `τ = 0.83`: the schema,
-protocol, reference store, Branch, and Session boundaries have focused tests; external lifecycle
-behavior is intentionally outside the current core.
-
 ## Current-vs-ideal delta
 
 | # | Delta | Size | Issue |

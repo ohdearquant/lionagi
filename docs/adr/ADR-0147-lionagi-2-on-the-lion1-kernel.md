@@ -8,7 +8,7 @@
   [ADR-0159](ADR-0159-the-operations-and-a-flow-over-the-runtime.md) say is in
 - **Area**: governance
 - **Date**: 2026-12-19
-- **Relations**: supersedes [ADR-0125](ADR-0125-bringing-the-lion1-runtime-into-lionagi.md) D1, D2,
+- **Relations**: supersedes [ADR-0125](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0125-bringing-the-lion1-runtime-into-lionagi.md) D1, D2,
   D6 (the Python floor) and its rejected alternative "lion1 replaces lionagi as its next major version"; keeps ADR-0125 D5
   (no store binary, SQLite by default, external stores as adapters) and D8 (one set of design
   records). Changes the scope of [ADR-0145](ADR-0145-lionagi-2-0-0-compatibility.md): its removals
