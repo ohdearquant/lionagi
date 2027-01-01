@@ -7,10 +7,12 @@ from collections.abc import Callable
 from itertools import takewhile
 from typing import Literal
 
-# Where the parameters are told of, and any line that ends what comes before it
+# The line above the parameters, and a line that ends the description: `Args:`, `Returns:` or `:returns: text`.
+# A role is part of the text: :class:`Book`, :py:class:`Book`.
 _ARGS = re.compile(r"(args|arguments|params|parameters)\s*:?\s*", re.IGNORECASE)
 _SECTION = re.compile(
-    r"(args|arguments|params|parameters|returns?|yields?|raises)\s*:\s*|:\w.*:.*", re.I
+    r"(args|arguments|params|parameters|returns?|yields?|raises)\s*:\s*|:\w[^:]*:(?![\w:]*`).*",
+    re.I,
 )
 # `name (type): text`, where several names may share a text, and `:param type name: text`
 _GOOGLE = re.compile(r"(\*{0,2}\w+(?:\s*,\s*\*{0,2}\w+)*)\s*(?:\(.*?\)\s*)?:\s*(.*)")

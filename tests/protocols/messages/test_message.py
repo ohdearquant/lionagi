@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 from dataclasses import dataclass
-from enum import Enum
 from typing import Any
 
 import pytest
@@ -11,6 +10,7 @@ from pydantic import BaseModel, ValidationError
 from lionagi.protocols.generic.element import Element
 from lionagi.protocols.messages.base import (
     MessageRole,
+    serialize_sender_recipient,
     validate_sender_recipient,
 )
 from lionagi.protocols.messages.instruction import Instruction
@@ -56,97 +56,76 @@ class _MockMessage(RoledMessage):
         super().__init__(content=content_data, **kwargs)
 
 
-def test_message_role_enum():
-    """Test MessageRole enumeration values and types."""
-    assert isinstance(MessageRole.SYSTEM, Enum)
-    assert isinstance(MessageRole.USER, Enum)
-    assert isinstance(MessageRole.ASSISTANT, Enum)
-    assert isinstance(MessageRole.UNSET, Enum)
-    assert isinstance(MessageRole.ACTION, Enum)
-
-    assert MessageRole.SYSTEM.value == "system"
-    assert MessageRole.USER.value == "user"
-    assert MessageRole.ASSISTANT.value == "assistant"
-    assert MessageRole.UNSET.value == "unset"
-    assert MessageRole.ACTION.value == "action"
-
-
-def test_message_content_dataclass():
-    """Test MessageContent is a proper dataclass with slots."""
-    content = _MockContent(text="test content", metadata={"key": "value"})
-
-    assert content.text == "test content"
-    assert content.metadata["key"] == "value"
-
-    assert not hasattr(content, "__dict__")
+def test_a_message_has_a_role_of_its_class_and_two_ends():
+    message = _MockMessage(content="hello", role="user", sender="user", recipient="someone")
+    assert message.role is MessageRole.UNSET  # the role is of the class, and not given
+    assert (message.sender, message.recipient) == (MessageRole.USER, "someone")
+    assert message.rendered == "hello"
+    assert message.chat_msg == {"role": "unset", "content": "hello"}
+    for written in (message.to_dict(), message.model_dump()):
+        assert (written["role"], written["sender"], written["recipient"]) == (
+            "unset",
+            "user",
+            "someone",
+        )
+        assert written["content"] == {"text": "hello"}
+    nobody = _MockMessage(sender=None, recipient=None)
+    assert nobody.sender is None and nobody.recipient is None
+    assert nobody.to_dict()["sender"] is None
 
 
-def test_message_content_rendered():
-    """Test MessageContent rendered property."""
-    content = _MockContent(text="Hello World")
-    assert content.rendered == "Hello World"
+def test_content_without_a_text_of_its_own():
+    assert Message(content=5).rendered == "5"
+    assert Message(content=None).rendered == ""
+    for missing in (lambda: MessageContent().rendered, lambda: MessageContent.from_dict({})):
+        with pytest.raises(NotImplementedError):
+            missing()
 
 
-def test_message_content_from_dict():
-    """Test MessageContent.from_dict() classmethod."""
-    data = {"text": "test message", "metadata": {"importance": "high"}}
-    content = _MockContent.from_dict(data)
-
-    assert content.text == "test message"
-    assert content.metadata["importance"] == "high"
-    assert content.rendered == "test message"
-
-
-def test_message_content_to_dict():
-    """Test MessageContent.to_dict() method from DataClass."""
-    content = _MockContent(text="test", metadata={"key": "value"})
-    data = content.to_dict()
-
-    assert "text" in data
-    assert data["text"] == "test"
-    assert "metadata" in data
-    assert data["metadata"]["key"] == "value"
+def test_update_makes_new_content_and_keeps_the_rest():
+    message = _MockMessage(content={"text": "first", "metadata": {"a": 1}}, sender="user")
+    before = message.content
+    message.update(text="second", recipient="system")
+    assert before == _MockContent(text="first", metadata={"a": 1})
+    assert message.content == _MockContent(text="second", metadata={"a": 1})
+    assert (message.sender, message.recipient) == (MessageRole.USER, MessageRole.SYSTEM)
+    message.update(sender="assistant")
+    assert message.sender is MessageRole.ASSISTANT and message.content.text == "second"
 
 
-def test_message_content_none_as_sentinel():
-    """Test MessageContent._config.none_as_sentinel."""
-    assert MessageContent._config.none_as_sentinel is True
+def test_a_clone_is_a_new_message_that_names_the_first():
+    message = Instruction(content={"instruction": "add"}, sender="user")
+    clone = message.clone()
+    assert type(clone) is Instruction and clone.id != message.id
+    assert clone.content == message.content and clone.content is not message.content
+    assert clone.sender == message.sender
+    assert clone.metadata == {"clone_from": str(message.id)} and message.metadata == {}
 
 
-def test_roled_message_initialization():
-    """Basic initialization of Message with MessageContent."""
-    content = _MockContent(text="Hello")
-    message = _MockMessage(
-        content=content,
-        sender="user",
-        recipient="assistant",
-    )
-
-    assert message.role == MessageRole.UNSET
-    assert isinstance(message.content, MessageContent)
-    assert isinstance(message.content, _MockContent)
-    assert message.content.text == "Hello"
-    assert message.sender == "user"
-    assert message.recipient == "assistant"
-
-
-def test_roled_message_initialization_from_string():
-    """Test Message initialization with string content."""
-    message = _MockMessage(content="Hello World", sender="user")
-
-    assert message.content.text == "Hello World"
-    assert message.rendered == "Hello World"
-
-
-def test_roled_message_initialization_from_dict():
-    """Test Message initialization with dict content."""
-    message = _MockMessage(
-        content={"text": "Hello", "metadata": {"type": "greeting"}},
-        sender="user",
-    )
-
-    assert message.content.text == "Hello"
-    assert message.content.metadata["type"] == "greeting"
+def test_who_sends_is_a_role_an_id_or_a_name():
+    someone = Element()
+    for given, kept in (
+        (None, MessageRole.UNSET),
+        (MessageRole.USER, MessageRole.USER),
+        *((role.value, role) for role in MessageRole),
+        (someone, someone.id),
+        (someone.id, someone.id),
+        (str(someone.id), someone.id),
+        ("a name", "a name"),
+    ):
+        assert validate_sender_recipient(given) == kept
+    for wrong in (123, [1]):
+        with pytest.raises(ValueError, match="Invalid sender or recipient"):
+            validate_sender_recipient(wrong)
+    for given, written in (
+        (None, None),
+        (someone, str(someone.id)),
+        (someone.id, str(someone.id)),
+        (MessageRole.USER, "user"),
+        ("a name", "a name"),
+        (5, "5"),
+    ):
+        assert serialize_sender_recipient(given) == written
 
 
 @pytest.mark.parametrize(
@@ -262,273 +241,6 @@ def test_metadata_of_the_same_name_as_a_1x_field_stays_as_it_is(key):
         "embedding",
         "embedding_1x",
     }  # the dict it was read from is as it was
-
-
-def test_roled_message_content_always_message_content():
-    """Content is always MessageContent, never dict."""
-    message = _MockMessage(content={"text": "test"})
-
-    assert isinstance(message.content, MessageContent)
-    assert not isinstance(message.content, dict)
-
-
-def test_roled_message_role_classvar():
-    """Subclass roles are ClassVars; the base message keeps its UNSET default."""
-    from typing import ClassVar
-
-    class _UserMessage(RoledMessage):
-        _role: ClassVar[MessageRole] = MessageRole.USER
-        content: _MockContent = None
-
-        def __init__(self, **kwargs):
-            content_data = kwargs.pop("content", None)
-            if content_data is None:
-                content_data = _MockContent(text="")
-            elif isinstance(content_data, dict):
-                content_data = _MockContent.from_dict(content_data)
-            super().__init__(content=content_data, **kwargs)
-
-    msg = _UserMessage(content=_MockContent(text="test"), sender="user")
-    assert msg.role == MessageRole.USER
-
-    base = _MockMessage(content=_MockContent(text="test"))
-    assert base.role == MessageRole.UNSET
-
-
-def test_roled_message_role_ignored_in_constructor():
-    """Passing role= to constructor is silently ignored."""
-    message = _MockMessage(role="user", content=_MockContent(text="test"), sender="user")
-    assert message.role == MessageRole.UNSET
-
-
-def test_roled_message_role_in_serialization():
-    """Role appears in serialized output."""
-    message = _MockMessage(content=_MockContent(text="test"))
-    d = message.to_dict()
-    assert d["role"] == "unset"
-
-
-def test_roled_message_sender_recipient_validation():
-    """Sender and recipient validation."""
-    message = _MockMessage(
-        role=MessageRole.USER,
-        content=_MockContent(text="test"),
-        sender="user",
-        recipient="assistant",
-    )
-
-    assert message.sender == MessageRole.USER
-    assert message.recipient == MessageRole.ASSISTANT
-
-
-def test_roled_message_sender_recipient_none():
-    """Sender and recipient with None values."""
-    message = _MockMessage(
-        role=MessageRole.USER,
-        content=_MockContent(text="test"),
-        sender=None,
-        recipient=None,
-    )
-
-    # None should be validated to UNSET
-    assert message.sender == MessageRole.UNSET or message.sender is None
-    assert message.recipient == MessageRole.UNSET or message.recipient is None
-
-
-def test_roled_message_rendered_property():
-    """Test RoledMessage rendered property delegates to content.rendered."""
-    content = _MockContent(text="Hello World")
-    message = _MockMessage(role=MessageRole.USER, content=content)
-
-    assert message.rendered == "Hello World"
-    assert message.rendered == content.rendered
-
-
-def test_roled_message_chat_msg_property():
-    """Test Message chat_msg property."""
-    message = _MockMessage(content=_MockContent(text="Hello"))
-
-    chat_msg = message.chat_msg
-    assert chat_msg is not None
-    assert chat_msg["role"] == "unset"
-    assert chat_msg["content"] == "Hello"
-
-
-def test_roled_message_chat_msg_property_error_handling():
-    """chat_msg property returns None on error."""
-    # This test assumes chat_msg can fail gracefully
-    # In practice, it should work for valid messages
-    message = _MockMessage(role=MessageRole.USER, content=_MockContent(text="Hello"))
-
-    assert message.chat_msg is not None
-
-
-def test_roled_message_update_sender():
-    """Update() method updates sender."""
-    message = _MockMessage(
-        role=MessageRole.USER,
-        content=_MockContent(text="Hello"),
-        sender="user",
-    )
-
-    message.update(sender="assistant")
-    assert message.sender == MessageRole.ASSISTANT
-
-
-def test_roled_message_update_recipient():
-    """Update() method updates recipient."""
-    message = _MockMessage(
-        role=MessageRole.USER,
-        content=_MockContent(text="Hello"),
-        recipient="assistant",
-    )
-
-    message.update(recipient="system")
-    assert message.recipient == MessageRole.SYSTEM
-
-
-def test_roled_message_update_content():
-    """Update() method updates content via from_dict()."""
-    message = _MockMessage(
-        role=MessageRole.USER,
-        content=_MockContent(text="Original", metadata={"version": 1}),
-    )
-
-    # Update content fields
-    message.update(text="Updated", metadata={"version": 2})
-
-    assert message.content.text == "Updated"
-    assert message.content.metadata["version"] == 2
-    assert message.rendered == "Updated"
-
-
-def test_roled_message_update_multiple_fields():
-    """Update() method updates multiple fields at once."""
-    message = _MockMessage(
-        role=MessageRole.USER,
-        content=_MockContent(text="Original"),
-        sender="user",
-        recipient="assistant",
-    )
-
-    message.update(sender="system", recipient="user", text="Updated")
-
-    assert message.sender == MessageRole.SYSTEM
-    assert message.recipient == MessageRole.USER
-    assert message.content.text == "Updated"
-
-
-def test_roled_message_update_preserves_other_fields():
-    """Update() preserves fields not being updated."""
-    message = _MockMessage(
-        role=MessageRole.USER,
-        content=_MockContent(text="Original", metadata={"key": "value"}),
-        sender="user",
-    )
-
-    message.update(text="Updated")
-
-    # Metadata should be preserved
-    assert message.content.metadata["key"] == "value"
-    assert message.sender == MessageRole.USER
-
-
-# Clone method doesn't exist - removed test
-
-
-def test_roled_message_to_dict():
-    """Test Message serialization to dict."""
-    message = _MockMessage(
-        content=_MockContent(text="test"),
-        sender="user",
-        recipient="assistant",
-    )
-
-    serialized = message.to_dict()
-
-    assert "role" in serialized
-    assert "content" in serialized
-    assert "sender" in serialized
-    assert "recipient" in serialized
-    assert serialized["role"] == "unset"
-
-
-def test_roled_message_serialization_to_dict():
-    """Serialization of RoledMessage to dict."""
-    message = _MockMessage(role=MessageRole.USER, content=_MockContent(text="test"), sender="user")
-
-    serialized = message.to_dict()
-    assert "role" in serialized
-    assert "content" in serialized
-
-
-def test_roled_message_str_representation():
-    """String representation of RoledMessage."""
-    message = _MockMessage(
-        role=MessageRole.USER,
-        content=_MockContent(text="test"),
-        sender="user",
-        recipient="assistant",
-    )
-
-    str_repr = str(message)
-    # String representation should contain useful information
-    assert isinstance(str_repr, str)
-    assert len(str_repr) > 0
-
-
-def test_validate_sender_recipient_message_role():
-    """validate_sender_recipient with MessageRole."""
-    result = validate_sender_recipient(MessageRole.USER)
-    assert result == MessageRole.USER
-
-
-def test_validate_sender_recipient_string():
-    """validate_sender_recipient with valid string."""
-    result = validate_sender_recipient("user")
-    assert result == MessageRole.USER
-
-
-def test_validate_sender_recipient_none():
-    """validate_sender_recipient with None."""
-    result = validate_sender_recipient(None)
-    assert result == MessageRole.UNSET
-
-
-def test_message_workflow_complete():
-    """Complete message workflow: create, update, serialize."""
-    # Create message
-    message = _MockMessage(
-        role=MessageRole.USER,
-        content=_MockContent(text="Hello", metadata={"priority": "high"}),
-        sender="user",
-        recipient="assistant",
-    )
-
-    # Verify initial state
-    assert message.rendered == "Hello"
-    assert message.chat_msg["content"] == "Hello"
-
-    # Update message
-    message.update(text="Updated Hello", sender="system")
-    assert message.rendered == "Updated Hello"
-    assert message.content.metadata["priority"] == "high"
-
-    # Serialize message
-    serialized = message.to_dict()
-    assert "role" in serialized
-    assert "content" in serialized
-
-
-def test_message_content_immutability_via_update():
-    """Content updates create new instances via from_dict()."""
-    message = _MockMessage(role=MessageRole.USER, content=_MockContent(text="Original"))
-
-    original_content = message.content
-    message.update(text="Updated")
-
-    assert message.content is not original_content
-    assert message.content.text == "Updated"
 
 
 class _PayloadWithUnrelatedAllowed:

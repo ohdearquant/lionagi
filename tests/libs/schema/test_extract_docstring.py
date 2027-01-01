@@ -1,3 +1,6 @@
+# Copyright (c) 2023-2025, HaiyangLi <quantocean.li at gmail dot com>
+# SPDX-License-Identifier: Apache-2.0
+
 """`extract_docstring`: what a docstring says of a function and of each of its parameters."""
 
 import pytest
@@ -28,6 +31,9 @@ def read(doc, *style):
         ("Looks.\n    Returns:\n        text", "Looks."),
         ("Looks.\n    :returns: text", "Looks."),
         ("Args:\n        x: one", None),
+        (":param x: one: two", None),
+        (":class:`Book` by title: one.\n    :returns: `Book`", ":class:`Book` by title: one."),
+        ("Gives a\n    :py:class:`Book`.\n    :rtype: Book", "Gives a :py:class:`Book`."),
     ],
 )
 def test_the_description_is_the_first_paragraph_as_one_line(doc, description, style):
