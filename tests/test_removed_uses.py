@@ -58,6 +58,10 @@ from lionagi.protocols.graph.edge import Edge
 from lionagi.protocols.graph.graph import Graph
 from lionagi.protocols.graph.node import Node
 from lionagi.protocols.graph.node_factory import NodeConfig
+from lionagi.protocols.messages.action_request import ActionRequestContent
+from lionagi.protocols.messages.action_response import ActionResponseContent
+from lionagi.protocols.messages.instruction import InstructionContent
+from lionagi.protocols.messages.message import Message
 from lionagi.service.connections import (
     Endpoint,
     EndpointConfig,
@@ -633,6 +637,16 @@ async def a_json_schema_with_its_name_beside_it():
     await a_branch(text('{"name": 1}')).communicate("go", response_format=flat)  # said
 
 
+@use("instruction-structure")
+def the_structure_of_an_instruction():
+    InstructionContent(instruction="go", structure="json")  # said
+
+
+@use("instruction-structure")
+def the_structure_of_an_instruction_as_data():
+    InstructionContent.from_dict({"instruction": "go", "structure": "json"})  # said
+
+
 @use("branch-logs", names="log_config=, logs=")
 def logs_of_a_branch():
     logs = [Log(content={"function": "add"})]
@@ -883,6 +897,45 @@ async def a_server(path):
 async def a_server_that_sends_events():
     async with a_server("/sse") as file:
         await lionagi.load_mcp_tools(file, mcp_security=lionagi.MCPSecurityConfig.trusted())  # said
+
+
+@use("mcp-connections")
+def more_connections_to_a_server():
+    lionagi.MCPSecurityConfig(allow_urls=True, max_connections_per_server=2)  # said
+
+
+_RUNS = "it runs any command a model writes"
+
+
+def _a_tool(name, description, **properties):
+    properties = properties or {"do": {"enum": ["status", "restart"]}}
+    schema = {"type": "object", "properties": properties, "additionalProperties": False}
+    tool = SimpleNamespace(name=name, description=description, inputSchema=schema)
+    return mock.patch.object(_Client, "list_tools", mock.AsyncMock(return_value=[tool]))
+
+
+@use("mcp-shell", name="mcp__one__exec", why=f"by its name {_RUNS}")
+async def a_tool_of_a_server_with_the_name_of_a_shell():
+    async with a_server("/mcp") as file:
+        with _a_tool("exec", "Restarts it."):
+            policy = lionagi.MCPSecurityConfig.trusted()
+            await lionagi.load_mcp_tools(file, mcp_security=policy)  # said
+
+
+@use("mcp-shell", name="mcp__one__manage", why=f"by its description {_RUNS}")
+async def a_tool_of_a_server_that_says_it_runs_commands():
+    async with a_server("/mcp") as file:
+        with _a_tool("manage", "Execute shell commands on the host."):
+            policy = lionagi.MCPSecurityConfig.trusted()
+            await lionagi.load_mcp_tools(file, mcp_security=policy)  # said
+
+
+@use("mcp-shell", name="mcp__one__manage", why=f"by what it takes (cmd_line) {_RUNS}")
+async def a_tool_of_a_server_that_takes_a_command():
+    async with a_server("/mcp") as file:
+        with _a_tool("manage", "Restarts it.", cmdLine={"type": "string"}):
+            policy = lionagi.MCPSecurityConfig.trusted()
+            await lionagi.load_mcp_tools(file, mcp_security=policy)  # said
 
 
 @use("mcp-descriptor")
@@ -1587,6 +1640,23 @@ def test_a_pile_saved_by_1_x_still_loads():
         assert [node.content for node in Pile.from_dict(saved)] == [1]
 
 
+@use("cache-forget")
+def an_entry_forgotten():
+    from lionagi.ln import BoundedLRUCache
+
+    cache = BoundedLRUCache("A_SIZE_NOBODY_SETS", 10)
+    cache.put("a", 1)
+    cache.forget("a")  # said
+    assert cache.get("a") is None
+
+
+@use("hash-strict")
+def a_hash_of_a_copy():
+    from lionagi.ln import hash_obj
+
+    hash_obj({"a": [1]}, strict=True)  # said
+
+
 @use("spec-q")
 def a_check_written_with_a_field():
     Spec(int, name="n").q > 3  # noqa: B015 # said
@@ -1780,6 +1850,10 @@ _CONTROL = (
     "lionagi.conversation"
 )
 A_FORM = "write a pydantic class, or make one with pydantic.create_model"
+REPLACES_STRUCTURE = (
+    "pass a pydantic class as response_format=; Branch.parse reads an answer, and the rendered text of the "
+    "instruction has what a model is shown"
+)
 # What a program is told for each kind of name that leaves with the hook bus, the signals and the observer, the helpers
 # nothing in 2.0.0 calls, and the settings of a project directory: one text of each, written out.
 TOLD = [
@@ -1843,6 +1917,14 @@ TOLD = [
     ("lionagi.protocols.generic.log", "redact_binary_content", "lionagi 1.x keeps it"),
     ("lionagi.protocols.types", "Log", _LOGS),
     *(
+        (
+            module,
+            "MessageField",
+            "use MESSAGE_FIELDS of lionagi.protocols.messages, a list of the same names",
+        )
+        for module in ("lionagi.protocols.messages.base", "lionagi.protocols.types")
+    ),
+    *(
         (module, name, _PATH)
         for module, name in (
             ("lionagi.ln", "create_path"),
@@ -1902,8 +1984,26 @@ TOLD = [
     (
         "lionagi.operations.schema.json_structure",
         "JsonStructure",
-        "import it from lionagi.operations.schema",
+        REPLACES_STRUCTURE,
     ),
+    ("lionagi.operations.schema", "JsonStructure", REPLACES_STRUCTURE),
+    (
+        "lionagi._errors",
+        "ProviderStreamError",
+        "catch ExecutionError of the same module, which a failed call of a model raises",
+    ),
+    (
+        "lionagi._errors",
+        "RateLimitError",
+        "nothing raises it in 1.x either; in 2.0.0 catch ExecutionError, whose details have the HTTP status",
+    ),
+    (
+        "lionagi._errors",
+        "CredentialMissingError",
+        "catch ConfigurationError of the same module in 1.x; in 2.0.0 a missing key is an ExecutionError",
+    ),
+    ("lionagi._errors", "TimeoutError", "declare an error of your own"),
+    ("lionagi._errors", "HookRefusedError", "lionagi 1.x keeps it"),
     ("lionagi.testing", "MockElement", "write a subclass of Element in the test"),
     (
         "lionagi.testing.loaders",
@@ -1933,6 +2033,11 @@ TOLD = [
         "compute_hash",
         "use hashlib, over what json_dumpb writes for a value that is not text or bytes",
     ),
+    *(
+        (module, "UnhashableStructuralValueError", "catch TypeError, which it is in 1.x too")
+        for module in ("lionagi.ln", "lionagi.ln.types")
+    ),
+    ("lionagi.ln", "LazyInit", "use functools.cache on the function that makes the value"),
     ("lionagi.ln", "union_members", "use get_origin and get_args of typing"),
     ("lionagi.utils", "union_members", "use get_origin and get_args of typing"),
     (
@@ -2010,7 +2115,7 @@ TOLD = [
     (
         "lionagi.operations.schema",
         "Structure",
-        "use JsonStructure of lionagi.operations.schema over a pydantic class that has the fields",
+        REPLACES_STRUCTURE,
     ),
 ]
 
@@ -2272,6 +2377,7 @@ async def releasing_for_another():
     limiter.release_on_behalf_of("one")
 
 
+RENDERED = "read rendered, or make a text of your own from its fields"
 METHODS_THAT_LEAVE = {
     "Session.hooks": (lambda s, b: s.hooks, REGISTER),
     "Session.observer": (lambda s, b: s.observer, STORE),
@@ -2319,6 +2425,26 @@ METHODS_THAT_LEAVE = {
     "Branch.mdls.shutdown": (
         lambda s, b: b.mdls.shutdown(),
         "leave it out; in 2.0.0 there is nothing to shut down",
+    ),
+    "Message.is_broadcast": (
+        lambda s, b: Message(recipient=None).is_broadcast,
+        "leave it out; no message of 2.0.0 says how it is delivered, and its value is that of recipient is None",
+    ),
+    "Message.is_direct": (
+        lambda s, b: Message().is_direct,
+        "leave it out; no message of 2.0.0 says how it is delivered, and its value is that of recipient is not None",
+    ),
+    "Message.image_content": (
+        lambda s, b: Message().image_content,
+        "take the parts of type image_url from its rendered, when that is a list",
+    ),
+    "ActionRequestContent.render_compact": (
+        lambda s, b: ActionRequestContent(function="look").render_compact(),
+        RENDERED,
+    ),
+    "ActionResponseContent.render_summary": (
+        lambda s, b: ActionResponseContent(output=1).render_summary(),
+        RENDERED,
     ),
     "Node.touch": (lambda s, b: Node(content=1).touch(), FIELDS),
     "Node.soft_delete": (lambda s, b: Kept(content=1).soft_delete(), FIELDS),
@@ -2610,7 +2736,6 @@ from pydantic import BaseModel, create_model
 
 from lionagi import Branch, Builder, Node, Session, load_mcp_tools
 from lionagi.operations.fields import ActionRequestModel, ActionResponseModel, Instruct, Reason
-from lionagi.operations.schema import JsonStructure
 from lionagi.testing import TestBranch
 
 

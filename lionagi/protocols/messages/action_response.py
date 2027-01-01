@@ -4,6 +4,8 @@
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
+from lionagi._removed import warn_method
+
 from .base import _coerce_id_field, _unwrap_action_data
 from .message import Message, MessageContent, MessageRole
 
@@ -43,6 +45,7 @@ class ActionResponseContent(MessageContent):
         """Render result content for round-level aggregation."""
         from lionagi.libs.schema.minimal_yaml import minimal_yaml
 
+        warn_method("ActionResponseContent.render_summary")
         if not self.success:
             return f"error: {self.error or 'unknown'}"
         if self.output is None:

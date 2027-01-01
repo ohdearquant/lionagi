@@ -601,6 +601,10 @@
       "layer": "sdk",
       "owner": "tools"
     },
+    "lionagi.protocols.action._mcp_rule": {
+      "layer": "sdk",
+      "owner": "tools"
+    },
     "lionagi.protocols.action.function_calling": {
       "layer": "sdk",
       "owner": "tools"
