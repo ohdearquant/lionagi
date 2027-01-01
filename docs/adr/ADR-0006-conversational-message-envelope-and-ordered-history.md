@@ -16,7 +16,7 @@ says. `image_content`, `render_compact` and `render_summary` were for programs o
 **D7. A message does not say how it is delivered, and its content is shown in one way, `rendered`.**
 
 - `is_direct`, `is_broadcast` and `image_content` of `Message`, `render_compact` of `ActionRequestContent`, `render_summary` of
-  `ActionResponseContent` and `MessageField` are gone. This closes row 2.
+  `ActionResponseContent`, `render()` of a content, which gave `rendered` back, and `MessageField` are gone. This closes row 2.
 - `sender`, `recipient`, `channel`, `rendered` and `chat_msg` stay as they are, and so does what is saved. `recipient` is whom
   the message is for, as it was given. A message draws no conclusion from it about one receiver or many.
 - `rendered` is a text. Of an instruction with images it is a list of parts: one `text`, then an `image_url` for each image.
@@ -533,7 +533,7 @@ flowchart LR
 | # | Delta | Size | Issue |
 |---|-------|------|-------|
 | 1 | Deprecate `RoledMessage` in public exports and type annotations, migrate internal and documented uses to `Message`, and remove the alias only at a declared breaking-change boundary; acceptance requires compatibility warnings and import coverage through the deprecation window. | S | (filled at issue-open time) |
-| 2 | Define one routing state model for absent, unset, direct, and broadcast recipients; acceptance requires constructor defaults, validation, serialization, `is_direct`, and `is_broadcast` to agree under round-trip tests. | S | (filled at issue-open time) |
+| 2 | Define one routing state model for absent, unset, direct, and broadcast recipients; acceptance requires constructor defaults, validation, serialization, `is_direct`, and `is_broadcast` to agree under round-trip tests. Closed by Amendment 1. | S | (none: closed) |
 | 3 | Either replace `Sendable` with a runtime-checkable structural contract for typed sender and recipient fields or document and rename it as a marker; acceptance requires public annotations and conformance tests to match the chosen meaning. | S | (filled at issue-open time) |
 | 4 | Publish message-added callback transaction semantics; acceptance requires sync and async tests to specify pre-mutation rejection, post-insertion callback failures, error aggregation, and any durable-hook retry responsibility. | S | (filled at issue-open time) |
 | 5 | Implement the canonical turn-request compiler defined by ADR-0007 and remove prompt policy from durable records and `MessageManager`; acceptance requires chat and run payload characterization tests, transient fields absent from replayed history, and every legacy preparation entry point removed or delegated. | M | (filled at issue-open time) |

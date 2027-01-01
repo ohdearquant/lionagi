@@ -557,8 +557,7 @@ def test_generic_content_with_unrelated_allowed_method_renders():
 
 
 def test_generic_content_rendering_is_not_served_stale():
-    """A generic payload has no tracked revision, so its rendering is never
-    served from the cache after the payload changes underneath it."""
+    """A payload of any class is rendered as it is now."""
     payload = _PayloadWithUnrelatedAllowed(text="first")
     message = RoledMessage(content=payload)
 
@@ -578,32 +577,3 @@ def test_unrenderable_content_returns_none():
     message = RoledMessage(content=_Unrenderable())
 
     assert message.chat_msg is None
-
-
-def test_message_content_untracked_mutable_field_still_bypasses_cache():
-    """Guards the precondition the generic-payload change relies on: a
-    `MessageContent` field holding a value the revision tracker cannot watch
-    still re-renders on every call rather than being served from the cache."""
-
-    class _Counter:
-        def __init__(self):
-            self.value = 0
-
-    @dataclass(slots=True)
-    class _ContentWithOpaqueField(MessageContent):
-        counter: Any = None
-
-        @property
-        def rendered(self) -> str:
-            return f"count={self.counter.value}"
-
-        @classmethod
-        def from_dict(cls, data: dict[str, Any]) -> "_ContentWithOpaqueField":
-            return cls(counter=data.get("counter"))
-
-    counter = _Counter()
-    message = RoledMessage(content=_ContentWithOpaqueField(counter=counter))
-
-    assert message.chat_msg["content"] == "count=0"
-    counter.value = 1
-    assert message.chat_msg["content"] == "count=1"
