@@ -1,3 +1,5 @@
+# Copyright (c) 2023-2025, HaiyangLi <quantocean.li at gmail dot com>
+# SPDX-License-Identifier: Apache-2.0
 """`function_to_schema`: a model is told of a function what its calls are validated against."""
 
 from __future__ import annotations

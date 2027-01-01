@@ -1,3 +1,5 @@
+# Copyright (c) 2023-2025, HaiyangLi <quantocean.li at gmail dot com>
+# SPDX-License-Identifier: Apache-2.0
 """A flow of a Session (ADR-0164 D5, D6): operations that wait for each other, each a step of one run.
 
 Every operation is a task. It waits until those it depends on are over, finds whether it runs, takes its turn on its

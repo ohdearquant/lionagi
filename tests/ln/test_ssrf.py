@@ -1,3 +1,5 @@
+# Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
+# SPDX-License-Identifier: Apache-2.0
 """Which hosts a request may go to, by the addresses they resolve to."""
 
 import socket
