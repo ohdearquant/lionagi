@@ -5,7 +5,8 @@
 - **Implementation-status**: implemented; the operations are on the `Branch` of `lionagi.conversation`, with
   `on_turn` and the tools of MCP servers, and the flow and the registered functions on its `Session` (D1 to
   D7), 1.x warns of each row of D8 and of Amendments 1, 4, 5, 7 and 8 (`lionagi/_removed.py::REMOVED`), and the
-  change of D9 is in: the 1.x classes, the hub, Studio and `li` are on the `release/1.x` branch
+  change of D9 is in: the 1.x classes, the hub, Studio and `li` are on the `release/1.x` branch. Amendment 19 is not
+  built yet
 - **Area**: operations
 - **Date**: 2026-12-25
 - **Relations**: decides step 5 of [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) D6, under its
@@ -575,6 +576,45 @@ ADR-0163 asked of D10 item 1 for `chat` has no subject left. Three more places a
   in pairs. `Branch.run` is the exception: its reader is given the request before the call is made.
 - D9 and Amendment 1 had the removal wait for the warnings of 1.x. It waits for none (ADR-0158 Amendment 3).
 
+## Amendment 19 (2027-01-01): `Branch.run` can give an answer as it is written
+
+An HTTP backend refuses `stream`, so `run` gives an answer only when it is whole, and a program with a person in front of it shows
+nothing until then. 1.x could stream. No failure led to the refusal and no record gives a reason for it. Its end comes from the
+maintainer's request of 2027-01-01 to remove the constraints this project had set for itself. The form below is the project's own
+choice.
+
+**P1. A run is asked for the parts.** `Branch.run(..., parts=True)` gives `AnswerPart` items between the messages. Each has the
+`text` that came and the `attempt` it is of, counted from 1. Without it a run gives the messages and nothing else, as it does now, so a
+program that reads `message.response` of every item goes on working. `chat`, `operate`, `communicate` and `ReAct` return a whole
+result and take no `parts`.
+
+**P2. A part is not the answer.** The message that ends the turn is given after its parts and holds the whole text. Only that is
+checked, acted on, recorded and told to `on_turn`. The record of a run is the same with parts and without, apart from the times in it.
+
+**P3. An attempt that fails is begun again, and says so.** A backend asks again after a failure it takes for a passing one, also when
+a part of the answer had come. The next part then has a higher `attempt`, and what came under a lower one is to be thrown away. When no attempt
+is left, the run raises as it does now.
+
+**P4. The parts of a turn are what its message says.** In a run with `tools` the calls a model writes in its text are left out of the
+parts, as they are of the message. The text before a call is given as it comes. What could be the beginning of a call is held until it is
+plain whether it is one. Joined, the parts of the last attempt are the message's text, apart from white space at its ends.
+
+**P5. A reader that leaves ends the request.** Closing the run while an answer is coming cuts the call to the provider, and so does an
+order left with `Branch.control`, which is read at each part. The turn is not recorded and its cost is unknown, which the row of the
+call says. Parts wait for the reader in memory: a slow reader does not hold the provider back.
+
+**P6. A backend says that it gives parts.** One with the attribute `parts = True` is called as `backend(messages, on_part=...)`, and calls that
+with each `AnswerPart`. It still returns the whole answer. Any other is called as before, and a run over it gives no parts: a function, and a
+command-line agent, whose program is read when its turn is over. The HTTP backends give parts. They ask their provider for a stream only then, and `extra` still refuses a `stream` of the caller's, since the backend writes that field.
+Reasoning is not given as parts. The key a request was sent with is taken out of a part as it is of an answer, also where it is cut across two.
+
+**Rejected**: a callback on `Branch`, since `run` already is the operation that gives items as they come; a part as a message of a new
+role, since a message is recorded and a part is not; the whole text so far in each part, which a reader of a long answer would copy
+every time.
+
+**Violated when**: a run without `parts` gives an item that is no message; a part is recorded, or a tool is called for one; the text of a
+call is given in a part; two attempts have the same number; the provider goes on writing after the reader has left.
+
 ## Context
 
 ADR-0158 puts `Branch.chat` and `Session` on the runtime. It leaves nine names of `Branch` (`act`,
@@ -707,7 +747,8 @@ only with a command-line agent, and shows that agent using its own tools. In 2.0
 
 Closing the iterator early ends the run as `stopped`. What was yielded stays recorded. **Amended by
 Amendment 2:** a call is made once the program asks for the message after its request, and a command-line
-agent's calls come before the text of their turn.
+agent's calls come before the text of their turn. **Amended by Amendment 19:** with `parts=True` an answer is also
+given as it is written.
 
 The tools a model is offered are the ones named in this call and nothing else. A program that keeps its
 history in another process over MCP calls that process itself. It does not pass that connection in
