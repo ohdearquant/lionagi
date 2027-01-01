@@ -21,8 +21,9 @@ name, and of a default nothing. A model that followed it had to make up a value 
 - The docstring says the rest: its first paragraph is the description of the function, and what it says of a parameter goes before the
   description in the annotation.
 - A type or a default that JSON has no word for is left out of what is told. The parameter stays.
-- A function that could not be registered has no schema either: one with `*args`, `**kwargs` or a positional-only parameter, or with an
-  annotation that does not resolve, raises `TypeError` when its `Tool` is made, which is before it is registered. With `tool_schema` or
+- A function that could not be registered has no schema either: one with `*args`, `**kwargs` or a positional-only parameter, with an
+  annotation that does not resolve, or with a parameter whose name no field of a pydantic model can have (`model_config`, or one that
+  starts with an underscore), raises `TypeError` when its `Tool` is made, which is before it is registered. With `tool_schema` or
   `request_options` given, nothing is read from the signature, as before.
 - A pydantic class given as the function is told by its own schema.
 - `strict_func_call` refuses an argument the schema does not name and asks for each required one. It no longer asks for an optional

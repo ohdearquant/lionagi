@@ -97,6 +97,15 @@ def test_a_function_no_call_could_be_validated_for_is_refused():
     def missing(at: Absent):  # noqa: F821
         pass
 
+    def hidden(_at: int):
+        pass
+
+    def taken(model_config: int):
+        pass
+
+    for named in (hidden, taken):
+        with pytest.raises(TypeError, match="cannot be a field of a pydantic model; rename it"):
+            function_to_schema(named)
     with pytest.raises(TypeError, match="'places' collects extra positional arguments"):
         function_to_schema(gather)
     with pytest.raises(TypeError, match="cannot be resolved"):
