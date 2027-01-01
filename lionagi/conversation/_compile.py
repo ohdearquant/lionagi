@@ -4,7 +4,8 @@ The text is the one lionagi 1.x sends for the same call (D2): a tool's result go
 instruction after it, answers side by side are one answer, of instructions side by side the first is
 shown, and the system text and the context providers' blocks open the first instruction. A run in which the
 model acts is shown each result by itself, as it is shown those of its own calls. Nothing stored
-is changed: a message the compile has to change is a copy, and any other renders through its own cache.
+is changed: a message the compile has to change is a copy, and any other is rendered again only when what is
+shown of it changed.
 """
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ from lionagi.protocols.messages import (
 )
 from lionagi.protocols.messages._context import _carries_context, _shown_once, _without_context
 from lionagi.protocols.messages._result_render import _ResultItem, _shortened, _ToolResultTail
-from lionagi.protocols.messages.message import Message, MessageContent
+from lionagi.protocols.messages.message import Message, MessageContent, _rendered_once
 from lionagi.runtime.actor import Result, captured
 from lionagi.runtime.checkpoint import row_json
 from lionagi.runtime.record import Image
@@ -33,6 +34,8 @@ from ._turns import called
 
 __all__ = ("Compiled", "Turn", "compile_chat")
 
+# An instruction already answered asks for no format and offers no tool any more
+_PAST: dict[str, Any] = {"tool_schemas": [], "response_format": None}
 _ARGUMENT = 80  # the most characters shown of one argument of an earlier call
 
 
@@ -90,11 +93,15 @@ class _Entry:
 
     def turn(self) -> Turn | None:
         """What it is in the request, None when it says nothing. A stored message as it stands keeps its
-        turn for the next request until its content changes. The id is part of what is kept: a shallow copy
-        of a message shares its cache."""
+        turn for the next request until what is shown of it changes. The id is part of that: a shallow copy
+        of a message shares what is kept."""
         if self._copy is not None:
             return self._turn()
-        return self._source._render_cached("turn", self._turn, dependencies=(self._source.id,))
+        content = self._source.content
+        past = _PAST if isinstance(content, InstructionContent) else ()
+        shown = [getattr(content, name) for name in content.field_names() if name not in past]
+        shown += str(self._source.id), type(content).__qualname__
+        return _rendered_once(self._source, "turn", shown, self._turn)
 
     def _turn(self) -> Turn | None:
         content = self._copy
@@ -108,9 +115,8 @@ class _Entry:
 
 
 def _as_history(content: Any, updates: dict[str, Any]) -> Any:
-    """An instruction already answered asks for no format and offers no tool any more."""
     if isinstance(content, InstructionContent):
-        updates = {"tool_schemas": [], "response_format": None, **updates}
+        updates = {**_PAST, **updates}
     return content.with_updates(**updates) if updates else content
 
 

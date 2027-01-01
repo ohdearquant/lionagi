@@ -5,6 +5,7 @@ from contextvars import ContextVar
 from typing import Any
 
 from .instruction import Instruction
+from .message import _rendered_once
 
 # ReAct's caller context while one of its later calls runs. That call's request shows the context once: the
 # pass that renders the history leaves it out of every rendered instruction after the first one carrying it,
@@ -31,14 +32,9 @@ def _render_context(context: Sequence[Any]) -> list[str]:
 
 
 def _held_context(instruction: Instruction) -> list[str]:
-    """The instruction's context items as it renders them, through its render cache.
-
-    The cache renders afresh whenever the content changed in place or holds a value whose
-    change it cannot observe, the rule the history's own rendering follows, so a stored
-    context changed in place is read as it renders now.
-    """
+    """The instruction's context items as it renders them now."""
     held = instruction.content.prompt_context
-    return instruction._render_cached("context_items", lambda: _render_context(held))
+    return list(_rendered_once(instruction, "context", held, lambda: tuple(_render_context(held))))
 
 
 def _carries_context(instruction: Instruction, shown: Sequence[str]) -> bool:
