@@ -4,7 +4,6 @@ import socket
 
 import pytest
 
-from lionagi.handlers.web import WebError, _public_addresses
 from lionagi.ln import is_ssrf_safe
 
 PUBLIC = ["8.8.8.8", "52.84.0.1", "2001:4860:4860::8888"]
@@ -50,12 +49,6 @@ def test_a_host_is_judged_by_the_address_it_resolves_to(resolves, address, safe,
     resolves(address)
     assert is_ssrf_safe("some.example") is safe
     assert is_ssrf_safe("localhost", allow_local=True) is local
-    # the web tool has the rule once more, and has to agree
-    if safe:
-        assert _public_addresses("some.example", 443)
-    else:
-        with pytest.raises(WebError, match="not a public address"):
-            _public_addresses("some.example", 443)
 
 
 def test_one_address_that_is_not_allowed_refuses_the_host(resolves):

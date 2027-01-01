@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from lionagi._paths import find_lionagi_dirs
-from lionagi.libs.path_safety import has_traversal
+from lionagi.libs.path_safety import contain_and_resolve, has_traversal
 
 from .manifest import ManifestError, PluginManifest, parse_manifest, parse_tool_target
 
@@ -59,9 +59,8 @@ def _validate_bundle_relative(bundle_dir: Path, rel: str, *, label: str) -> None
         raise ValueError(f"{label} entry {rel!r} must be a bundle-relative path, not absolute")
     if has_traversal(candidate):
         raise ValueError(f"{label} entry {rel!r} contains directory traversal ('..')")
-    resolved = (bundle_dir / candidate).resolve()
     try:
-        resolved.relative_to(bundle_dir.resolve())
+        contain_and_resolve(candidate, bundle_dir)
     except ValueError as exc:
         raise ValueError(f"{label} entry {rel!r} resolves outside the plugin bundle") from exc
 
