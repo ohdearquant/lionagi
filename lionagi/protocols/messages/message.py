@@ -210,11 +210,11 @@ class MessageContent(DataClass):
         return self._revision
 
     @property
-    def rendered(self) -> str:
-        """Render the content as a string."""
+    def rendered(self) -> str | list[dict[str, Any]]:
+        """What a model is shown of the content: a text, or a list of parts when it has images."""
         raise NotImplementedError("Subclasses must implement rendered property.")
 
-    def render(self, *_args: Any, **_kwargs: Any) -> str:
+    def render(self, *_args: Any, **_kwargs: Any) -> str | list[dict[str, Any]]:
         return self.rendered
 
     @classmethod
@@ -317,16 +317,6 @@ class Message(Element):
         return d
 
     @property
-    def is_broadcast(self) -> bool:
-        """True if no specific recipient (broadcast to all)."""
-        return self.recipient is None
-
-    @property
-    def is_direct(self) -> bool:
-        """True if has specific recipient (point-to-point)."""
-        return self.recipient is not None
-
-    @property
     def chat_msg(self) -> dict[str, Any] | None:
         """Project this message into a chat payload.
 
@@ -388,8 +378,8 @@ class Message(Element):
         return safe
 
     @property
-    def rendered(self) -> str:
-        """Render the message content as a string, delegating to content.rendered if available."""
+    def rendered(self) -> str | list[dict[str, Any]]:
+        """What a model is shown of the message: `content.rendered`, or the text of a content that has none."""
         if hasattr(self.content, "rendered"):
             return self.content.rendered
         return str(self.content) if self.content is not None else ""
@@ -415,14 +405,6 @@ class Message(Element):
         cloned = type(self).from_dict(data)
         cloned.metadata["clone_from"] = str(original_id)
         return cloned
-
-    @property
-    def image_content(self) -> list[dict[str, Any]] | None:
-        """Extract structured image data from the message content."""
-        msg_ = self.chat_msg
-        if isinstance(msg_, dict) and isinstance(msg_["content"], list):
-            return [i for i in msg_["content"] if i["type"] == "image_url"]
-        return None
 
 
 _JSON_SAFE_LEAF_TYPES = (type(None), bool, int, float, str, bytes)

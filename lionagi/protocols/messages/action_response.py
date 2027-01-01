@@ -42,20 +42,6 @@ class ActionResponseContent(MessageContent):
         """True when no error was recorded."""
         return self.error is None
 
-    def render_summary(self) -> str:
-        """Render result content for round-level aggregation."""
-        from lionagi.libs.schema.minimal_yaml import minimal_yaml
-
-        if not self.success:
-            return f"error: {self.error or 'unknown'}"
-        if self.output is None:
-            return "ok"
-        if isinstance(self.output, str):
-            return self.output
-        if isinstance(self.output, dict | list):
-            return minimal_yaml(self.output)
-        return str(self.output)
-
     @property
     def rendered(self) -> str:
         """Render action response as YAML."""
