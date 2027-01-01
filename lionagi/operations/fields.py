@@ -113,9 +113,7 @@ class Instruct(BaseModel):
 
     @field_validator("action_strategy", mode="before")
     def _validate_action_strategy(cls, v):
-        if v not in ["batch", "sequential", "concurrent"]:
-            return "concurrent"
-        return v
+        return v if v == "sequential" else "concurrent"
 
     @classmethod
     def handle(
