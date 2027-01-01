@@ -33,7 +33,7 @@
       "__all__ = (\"communicate\",)"
     ],
     "lionagi/operations/fields.py": [
-      "__all__ = (\n    \"ActionRequestModel\",\n    \"ActionResponseModel\",\n    \"Instruct\",\n    \"Reason\",\n)"
+      "__all__ = (\n    \"ActionRequestModel\",\n    \"ActionResponseModel\",\n    \"Reason\",\n)"
     ],
     "lionagi/operations/flow.py": [
       "__all__ = (\"Flow\", \"FlowEvent\", \"streamed\")"
@@ -110,7 +110,6 @@
     "lionagi/operations/fields.py": [
       "ActionRequestModel",
       "ActionResponseModel",
-      "Instruct",
       "Reason"
     ],
     "lionagi/operations/flow.py": [

@@ -9,7 +9,6 @@ import pytest
 
 from lionagi import Branch
 from lionagi.operations import react
-from lionagi.operations.fields import Instruct
 from lionagi.testing import TestBranch
 
 ROUND = '{"analysis": "a", "extension_needed": false}'
@@ -20,19 +19,25 @@ def a_branch():
     return TestBranch.from_responses([{"type": "text", "content": one} for one in (ROUND, ANSWER)])
 
 
-@pytest.mark.parametrize("kind", [Instruct, dict])
-async def test_an_instruct_is_what_the_model_is_asked(kind):
-    given = kind(instruction="count the ships", guidance="be exact", context={"port": "Oslo"})
+async def test_the_task_is_what_the_model_is_asked():
+    given = dict(instruction="count the ships", guidance="be exact", context={"port": "Oslo"})
     branch = a_branch()
-    assert await branch.ReAct(instruct=given) == "done"
+    assert await branch.ReAct(**given) == "done"
     first, last = (str(call.payload["messages"]) for call in TestBranch.calls(branch))
     assert "count the ships" in first and "be exact" in first and "Oslo" in first
     assert "count the ships" in last
 
     branch = a_branch()
-    said = [one async for one in branch.ReActStream(instruct=given)]
+    said = [one async for one in branch.ReActStream(**given)]
     assert said[-1].answer == "done"
     assert "count the ships" in branch.messages[0].content.instruction
+
+
+async def test_a_task_in_one_object_is_refused_before_a_model_is_asked():
+    branch = a_branch()
+    with pytest.raises(TypeError, match="instruction=, guidance= and context="):
+        await branch.ReAct({"instruction": "count the ships"})
+    assert TestBranch.calls(branch) == [] and branch.messages == ()
 
 
 async def test_the_answer_may_skip_its_validation():

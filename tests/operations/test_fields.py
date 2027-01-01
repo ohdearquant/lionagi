@@ -1,7 +1,7 @@
 # Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for lionagi.operations.fields: Instruct.handle, ActionRequestModel.create and lists of the forms."""
+"""Tests for lionagi.operations.fields: ActionRequestModel.create and lists of the forms."""
 
 import pytest
 from pydantic import BaseModel
@@ -11,72 +11,8 @@ from lionagi.operations._forms import _listed
 from lionagi.operations.fields import (
     ActionRequestModel,
     ActionResponseModel,
-    Instruct,
     Reason,
 )
-
-# Instruct.handle — lines 119-137
-
-
-class TestInstructHandle:
-    def test_handle_none_instruct_with_instruction_override(self):
-        """`instruct=None` creates empty dict and applies instruction override."""
-        result = Instruct.handle(instruct=None, instruction="do something")
-        assert isinstance(result, Instruct)
-        assert result.instruction == "do something"
-
-    def test_handle_instruct_object_is_converted_to_dict(self):
-        """`instruct=Instruct(...)` is converted via to_dict before overrides apply."""
-        base = Instruct(instruction="original", guidance="base guide")
-        result = Instruct.handle(instruct=base, instruction="overridden")
-        assert result.instruction == "overridden"
-        # guidance from the original Instruct object is preserved
-        assert result.guidance == "base guide"
-
-    def test_handle_instruct_dict_passed_directly(self):
-        """Plain dict passed as instruct is used as-is for overrides."""
-        result = Instruct.handle(instruct={"instruction": "old"}, instruction="new")
-        assert result.instruction == "new"
-
-    def test_handle_none_sentinel_values_are_excluded(self):
-        """None overrides are treated as sentinels and do NOT overwrite existing keys."""
-        result = Instruct.handle(
-            instruct={"instruction": "keep"},
-            instruction=None,
-            guidance=None,
-        )
-        # None is a sentinel → excluded; original instruction is preserved
-        assert result.instruction == "keep"
-
-    def test_handle_empty_overrides_are_omitted_but_false_is_explicit(self):
-        result = Instruct.handle(
-            instruct={"instruction": "keep", "reason": True},
-            instruction="",
-            reason=False,
-        )
-
-        assert result.instruction == "keep"
-        assert result.reason is False
-
-    def test_handle_all_overrides_applied(self):
-        """All non-sentinel overrides populate the returned Instruct."""
-        result = Instruct.handle(
-            instruct=None,
-            instruction="task",
-            guidance="guide",
-            context="ctx",
-            reason=True,
-        )
-        assert result.instruction == "task"
-        assert result.guidance == "guide"
-        assert result.context == "ctx"
-        assert result.reason is True
-
-    def test_handle_returns_instruct_instance(self):
-        """Return value is always an Instruct object."""
-        result = Instruct.handle()
-        assert isinstance(result, Instruct)
-
 
 # ActionRequestModel.create — lines 235-297
 
@@ -160,11 +96,6 @@ class TestActionRequestModelCreate:
     ("first", "duplicate", "distinct"),
     [
         (
-            Instruct(instruction="first"),
-            Instruct(instruction="first"),
-            Instruct(instruction="second"),
-        ),
-        (
             ActionRequestModel(function="f", arguments={"value": 1}),
             ActionRequestModel(function="f", arguments={"value": 1}),
             ActionRequestModel(function="f", arguments={"value": 2}),
@@ -192,6 +123,5 @@ def test_what_the_module_offers():
     assert set(fields.__all__) == {
         "ActionRequestModel",
         "ActionResponseModel",
-        "Instruct",
         "Reason",
     }

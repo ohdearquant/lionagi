@@ -40,7 +40,7 @@ if TYPE_CHECKING:
     from pandas import DataFrame
 
     from lionagi.ln import AlcallParams
-    from lionagi.operations.fields import ActionResponseModel, Instruct
+    from lionagi.operations.fields import ActionResponseModel
     from lionagi.protocols.action.lion_tool import LionTool
     from lionagi.protocols.action.tool import FuncTool, Tool, ToolRef
     from lionagi.protocols.context_providers import ContextProviderRegistry, ProviderReport
@@ -781,7 +781,6 @@ class Branch(Element):
     async def operate(
         self,
         *,
-        instruct: Instruct | dict[str, Any] | None = None,
         instruction: Instruction | JsonValue = None,
         guidance: JsonValue = None,
         context: JsonValue = None,
@@ -825,12 +824,10 @@ class Branch(Element):
 
         from ._operation import operation
 
-        asked = _asked_of(instruct, instruction)
-        return await operation(self, "operate", asked, lambda: operate(**given))
+        return await operation(self, "operate", instruction, lambda: operate(**given))
 
     async def ReAct(  # noqa: N802
         self,
-        instruct: Instruct | dict[str, Any] | None = None,
         instruction: Instruction | JsonValue = None,
         guidance: JsonValue = None,
         context: JsonValue = None,
@@ -867,12 +864,10 @@ class Branch(Element):
 
         from ._operation import operation
 
-        asked = _asked_of(instruct, instruction)
-        return await operation(self, "ReAct", asked, lambda: ReAct(**given))
+        return await operation(self, "ReAct", instruction, lambda: ReAct(**given))
 
     async def ReActStream(  # noqa: N802
         self,
-        instruct: Instruct | dict[str, Any] | None = None,
         instruction: Instruction | JsonValue = None,
         guidance: JsonValue = None,
         context: JsonValue = None,
@@ -903,8 +898,7 @@ class Branch(Element):
 
         from ._operation import streamed
 
-        asked = _asked_of(instruct, instruction)
-        made = streamed(self, "ReActStream", asked, lambda: ReActStream(**given))
+        made = streamed(self, "ReActStream", instruction, lambda: ReActStream(**given))
         async with aclosing(made) as said:
             async for item in said:
                 yield item
@@ -915,9 +909,3 @@ def _arguments(given: dict[str, Any]) -> dict[str, Any]:
     stands for. Any other keyword is one of its `options`, so none is taken for an argument of the operation."""
     names = {"self": "branch", "kwargs": "options"}
     return {names.get(name, name): value for name, value in given.items()}
-
-
-def _asked_of(instruct: Instruct | dict[str, Any] | None, instruction: Any) -> Any:
-    if isinstance(instruct, dict):
-        return instruction or instruct.get("instruction")
-    return instruction or getattr(instruct, "instruction", None)

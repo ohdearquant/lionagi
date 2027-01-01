@@ -6,12 +6,11 @@ from __future__ import annotations
 import logging
 import re
 from decimal import Decimal
-from typing import Any, Literal
+from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from lionagi.ln import extract_json, to_dict, to_list
-from lionagi.ln.types._sentinel import _says_nothing
 
 logger = logging.getLogger(__name__)
 
@@ -24,119 +23,6 @@ _FORM = ConfigDict(
     use_enum_values=True,
     validate_default=True,
 )
-
-
-class Instruct(BaseModel):
-    """Model for defining instruction parameters and execution requirements."""
-
-    model_config = _FORM
-
-    instruction: str | None = Field(
-        None,
-        description=(
-            "A clear, actionable task definition. Specify:\n"
-            "1) The primary goal or objective\n"
-            "2) Key success criteria or constraints\n"
-            "\n"
-            "Guidelines:\n"
-            "- Start with a direct action verb (e.g., 'Analyze', 'Generate', 'Create')\n"
-            "- Include scope, boundaries, or constraints\n"
-            "- Provide success criteria if relevant\n"
-            "- For complex tasks, break them into logical steps"
-        ),
-    )
-
-    guidance: JsonValue | None = Field(
-        None,
-        description=(
-            "Strategic direction and constraints for executing the task. "
-            "Include:\n"
-            "1) Preferred methods or frameworks\n"
-            "2) Quality benchmarks (e.g., speed, clarity)\n"
-            "3) Resource or environmental constraints\n"
-            "4) Relevant compliance or standards\n"
-            "Use None if no special guidance."
-        ),
-    )
-
-    context: JsonValue | None = Field(
-        None,
-        description=(
-            "Background information and current-state data needed for the task. "
-            "Should be:\n"
-            "1) Directly relevant\n"
-            "2) Sufficient to perform the task\n"
-            "3) Free of extraneous detail\n"
-            "Include environment, prior outcomes, system states, or dependencies. "
-            "Use None if no additional context is needed."
-        ),
-    )
-
-    reason: bool | None = Field(
-        None,
-        description=(
-            "Include a thoughtful explanation of decisions, trade-offs, "
-            "and insights. Encourage deeper introspection on why certain "
-            "choices were made, potential alternatives, and how confidence "
-            "was shaped. If not needed, set to None."
-        ),
-    )
-    actions: bool | None = Field(
-        None,
-        description=(
-            "Controls execution mode. "
-            "True: Execute specified actions. "
-            "False: Analysis/recommendations only. "
-            "None: Contextual execution."
-        ),
-    )
-
-    action_strategy: Literal["sequential", "concurrent"] | None = Field(
-        None,
-        description="Action strategy to use for executing actions. Default "
-        "is 'concurrent'. Only provide for if actions are enabled.",
-    )
-
-    @field_validator("instruction", "guidance", "context", mode="before")
-    def _validate_instruction(cls, v):
-        from lionagi.libs.validate.common_field_validators import (
-            validate_nullable_jsonvalue_field,
-        )
-
-        return validate_nullable_jsonvalue_field(cls, v)
-
-    @field_validator("reason", "actions", mode="before")
-    def _validate_reason(cls, v):
-        from lionagi.libs.validate.common_field_validators import validate_boolean_field
-
-        return validate_boolean_field(cls, v)
-
-    @field_validator("action_strategy", mode="before")
-    def _validate_action_strategy(cls, v):
-        if v not in ["batch", "sequential", "concurrent"]:
-            return "concurrent"
-        return v
-
-    @classmethod
-    def handle(
-        cls,
-        instruct: Instruct | dict | None = None,
-        instruction: str | None = None,
-        guidance: JsonValue | None = None,
-        context: JsonValue | None = None,
-        reason: bool | None = None,
-    ):
-        if isinstance(instruct, Instruct):
-            instruct = instruct.model_dump()
-
-        overrides = {
-            "instruction": instruction,
-            "guidance": guidance,
-            "context": context,
-            "reason": reason,
-        }
-        given = {k: v for k, v in overrides.items() if not _says_nothing(v, none=True, empty=True)}
-        return cls.model_validate({**(instruct or {}), **given})
 
 
 # `0.8`, `80%` or `4/5`, and last what makes it a complex number; `inf` and `nan` are numbers too
@@ -302,6 +188,5 @@ class ActionResponseModel(BaseModel):
 __all__ = (
     "ActionRequestModel",
     "ActionResponseModel",
-    "Instruct",
     "Reason",
 )

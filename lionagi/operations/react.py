@@ -24,7 +24,7 @@ from lionagi.protocols.messages._context import _react_context
 from ._forms import MayReason
 from ._guards import refuse_operable, refuse_removed, refuse_schema
 from ._unrecorded import unrecorded
-from .fields import _FORM, Instruct
+from .fields import _FORM
 from .operate import operate
 
 if TYPE_CHECKING:
@@ -206,7 +206,6 @@ async def ReAct(  # noqa: N802
 async def ReActStream(  # noqa: N802
     branch: Branch,
     *,
-    instruct: Instruct | dict[str, Any] | None = None,
     instruction: Instruction | JsonValue = None,
     guidance: JsonValue = None,
     context: JsonValue = None,
@@ -236,11 +235,15 @@ async def ReActStream(  # noqa: N802
     refuse_operable(response_format)  # now, and not when the rounds are over
     refuse_operable(final_format)
     refuse_schema(final_format)
-    task = instruct.model_dump() if isinstance(instruct, Instruct) else dict(instruct or {})
-    loose = {"instruction": instruction, "guidance": guidance, "context": context}
-    task |= {name: value for name, value in loose.items() if value is not None}
-    instruction, guidance = task.get("instruction", str(task)), task.get("guidance")
-    context = task.get("context")
+    if isinstance(
+        instruction, Mapping
+    ):  # the first argument of 1.x was one object with the whole task
+        raise TypeError(
+            "ReAct() takes the task as instruction=, guidance= and context=, and not in one object"
+        )
+    if instruction is None:
+        said = {"guidance": guidance, "context": context}
+        instruction = str({name: value for name, value in said.items() if value is not None})
     model = named(analysis_model, made=True) or branch.chat_model
     if max_extensions and max_extensions > _MOST_ROUNDS:
         logger.warning("max_extensions should not exceed 100; defaulting to 100.")

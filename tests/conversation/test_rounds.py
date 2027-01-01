@@ -13,7 +13,6 @@ from lionagi.conversation import Branch
 from lionagi.conversation._operation import streamed
 from lionagi.conversation.model import iModel
 from lionagi.ln import AlcallParams
-from lionagi.operations.fields import Instruct
 from lionagi.operations.react import ReActAnalysis
 from lionagi.runtime.runstore import StoreError
 from lionagi.runtime.spec import spec_name
@@ -80,34 +79,11 @@ async def test_operate_asks_and_returns_what_1x_does(asked, answers, holds):
     assert len(messages) == 2 + len(sent) == 2 + len(answers)
 
 
-async def test_an_operation_may_be_asked_in_one_object():
-    async def ask(branch):
-        await branch.operate(instruct={"instruction": "one", "guidance": "Be brief."})
-        asked = {"instruct": {"instruction": "two"}, "include_token_usage_to_model": False}
-        return await branch.ReAct(**asked)
-
-    got, sent, _ = await as_in_1x(ask, "an answer", says("look"), DONE, form=True)
-    assert got == "done" and "Be brief." in str(sent[0]) and len(sent) == 3
-    b = New("an answer").branch
-    await b.operate(instruct={"instruction": "one"})
-    assert (await b.actor.store.history(b.messages[-1].metadata["run"]))[0].content.endswith("one")
-
-
-@pytest.mark.parametrize("instruct", [{"instruction": "one"}, Instruct(instruction="one")])
-async def test_the_run_says_what_was_asked_in_one_object(instruct):
+@pytest.mark.parametrize("name", ["operate", "ReAct"])
+async def test_the_run_says_what_was_asked(name):
     store = Kept()
-    await New("an answer", store=store).branch.operate(instruct=instruct)
-    assert (await store.history(store.opened[0]))[0].content == "one"
-
-
-@pytest.mark.parametrize("name", ["instruction", "guidance", "context"])
-async def test_what_is_given_beside_an_instruct_wins(name):
-    own = {"instruction": "own task", "guidance": "own guide", "context": "own facts"}
-    made = New("an answer")
-    await made.branch.operate(instruct=own, **{name: "said beside"})
-    shown = str(made.sent[0])
-    assert "said beside" in shown and own.pop(name) not in shown
-    assert all(text in shown for text in own.values())
+    await getattr(New(says("a"), DONE, store=store).branch, name)(instruction="one")
+    assert (await store.history(store.opened[0]))[0].content.startswith("one")
 
 
 async def test_react_may_be_given_no_instruction():
@@ -405,6 +381,7 @@ async def test_a_command_line_agent_is_asked_as_any_other_model(monkeypatch):
         ("request_model", Cat, "name the form as response_format"),
         ("operative_model", Cat, "name the form as response_format"),
         ("imodel", "openai/m", "it is chat_model="),
+        ("instruct", {"instruction": "one"}, "instruction=, guidance= and context="),
         ("middle", len, "call a function of your own"),
         ("interpret", True, "ask for a clearer prompt with `chat`"),
         ("interpret_model", "openai/m", "ask for a clearer prompt with `chat`"),

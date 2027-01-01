@@ -40,7 +40,6 @@ MUTATION_CASES = [
     (InstructionContent, InstructionContent, "instruction", None, "changed"),
     (SystemContent, SystemContent, "system_message", "before", "after"),
     (FunctionSchema, lambda: FunctionSchema(name="before"), "name", "before", "after"),
-    (fields.Instruct, fields.Instruct, "instruction", None, "changed"),
     (fields.Reason, fields.Reason, "title", None, "changed"),
     (fields.ActionRequestModel, fields.ActionRequestModel, "function", None, "changed"),
     (fields.ActionResponseModel, fields.ActionResponseModel, "output", None, "changed"),
@@ -149,7 +148,6 @@ def test_message_generated_equality_remains_in_force():
 @pytest.mark.parametrize(
     "value",
     [
-        fields.Instruct(instruction="work"),
         fields.Reason(title="reason"),
         fields.ActionRequestModel(function="f", arguments={"n": 1}),
         fields.ActionResponseModel(function="f", output={"n": 1}),

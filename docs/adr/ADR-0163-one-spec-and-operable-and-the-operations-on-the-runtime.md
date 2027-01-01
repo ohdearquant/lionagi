@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Kind**: Aspirational
-- **Implementation-status**: implemented; the branch `release/1.x` warns of the names in D7 and in Amendments 1 and 3
+- **Implementation-status**: implemented; the branch `release/1.x` warns of the names in D7 and in Amendments 1, 3 and 4
 - **Area**: operations
 - **Date**: 2026-12-30
 - **Relations**: amends [ADR-0159](ADR-0159-the-operations-and-a-flow-over-the-runtime.md) D1, D2, D3, D10 and Amendment 11,
@@ -94,8 +94,8 @@ await branch.operate(
 - The settings (`model_config`) of the answer are those of `response_format`. Those of an added class are not taken over: with plain
   inheritance an added class that forbids unknown keys would make the whole answer refuse them.
 - Anything that is no pydantic class is a `TypeError` before a model is called, as today. The error says what to write.
-- What `reason=` and `actions=` add is declared the same way. `lionagi.operations.fields` keeps the forms (`Instruct`, `Reason`,
-  `ActionRequestModel`, `ActionResponseModel`). `get_default_field` and the constants made with it leave, because what they return is a
+- What `reason=` and `actions=` add is declared the same way. `lionagi.operations.fields` keeps the forms (`Reason`,
+  `ActionRequestModel`, `ActionResponseModel`; `Instruct` leaves, Amendment 4). `get_default_field` and the constants made with it leave, because what they return is a
   `Spec` of the pair that goes.
 
 ### D3: a command with fewer fields is a class of its own
@@ -109,7 +109,7 @@ second handler. This stays. No program has asked for more, and a class says plai
 and what they raise. `Branch.operate` returns an instance of the class given as `response_format`, with `reason`, the declared fields and
 the action fields beside its own when they were asked for.
 
-Three things are excepted. Each has a row in the guide, and a release of 1.x warns of it first (D7):
+Three things are excepted, and `instruct=` (Amendment 4). Each has a row in the guide, and a release of 1.x warns of it first (D7):
 
 | Argument | In 1.x | In 2.0 |
 | --- | --- | --- |
@@ -455,3 +455,28 @@ Five base classes of the private module `lionagi.protocols._concepts` that no co
 
 - **Violated when**: a module of `lionagi.protocols` imports from `lionagi.operations`, or the text shown for a form differs from that of 1.x.
 - **Tests**: `tests/conversation/test_imports.py`, `tests/protocols/messages/test_response_format_fence.py`, `tests/conversation/test_state.py`.
+
+## Amendment 4 (2027-01-01): `instruct=` and `Instruct` leave
+
+**What was there.** `operate`, `ReAct` and `ReActStream` took a task in two ways: as `instruction=`, `guidance=` and `context=`, or as one `Instruct`
+with the same three in it. The object was there so that a model could write the next step as one and the program could hand it on. The two ways did not
+agree. `operate` read the object and nothing beside it, and `ReAct` let what stood beside it win. A flow adds the results of earlier operations to
+`context`, so with an object `operate` lost those results, and `ReAct` lost the context in the object.
+
+**D12. A task is given as `instruction=`, `guidance=` and `context=`, and in no other way.** A model that plans the next step writes it in a class of the
+program's own, with the fields that program needs, and the program passes them by name. In a run with tools the model starts the next step itself, as a
+command.
+
+| Name | Use instead |
+| --- | --- |
+| `instruct=` of `operate`, `ReAct`, `ReActStream` | `instruction=`, `guidance=`, `context=`; for `operate` also `reason=`, `actions=` and `action_strategy=` |
+| `Instruct` of `lionagi.operations.fields` | a pydantic class of your own |
+| `validate_boolean_field`, `validate_nullable_jsonvalue_field`, `validate_boolean` of `lionagi.libs.validate`, which only `Instruct` used | a field of type `bool` or `JsonValue` |
+
+Each has a row in the guide, and a release of 1.x warns of it before the final 2.0.0 (ADR-0145 D3). What a model is sent for a task given by name does not
+change. ADR-0022 describes `Instruct` as 1.x has it.
+
+- **Violated when**: an operation takes a task in an object, or passes `instruct` to a provider. It is a `TypeError` that says what to give.
+- **Tests**: `tests/conversation/test_rounds.py`, `tests/operations/test_arguments_of_react.py`, and the example in the guide.
+
+**Rejected**: one rule for the object and what stands beside it. It would mend the flow, and leave two ways to say one thing.
