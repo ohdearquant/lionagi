@@ -854,6 +854,9 @@ async def test_closing_the_run_ends_a_command_line_agents_turn(monkeypatch):
     )
     await asyncio.wait_for(run.aclose(), 5)
     assert agent.ended == ["cut"] and made == []
+    asked, answered = branch.actor.bus.events("model.")
+    assert (asked.kind, answered.kind) == ("model.asked", "model.answered")
+    assert (answered.payload["status"], answered.payload["error"]) == ("error", "CancelledError")
     assert await store.outcomes() == ["stopped"]
     assert await asyncio.wait_for(branch.chat("Again"), 5) == "because"
 
