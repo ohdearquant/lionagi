@@ -10,8 +10,8 @@
 - **Area**: session-branch
 - **Date**: 2026-12-25
 - **Relations**: decides step 4 of [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) D6, under its
-  D4; implements [ADR-0145](ADR-0145-lionagi-2-0-0-compatibility.md) D4 and D5 for `chat`, and adds
-  rows to its D1; amends [ADR-0149](ADR-0149-the-run.md) D1, [ADR-0151](ADR-0151-the-language.md) C1
+  D4; takes the place of [ADR-0145](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0145-lionagi-2-0-0-compatibility.md)
+  D4 and D5 for `chat`; amends [ADR-0149](ADR-0149-the-run.md) D1, [ADR-0151](ADR-0151-the-language.md) C1
   and C5, [ADR-0153](ADR-0153-the-notification.md) and the store protocol of ADR-0147 D2; narrows
   [ADR-0157](ADR-0157-backends-and-integrations-on-the-runtime.md) D9's row for `iModel` and answers
   its D3 on where native tool calling is chosen; depends on
@@ -24,7 +24,7 @@ D9's rows came from reading the code. For the warnings a test, which left with
 the 1.x classes, compared the classes themselves: every public name and argument, every provider and endpoint of the
 1.x catalog, every option of a command-line agent, and the kinds of address a program may give. It failed when
 2.0.0 refused something and 1.x did not say so, and when 1.x warned of something 2.0.0 takes. It found the losses
-below, which are added to D9 on the same terms: 1.6.0, the next 1.x release, warns of each before 2.0.0 is out.
+below, which are added to D9. 1.6.0 warns of each.
 
 | Removed in 2.0.0 | Use instead | 1.6.0 warns |
 |---|---|---|
@@ -90,7 +90,7 @@ Both changes come from the maintainer's request of 2027-01-01 to remove the cons
 ## Context
 
 ADR-0147 D4 keeps `Branch` and `Session` as the public API of lionagi 2, over the runtime: an
-operation is a run. ADR-0145 D4 already says what an independent `chat` is in 2.0.0: one Run per
+operation is a run. What an independent `chat` is in 2.0.0 was decided before: one Run per
 admission, one chat at a time on a Branch, and the next chat replays the Branch's conversation into a
 new Run. The runtime of step 2 and the backends of step 3 exist. This record decides what is still
 open between them, starting from three things measured at commit
@@ -141,7 +141,7 @@ Until the change that prepares the 2.0.0 candidate, `lionagi.Branch`, `lionagi.S
 `lionagi.iModel` stay the 1.x classes, `import lionagi` loads neither the new package nor the runtime,
 and the hub runs on the 1.x classes unchanged. That change points the public names, and the module
 paths they are documented under, at the new classes, and removes the 1.x implementations with
-everything ADR-0145 D6 item 3 removes. The hub imports the 1.x `Branch` and `Session`, so it leaves
+the compatibility names beside them. The hub imports the 1.x `Branch` and `Session`, so it leaves
 the main line no later than that change (ADR-0147 D5).
 
 Step 4 lands in five parts, each its own change or series:
@@ -190,15 +190,14 @@ a run's record to the Branch's messages.
 
 The message types stay the public types of `lionagi.protocols.messages`. No backend sees them
 (ADR-0157 D9). `chat` adds no message to the Branch. `chat_and_record` adds the instruction and then
-the answer, once, after the run succeeded, through the path that tells the Branch's observers
-(ADR-0145 D4).
+the answer, once, after the run succeeded, through the path that tells the Branch's observers.
 
 ### D4: one admission, one run, and an ending that says what happened
 
-ADR-0145 D4's order is kept as written: wait for the Branch, check the requested store, admit, create
+The order of a `chat` is: wait for the Branch, check the requested store, admit, create
 the Run, compile, execute, record, release the Branch. Three points of it need the runtime:
 
-- **The repository** of ADR-0145 D4 and D5 is the runtime's store protocol (ADR-0147 D2). A Branch
+- **Where runs are kept** is the runtime's store protocol (ADR-0147 D2). A Branch
   given no store has a private in-memory one. A Branch given a store checks it before the chat is
   admitted, and a store that is missing or refuses is an error, never a fall back to memory.
 - **Compilation after creation.** `Actor.run` replays its history before it opens the run's row, so a
@@ -270,7 +269,7 @@ out, it is the provider and model of the settings, as today.
 - The arguments `provider`, `model`, `api_key`, `base_url`, `endpoint` and `max_input_tokens` keep
   their meaning. `api_key` is the key or the name of the environment variable holding it, and becomes a
   credential provider (ADR-0157 D5). `base_url` for a server the catalog does not name needs
-  `openai_compatible=True` (ADR-0145 D1). A key is never serialized or shown.
+  `openai_compatible=True`. A key is never serialized or shown.
 - Request options, given to `iModel` or to one `chat`, are the backend's own settings where it has one
   of that name. Any other is sent as a field of the request, as 1.x does. Each HTTP backend gains
   `extra` for this and refuses a name it writes itself, such as `messages`. A command-line backend has
@@ -285,7 +284,7 @@ out, it is the provider and model of the settings, as today.
 2.0.0 stops selecting the endpoint, and advises `provider_catalog=` built from the hub's manifest, or
 an `Endpoint`. Both were right for a 2.0 made of the 1.x service layer. In lionagi 2 the catalog is the
 core's own, so the name resolves with no argument, and it holds neither the hub's manifest nor
-`Endpoint`. What ADR-0145 D1 removes stays removed: the hub is never searched for a provider, and a
+`Endpoint`. The hub is never searched for a provider, and a
 plugin adds none by itself. The next 1.x release says this in place of the present text, and warns a
 caller who passes `provider_catalog=` or an `Endpoint`. **Amended by Amendment 1:** a caller who passes
 neither is told nothing.
@@ -368,9 +367,8 @@ How the ones with a counterpart in the runtime are carried:
    messages the new compile sends equal the ones 1.x compiles. When the 1.x compile is removed, a
    recorded set of the same cases takes its place.
 2. **One suite, two classes.** The 1.x tests of `chat`, `chat_and_record`, messages, cloning and
-   serialization run against both classes from one body. A case that must differ names its row in D9
-   or in ADR-0145 D1.
-3. **ADR-0145 D4's own cases**: independent calls that overlap, a nested call, a cancellation while
+   serialization run against both classes from one body. A case that must differ names its row in D9.
+3. **The cases of D4**: independent calls that overlap, a nested call, a cancellation while
    waiting, a failed compile and a call after a finished one, counting runs created, terminal writes,
    messages and observer notices separately.
 4. **The limits of D5 and D8**: the growth of the in-memory and the SQLite store over 400 chats; the
@@ -397,7 +395,7 @@ How the ones with a counterpart in the runtime are carried:
 
 - **Send a chat what every run sends.** One rendering for everything, and no third language. It costs
   about 2,800 characters on each request of every chat (P1), tells the model of commands a chat does
-  not run, and changes the prompt of every 1.x program, which ADR-0145 D1 does not list as a loss.
+  not run, and changes the prompt of every 1.x program, which D9 does not list as a loss.
 - **Leave the runtime alone and rewrite the view in a wrapper around the backend.** The record would
   then hold notifications the model never saw and miss how it was shown the rest, and the wrapper
   would have to undo labels by reading text.

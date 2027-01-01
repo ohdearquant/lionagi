@@ -11,9 +11,9 @@
 - **Relations**: supersedes [ADR-0125](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0125-bringing-the-lion1-runtime-into-lionagi.md) D1, D2,
   D6 (the Python floor) and its rejected alternative "lion1 replaces lionagi as its next major version"; keeps ADR-0125 D5
   (no store binary, SQLite by default, external stores as adapters) and D8 (one set of design
-  records). Changes the scope of [ADR-0145](ADR-0145-lionagi-2-0-0-compatibility.md): its removals
-  and its D2 mapping and converter become the compatibility part of this plan, and its D5 to D7 are
-  decided here.
+  records). Takes the place of [ADR-0145](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0145-lionagi-2-0-0-compatibility.md) on
+  this line: what it removes is part of this plan, its D5 to D7 are decided here, and its mapping and converter of saved data stay
+  in 1.x
 
 ## Amendment 3 (2026-12-31): the names that said something else
 
@@ -28,8 +28,7 @@ No release on PyPI has had the first name, so nothing is kept under it and 1.x w
 `lionagi._errors` has the errors that 2.0 raises and no others. These leave: `RateLimitError`, `ProviderStreamError`, `CredentialMissingError`,
 `ValidationError`, `TimeoutError`, `ResourceError`, `ObservationError`, `ExistsError` with its other name `ItemExistsError`, and
 `LionError.from_value`. Nothing in 2.0 raised one, so a program that caught it caught nothing and was not told. A failed call of a model is an
-`ExecutionError`, and its `details["status"]` is the HTTP status when a server refused it. The guide says so, and a release of 1.x warns of each
-name before the final 2.0.0 (ADR-0145 D3).
+`ExecutionError`, and its `details["status"]` is the HTTP status when a server refused it. The guide says so.
 
 - **Violated when**: a store of runs has the name of something else in `lionagi`, or `lionagi._errors` has an error that nothing in the
   package raises or stands on.
@@ -179,8 +178,8 @@ Alternatives considered for this step:
 ADR-0125 chose to bring lion1 into lionagi one concept at a time, by changing the lionagi construct
 that already owned each concept, in seven ordered steps. None of the seven steps has started. The
 work since then moved code out of the core package rather than changing how it works: the hub
-package (ADR-0136), the CLI and Studio moves (ADR-0138, ADR-0139), and the 2.0.0 compatibility plan
-(ADR-0145), which is mostly the removal of compatibility names.
+package (ADR-0136), the CLI and Studio moves (ADR-0138, ADR-0139), and a compatibility plan for 2.0.0,
+which is mostly the removal of compatibility names.
 
 The repository at the time of this record, counted in lines of Python:
 
@@ -266,9 +265,8 @@ looks like.
 
 `Branch`, `Session`, `operate`, `chat`, `parse`, `ReAct` and `flow` stay the public API of lionagi 2,
 reimplemented over the runtime: a `Branch` holds an actor and a record, an operation is a run, and a
-flow is runs connected by their outputs. Their 2.0 behavior is what ADR-0145 D4 states. A name with
-no place in the runtime is removed under ADR-0145 D1, D3 and the 1.5.0 warnings, never kept as a
-second implementation.
+flow is runs connected by their outputs. Their 2.0 behavior is what ADR-0158 and ADR-0159
+state. A name with no place in the runtime is removed, never kept as a second implementation.
 
 ### D5: what is ported, and what is not
 
@@ -305,9 +303,9 @@ record.
 2. The runtime moves into `lionagi` (D1).
 3. The model providers and the other integrations as the runtime's backends and handlers, with the
    credential provider interface and the backend conformance suite (D9).
-4. `Branch` and `Session` over the runtime, with ADR-0145's compatibility tests.
+4. `Branch` and `Session` over the runtime.
 5. `operate`, `flow` and the remaining operations.
-6. The release candidate and the converter (ADR-0145 D2).
+6. The release candidate.
 
 Each step opens with its own record or an amendment to this one, and lands as a series of changes
 with tests that exercise its failure modes.

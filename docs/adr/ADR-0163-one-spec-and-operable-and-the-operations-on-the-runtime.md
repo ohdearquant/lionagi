@@ -2,8 +2,7 @@
 
 - **Status**: Accepted
 - **Kind**: Aspirational
-- **Implementation-status**: implemented; the branch `release/1.x` warns of the names in D7 and in Amendments 1 and 3,
-  and a release of 1.x before the final 2.0.0 will warn of those in Amendment 4
+- **Implementation-status**: implemented
 - **Area**: operations
 - **Date**: 2026-12-30
 - **Relations**: amends [ADR-0159](ADR-0159-the-operations-and-a-flow-over-the-runtime.md) D1, D2, D3, D10 and Amendment 11,
@@ -110,7 +109,7 @@ second handler. This stays. No program has asked for more, and a class says plai
 and what they raise. `Branch.operate` returns an instance of the class given as `response_format`, with `reason`, the declared fields and
 the action fields beside its own when they were asked for.
 
-Three things are excepted, and `instruct=` (Amendment 4). Each has a row in the guide, and a release of 1.x warns of it first (D7):
+Three things are excepted, and `instruct=` (Amendment 4). Each has a row in the guide (D7):
 
 | Argument | In 1.x | In 2.0 |
 | --- | --- | --- |
@@ -202,7 +201,7 @@ Each turn is told to `on_turn`. The hooks around a call and around a request, `b
 | `lionagi.operations.operate.step.Step` | `operate(reason=, actions=, field_models=)` |
 | `lionagi.operations.schema.Structure` | a pydantic class as `response_format=`; `JsonStructure` leaves too (Amendment 3) |
 
-Amendment 1 adds to this list. Each has a row in the guide, and a release of 1.x warns of it before the final 2.0.0 (ADR-0145 D3). The prompt that asked a model to
+Amendment 1 adds to this list. Each has a row in the guide. The prompt that asked a model to
 reformat a text leaves with D5.
 
 ### D8: what is measured before `operate` changes
@@ -363,7 +362,7 @@ program writes that prompt better, for its own case.
 | `include_request_options=`, `include_processor_config=` of `Branch.to_dict` | leave them out; on the new runtime they had no effect |
 | the modules under the package of each operation, such as `lionagi.operations.operate.operate` | `lionagi.operations.operate` |
 
-Each has a row in the guide, and a release of 1.x warns of it before the final 2.0.0 (ADR-0145 D3).
+Each has a row in the guide.
 
 **What a model is sent does not change.** 317 calls of the operations were recorded before and after, with what each sent, returned, raised and
 kept. 305 are equal. The other twelve are meant:
@@ -449,7 +448,7 @@ its documentation said.
 | --- | --- |
 | `JsonStructure`, `structure=` of `InstructionContent` | `response_format=` with a pydantic class; `message.rendered` has the text, and `Branch.parse` reads an answer |
 
-It has a row in the guide, and a release of 1.x warns of it before the final 2.0.0 (ADR-0145 D3).
+It has a row in the guide.
 
 Five base classes of the private module `lionagi.protocols._concepts` that no code used leave too: `Observer`, `Manager`, `Sendable`, `Collective` and
 `Ordering`. A message is an `Element`, where ADR-0006 D1 and D6 made it `Sendable` also.
@@ -475,7 +474,7 @@ command. `instruction` may be any JSON value, and each operation shows the model
 | `Instruct` of `lionagi.operations.fields` | a pydantic class of your own |
 | `validate_boolean_field`, `validate_nullable_jsonvalue_field`, `validate_boolean` of `lionagi.libs.validate`, which only `Instruct` used | a field of type `bool` or `JsonValue` |
 
-Each has a row in the guide, and a release of 1.x warns of it before the final 2.0.0 (ADR-0145 D3). What a model is sent for a task given by name does not
+Each has a row in the guide. What a model is sent for a task given by name does not
 change. ADR-0022 describes `Instruct` as 1.x has it.
 
 - **Violated when**: an operation takes a task in an object, or passes `instruct` to a provider. It is a `TypeError` that says what to give.

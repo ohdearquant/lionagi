@@ -2,7 +2,7 @@
 
 - **Status**: Proposed
 - **Kind**: Aspirational
-- **Implementation-status**: partial: both steps of D9 are done. A release of 1.x that warns of the names in D7 and D8 is still to come
+- **Implementation-status**: implemented: both steps of D9 are done
 - **Area**: operations
 - **Date**: 2026-12-31
 - **Relations**: amends [ADR-0159](ADR-0159-the-operations-and-a-flow-over-the-runtime.md) D7 with Amendments 3 and 13,
@@ -11,8 +11,9 @@
   [ADR-0001](ADR-0001-element-identity-and-polymorphic-serialization-envelope.md) D3 and D4; on the 2.0 line takes the place of
   [ADR-0004](ADR-0004-directed-graph-structural-invariants.md),
   [ADR-0023](ADR-0023-dependency-aware-operation-graph-execution-kernel.md) and
-  [ADR-0033](ADR-0033-operation-graph-orchestration-boundary.md); keeps
-  [ADR-0145](ADR-0145-lionagi-2-0-0-compatibility.md) Amendment 3 as it is
+  [ADR-0033](ADR-0033-operation-graph-orchestration-boundary.md);
+  holds in D5 the rule of placement that [ADR-0145](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0145-lionagi-2-0-0-compatibility.md)
+  Amendment 3 decided
 
 ## Context
 
@@ -191,8 +192,11 @@ the base classes `Condition` and `Relational`.
 between, and has no public name of its own.
 
 1. It checks the operations (D2), opens the flow's row in the Session's store and holds the flow's Branch.
-2. It gives each operation its Branch, before any starts. The rules are those of ADR-0145 Amendment 3 and do not change. The clone of an operation
-   that inherits is filled when it starts. Any other clone holds the conversation as it was when the flow began, and that of an operation
+2. It gives each operation its Branch, once and before any starts, from the operations and `max_concurrent` and never from what happens to
+   overlap. An operation that names a Branch runs there. One that names none and waits for nothing runs on the flow's Branch when it is the
+   only one of its kind or `max_concurrent` is 1. Every other gets a clone of the flow's Branch: two or more that could run at once, and one that
+   waits for others. The Session holds the clones, and `operation_branches` in the result says which Branch each operation had.
+   The clone of an operation that inherits is filled when it starts. Any other clone holds the conversation as it was when the flow began, and that of an operation
    added later the conversation at that moment.
 3. Each operation is a task. It waits until all it depends on are over, decides whether it runs (gates, failures, `when`), waits for its turn
    on its Branch and for a place among `max_concurrent`, and runs as a step of the flow.
@@ -289,8 +293,7 @@ put into the next instruction. It becomes an entry of the context like any other
 | `EscalationRequest.blocking` | `urgency == "blocked"` |
 | `RelationError` | nothing raises it; a flow raises `OperationError` |
 
-Each has a row in the guide, and a release of 1.x warns of it before the final 2.0.0 (ADR-0145 D3). So does each argument of D7. The rows of the
-guide and the warnings of 1.6 that send a program to `Node`, `Graph` or `Edge` at a new path are changed as well, before that release.
+Each has a row in the guide, and so has each argument of D7.
 
 ### D9: order
 

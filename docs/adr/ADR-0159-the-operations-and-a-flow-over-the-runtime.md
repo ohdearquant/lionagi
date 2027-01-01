@@ -11,8 +11,9 @@
 - **Relations**: decides step 5 of [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) D6, under its
   D4, and the change that ends the 1.x implementation on the main line; amends
   [ADR-0158](ADR-0158-branch-and-session-over-the-runtime.md) D1 and D8,
-  [ADR-0149](ADR-0149-the-run.md) D1 and [ADR-0145](ADR-0145-lionagi-2-0-0-compatibility.md) D1 and D6,
-  and adds rows to ADR-0145 D1; carries out ADR-0145 Amendment 3; keeps
+  [ADR-0149](ADR-0149-the-run.md) D1; takes the place of
+  [ADR-0145](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0145-lionagi-2-0-0-compatibility.md)
+  D1 and D6; keeps
   [ADR-0022](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0022-composed-branch-operation-pipeline.md) and
   [ADR-0023](ADR-0023-dependency-aware-operation-graph-execution-kernel.md)
 
@@ -191,8 +192,7 @@ of its own. It now says each public name of the package and of its modules, at t
 keeps the paths `lionagi.service` and `lionagi.service.imodel` (D9) and is not said. A name that already warns when
 it is called, such as `create_mcp_tool`, is said there and not twice.
 
-**`CLIEndpoint` leaves in 2.0.0.** ADR-0145 D1 keeps it through 2.0.0, in a package that D1 of this record removes.
-This replaces that row: the warning names 2.0.0.
+**`CLIEndpoint` leaves in 2.0.0.** D1 of this record removes its package. The warning names 2.0.0.
 
 **Three more rows for D8**, on the terms of the others:
 
@@ -347,9 +347,7 @@ The public classes are imported from `lionagi`, any other name from the module t
 `Branch.from_dict` and `Session.from_dict` know that name, and `lionagi._class_registry` finds the class by its short
 name where the path is gone, so a collection that holds one loads too. Tests hold both.
 
-**The warning.** 2.0.0b1 is a pre-release that no default install reaches, and it goes without these paths before 1.x
-has warned of them. ADR-0145 D3 holds for the final 2.0.0: a 1.6.x released before the end of January 2027 warns of
-each path.
+**The warning.** 2.0 waits for no warning of 1.x ([ADR-0158](ADR-0158-branch-and-session-over-the-runtime.md) Amendment 3).
 
 ## Amendment 11 (2026-12-27): a field is a `Spec`, a form is a pydantic model
 
@@ -370,12 +368,10 @@ after it. 87 are equal, among them each one that `operate`, `Step` and `ReAct` m
 `get_default_field(kind, listable=True)`: for the two kinds that are lists already it gave a single value, and for
 `action_required` it raised. It gives a list now.
 
-**Records this changes.** ADR-0145 D1 kept `FieldModel` and `OperableModel` through 2.0.0, and no longer does. ADR-0119 D4
+**Records this changes.** `FieldModel` and `OperableModel` leave in 2.0.0. ADR-0119 D4
 kept `HashableModel` under its name, and ADR-0050 describes it and `Note`: both now hold for `DataClass`, `Params`, `Meta` and
 `Spec` only. Where ADR-0011, 0012, 0022 and 0086 show a form on `HashableModel` or `SchemaModel`, read `BaseModel`, and for
 `list[FieldModel | Spec]` read `list[Spec]`. In ADR-0023 the shared `Note` is a `dict`.
-
-**The warning** is that of Amendment 10: the same 1.6.x warns of these names.
 
 [ADR-0163](ADR-0163-one-spec-and-operable-and-the-operations-on-the-runtime.md) D1 and D2 propose that a field is declared with a
 pydantic class as well, and that this `Spec` leaves.
@@ -403,10 +399,7 @@ equal: each schema, and what each accepts and refuses.
 **Records this changes.** D1 kept the capabilities among the parts of `lionagi.session` that stay, and ADR-0158 step 4c kept
 them on `Branch`: neither holds. The capability contract in ADR-0016 D3 and the adapters of ADR-0050 D4 describe 1.x. In ADR-0050
 D3 and ADR-0119, for `PydanticSpecAdapter.create_model` read `Operable.create_model`. ADR-0002 and ADR-0129 name
-`Pile.adapt_to_async` as a holder that awaits under a lock: one such holder is left, `Session.asplit`. The PostgreSQL row of
-ADR-0145 D1 is void, because the hub is 1.x and a `Node` has no adapter to register.
-
-**The warning** is that of Amendment 10: the same 1.6.x warns of these names.
+`Pile.adapt_to_async` as a holder that awaits under a lock: one such holder is left, `Session.asplit`.
 
 ## Amendment 13 (2026-12-28): no operation with a name of the Branch, and no deadline in a flow
 
@@ -747,8 +740,8 @@ events and result (**Amendment 13:** the deferral leaves). What changes is where
   own, and that stays for a clone the caller makes. **Amended by Amendment 3:** until it joins a Session.
   A Branch the caller gave another store keeps it, and
   its runs there name the flow. **Amendment 3** says who hears what a clone says.
-- Placement is ADR-0145 Amendment 3's: two or more root operations that can run at the same time each get
-  a clone, and operations on one Branch run one at a time.
+- Placement: two or more root operations that can run at the same time each get
+  a clone, and operations on one Branch run one at a time. ADR-0164 D5 has the whole rule.
 - A flow is one admission on its Branch. An independent call on that Branch waits until the flow ends.
   The operations the flow runs there do not wait for the flow, and take turns among themselves.
 
@@ -756,10 +749,9 @@ events and result (**Amendment 13:** the deferral leaves). What changes is where
 refused). A registered function
 runs in an operation's scope, so what it asks a model is on its run.
 
-### D8: what a 1.x program loses, and the warning each loss owes
+### D8: what a 1.x program loses
 
-These rows are added to ADR-0145 D1 beside those of ADR-0158 D9, on the same terms: the next 1.x release
-warns of each, and the 2.0.0 candidate waits for that release. **Amendment 1** adds four rows,
+These rows stand beside those of ADR-0158 D9, on the same terms. **Amendment 1** adds four rows,
 **Amendment 4** four, **Amendment 5** three, **Amendment 7** one and **Amendment 8** two.
 
 | Removed in 2.0.0 | Use instead |
@@ -782,7 +774,7 @@ warns of each, and the 2.0.0 candidate waits for that release. **Amendment 1** a
 One change removes the 1.x implementation from the main line, after the 1.x release that carries every
 warning is out and the 1.x release branch holds everything the main line still has. It takes away:
 
-- the 1.x model layer of D1, and everything ADR-0145 D6 item 3 names;
+- the 1.x model layer of D1, and the compatibility names beside it;
 - the hub (`lionhub`), Studio and the editor extension, with their tests, workflows and documentation
   pages. ADR-0147 D5 leaves them in 1.x, where they are maintained;
 - the `li` command.
@@ -790,16 +782,15 @@ warning is out and the 1.x release branch holds everything the main line still h
 It points `lionagi.Branch`, `lionagi.Session`, `lionagi.iModel` and the module paths they are documented
 under at the new classes.
 
-ADR-0145 was written for a 2.0 published as two distributions. ADR-0147 D5 ended that, and this record
-draws the consequences for ADR-0145:
+2.0 was first planned as two distributions. ADR-0147 D5 ended that, and this is what follows from it:
 
-- **D6.** 2.0.0 is one distribution, `lionagi`, with no command. There is no hub distribution for it, so
+- **One distribution.** 2.0.0 is one distribution, `lionagi`, with no command. There is no hub distribution for it, so
   the requirements on a published pair, the `cli` extra and the matrix rows that name a hub or an extra
   are void. Four rows stay: a fresh 1.x install, a new 2.0 install, a plain upgrade from 1.x, which
   leaves no hub, Studio or `li` file behind, and a roll back. Of the seven conditions of ADR-0122, the
   import boundary, the wheel tests and the migration instructions stay. The others are about a second
   distribution.
-- **D1, extras.** `sqlite`, `postgres`, `mcp`, `studio`, `ollama`, `ruvector` and `ag2` installed what the
+- **Extras.** `sqlite`, `postgres`, `mcp`, `studio`, `ollama`, `ruvector` and `ag2` installed what the
   hub or the 1.x providers need, and nothing in 2.0 uses them. They are removed, not left empty: pip and
   uv then say that the extra does not exist and install the package, where an empty extra would say
   nothing. `rich`, `pandas`, `graph` and `xml` stay, and `all` is those four.
@@ -815,7 +806,7 @@ draws the consequences for ADR-0145:
    repairs and rounds, send the same requests on both classes. When the 1.x class is removed, a recorded
    set takes its place.
 2. **One suite, two classes.** The 1.x tests of the operations and of flows run against both classes. A
-   test that must differ names its row in D8, in ADR-0158 D9 or in ADR-0145.
+   test that must differ names its row in D8 or in ADR-0158 D9.
 3. **What is recorded**: one row for one operation, a step for each model turn, a RESULT for each tool
    call, and the right ending when a turn fails, a tool raises, a caller cancels or an iterator is closed
    early.
@@ -848,7 +839,7 @@ published is a beta.
 
 - **Make every operation an acting run of the runtime.** It is one mechanism and shorter prompts (P3). It
   changes what every existing program sends and how a model must answer, with no measurement that models
-  do as well, and ADR-0145 lists no such loss.
+  do as well, and D8 lists no such loss.
 - **Write the operations again in the new package.** The copy would have to be tested against the old one
   line by line to promise the same behavior, and P2 shows the old one already works.
 - **Replace the graph executor with the runtime's flow driver.** ADR-0156 D5's driver runs a file of

@@ -281,10 +281,6 @@ from the bus has none.
 | `LoopBreak` raised by a subscriber | `Branch.control(LoopDirective.BREAK)`, which raises it as today |
 | `lionagi/operations/act/_gate_arguments.py`, `lionagi/operations/_observe.py`, `lionagi/protocols/action/gate.py` | the actor |
 
-The row of [ADR-0145](ADR-0145-lionagi-2-0-0-compatibility.md) D1 on `bind_db_persistence` becomes void: it asks for an open store
-of the hub, and the hub is 1.x. The row on filtering events through a gate kept that until routes and subscribers could do
-the same; `on` with a pattern does.
-
 **Keeping events.** A program that wrote what the observer heard to a database had `bind_db_persistence`, and `persist_dropped`
 counted what was lost. A `store` does not take the place of that for events. It keeps the record of each run: the model
 calls, the tool calls with their results, and how it ended. A run whose record cannot be written fails (ADR-0149), so a loss is
@@ -299,8 +295,8 @@ A saved Session or Branch holds no observer, no hook and no event, so nothing in
    model call, the flow's node events. Both ways work at this commit, and the tests of the old one still pass.
 2. What D5 lists is deleted, with its tests. The guide gets a row for each name.
 
-Both are in 2.0.0b1. No warning is added in 2.x. A 1.6.x warns of the names, as ADR-0159
-Amendment 10 says for the others, before the final release.
+Both are in 2.0.0b1. No warning is added in 2.x, and 2.0 waits for none of 1.x
+([ADR-0158](ADR-0158-branch-and-session-over-the-runtime.md) Amendment 3).
 
 ## Required checks
 

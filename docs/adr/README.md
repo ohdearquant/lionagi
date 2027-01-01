@@ -166,8 +166,6 @@ its area block.
 - 0088-0089 — unused (0088 allocated to a substrates record from this gap; see below)
 - [ADR-0122](ADR-0122-feature-boundaries-and-optional-runtime-profiles.md) — Feature boundaries and
   optional runtime profiles (sequential number; see Numbering)
-- [ADR-0145](ADR-0145-lionagi-2-0-0-compatibility.md) LionAGI 2.0.0 compatibility and migration
-  (sequential number, see Numbering)
 - [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) lionagi 2 is built on the lion1 kernel,
   with storage behind an interface (sequential number, see Numbering)
 - [ADR-0165](ADR-0165-what-three-earlier-records-mean-for-2-0.md) — What the declaration, dispatch and
@@ -190,4 +188,4 @@ Their numbers stay taken. Each is at
 0080, 0081, 0082, 0083, 0086, 0087, 0090, 0091, 0093, 0094, 0095, 0104, 0105, 0106, 0107, 0108,
 0109, 0110, 0111, 0113, 0114, 0115, 0116, 0117, 0118, 0120, 0121, 0123, 0124, 0125, 0126, 0127,
 0128, 0129, 0130, 0131, 0132, 0133, 0134, 0135, 0136, 0137, 0138, 0139, 0140, 0141, 0142, 0143,
-0144.
+0144, 0145.

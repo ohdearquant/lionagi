@@ -697,7 +697,7 @@ Integrations:
 | telemetry | 3a | the envelope per call, written through the store and emitted on the bus; an exporter is a bus subscriber outside the core |
 | the tool and function-calling surface | 3d | the ADR-0011 and ADR-0013 rows above |
 | structured output | runtime, then 4 and 5 | the runtime already validates a run's output against the job's `emits` spec, on every backend (ADR-0150); a provider's own structured-output mode is not used, since it would make the output's validation depend on one provider (ADR-0147 D9); the `response_format` of `operate` and `parse` lands with them in steps 4 and 5 |
-| the message types users construct | 4 | `Instruction`, `System`, `AssistantResponse`, `ActionRequest` and `ActionResponse` map onto the runtime's record entries and view in the `Branch` layer, under ADR-0145 D2's mapping; no backend sees them |
+| the message types users construct | 4 | `Instruction`, `System`, `AssistantResponse`, `ActionRequest` and `ActionResponse` map onto the runtime's record entries and view in the `Branch` layer (ADR-0158 D3); no backend sees them |
 
 The lion1 records held for this step:
 

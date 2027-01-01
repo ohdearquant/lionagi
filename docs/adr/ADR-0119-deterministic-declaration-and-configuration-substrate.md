@@ -919,7 +919,7 @@ class of a program that set one got a `ValueError`.
 | `LazyInit` of `lionagi.ln`, which only these modules used | `functools.cache` |
 | `forget` of `BoundedLRUCache`, which only the cache of keys used | `weak_values=True`, which drops an entry with its value |
 
-They have rows in the guide, and a release of 1.x warns of the names and of `strict=` before the final 2.0.0 (ADR-0145 D3).
+They have rows in the guide.
 
 **What it costs.** Comparing two `Params` takes 0.2 microseconds where it took 21. A list of up to some hundred values without a hash is cleared of
 duplicates faster than before. Past that the pairs add up: 1,000 different dicts take 6 ms where they took 2, and 3,000 different `DataClass` values 0.6 s

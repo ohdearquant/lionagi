@@ -721,7 +721,7 @@ What of the other decisions holds on `main`:
 | D5, settings by feature | The features it names are on `release/1.x`. ADR-0165 D1 says where a registration is kept |
 | D6, the gates | The graph is D9. CI installs the package with no extra and imports its public parts. The probe of the effects of an import, `scripts/probe_import_effects.py`, was run by hand on one module at a time and is gone: the test named in D9 watches the package in its place, and the deeper modules are not watched one by one. A matrix of extras and a hash of a manifest are not planned |
 | D7, one distribution | Holds |
-| D8, compatibility | ADR-0145 says it for 2.0 |
+| D8, compatibility | The migration guide says it for 2.0, from ADR-0158 D9 and ADR-0159 D8 |
 
 The phases and the acceptance criteria are for the package of August 2026 and are not worked off on `main`.
 

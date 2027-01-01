@@ -220,7 +220,7 @@ class Flow:
 
     async def _place(self) -> None:
         """Gives each operation its Branch: the one it names, a clone of the flow's when it waits for others or
-        may run beside others, and else the flow's own (ADR-0145 Amendment 3)."""
+        may run beside others, and else the flow's own (ADR-0164 D5)."""
         first: list[Operation] = []
         after: list[Operation] = []
         for operation in self._operations.values():
