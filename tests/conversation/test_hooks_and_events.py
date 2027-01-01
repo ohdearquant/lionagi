@@ -585,7 +585,7 @@ async def test_a_run_tells_of_calls_that_no_tool_was_there_for():
     session = Session(default_branch=made.branch)
     await everything(made.branch.run("tidy", tools=True))
     settled = {e.payload["alias"]: e.payload for e in session.bus.events("command.settled")}
-    assert [settled[a]["reason"] for a in "ab"] == ["invalid", "unknown"]
+    assert (settled["delete"]["reason"], settled["b"]["reason"]) == ("invalid", "unknown")
     assert settled["c"]["name"] == "context.hide"
     requested = {
         e.payload["alias"]: e.payload["args"] for e in session.bus.events("command.requested")
@@ -603,7 +603,7 @@ async def test_a_run_tells_of_calls_that_no_tool_was_there_for():
         (["delete"], {}, "invalid"),
     ],
 )
-async def test_a_call_that_goes_to_no_tool_is_told_once(function, arguments, reason):
+async def test_a_call_that_no_tool_runs_is_told_once(function, arguments, reason):
     deletes = Deletes()
     session = Session(default_branch=Branch(tools=[deletes.tool()]))
     branch = session.default_branch
@@ -612,7 +612,10 @@ async def test_a_call_that_goes_to_no_tool_is_told_once(function, arguments, rea
     await branch.act(asked, suppress_errors=True)
     requested, settled = session.bus.events("command.")
     name = function if isinstance(function, str) else ""
-    call = {"branch": str(branch.id), "run": None, "name": name, "alias": name or "call"}
+    call = {"branch": str(branch.id), "name": name, "alias": name or "call"}
+    # a call of a tool the Branch has is checked on a run of its own
+    found = arguments == {} and function == "delete"
+    assert all((event.payload.pop("run") is not None) is found for event in (requested, settled))
     args = arguments if isinstance(arguments, dict) else {}
     assert requested.payload == {**call, "args": args}
     ended = {"ok": False, "reason": reason, "execution": "not executed"}

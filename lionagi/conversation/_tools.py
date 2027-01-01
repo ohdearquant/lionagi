@@ -8,9 +8,9 @@ import inspect
 import logging
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import partial
-from typing import TYPE_CHECKING, Any, Self
+from typing import TYPE_CHECKING, Any
 
 from pydantic import (
     BaseModel,
@@ -19,7 +19,6 @@ from pydantic import (
     ValidationError,
     field_serializer,
     field_validator,
-    model_validator,
 )
 
 from lionagi.protocols.action.tool import ActionGovernanceDeniedError, Tool
@@ -62,6 +61,8 @@ class _Command:
     run: _Run
     requires: frozenset[str] = frozenset()
     effect: str = "write"  # what orders it among the calls of one turn (ADR-0152 C6)
+    # what a run tells its model of the tool, which `operations.run` makes
+    told: dict[bool, tuple[dict[str, Any], type[BaseModel]]] = field(default_factory=dict)
 
 
 class RevalidationDeniedError(ActionGovernanceDeniedError):
@@ -72,8 +73,8 @@ class RevalidationDeniedError(ActionGovernanceDeniedError):
 class FunctionCalling(Element):
     """The record of one call of a tool: the tool, its arguments, and how the call went (`execution`).
 
-    The arguments are checked against the tool when the record is made. `Tools.invoke` runs the call and
-    fills in the execution; the record does not run itself.
+    The arguments are checked when the call runs. `Tools.invoke` runs it and fills in the execution; the
+    record does not run itself.
     """
 
     # whether the actor has told of the call, which leaves nothing to tell of a refusal
@@ -98,27 +99,6 @@ class FunctionCalling(Element):
         if isinstance(value, BaseModel):
             return value.model_dump(exclude_unset=True)
         return value
-
-    @model_validator(mode="after")
-    def _validate_strict_tool(self) -> Self:
-        if self.func_tool.request_options:
-            args: BaseModel = self.func_tool.request_options(**self.arguments)
-            self.arguments = args.model_dump(exclude_unset=True)
-
-        if self.func_tool.strict_func_call is True:
-            parameters = self.func_tool.tool_schema["function"]["parameters"]
-            self._match(self.func_tool.required_fields, set(parameters.get("properties", ())))
-
-        else:
-            self._match(self.func_tool.minimum_acceptable_fields)
-        return self
-
-    def _match(self, needed: set[str], known: set[str] | None = None) -> None:
-        given = set(self.arguments)
-        wrong = {"missing": needed - given, "unknown": () if known is None else given - known}
-        said = [f"{how}: {', '.join(sorted(names))}" for how, names in wrong.items() if names]
-        if said:
-            raise ValueError(f"arguments must match the function schema; {'; '.join(said)}")
 
     @field_serializer("execution")
     def _serialize_execution(self, val: Execution) -> dict:
@@ -208,7 +188,7 @@ class Tools:
         return command
 
     def match_tool(self, action_request: Any) -> FunctionCalling:
-        """The call of the tool the request names, with its arguments, not yet run."""
+        """The call of the tool the request names, with its arguments, not yet checked or run."""
         if not isinstance(action_request, ActionRequest | BaseModel | dict):
             raise TypeError(f"Unsupported type {type(action_request)}")
         if isinstance(action_request, dict):
@@ -268,7 +248,6 @@ class Tools:
     def _resolve_plugin_tool(self, name: str) -> Tool | None:
         """ADR-0088 D3: on a registry miss, resolve *name* against the plugin
         registry (fresh trust check each call). See docs/internals/core.md."""
-        from lionagi.libs.schema.function_to_schema import function_to_schema
         from lionagi.plugins.registry import PluginRegistry
 
         resolved = PluginRegistry.resolve_tool_target(name)
@@ -280,9 +259,9 @@ class Tools:
         # for) is independent of the underlying callable's own `__name__` —
         # the schema advertised for this Tool must reflect the requested
         # name, not whatever the plugin author called the Python function.
-        schema = function_to_schema(callable_)
-        schema["function"]["name"] = name
-        return Tool(func_callable=callable_, tool_schema=schema)
+        tool = Tool(func_callable=callable_)
+        tool.tool_schema["function"]["name"] = name
+        return tool
 
     async def invoke(self, func_call: Any) -> FunctionCalling:
         """Runs the call the request names and gives back its record. Whatever the tool does, the record
@@ -491,14 +470,10 @@ def _command(given: Any) -> _Command:
     function: Any = tool.func_callable
     if tool.request_options is not None:
         # given what 1.x gives it: the fields that were set, dumped
-        return _Command(tool, tool.request_options, _dumped, lambda given, *_: function(**given))
+        return _Command(tool, tool.spec, _dumped, lambda given, *_: function(**given))
     if isinstance(function, type) and issubclass(function, BaseModel):
-        return _Command(tool, function, _set, lambda _, request, __: request)
-    from lionagi.handlers import function_handler
-
-    # the name is said to nobody: a call names the tool
-    spec = function_handler(function, name="arguments").spec
-    return _Command(tool, spec, _set, lambda given, *_: function(**given))
+        return _Command(tool, tool.spec, _set, lambda _, request, __: request)
+    return _Command(tool, tool.spec, _set, lambda given, *_: function(**given))
 
 
 def _of_handler(handler: Any) -> _Command:

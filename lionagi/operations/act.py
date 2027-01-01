@@ -1,7 +1,6 @@
 # Copyright (c) 2023-2025, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
-import asyncio
 import logging
 from typing import TYPE_CHECKING, Literal
 
@@ -40,20 +39,9 @@ def unrecorded_in(error: BaseException | None) -> BaseException | None:
     return error if isinstance(error, StoreError) else None
 
 
-async def _keep(branch: "Branch", *messages: ActionRequest | ActionResponse) -> None:
-    """Stores messages on the branch. It gives the loop one turn before each, as the locked add of 1.x
-    did, so the requests and results of calls run together are stored in the order 1.x stored
-    them, and the next request shows them in that order. Cancelled meanwhile, it stores what is left first:
-    the call was made."""
-    left = list(messages)
-    try:
-        while left:
-            await asyncio.sleep(0)
-            branch.msgs.add(left.pop(0))
-    except asyncio.CancelledError:
-        for message in left:
-            branch.msgs.add(message)
-        raise
+def _keep(branch: "Branch", *messages: ActionRequest | ActionResponse) -> None:
+    for message in messages:
+        branch.msgs.add(message)
 
 
 def _unkept(branch: "Branch", request: ActionRequest) -> tuple[ActionRequest, ...]:
@@ -68,7 +56,7 @@ def _argument_text(arguments: object) -> str:
         return "<arguments too deeply nested>"
 
 
-async def _not_made(
+def _not_made(
     branch: "Branch",
     name: str | None,
     arguments: object,
@@ -84,7 +72,7 @@ async def _not_made(
             arguments = {}
     args = arguments if isinstance(arguments, dict) else {}
     branch._action_manager.not_made(name, args, why)
-    await _refused(branch, name, args, error)
+    _refused(branch, name, args, error)
     if not suppress_errors:
         raise ValueError(error)
     return ActionResponseModel(function=name or "", arguments=args, output={"error": error})
@@ -103,14 +91,14 @@ def _cut_off(branch: "Branch", request: ActionRequest) -> ActionResponse:
     )
 
 
-async def _refused(branch: "Branch", name: str | None, args: dict, error: str) -> ActionResponse:
+def _refused(branch: "Branch", name: str | None, args: dict, error: str) -> ActionResponse:
     request = ActionRequest(
         content={"function": name or "", "arguments": args}, sender=branch.id, recipient=branch.id
     )
     logger.warning("A call of %r was not made: %s", name, error)
     given = {"error": error, "function": name, "arguments": args}
     answer = ActionResponse.answering(request, given, sender=branch.id, recipient=branch.id)
-    await _keep(branch, request, answer)
+    _keep(branch, request, answer)
     return answer
 
 
@@ -142,7 +130,7 @@ async def _act(
         # a request message needs a name, so the call is recorded under an empty name with an
         # error result: the next round reads what was wrong instead of the run failing.
         error = "the call names no function; call a tool from tool_schemas by its name"
-        return await _not_made(branch, None, _request["arguments"], error, suppress_errors)
+        return _not_made(branch, None, _request["arguments"], error, suppress_errors)
 
     if offered is not None and _request["function"] not in offered:
         # Refused before the tool is looked up, so no hook is asked.
@@ -150,7 +138,7 @@ async def _act(
         error = (
             f"{_request['function']} is not a tool this turn was offered; the tools are: {names}"
         )
-        return await _not_made(
+        return _not_made(
             branch, _request["function"], _request["arguments"], error, suppress_errors, "unknown"
         )
 
@@ -165,7 +153,7 @@ async def _act(
         except Exception as e:
             error = f"could not normalize action arguments ({type(e).__name__})"
         if error is not None:  # the arguments could not be read, and none are shown
-            return await _not_made(branch, _request["function"], {}, error, suppress_errors)
+            return _not_made(branch, _request["function"], {}, error, suppress_errors)
         _request = {**_request, "arguments": arguments}
 
     func_call = None
@@ -226,7 +214,7 @@ async def _act(
                 sender=branch.id,
                 recipient=branch.id,
             )
-            await _keep(branch, *_unkept(branch, action_request), answer)
+            _keep(branch, *_unkept(branch, action_request), answer)
 
         if suppress_errors:
             # a tool may well return None, so a call that failed says that it did
@@ -246,7 +234,7 @@ async def _act(
 
     # a call whose output is None still leaves a response, linked to its request
     answer = ActionResponse.answering(action_request, func_call.response)
-    await _keep(branch, *_unkept(branch, action_request), answer)
+    _keep(branch, *_unkept(branch, action_request), answer)
 
     return ActionResponseModel(
         function=action_request.function,

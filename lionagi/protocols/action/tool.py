@@ -2,11 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 
 
-import inspect
 from collections.abc import Callable
 from typing import Any, Literal, Self, TypeAlias
 
-from pydantic import Field, model_validator
+from pydantic import BaseModel, Field, PrivateAttr, model_validator
 
 from lionagi.protocols.generic.element import Element
 
@@ -54,10 +53,7 @@ class Tool(Element):
         description="Optional Pydantic model for validating the function's input",
     )
 
-    strict_func_call: bool = Field(
-        default=False,
-        description="Whether to enforce strict validation of function parameters",
-    )
+    _spec: type[BaseModel] | None = PrivateAttr(default=None)
 
     @model_validator(mode="before")
     def _validate_callable_config(cls, data):
@@ -75,37 +71,32 @@ class Tool(Element):
             from lionagi.libs.schema.function_to_schema import function_to_schema
 
             self.tool_schema = function_to_schema(
-                self.func_callable, request_options=self.request_options
+                self.func_callable, request_options=self.request_options, _spec=self.spec
             )
 
         return self
 
     @property
+    def spec(self) -> type[BaseModel]:
+        """The pydantic model a call's arguments are checked against, made once: `request_options`, the function
+        when it is a pydantic class, or a model of its signature."""
+        if self._spec is None:
+            function = self.func_callable
+            if self.request_options is not None:
+                self._spec = self.request_options
+            elif isinstance(function, type) and issubclass(function, BaseModel):
+                self._spec = function
+            else:
+                from lionagi.handlers import function_handler
+
+                # the name is said to nobody: a call names the tool
+                self._spec = function_handler(function, name="arguments").spec
+        return self._spec
+
+    @property
     def function(self) -> str:
         """Return the function name from the auto-generated schema."""
         return self.tool_schema["function"]["name"]
-
-    @property
-    def required_fields(self) -> set[str]:
-        """Return the set of required parameter names from the schema."""
-        return set(self.tool_schema["function"]["parameters"].get("required", ()))
-
-    @property
-    def minimum_acceptable_fields(self) -> set[str]:
-        """Return parameters with no defaults, excluding *args/**kwargs."""
-        try:
-            a = {
-                k
-                for k, v in inspect.signature(self.func_callable).parameters.items()
-                if v.default is inspect.Parameter.empty
-                and v.kind not in (v.VAR_POSITIONAL, v.VAR_KEYWORD)
-            }
-            for i in ("kw", "kwargs", "args"):
-                if i in a:
-                    a.remove(i)
-            return a
-        except Exception:
-            return set()
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]):

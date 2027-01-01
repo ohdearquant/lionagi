@@ -14,7 +14,6 @@ def look(at: str, limit: int | None = None, names: list[str] | None = None) -> s
     return f"{at} {limit} {names}"
 
 
-@pytest.mark.parametrize("strict", [False, True])
 @pytest.mark.parametrize(
     ("arguments", "output"),
     [
@@ -23,9 +22,9 @@ def look(at: str, limit: int | None = None, names: list[str] | None = None) -> s
         ({"at": "home", "limit": 2, "names": ["a"]}, "home 2 ['a']"),
     ],
 )
-async def test_a_parameter_with_a_default_may_be_left_out(strict, arguments, output):
-    tool = Tool(func_callable=look, strict_func_call=strict)
+async def test_a_parameter_with_a_default_may_be_left_out(arguments, output):
+    tool = Tool(func_callable=look)
     branch = Branch(chat_model=lambda messages: "seen", tools=[tool])
-    assert tool.required_fields == {"at"}
+    assert tool.tool_schema["function"]["parameters"]["required"] == ["at"]
     (response,) = await branch.act({"function": "look", "arguments": arguments})
     assert response.output == output
