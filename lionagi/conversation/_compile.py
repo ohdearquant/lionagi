@@ -33,13 +33,15 @@ __all__ = ("Compiled", "Turn", "compile_chat")
 # An instruction already answered asks for no format and offers no tool any more
 _PAST: dict[str, Any] = {"tool_schemas": [], "response_format": None}
 
+Role = Literal["system", "user", "assistant", "tool"]
+
 
 @dataclass(frozen=True, slots=True)
 class Turn:
     """One message of the request, or the result of one tool, and the ids of the Branch's messages it was
     compiled from."""
 
-    role: Literal["system", "user", "assistant", "tool"]
+    role: Role
     content: str | tuple[str | Image, ...] | Result
     messages: tuple[str, ...]
 
@@ -96,7 +98,7 @@ def _id(message: Message) -> tuple[str]:
 
 
 def _made(
-    role: Any, rendered: str | list[dict[str, Any]], messages: tuple[str, ...]
+    role: Role, rendered: str | list[dict[str, Any]], messages: tuple[str, ...]
 ) -> Turn | None:
     """None for what says nothing: whitespace alone does not, and some providers refuse a whole request for an
     empty text."""
@@ -123,7 +125,7 @@ def _kept(
     )
 
 
-def _turn(role: Any, message: Message) -> Turn | None:
+def _turn(role: Role, message: Message) -> Turn | None:
     return _kept(message, lambda: _made(role, message.content.rendered, _id(message)))
 
 
@@ -141,14 +143,13 @@ def _past(message: Instruction, without: Sequence[str] | None) -> Turn | None:
 
 
 def _result(message: ActionResponse, limit: int | None) -> Turn:
-    """A result under the call it is of, each argument as JSON."""
+    """A result under the call it is of, each argument as JSON. `limit` cuts the result and no argument: the model is
+    shown the call that was made."""
 
     def make() -> Turn:
         call = called(message)
-        given, value = call.arguments, call.result
-        if limit is not None:
-            given, value = _shortened(given, limit), _shortened(value, limit)
-        said = (f"{name}={row_json(value, ensure_ascii=False)}" for name, value in given.items())
+        value = call.result if limit is None else _shortened(call.result, limit)
+        said = (f"{k}={row_json(v, ensure_ascii=False)}" for k, v in call.arguments.items())
         of = f"{call.name}({', '.join(said)})"
         return Turn(
             "tool", Result(of, call.error is None, captured(value), call.error), _id(message)

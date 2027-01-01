@@ -84,13 +84,13 @@ def test_a_call_that_failed_says_why():
     assert not came.ok and came.error == "no such place"
 
 
-def test_a_long_result_and_a_long_argument_are_cut_by_the_limit_of_the_model():
+def test_the_limit_of_the_model_cuts_a_long_result_and_no_argument():
     b = conversation(("write", {"to": "a", "text": "x" * 3000}, "y" * 3000))
     (_, whole), _ = shown(b)
     assert whole.spec == f'write(to="a", text="{"x" * 3000}")' and whole.value == "y" * 3000
     (_, cut), _ = shown(b, limit=1024)
-    assert len(cut.value) == 1024 and 1024 < len(cut.spec) < 1100
-    assert "this has 3,000 characters" in cut.value and "this has 3,000 characters" in cut.spec
+    assert len(cut.value) == 1024 and "this has 3,000 characters" in cut.value
+    assert cut.spec == whole.spec
 
 
 def test_an_earlier_instruction_asks_for_no_form_and_offers_no_tool():
