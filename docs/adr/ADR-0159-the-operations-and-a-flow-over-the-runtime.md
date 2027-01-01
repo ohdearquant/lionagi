@@ -558,12 +558,12 @@ only by name, since a server calls its tool what it likes.
 
 ## Amendment 18 (2027-01-01): an operation sends the conversation as 2.0 does
 
-The maintainer's decision of 2027-01-01, which [ADR-0158](ADR-0158-branch-and-session-over-the-runtime.md) Amendment 4 records for a
-`chat` and a `run`. D3 held an operation to the requests of 1.x. Two records have ended that, and this one still said it:
+D3 held an operation to the requests of 1.x. Two records have ended that, and this one still said it:
 
 - [ADR-0163](ADR-0163-one-spec-and-operable-and-the-operations-on-the-runtime.md) D5 and D6, measured and built, decide how
   `operate`, `communicate`, `parse` and `ReAct` ask. `interpret` and `middle=` have left.
-- ADR-0158 Amendment 4 decides how the conversation before the question is sent. The system text is the system message, and each message
+- [ADR-0158](ADR-0158-branch-and-session-over-the-runtime.md) Amendment 4 decides how the conversation before the question is sent. It
+  comes from the maintainer's request of 2027-01-01 to remove the constraints this project had set for itself. The system text is the system message, and each message
   of the Branch is one of the request. This holds for the operations as well.
 
 D3, the sentence of D4 on a tool's description, D10 items 1 and 2, the Consequences and Amendment 15 are changed in place. What
