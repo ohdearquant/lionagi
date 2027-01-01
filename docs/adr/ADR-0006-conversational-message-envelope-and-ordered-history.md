@@ -17,9 +17,12 @@ says. `image_content`, `render_compact` and `render_summary` were for programs o
 
 - `is_direct`, `is_broadcast` and `image_content` of `Message`, `render_compact` of `ActionRequestContent`, `render_summary` of
   `ActionResponseContent` and `MessageField` are gone. This closes row 2.
-- `sender`, `recipient`, `channel`, `rendered` and `chat_msg` stay as they are, and so does what is saved.
-- **Violated when**: a message says to whom it would be delivered, or a content has a second text beside `rendered`.
-- **Tests**: `tests/protocols/messages/test_message.py`, `tests/protocols/messages/test_rendering.py`.
+- `sender`, `recipient`, `channel`, `rendered` and `chat_msg` stay as they are, and so does what is saved. `recipient` is whom
+  the message is for, as it was given. A message draws no conclusion from it about one receiver or many.
+- **Violated when**: a message has a member that says whether it goes to one receiver or to all, or a content has a second text
+  beside `rendered`.
+- **Tests**: `tests/protocols/messages/test_message.py`, `tests/protocols/messages/test_rendering.py`, and for the seven names of
+  `MESSAGE_FIELDS` `tests/ln/test_enum_adoption.py`.
 
 **Rejected**: to repair `is_direct`, since no delivery is left that it could tell about.
 
