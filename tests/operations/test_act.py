@@ -3,330 +3,159 @@
 
 """`Branch.act`: one call, several, and what the history holds of a call that failed."""
 
+import logging
 from typing import ClassVar
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from pydantic import BaseModel, model_serializer
 
 from lionagi import Branch
-from lionagi.operations.act import _act, _sequential_act, act
-from lionagi.operations.fields import ActionResponseModel
+from lionagi.operations.act import act
+from lionagi.operations.fields import ActionRequestModel, ActionResponseModel
 from lionagi.protocols.messages import ActionRequest
+from lionagi.runtime.runstore import StoreError
 
-# Helpers
-
-
-def _make_branch_with_tool(tool_fn=None):
-    """Branch with one registered tool."""
-    branch = Branch()
-    if tool_fn is None:
-
-        def add(a: int, b: int) -> int:
-            """Add two numbers."""
-            return a + b
-
-        tool_fn = add
-    branch.register_tools([tool_fn])
-    return branch
+pytestmark = pytest.mark.asyncio
 
 
-# _act() — happy paths
+def add(a: int, b: int) -> int:
+    """Add two numbers."""
+    return a + b
 
 
-@pytest.mark.asyncio
-async def test_act_dict_request_success():
-    """_act() with a plain dict {function, arguments} returns ActionResponseModel."""
-    branch = _make_branch_with_tool()
-    req = {"function": "add", "arguments": {"a": 3, "b": 4}}
-    result = await _act(branch, req)
+def fail() -> None:
+    """Always fails."""
+    raise RuntimeError("tool exploded")
+
+
+def asks(function, **arguments):
+    return {"function": function, "arguments": arguments}
+
+
+def kept(branch):
+    """The one call the history holds and its result, which are linked to each other."""
+    (request,), (response,) = branch.msgs.action_requests, branch.msgs.action_responses
+    assert request.content.action_response_id == str(response.id)
+    return request, response
+
+
+@pytest.mark.parametrize("form", [dict, ActionRequestModel, ActionRequest])
+@pytest.mark.parametrize("strategy", ["concurrent", "sequential"])
+async def test_one_call_is_taken_in_each_form_it_may_have(form, strategy):
+    branch = Branch(tools=[add])
+    asked = asks("add", a=3, b=4)
+    asked = ActionRequest(content=asked) if form is ActionRequest else form(**asked)
+
+    (result,) = await branch.act(asked, strategy=strategy)
     assert isinstance(result, ActionResponseModel)
-    assert result.function == "add"
-    assert result.output == 7
+    assert (result.function, result.arguments, result.output) == ("add", {"a": 3, "b": 4}, 7)
+    request, response = kept(branch)
+    assert response.output == 7
+    assert form is not ActionRequest or request is asked
 
 
-@pytest.mark.asyncio
-async def test_act_action_request_instance():
-    """_act() with ActionRequest instance converts it to dict (line 31)."""
-    branch = _make_branch_with_tool()
-    ar = ActionRequest(
-        content={"function": "add", "arguments": {"a": 1, "b": 1}},
-        sender=branch.id,
-        recipient=branch.id,
-    )
-    result = await _act(branch, ar)
-    assert isinstance(result, ActionResponseModel)
-    assert result.output == 2
+@pytest.mark.parametrize("strategy", ["concurrent", "sequential"])
+async def test_the_results_are_in_the_order_of_the_calls(strategy):
+    branch = Branch(tools=[add])
+    results = await branch.act([asks("add", a=n, b=n) for n in (1, 2, 3)], strategy=strategy)
+    assert [one.output for one in results] == [2, 4, 6]
+    assert [one.output for one in branch.msgs.action_responses] == [2, 4, 6]
 
 
-@pytest.mark.asyncio
-async def test_act_basemodel_with_function_and_arguments():
-    """_act() accepts a BaseModel with 'function' and 'arguments' fields (lines 35-41)."""
-    from pydantic import BaseModel
-
-    class FuncCall(BaseModel):
-        function: str
-        arguments: dict
-
-    branch = _make_branch_with_tool()
-    req = FuncCall(function="add", arguments={"a": 5, "b": 5})
-    result = await _act(branch, req)
-    assert result.output == 10
-
-
-# _act() — error paths
-
-
-@pytest.mark.asyncio
-async def test_act_invalid_request_missing_keys_raises():
-    """_act() raises ValueError when dict lacks 'function' and 'arguments' (line 45)."""
-    branch = Branch()
+async def test_what_is_no_call_and_what_is_no_strategy_are_refused():
+    branch = Branch(tools=[add])
     with pytest.raises(ValueError, match="action_request must be"):
-        await _act(branch, {"x": "bad"})
+        await branch.act({"x": "bad"})
+    with pytest.raises(ValueError, match="Invalid strategy"):
+        await branch.act(asks("add", a=1, b=2), strategy="bogus")
+    assert not branch.messages
 
 
-@pytest.mark.asyncio
-async def test_act_suppress_errors_returns_error_response():
-    """_act() with suppress_errors=True returns ActionResponseModel when action_manager raises."""
-    branch = Branch()
-    req = {"function": "bad_tool", "arguments": {"x": 1}}
-    with patch.object(
-        branch._action_manager,
-        "invoke",
-        new=AsyncMock(side_effect=RuntimeError("tool exploded")),
-    ):
-        result = await _act(branch, req, suppress_errors=True)
-    assert isinstance(result, ActionResponseModel)
-    assert "error" in result.output
+@pytest.mark.parametrize("own", [False, True], ids=["dict", "message"])
+async def test_a_call_that_fails_is_answered_with_its_error_and_kept(own):
+    branch = Branch(tools=[fail])
+    asked = ActionRequest(content=asks("fail")) if own else asks("fail")
+
+    (result,) = await branch.act(asked)
+    assert (result.function, result.arguments) == ("fail", {})
     assert "tool exploded" in result.output["error"]
+    request, response = kept(branch)
+    assert response.output == {"error": "tool exploded", "function": "fail", "arguments": {}}
+    assert not own or request is asked
 
 
-@pytest.mark.asyncio
-async def test_act_suppress_errors_adds_messages_to_history():
-    """_act() with suppress_errors=True records ActionRequest+ActionResponse in branch.messages."""
+async def test_a_call_that_fails_is_kept_also_when_its_error_is_raised():
+    branch = Branch(tools=[fail])
+    with pytest.raises(RuntimeError, match="tool exploded"):
+        await branch.act(asks("fail"), suppress_errors=False)
+    assert kept(branch)[1].output["error"] == "tool exploded"
+
+
+@pytest.mark.parametrize("suppress", [True, False])
+async def test_an_error_before_the_call_began_is_answered_or_raised(suppress):
     branch = Branch()
-    req = {"function": "bad_tool", "arguments": {"x": 1}}
-    with patch.object(
-        branch._action_manager,
-        "invoke",
-        new=AsyncMock(side_effect=RuntimeError("tool exploded")),
-    ):
-        result = await _act(branch, req, suppress_errors=True)
-
-    assert isinstance(result, ActionResponseModel)
-
-    # Both the request and the error response must be in chat history.
-    from lionagi.protocols.messages import ActionRequest, ActionResponse
-
-    action_requests = [m for m in branch.messages if isinstance(m, ActionRequest)]
-    action_responses = [m for m in branch.messages if isinstance(m, ActionResponse)]
-    assert len(action_requests) == 1, "Failed ActionRequest must be in branch.messages"
-    assert len(action_responses) == 1, "Error ActionResponse must be in branch.messages"
-
-    # The response output must include the error fields.
-    response_output = action_responses[0].output
-    assert "error" in response_output
-    assert "tool exploded" in str(response_output["error"])
-
-
-@pytest.mark.asyncio
-async def test_act_suppress_errors_error_output_contains_function_and_args():
-    """ActionResponse output includes function name and arguments for model context."""
-    branch = Branch()
-    req = {"function": "missing_fn", "arguments": {"key": "val"}}
-    with patch.object(
-        branch._action_manager,
-        "invoke",
-        new=AsyncMock(side_effect=ValueError("Function missing_fn is not registered.")),
-    ):
-        await _act(branch, req, suppress_errors=True)
-
-    from lionagi.protocols.messages import ActionResponse
-
-    responses = [m for m in branch.messages if isinstance(m, ActionResponse)]
-    assert len(responses) == 1
-    out = responses[0].output
-    assert out.get("function") == "missing_fn"
-    assert out.get("arguments") == {"key": "val"}
-
-
-@pytest.mark.asyncio
-async def test_act_suppress_errors_with_action_request_instance():
-    """When action_request is already an ActionRequest, it is added to messages directly."""
-    branch = Branch()
-    ar = ActionRequest(
-        content={"function": "nonexistent", "arguments": {}},
-        sender=branch.id,
-        recipient=branch.id,
-    )
-    with patch.object(
-        branch._action_manager,
-        "invoke",
-        new=AsyncMock(side_effect=RuntimeError("no such tool")),
-    ):
-        await _act(branch, ar, suppress_errors=True)
-
-    from lionagi.protocols.messages import ActionRequest as AR
-    from lionagi.protocols.messages import ActionResponse
-
-    requests = [m for m in branch.messages if isinstance(m, AR)]
-    responses = [m for m in branch.messages if isinstance(m, ActionResponse)]
-    assert len(requests) == 1
-    assert len(responses) == 1
+    error = RuntimeError("no manager")
+    with patch.object(branch._action_manager, "invoke", new=AsyncMock(side_effect=error)):
+        if suppress:
+            (result,) = await branch.act(asks("gone", key="val"))
+            assert "no manager" in result.output["error"]
+            told = {"error": "no manager", "function": "gone", "arguments": {"key": "val"}}
+            assert kept(branch)[1].output == told
+        else:
+            with pytest.raises(RuntimeError, match="no manager"):
+                await branch.act(asks("gone"), suppress_errors=False)
+            assert not branch.messages
 
 
 async def test_a_tool_the_branch_does_not_have_is_answered_with_the_reason():
-    asked = {"function": "subtract", "arguments": {"a": 10, "b": 3}}
-    (answer,) = await Branch().act(asked, suppress_errors=True)
+    (answer,) = await Branch().act(asks("subtract", a=10, b=3))
     assert answer.function == "subtract" and "subtract" in answer.output["error"]
 
 
-@pytest.mark.asyncio
-async def test_act_suppress_errors_false_reraises():
-    """_act() with suppress_errors=False re-raises when action_manager raises (line 82)."""
-    branch = Branch()
-    req = {"function": "exploding_tool", "arguments": {"x": 1}}
-    with patch.object(
-        branch._action_manager,
-        "invoke",
-        new=AsyncMock(side_effect=ValueError("boom")),
-    ):
-        with pytest.raises(ValueError, match="boom"):
-            await _act(branch, req, suppress_errors=False)
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize("depth", [0, 1, 2])
 async def test_a_write_the_store_did_not_take_is_raised_however_it_is_wrapped(depth):
-    from lionagi.runtime.runstore import StoreError
-
-    def lose(x: int) -> int:
+    def lose() -> None:
         error = StoreError("the disk is full", "invalid")
         for _ in range(depth):
             error = ExceptionGroup("several", [ValueError("other"), error])
         raise error
 
-    branch = _make_branch_with_tool(lose)
-
+    branch = Branch(tools=[lose])
     with pytest.raises(ExceptionGroup if depth else StoreError):
-        await branch.act({"function": "lose", "arguments": {"x": 1}}, suppress_errors=True)
+        await branch.act(asks("lose"), suppress_errors=True)
     assert not branch.msgs.action_responses
 
 
 async def test_failures_that_are_not_the_store_s_are_answered_when_they_come_in_a_group():
-    import lionagi.runtime.runstore  # noqa: F401 -- there to be asked
-
-    def fail(x: int) -> int:
+    def several() -> None:
         raise ExceptionGroup("several", [ValueError("one"), KeyError("two")])
 
-    branch = _make_branch_with_tool(fail)
-    await branch.act({"function": "fail", "arguments": {"x": 1}}, suppress_errors=True)
-
-    (answer,) = branch.msgs.action_responses
-    assert "several" in answer.content.output["error"]
+    branch = Branch(tools=[several])
+    await branch.act(asks("several"), suppress_errors=True)
+    assert "several" in kept(branch)[1].output["error"]
 
 
-@pytest.mark.asyncio
-async def test_act_nonraising_failed_call_persists_error_response():
-    """A FunctionCalling captured as FAILED is an error even when invoke() is total."""
-    from lionagi.protocols.messages import ActionResponse
-
-    def fail_tool() -> None:
-        raise RuntimeError("tool failed without raising from invoke")
-
-    branch = _make_branch_with_tool(fail_tool)
-
-    result = await _act(
-        branch,
-        {"function": "fail_tool", "arguments": {}},
-        suppress_errors=True,
-    )
-
-    assert "tool failed without raising" in result.output["error"]
-
-    responses = [message for message in branch.messages if isinstance(message, ActionResponse)]
-    assert len(responses) == 1
-    assert responses[0].output["function"] == "fail_tool"
-    assert "tool failed without raising" in responses[0].output["error"]
-
-
-@pytest.mark.asyncio
-async def test_act_nonraising_failed_call_suppress_errors_false_persists_and_reraises():
-    """A FunctionCalling captured as FAILED (invoke() stays total, no
-    exception escapes it) must still surface through branch.messages even
-    when suppress_errors=False -- and then propagate the captured failure
-    to the caller instead of swallowing it."""
-    from lionagi.protocols.messages import ActionRequest, ActionResponse
-
-    def fail_tool() -> None:
-        raise RuntimeError("tool failed without raising from invoke")
-
-    branch = _make_branch_with_tool(fail_tool)
-
-    with pytest.raises(RuntimeError, match="tool failed without raising"):
-        await _act(
-            branch,
-            {"function": "fail_tool", "arguments": {}},
-            suppress_errors=False,
-        )
-
-    action_requests = [m for m in branch.messages if isinstance(m, ActionRequest)]
-    action_responses = [m for m in branch.messages if isinstance(m, ActionResponse)]
-    assert len(action_requests) == 1, "Failed ActionRequest must be in branch.messages"
-    assert len(action_responses) == 1, "Error ActionResponse must be in branch.messages"
-    assert "tool failed without raising" in str(action_responses[0].output["error"])
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize("function", [None, "", "   "], ids=["null", "empty", "blank"])
-async def test_act_call_that_names_no_function_answers_the_model(function):
-    """A model can send a call whose function is null or blank. Nothing is invoked, the call
-    returns an error, and chat history holds the call with that error so the next round can
-    name a tool."""
-    from lionagi.operations.fields import ActionRequestModel
-    from lionagi.protocols.messages import ActionResponse
+async def test_a_call_that_names_no_function_is_answered_and_the_one_beside_it_runs(function):
+    """The next round is told what was wrong, so it can name a tool."""
+    branch = Branch(tools=[add])
+    nameless = ActionRequestModel(function=function, arguments={"a": 1, "b": 2})
 
-    calls: list = []
+    refused, answered = await branch.act([nameless, asks("add", a=2, b=3)])
+    assert (refused.function, refused.arguments) == ("", {"a": 1, "b": 2})
+    assert "names no function" in refused.output["error"]
+    assert answered.output == 5
+    assert sorted(one.function for one in branch.msgs.action_requests) == ["", "add"]
 
-    def add(a: int, b: int) -> int:
-        """Add two numbers."""
-        calls.append((a, b))
-        return a + b
-
-    branch = _make_branch_with_tool(add)
-    request = ActionRequestModel(function=function, arguments={"a": 1, "b": 2})
-
-    result = await _act(branch, request, suppress_errors=True)
-
-    assert calls == []
-    assert result.function == ""
-    assert result.arguments == {"a": 1, "b": 2}
-    assert "names no function" in result.output["error"]
-    requests = [m for m in branch.messages if isinstance(m, ActionRequest)]
-    responses = [m for m in branch.messages if isinstance(m, ActionResponse)]
-    assert [r.function for r in requests] == [""]
-    assert len(responses) == 1
-    assert "names no function" in responses[0].output["error"]
-
-
-@pytest.mark.asyncio
-async def test_act_call_that_names_no_function_raises_when_errors_are_not_suppressed():
-    from lionagi.protocols.messages import ActionResponse
-
-    branch = _make_branch_with_tool()
-
+    branch = Branch(tools=[add])
     with pytest.raises(ValueError, match="names no function"):
-        await _act(branch, {"function": None, "arguments": {}}, suppress_errors=False)
-
-    responses = [m for m in branch.messages if isinstance(m, ActionResponse)]
-    assert len(responses) == 1
-    assert "names no function" in responses[0].output["error"]
+        await branch.act(asks(function), suppress_errors=False)
+    assert "names no function" in kept(branch)[1].output["error"]
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("strategy", ["concurrent", "sequential"])
 async def test_a_call_for_a_tool_that_was_not_offered_is_answered_and_not_run(strategy):
-    from pydantic import BaseModel, model_serializer
-
     ran: list = []
 
     def add(a: int) -> int:
@@ -345,18 +174,15 @@ async def test_a_call_for_a_tool_that_was_not_offered_is_answered_and_not_run(st
     branch = OverTheRuntime()
     branch.register_tools([add, drop])
     how = {"strategy": strategy, "offered": frozenset({"add"})}
-    asked = [{"function": name, "arguments": {"a": 1}} for name in ("drop", "add")]
+    asked = [asks(name, a=1) for name in ("drop", "add")]
 
     refused, answered = await act(branch, asked, **how)
     said = "drop is not a tool this turn was offered; the tools are: add"
     assert ran == [("add", 1)] and answered.output == 1
     assert (refused.function, refused.arguments) == ("drop", {"a": 1})
     assert refused.output == {"error": said}
-    assert said in [
-        m.output.get("error")
-        for m in branch.messages
-        if m.__class__.__name__ == "ActionResponse" and isinstance(m.output, dict)
-    ]
+    told = [one.output for one in branch.msgs.action_responses if one.function == "drop"]
+    assert [one["error"] for one in told] == [said]
 
     class Given(BaseModel):
         a: int
@@ -367,9 +193,9 @@ async def test_a_call_for_a_tool_that_was_not_offered_is_answered_and_not_run(st
         def _never(self):
             raise RuntimeError("not to be read")
 
-    for arguments, kept in ((Given(a=1), {"a": 1}), (Unread(a=1), {}), ("a=1", {})):
+    for arguments, kept_of_them in ((Given(a=1), {"a": 1}), (Unread(a=1), {}), ("a=1", {})):
         (refused,) = await act(branch, {"function": "drop", "arguments": arguments}, **how)
-        assert (refused.arguments, refused.output) == (kept, {"error": said})
+        assert (refused.arguments, refused.output) == (kept_of_them, {"error": said})
 
     none = {**how, "offered": frozenset(), "suppress_errors": False}
     with pytest.raises(ValueError, match="the tools are: none$"):
@@ -379,154 +205,24 @@ async def test_a_call_for_a_tool_that_was_not_offered_is_answered_and_not_run(st
     assert sorted(ran) == [("add", 1), ("drop", 1)]
 
 
-@pytest.mark.asyncio
-async def test_act_batch_with_a_nameless_call_still_runs_the_named_call():
-    """The batch a ReAct round sends: one call without a name beside one with a name."""
-    from lionagi.operations.fields import ActionRequestModel
-
-    branch = _make_branch_with_tool()
-    requests = [
-        ActionRequestModel(function=None, arguments={"path": "out/P09-messaging.md"}),
-        ActionRequestModel(function="add", arguments={"a": 2, "b": 3}),
-    ]
-
-    results = await act(branch, requests)
-
-    by_name = {r.function: r.output for r in results}
-    assert by_name["add"] == 5
-    assert "names no function" in by_name[""]["error"]
-
-
-@pytest.mark.asyncio
-async def test_act_verbose_logging(caplog):
-    """verbose_action=True emits debug log lines (lines 52-54, 57-60)."""
-    import logging
-
-    branch = _make_branch_with_tool()
-    req = {"function": "add", "arguments": {"a": 2, "b": 3}}
+async def test_a_verbose_call_is_told_in_the_debug_log_with_its_arguments_cut(caplog):
     with caplog.at_level(logging.DEBUG, logger="lionagi.operations.act"):
-        result = await _act(branch, req, verbose_action=True)
-    assert isinstance(result, ActionResponseModel)
-    assert result.output == 5
+        await Branch(tools=[add]).act(asks("add", a=2, b=10**60), verbose_action=True)
+    before, after = [one.message for one in caplog.records if one.name.endswith(".act")]
+    assert before.startswith("Invoking action add with {'a': 2, 'b': 1000")
+    assert before.endswith("0....") and len(before) < 90
+    assert after.startswith("Action add invoked")
 
 
-# act() — strategy dispatch
+@pytest.mark.parametrize("given", [None, 0, "", False])
+async def test_an_empty_result_is_kept_as_it_is(given):
+    def give():
+        """Give it."""
+        return given
 
-
-@pytest.mark.asyncio
-async def test_act_concurrent_strategy():
-    """act() with strategy='concurrent' returns list of ActionResponseModel."""
-    branch = _make_branch_with_tool()
-    requests = [
-        {"function": "add", "arguments": {"a": 1, "b": 1}},
-        {"function": "add", "arguments": {"a": 2, "b": 2}},
-    ]
-    results = await act(branch, requests, strategy="concurrent")
-    assert len(results) == 2
-    assert all(isinstance(r, ActionResponseModel) for r in results)
-    outputs = {r.output for r in results}
-    assert outputs == {2, 4}
-
-
-@pytest.mark.asyncio
-async def test_act_sequential_strategy():
-    """act() with strategy='sequential' runs actions one-by-one (lines 147-155, 185-192)."""
-    branch = _make_branch_with_tool()
-    order: list[int] = []
-
-    def tracked_add(a: int, b: int) -> int:
-        """Add with side effect."""
-        order.append(a)
-        return a + b
-
-    branch.register_tools([tracked_add], update=True)
-
-    requests = [
-        {"function": "tracked_add", "arguments": {"a": 10, "b": 0}},
-        {"function": "tracked_add", "arguments": {"a": 20, "b": 0}},
-    ]
-    results = await act(branch, requests, strategy="sequential")
-    assert len(results) == 2
-    assert order == [10, 20], "Sequential: must run in order"
-
-
-@pytest.mark.asyncio
-async def test_act_invalid_strategy_raises():
-    """act() with unsupported strategy raises ValueError (line 155)."""
-    branch = Branch()
-    with pytest.raises(ValueError, match="Invalid strategy"):
-        await act(branch, {"function": "x", "arguments": {}}, strategy="bogus")
-
-
-# _sequential_act() directly
-
-
-@pytest.mark.asyncio
-async def test_sequential_act_single_request():
-    """_sequential_act() wraps a non-list request in a list."""
-    branch = _make_branch_with_tool()
-    result = await _sequential_act(branch, {"function": "add", "arguments": {"a": 7, "b": 3}})
-    assert len(result) == 1
-    assert result[0].output == 10
-
-
-# A successful tool that returns None still leaves a persisted ActionResponse
-
-
-@pytest.mark.asyncio
-async def test_act_tool_returning_none_persists_a_linked_action_response():
-    """A call whose tool returns None must persist one ActionResponse carrying
-    that None output, and link the request to it: a consumer of the history can
-    then tell a completed no-output call from a request still awaiting
-    execution."""
-    from lionagi.protocols.messages import ActionRequest, ActionResponse
-
-    calls = []
-
-    def record(value: str) -> None:
-        """Record a value without returning output."""
-        calls.append(value)
-
-    branch = Branch(tools=[record])
-    results = await branch.act({"function": "record", "arguments": {"value": "hello"}})
-
-    requests = [m for m in branch.messages if isinstance(m, ActionRequest)]
-    responses = [m for m in branch.messages if isinstance(m, ActionResponse)]
-
-    assert calls == ["hello"]
-    assert len(results) == 1
-    assert results[0].output is None
-    assert len(requests) == 1
-    assert len(responses) == 1, "the completed None-returning call left no response record"
-    assert responses[0].output is None
-    assert responses[0].content.success is True
-    assert requests[0].content.action_response_id == str(responses[0].id)
-    assert requests[0].is_responded()
-
-
-@pytest.mark.asyncio
-async def test_act_preserves_falsy_but_non_none_outputs():
-    """Outputs that are falsy but present (0, "", False) keep producing a
-    response whose output is that value, not None."""
-
-    def zero() -> int:
-        """Return zero."""
-        return 0
-
-    def blank() -> str:
-        """Return an empty string."""
-        return ""
-
-    def negative() -> bool:
-        """Return False."""
-        return False
-
-    branch = Branch()
-    branch.register_tools([zero, blank, negative])
-
-    for name in ("zero", "blank", "negative"):
-        await branch.act({"function": name, "arguments": {}})
-
-    from lionagi.protocols.messages import ActionResponse
-
-    assert [m.output for m in branch.messages if isinstance(m, ActionResponse)] == [0, "", False]
+    branch = Branch(tools=[give])
+    (result,) = await branch.act(asks("give"))
+    request, response = kept(branch)
+    assert result.output is response.output is given
+    assert response.content.success is True
+    assert request.is_responded()
