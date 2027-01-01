@@ -82,8 +82,8 @@ def turn(declared, *numbers):
 async def test_each_round_of_react_runs_its_calls_as_it_declares(asked, rounds, ran):
     seen = Seen()
     turns = [
-        turn(*one) | {"extension_needed": left > 0}
-        for left, one in zip(range(len(rounds) - 1, -1, -1), rounds)
+        turn(*one) | {"extension_needed": number < len(rounds)}
+        for number, one in enumerate(rounds, 1)
     ]
     branch = tool_branch(turns, [seen.tool], "done")
 
