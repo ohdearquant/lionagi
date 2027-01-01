@@ -6,6 +6,7 @@ A part is a module or a folder directly under `lionagi`. What a part imports fro
 
 import ast
 import graphlib
+import importlib.util
 import json
 import os
 import subprocess
@@ -68,9 +69,13 @@ def _imported(source, package):
             ("import_module", "__import__")
         ):
             given = [*node.args, *(k.value for k in node.keywords)]
-            names = [a.value for a in given if isinstance(a, ast.Constant)]
+            names = [a.value for a in given if isinstance(getattr(a, "value", None), str)]
+            above = next((name for name in names if not name.startswith(".")), package)
+            names = [
+                importlib.util.resolve_name(n, above) if n.startswith(".") else n for n in names
+            ]
         for name in names:
-            top, _, rest = str(name).partition(".")
+            top, _, rest = name.partition(".")
             if top == "lionagi":
                 yield rest.partition(".")[0] or "__init__", loads
         for child in ast.iter_child_nodes(node):
@@ -95,6 +100,8 @@ class A:
         importlib.import_module("lionagi.testing")
         import_module(name="lionagi.libs")
         __import__("lionagi.config")
+        import_module("..backends", "lionagi.runtime")
+        import_module(package=__package__, name="..handlers")
 import json, lionagi
 """
     assert _imported(source, "lionagi.conversation") == {
@@ -107,6 +114,9 @@ import json, lionagi
         ("testing", False),
         ("libs", False),
         ("config", False),
+        ("runtime", False),  # the package that the name after it starts from
+        ("backends", False),
+        ("handlers", False),
         ("__init__", True),
     }
     assert _imported("from ...ln import x", "lionagi.runtime.flow") == {("ln", True)}
@@ -201,7 +211,8 @@ writes = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
 
 def audit(event, args):
     if event in ("open", "os.listdir", "os.scandir"):
-        path = args[0] if isinstance(args[0], str) else ""
+        path = args[0] if args[0] is not None else "."
+        path = "" if isinstance(path, int) else os.fsdecode(path)  # a number is a file opened before
         written = event == "open" and isinstance(args[2], int) and args[2] & writes
         if not written and not os.path.realpath(path).startswith(home):
             return
@@ -235,13 +246,19 @@ print(json.dumps(found))
         ("import sqlite3; sqlite3.connect(':memory:')", ["sqlite3.connect"]),
         ("import threading; threading.Thread(target=int).start()", ["thread"]),
         ("open(os.path.join(home, 'new'), 'w')", ["open"]),
+        ("import pathlib; open(pathlib.Path(home, 'kept'))", ["open"]),
+        ("open(os.fsencode(os.path.join(home, 'kept')))", ["open"]),
         ("os.listdir(home)", ["os.listdir"]),
+        ("os.scandir(os.fsencode(home))", ["os.scandir"]),
+        ("os.chdir(home); os.scandir()", ["os.scandir"]),
+        ("import pathlib; os.listdir(pathlib.Path(home))", ["os.listdir"]),
         ("os.mkdir(os.path.join(home, 'new'))", ["os.mkdir"]),
         ("os.environ['NEW'] = '1'", ["changed"]),
     ],
 )
 def test_importing_lionagi_does_nothing_outside_its_process(tmp_path, program, found):
     """No connection, process, thread, database or written file, and nothing read in the home folder."""
+    (tmp_path / "kept").touch()
     paths = [str(ROOT.parent), os.environ.get("PYTHONPATH", "")]
     done = subprocess.run(
         [sys.executable, "-B", "-P", "-c", WATCHED, program],

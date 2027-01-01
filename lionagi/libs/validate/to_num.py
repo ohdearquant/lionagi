@@ -10,13 +10,15 @@ TYPE_MAP = {"int": int, "float": float, "complex": complex}
 
 PATTERNS = {
     "scientific": r"[-+]?(?:\d*\.)?\d+[eE][-+]?\d+",
-    "complex_sci": r"[-+]?(?:\d*\.)?\d+(?:[eE][-+]?\d+)?[-+](?:\d*\.)?\d+(?:[eE][-+]?\d+)?[jJ]",
-    "complex": r"[-+]?(?:\d*\.)?\d+[-+](?:\d*\.)?\d+[jJ]",
-    "pure_imaginary": r"[-+]?(?:\d*\.)?\d*[jJ]",
+    "complex_sci": r"[-+]?(?:\d*\.)?\d+(?:[eE][-+]?\d+)?[-+](?:\d*\.)?\d+(?:[eE][-+]?\d+)?[jJ](?!\w)",
+    "complex": r"[-+]?(?:\d*\.)?\d+[-+](?:\d*\.)?\d+[jJ](?!\w)",
+    # a `j`, `inf` or `nan` inside a word, as in "just" or "information", is no number
+    # (the look back is after the sign, so "x-2j" is -2j)
+    "pure_imaginary": r"[-+]?(?<![\w.])(?:\d*\.)?\d*[jJ](?!\w)",
     "percentage": r"[-+]?(?:\d*\.)?\d+%",
     "fraction": r"[-+]?\d+/\d+",
     "decimal": r"[-+]?(?:\d*\.)?\d+",
-    "special": r"[-+]?(?:inf|infinity|nan)",
+    "special": r"[-+]?(?<!\w)(?:inf|infinity|nan)(?!\w)",
 }
 
 
@@ -168,9 +170,10 @@ def apply_bounds(
     if isinstance(value, complex):
         return value
 
-    if upper_bound is not None and value > upper_bound:
+    # written so that NaN, which compares with nothing, is within no bound
+    if upper_bound is not None and not value <= upper_bound:
         raise ValueError(f"Value {value} exceeds upper bound {upper_bound}")
-    if lower_bound is not None and value < lower_bound:
+    if lower_bound is not None and not value >= lower_bound:
         raise ValueError(f"Value {value} below lower bound {lower_bound}")
     return value
 
