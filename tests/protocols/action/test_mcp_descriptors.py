@@ -52,6 +52,12 @@ def test_a_tool_named_for_running_commands_is_refused(name, schema):
         "spawns processes",
         "A command-line runner",
         "Run\na   Shell-Command",
+        "Runs any command a model writes",
+        "Run one or more commands",
+        "executes the given bash command",
+        "A tool for running commands",
+        "Executing PowerShell scripts",
+        "Spawn any process",
     ],
 )
 def test_a_tool_that_says_it_runs_commands_is_refused(said):
@@ -242,6 +248,10 @@ def test_no_more_is_read_of_a_schema_than_that():
         pytest.param({"properties": ["command"], "patternProperties": 1}, None, id="no mapping"),
         pytest.param(_object(query=TEXT), "Commands a fleet of sensors.", id="another meaning"),
         pytest.param(_object(query=TEXT), 7, id="a description that is no text"),
+        pytest.param(_object(query=TEXT), "Stop a running command", id="a command that runs"),
+        pytest.param(_object(query=TEXT), "Runs the tests", id="something else that it runs"),
+        pytest.param(_object(query=TEXT), "Run a query and give its rows", id="a query"),
+        pytest.param(_object(query=TEXT), "The commands of a menu", id="commands that it has"),
     ],
 )
 def test_other_tools_are_taken(schema, description):

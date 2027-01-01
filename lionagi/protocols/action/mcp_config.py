@@ -61,9 +61,11 @@ _SHELL_NAMES = frozenset(
     "bash cmd commandexec exec execcommand executecommand powershell pwsh runcommand runprocess runshell sh shell "
     "shellexec spawnprocess terminal zsh".split()
 )
+_ANY = r"(?: (?:an?|any|arbitrary|given|more|multiple|one|or|provided|several|some|specified|the|these|this|your)){0,4}"
+_OF_A_SHELL = r"(?: (?:bash|command line|linux|os|power ?shell|shell|system|terminal|unix|zsh))?"
 _SAYS_IT_RUNS_COMMANDS = re.compile(
-    r"\b(?:(?:arbitrary|executes?|runs?)(?: an?)?(?: (?:os|system|shell|terminal))? (?:commands?|shell)"
-    r"|executes?(?: an?)? scripts?|spawns?(?: an?)? process(?:es)?"
+    rf"\b(?:(?:arbitrary|execut(?:es?|ing)|runs?|running(?! command\b)){_ANY}{_OF_A_SHELL} (?:commands?|shell)"
+    rf"|execut(?:es?|ing){_ANY}{_OF_A_SHELL} scripts?|spawn(?:s|ing)?{_ANY} process(?:es)?"
     r"|(?:shell command|command line) (?:executor|runner))\b"
 )
 # a command line under the names it is given, such as `cmd`, `cmdLine` and `shell_command`
