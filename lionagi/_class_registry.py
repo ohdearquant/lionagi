@@ -46,6 +46,11 @@ def _cut(text: str) -> str:
     return f"{text[:_SHOWN]}... [{len(text) - _SHOWN:,} more characters]"
 
 
+def _quoted(name: str) -> str:
+    """The name as an error repeats it. A subclass of `str` is not asked for a repr of its own."""
+    return _cut(str.__repr__(name))
+
+
 def get_class(class_name: str) -> type:
     """The class of that name. A module is imported for it only under an allowed prefix.
 
@@ -53,7 +58,7 @@ def get_class(class_name: str) -> type:
         ValueError: There is none, from the error that loading the name gave.
     """
     module_name, dot, name = class_name.rpartition(".")
-    unfound = f"Unable to find class {_cut(repr(class_name))}: "
+    unfound = f"Unable to find class {_quoted(class_name)}: "
     if not name or (dot and "" in module_name.split(".")):
         raise ValueError(unfound + _MALFORMED)
 
@@ -70,7 +75,10 @@ def get_class(class_name: str) -> type:
 
     if not dot or class_name.startswith("lionagi."):
         if name in _BUILTIN_MODULES:
-            return getattr(_utils.import_module(_BUILTIN_MODULES[name]), name)
+            try:
+                return getattr(_utils.import_module(_BUILTIN_MODULES[name]), name)
+            except ImportError as e:
+                failed = e
         if name in _LEFT:
             raise ValueError(unfound + _GONE)
     if failed is None:
