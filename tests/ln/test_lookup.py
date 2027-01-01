@@ -7,9 +7,10 @@ import time
 import pytest
 
 from lionagi.ln import _lookup
-from lionagi.ln._lookup import lookup
+from lionagi.ln._lookup import Lookups
 
 HOST = "api.example.invalid"
+lookup = Lookups()
 FOUND = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.0.2.1", 443))]
 
 
@@ -26,9 +27,9 @@ def stalled(monkeypatch):
     monkeypatch.setattr(socket, "getaddrinfo", stall)
     yield asked, release
     release.set()
-    for running in list(_lookup._LOOKUPS.values()):
+    for running in list(lookup.running.values()):
         running.done.wait(10)
-    assert not _lookup._LOOKUPS
+    assert not lookup.running
 
 
 def test_callers_of_one_name_wait_on_one_lookup(stalled):
@@ -37,7 +38,7 @@ def test_callers_of_one_name_wait_on_one_lookup(stalled):
         with pytest.raises(TimeoutError, match="deadline passed"):
             lookup(HOST, 443, 0.05)
     assert asked == [HOST]
-    running = _lookup._LOOKUPS[(HOST, 443)]
+    running = lookup.running[(HOST, 443)]
     release.set()
     assert running.done.wait(5)
     # once it has answered it is forgotten, and the name is looked up again
@@ -60,6 +61,17 @@ def test_past_the_most_lookups_at_once_another_name_fails_at_once(stalled, monke
     assert asked == ["a.invalid", "b.invalid"]
 
 
+def test_names_one_part_waits_for_leave_room_for_another(stalled, monkeypatch):
+    _, release = stalled
+    monkeypatch.setattr(_lookup, "_LOOKUPS_MAX", 1)
+    with pytest.raises(TimeoutError):
+        lookup("a.invalid", 443, 0.05)
+    with pytest.raises(OSError, match="already waiting"):
+        lookup(HOST, 443, 5)
+    release.set()
+    assert Lookups()(HOST, 443, 5) == FOUND
+
+
 def test_a_lookup_that_fails_raises_its_error_in_the_caller(monkeypatch):
     def refuse(*_, **__):
         raise socket.gaierror(socket.EAI_NONAME, "no such name")
@@ -67,7 +79,7 @@ def test_a_lookup_that_fails_raises_its_error_in_the_caller(monkeypatch):
     monkeypatch.setattr(socket, "getaddrinfo", refuse)
     with pytest.raises(socket.gaierror):
         lookup(HOST, 443, 5)
-    assert not _lookup._LOOKUPS
+    assert not lookup.running
 
 
 @pytest.mark.parametrize(("host", "seconds"), [("192.0.2.1", 5), ("::1", 5), (HOST, None)])

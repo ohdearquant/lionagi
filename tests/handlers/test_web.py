@@ -111,7 +111,7 @@ def no_lookup_left_behind():
     for thread in threading.enumerate():
         if thread.name == "lionagi-lookup":
             thread.join(2)
-    assert _lookup._LOOKUPS == {}
+    assert w.lookup.running == {}
 
 
 @pytest.fixture
@@ -2362,12 +2362,12 @@ def test_a_forked_child_starts_its_own_web_threads_and_lookups(monkeypatch):
 
     def held() -> None:
         with w._Clock(5), contextlib.suppress(TimeoutError):
-            _lookup.lookup("held.example", 443, w._left(None))
+            w.lookup("held.example", 443, w._left(None))
 
     locked, unlock = threading.Event(), threading.Event()
 
     def lock_held() -> None:  # by a thread the child will not have
-        with _lookup._LOOKUPS_LOCK:
+        with w.lookup.lock:
             locked.set()
             unlock.wait(5)
 
@@ -2377,9 +2377,9 @@ def test_a_forked_child_starts_its_own_web_threads_and_lookups(monkeypatch):
     read, write = os.pipe()
     try:
         waited = time.monotonic() + 2
-        while ("held.example", 443) not in _lookup._LOOKUPS and time.monotonic() < waited:
+        while ("held.example", 443) not in w.lookup.running and time.monotonic() < waited:
             time.sleep(0.01)
-        assert ("held.example", 443) in _lookup._LOOKUPS
+        assert ("held.example", 443) in w.lookup.running
         locker.start()
         assert locked.wait(2)
         with warnings.catch_warnings():
@@ -2393,8 +2393,8 @@ def test_a_forked_child_starts_its_own_web_threads_and_lookups(monkeypatch):
                     w._off_loop("child", 3, lambda *_: threading.current_thread().name)
                 )
                 with w._Clock(3):
-                    again = _lookup.lookup("held.example", 443, w._left(None)) == PUBLIC
-                    other = _lookup.lookup("other.example", 443, w._left(None)) == PUBLIC
+                    again = w.lookup("held.example", 443, w._left(None)) == PUBLIC
+                    other = w.lookup("other.example", 443, w._left(None)) == PUBLIC
                 answer = f"{name} {again} {other}"
             except BaseException as e:
                 answer = repr(e)

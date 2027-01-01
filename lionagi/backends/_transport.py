@@ -21,7 +21,7 @@ import urllib.parse
 import urllib.request
 from collections.abc import Collection
 
-from lionagi.ln._lookup import lookup
+from lionagi.ln._lookup import Lookups
 from lionagi.runtime.record import IMAGE_TOKENS
 
 # what a header value takes: one line of printable ASCII, no space, and a length no key form approaches;
@@ -35,6 +35,8 @@ _PUBLIC = re.compile(r"sk-(?:ant-[a-z]+[0-9]+|or-v[0-9]+)-")
 _RETRY_AFTER_MAX = (
     120.0  # seconds; the longest one wait: a longer `Retry-After` or backoff waits this many
 )
+
+lookup = Lookups()
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):

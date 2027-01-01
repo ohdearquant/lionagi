@@ -17,7 +17,6 @@ import urllib.request
 import pytest
 
 from lionagi.backends import _transport
-from lionagi.ln import _lookup
 
 _HOST = "api.example.invalid"
 _GAP = 0.02  # one byte this often: every read is answered well inside the timeout
@@ -260,9 +259,9 @@ def stalled(monkeypatch):
     monkeypatch.setattr(socket, "getaddrinfo", stall)
     yield asked, release
     release.set()
-    for lookup in list(_lookup._LOOKUPS.values()):
+    for lookup in list(_transport.lookup.running.values()):
         lookup.done.wait(10.0)
-    assert not _lookup._LOOKUPS
+    assert not _transport.lookup.running
 
 
 def test_a_slow_name_lookup_is_cut_at_the_request_timeout(stalled, sending):
@@ -271,6 +270,13 @@ def test_a_slow_name_lookup_is_cut_at_the_request_timeout(stalled, sending):
     with pytest.raises(TimeoutError):
         _transport._bound_connection((_HOST, 443), 30.0)
     assert time.monotonic() - t0 < 1.0
+
+
+def test_the_backends_and_the_web_tools_look_up_hosts_apart():
+    # the names a model asks the web tools for can all wait on the resolver; a provider's still goes
+    from lionagi.handlers.web import lookup
+
+    assert _transport.lookup is not lookup
 
 
 def test_past_the_request_time_nothing_is_looked_up_or_connected(monkeypatch):

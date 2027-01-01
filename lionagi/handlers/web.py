@@ -35,7 +35,7 @@ from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, Field
 
-from lionagi.ln._lookup import lookup
+from lionagi.ln._lookup import Lookups
 from lionagi.ln._ssrf import judged
 from lionagi.runtime.actor import Actor, Context, Handler
 
@@ -62,6 +62,7 @@ __all__ = (
 TIMEOUT = 20.0
 MAX_BYTES = 2_000_000  # what a request reads of a body: a page whatever `max_chars` asks, a provider's answer
 SNIPPET_CHARS = 1000
+lookup = Lookups()
 
 
 class WebError(RuntimeError):
