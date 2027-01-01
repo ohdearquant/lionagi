@@ -4,6 +4,7 @@ import pytest
 
 from lionagi import Branch
 from lionagi.protocols.action.tool import Tool
+from lionagi.protocols.messages import ActionRequest
 
 
 def _tools(*tools):
@@ -24,8 +25,8 @@ def _echo(label: str) -> Tool:
     return Tool(func_callable=echo)
 
 
-def _request(value: str) -> dict:
-    return {"function": "echo", "arguments": {"value": value}}
+def _request(value: str) -> ActionRequest:
+    return ActionRequest(content={"function": "echo", "arguments": {"value": value}})
 
 
 def test_overlapping_batch_keeps_the_prefix_and_stops_at_the_existing_name():

@@ -1,10 +1,7 @@
-"""The account home's own `.lionagi` is user-level configuration, never a project directory.
+"""Which `.lionagi` directories are found, and that the account home's own is never one of a project.
 
-Discovery finds project `.lionagi` directories by walking up from the working
-directory. From a checkout below the account's home that walk reached the
-account's own `.lionagi`, so a run that redirected HOME still read the real
-profiles, MCP configuration and settings. These tests build a synthetic account
-home and point the password-database lookup at it.
+From a checkout below the account's home, the walk up from the working directory reaches the account's
+own `.lionagi`. A run that is given another HOME must not read it.
 """
 
 import os
@@ -17,146 +14,98 @@ import pytest
 from lionagi import _paths
 
 
-def _lionagi(root: Path, *, mcp: bool = False, settings: str | None = None) -> Path:
+def _lionagi(root):
     directory = root / ".lionagi"
-    (directory / "agents").mkdir(parents=True, exist_ok=True)
-    if mcp:
-        (directory / ".mcp.json").write_text('{"mcpServers": {}}')
-    if settings is not None:
-        (directory / "settings.yaml").write_text(settings)
+    directory.mkdir(parents=True)
     return directory
-
-
-def _stub_git_root(monkeypatch, root: Path, cwd: Path, *, returncode: int = 0) -> None:
-    def _run(args, **kwargs):
-        assert args == ["git", "rev-parse", "--show-toplevel"]
-        assert kwargs["cwd"] == str(cwd)
-        stdout = f"{root}\n" if returncode == 0 else ""
-        return subprocess.CompletedProcess(args, returncode, stdout=stdout, stderr="")
-
-    monkeypatch.setattr(_paths.subprocess, "run", _run)
 
 
 @pytest.fixture
 def layout(tmp_path, monkeypatch):
     """top/ holds acct/ (the account home), which holds work/repo/; HOME is safe/."""
-    account_home_lookup = _paths._account_home
     root = tmp_path.resolve()
-    top = root / "top"
-    acct = top / "acct"
-    work = acct / "work"
-    repo = work / "repo"
-    repo.mkdir(parents=True)
-    safe = root / "safe"
-    safe.mkdir()
-    monkeypatch.setattr(_paths, "_account_home", lambda: acct)
-    monkeypatch.setenv("HOME", str(safe))
-    monkeypatch.setenv("LIONAGI_HOME", str(safe / ".lionagi"))
-    monkeypatch.chdir(repo)
-    return SimpleNamespace(
-        root=root,
-        top=top,
-        acct=acct,
-        work=work,
-        repo=repo,
-        safe=safe,
-        account_home_lookup=account_home_lookup,
+    acct = root / "top" / "acct"
+    made = SimpleNamespace(
+        root=root, top=acct.parent, acct=acct, work=acct / "work", repo=acct / "work" / "repo"
     )
+    made.repo.mkdir(parents=True)
+    monkeypatch.setattr(_paths, "_account_home", lambda: acct)
+    monkeypatch.setenv("HOME", str(root / "safe"))
+    monkeypatch.chdir(made.repo)
+    return made
 
 
-def _found(layout) -> list[Path]:
+@pytest.fixture
+def git_root(monkeypatch):
+    def use(root):
+        def run(args, **kwargs):
+            assert args == ["git", "rev-parse", "--show-toplevel"]
+            assert kwargs["cwd"] == os.getcwd()
+            return subprocess.CompletedProcess(args, 0, stdout=f"{root}\n", stderr="")
+
+        monkeypatch.setattr(_paths.subprocess, "run", run)
+
+    return use
+
+
+def _found(layout):
     # Only what the test built: a stray `.lionagi` above the temporary root is not under test.
     return [d for d in _paths.find_lionagi_dirs() if layout.root in d.parents]
 
 
-def _password_database_home() -> Path:
-    import pwd
-
-    try:
-        return Path(pwd.getpwuid(os.getuid()).pw_dir)
-    except KeyError:
-        pytest.skip("no password entry for uid")
-
-
-@pytest.mark.skipif(not hasattr(os, "getuid"), reason="no password database on this platform")
-def test_the_account_home_comes_from_the_password_database_not_from_home():
-    expected = _password_database_home()
-    assert _paths._account_home() == expected
-    # The suite runs under a HOME of its own, so the two must differ here.
-    assert Path.home() != expected
+def test_the_account_home_comes_from_the_password_database_not_from_home(monkeypatch):
+    pwd = pytest.importorskip("pwd")
+    homes = {"/a/home": Path("/a/home"), "": None, "relative": None}
+    for home, expected in homes.items():
+        monkeypatch.setattr(pwd, "getpwuid", lambda uid, home=home: SimpleNamespace(pw_dir=home))
+        assert _paths._account_home() == expected
+    monkeypatch.setattr(pwd, "getpwuid", {}.__getitem__)  # no entry for the uid
+    assert _paths._account_home() is None
+    assert not _paths.is_account_lionagi_dir(Path.home() / ".lionagi")
 
 
-@pytest.mark.skipif(not hasattr(os, "getuid"), reason="no password database on this platform")
-def test_password_database_home_skips_when_uid_is_missing(monkeypatch):
-    import pwd
-
-    def _no_entry(uid):
-        raise KeyError(f"getpwuid(): uid not found: {uid}")
-
-    monkeypatch.setattr(pwd, "getpwuid", _no_entry)
-
-    with pytest.raises(pytest.skip.Exception, match="no password entry for uid"):
-        _password_database_home()
-
-
-def test_an_account_home_that_is_the_git_root_adds_no_project_directory(layout, monkeypatch):
-    _stub_git_root(monkeypatch, layout.acct, layout.repo)
+def test_an_account_home_that_is_the_git_root_adds_no_project_directory(layout, git_root):
+    git_root(layout.acct)
     _lionagi(layout.acct)
-
-    assert _paths._find_git_root(layout.repo) == layout.acct
     assert _found(layout) == []
 
 
-def test_the_account_home_is_recognised_by_identity_not_spelling(layout, monkeypatch):
-    acct_dir = _lionagi(layout.acct)
+def test_the_account_home_may_be_named_through_a_link(layout, monkeypatch):
+    _lionagi(layout.acct)
     alias = layout.root / "alias"
     alias.symlink_to(layout.acct, target_is_directory=True)
-    # The password database names the home through a symlink; the walk meets the real path.
     monkeypatch.setattr(_paths, "_account_home", lambda: alias)
-
-    assert acct_dir not in _found(layout)
-
-
-def test_account_directories_are_recognised_by_case_variant(layout):
-    _lionagi(layout.acct)
-    home_variant = layout.acct.with_name(layout.acct.name.swapcase())
-    if home_variant == layout.acct or not home_variant.is_dir():
-        pytest.skip("filesystem does not resolve case variants to the same directory")
-
-    assert _paths.is_account_lionagi_dir(home_variant / ".LIONAGI")
+    assert _found(layout) == []
 
 
-def test_a_project_lionagi_that_links_to_the_account_one_is_excluded(layout):
-    acct_dir = _lionagi(layout.acct)
-    (layout.work / ".lionagi").symlink_to(acct_dir, target_is_directory=True)
+def test_a_link_in_a_project_to_the_account_directory_is_left_out(layout):
+    (layout.work / ".lionagi").symlink_to(_lionagi(layout.acct), target_is_directory=True)
     project = _lionagi(layout.repo)
-
     assert _found(layout) == [project]
 
 
+def test_the_account_home_may_be_named_in_another_case(layout):
+    _lionagi(layout.acct)
+    variant = layout.acct.with_name("ACCT")
+    if not variant.is_dir():
+        pytest.skip("the filesystem tells the two cases apart")
+    assert _paths.is_account_lionagi_dir(variant / ".LIONAGI")
+
+
 def test_the_user_level_directory_follows_home_not_lionagi_home(layout, monkeypatch):
-    first = _lionagi(layout.root / "first")
-    second = _lionagi(layout.root / "second")
     monkeypatch.setenv("LIONAGI_HOME", str(_lionagi(layout.root / "runs")))
+    for name in ("first", "second"):
+        directory = _lionagi(layout.root / name)
+        monkeypatch.setenv("HOME", str(layout.root / name))
+        assert _found(layout) == [directory]
+        assert _paths.is_user_lionagi_dir(directory)
 
-    monkeypatch.setenv("HOME", str(first.parent))
-    assert _found(layout) == [first]
-    monkeypatch.setenv("HOME", str(second.parent))
-    assert _found(layout) == [second]
 
-
-def test_under_the_real_home_the_account_lionagi_comes_once_and_last(layout, monkeypatch):
+def test_the_git_root_comes_first_and_the_users_own_last(layout, monkeypatch, git_root):
     monkeypatch.setenv("HOME", str(layout.acct))
-    monkeypatch.setenv("LIONAGI_HOME", str(layout.acct / ".lionagi"))
-    repo_dir = _lionagi(layout.repo)
-    work_dir = _lionagi(layout.work)
-    acct_dir = _lionagi(layout.acct)
-    top_dir = _lionagi(layout.top)
-    (layout.repo / "pkg").mkdir()
-    monkeypatch.chdir(layout.repo / "pkg")
-    _stub_git_root(monkeypatch, layout.repo, layout.repo / "pkg")
-
-    assert _paths._find_git_root(Path.cwd()) == layout.repo
-
-    # A directory above the account home now precedes it: the account's own is user-level.
-    assert _found(layout) == [repo_dir, work_dir, top_dir, acct_dir]
+    inner = layout.repo / "pkg"
+    places = [layout.repo, inner, layout.work, layout.top, layout.acct]
+    expected = [_lionagi(place) for place in places]
+    monkeypatch.chdir(inner)
+    git_root(layout.repo)
+    assert _found(layout) == expected
