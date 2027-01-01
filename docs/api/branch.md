@@ -33,7 +33,8 @@ assert len(branch.messages) == 2
 ```
 
 With `response_format` the answer is an object. When an answer does not have the form, the model is told what is wrong
-with it and asked again, four times at most, or once with `num_parse_retries=0`. A key of the answer that is not a
+with it and asked again, four times at most. With `num_parse_retries=n` it is n + 1 times, so still once with 0, and
+no n is over 5. A key of the answer that is not a
 field's, case and separators aside, is left out, and when it is like one the answer does not have, the model is asked
 again. The model is told each field's
 default as well, so keep a secret out of a default. The default of a `SecretStr` is shown to it masked.
@@ -78,16 +79,32 @@ it should go on from there. When it calls none, you get its text. With `invoke_a
 `action_requests` holds the calls for your program to make.
 
 `reason=True` also asks for the model's reasoning, and a model that leaves it out is asked again. `field_models=[Mood]`
-asks for the fields of a pydantic class beside those of the answer.
+asks for the fields of a pydantic class beside those of the answer. A class with a model validator, a serializer or a
+computed field is refused there: give it as the `response_format`.
+
+`tools` names the tools to offer, all of them when left out and none for an empty list. A `parse_model` is asked in place
+of the further turns when an answer does not have the form, four times at most.
 
 ## Work in rounds
 
 `ReAct` lets the model reason and call tools in rounds, then answer. [`run`](run.md) does the same with fewer
-requests and with limits, and is the one to begin with. `ReActStream` gives what each round said as it comes.
+requests and with limits, and is the one to begin with. `ReActStream` gives what each round said as it comes, and the
+answer last:
+
+<!-- the model answers: [{"analysis": "Double it.", "extension_needed": false}, {"answer": "Six."}] -->
+```python
+from lionagi import Branch
+
+branch = Branch(chat_model="openai/gpt-4.1-mini")
+rounds = [said async for said in branch.ReActStream("What is twice 3?")]
+assert rounds[0].analysis == "Double it."
+assert rounds[-1].answer == "Six."
+```
 
 ## Read an answer you already have
 
-`parse` turns a text into an object. The model is asked only when the text does not have the form as it is:
+`parse` turns a text into an object. The model is asked only when the text does not have the form as it is, and
+`max_retries` times again when its own text does not either. To ask no model, use `Point.model_validate_json(text)`:
 
 ```python
 from pydantic import BaseModel
@@ -104,6 +121,9 @@ branch = Branch(chat_model="openai/gpt-4.1-mini")
 point = await branch.parse('{"x": 1, "y": 2}', response_format=Point)
 assert point == Point(x=1, y=2)
 ```
+
+A text that never gets the form is returned as it was, as an `UnparsedResponse` with the reason. `handle_validation=`
+`"raise"` or `"return_none"` asks for an error or `None` instead.
 
 ## Copy, save and restore
 
@@ -129,6 +149,7 @@ assert len(again.messages) == 2
 What `to_dict` writes holds the messages and a description of the models, and no key. Tools are not in it: register
 them again. `to_json` writes the same as text, which `Branch.from_json` reads. A Branch whose model is a
 function is read back with that function: `Branch.from_json(text, chat_model=my_model)`, and the same with `from_dict`.
+So is one with a script of answers, as those are not saved.
 Read back only data you trust.
 
 Hooks are not saved either. A Branch that is read back makes the calls that a `before` hook of the saved one refused,

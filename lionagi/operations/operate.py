@@ -78,7 +78,9 @@ async def operate(
     offered: list[str] = []
     if actions:
         # fixed before the model is asked, whatever is registered later
-        tool_schemas = branch._action_manager.get_tool_schema(tools=tools or True)
+        tool_schemas = branch._action_manager.get_tool_schema(
+            tools=True if tools is None else tools or []
+        )
         if isinstance(tool_schemas, dict):
             tool_schemas = tool_schemas.get("tools", [])
         if isinstance(tool_schemas, dict):

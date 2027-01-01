@@ -1,12 +1,13 @@
 # Hooks and events
 
 A hook is a function of yours that is asked before a tool is called or a model is asked, or given the result of a tool.
-An event tells what happened, and nothing waits for whoever listens. A `Session` has both for all of its Branches, and a
+An event tells what happened, and what a listener returns or raises changes nothing. A `Session` has both for all of its Branches, and a
 `Branch` has hooks of its own.
 
 ## Refuse a call
 
-`before` is asked at every call of a tool, whether your program or the model made it. When it returns a text the tool is
+`before` is asked at every call of a tool whose arguments are valid and that the Branch may make, whether your program or
+the model made it. When it returns a text the tool is
 not called, and the model reads the text as the reason:
 
 <!-- the model answers: [{"call": "delete", "arguments": {"path": "notes.txt"}}, "I may not delete it."] -->
@@ -42,7 +43,7 @@ is in. What the hook returns decides:
 |---|---|
 | `None` | the tool is called |
 | a text | it is not, and the model reads `refused:` and the text |
-| a `dict` of arguments | they are validated and take the place of the ones asked for |
+| a `dict` of arguments, or `arguments` itself after a change | they are validated and take the place of the ones asked for |
 
 A hook that raises refuses the call too, and so does one that returns anything else, `False` among them: the reason
 names what it returned. The model is told the class of an error and not its text, which is in the record of the run in
@@ -55,7 +56,7 @@ the [store](../api/storage.md).
 ## Change a result
 
 `after` is given the result of each tool that ran, also of one that failed. It keeps the result by returning `None`, or
-returns another:
+returns another `Result`. Any other value it returns is left out:
 
 ```python
 from lionagi import Branch
@@ -161,8 +162,8 @@ Give it a kind, the beginning of kinds up to a dot, such as `"command."`, or `"*
 `payload` and the time as `at`. `session.bus.events(pattern)` are those already told, the last 10,000 of them. They are
 in memory only.
 
-What a function raises stops nothing: it is kept in `session.bus.errors`. An async function is started and not waited
-for. `await session.bus.drain()` waits for those under way, and a flow does so before it returns. To hear one Branch
+What a function raises stops nothing: it is kept in `session.bus.errors`. A function that is not async is called at
+once, and what told the event goes on after it. An async one is started and not waited for. `await session.bus.drain()` waits for those under way, and a flow does so before it returns. To hear one Branch
 alone, use `branch.actor.bus.on`.
 
 ## The kinds
@@ -192,7 +193,8 @@ Beside what the table lists, each payload on the Session's bus has `branch`, the
 
 A refused call is `command.settled` with `ok` false and `reason` `refused`, or `privilege` when the Branch may not use the
 tool. `reason` is `unknown` when no tool the model was offered has the name, `invalid` when the arguments do not fit,
-`cancelled` when its run ended before the call was made, and `failed` when an error came before it. `run` is `None` for a call that ended before it had one. `model.answered` may come after the event that ends its run. `error` of `model.answered` and of `run.failed` is the class of the error. A request that a hook refused is told by both `model.` kinds, with the status `error` and `RequestRefusedError`. `ending` is `failed`, `timed_out` or
+`cancelled` when its run ended first, and `failed` when an error did. `execution` says whether the tool had begun:
+`not executed`, `started`, or `completion unknown` for one cut off at its work. `run` is `None` for a call that ended before it had one. `model.answered` may come after the event that ends its run. `error` of `model.answered` and of `run.failed` is the class of the error. A request that a hook refused is told by both `model.` kinds, with the status `error` and `RequestRefusedError`. `ending` is `failed`, `timed_out` or
 `cancelled`.
 
 ## Messages, and refusing a prompt

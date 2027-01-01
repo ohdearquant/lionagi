@@ -64,7 +64,7 @@ async def parse(
             fuzzy_match=fuzzy_match,
         ),
         model=branch.parse_model,
-        turns=(max_retries or 3) + 1,
+        turns=(3 if max_retries is None else max_retries) + 1,
     )
     if not why:
         return value

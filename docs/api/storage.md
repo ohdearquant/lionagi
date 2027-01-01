@@ -23,7 +23,8 @@ with tempfile.TemporaryDirectory() as folder, SqliteStore(Path(folder, "runs.db"
 ```
 
 An answer names its run in `metadata["run"]`. `result` gives the run's row: how it ended, its error, its turns and
-its cost, `None` when none is known. `history` gives what was said in it, in order.
+its cost, `None` when none is known. `history` gives what the model was shown in
+it and what was said, in order, so earlier turns are in it too. A run the store does not have raises a `StoreError`.
 
 The cost is the sum of what the answered calls are known to have cost. A call that failed, or one the provider named no
 cost for, adds nothing, so the real cost can be higher.
@@ -42,7 +43,7 @@ assert (call["status"], call["error"]) == ("ok", None)
 print(call["model"], call["tokens_in"], call["cost"], call["duration_ms"])
 ```
 
-`tokens_in` counts what was sent. What the provider said of the reply, its output tokens among it, is in the answer's
+`tokens_in` counts what was sent, and is `None` when nobody said. What the provider said of the reply, its output tokens among it, is in the answer's
 `metadata["model_response"]`.
 
 The two stores of the package also list what they hold, what reached them last first:
@@ -97,11 +98,13 @@ await branch.communicate("Say hello.")
 assert len(turns) == 2
 ```
 
-When `on_turn` raises, the operation goes no further, so no answer is given that was not kept.
+When `on_turn` raises, the operation goes no further and raises too. A `run` with tools tells it of a turn once the calls of
+that turn are over, so the program may have been given the turn's messages before the error. They are on the Branch.
 
 ## Memory
 
-`memory` is for what a program wants to remember beside the messages. A Session's is shared by its Branches:
+`memory` is for what a program wants to remember beside the messages. A Session's is shared by its Branches. A Branch whose own
+`memory` was used or read before it joined keeps that:
 
 ```python
 from lionagi import MemoryItem, MemoryQuery, Session

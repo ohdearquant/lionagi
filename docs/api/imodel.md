@@ -17,8 +17,9 @@ branch = Branch(chat_model=model)
 assert await branch.chat("Say hello.") == "Hello."
 ```
 
-Any keyword `iModel` does not take for itself is an option of the requests. An operation takes the same ones for a
-single request: `branch.chat("...", temperature=1)`.
+Any keyword `iModel` does not take for itself is an option of the requests. An operation takes the same ones for its
+own requests: `branch.chat("...", temperature=1)`. A function as the model takes none, and a command-line agent only those of
+its program.
 
 ## Providers
 
@@ -36,9 +37,10 @@ single request: `branch.chat("...", temperature=1)`.
 | `claude_code`, `codex` | the program's own sign-in |
 
 A key is read from the environment, or else from `.secrets.env`, `.env.local` or `.env` in the directory the program
-started in. `api_key=` gives it directly.
+started in, or from `~/.lionagi/.env`. `api_key=` gives it directly.
 
-With no model named, the settings `LIONAGI_CHAT_PROVIDER` and `LIONAGI_CHAT_MODEL` choose it.
+With no model named, the settings `LIONAGI_CHAT_PROVIDER` and `LIONAGI_CHAT_MODEL` choose it, `openai` and
+`gpt-4.1-mini` when they are not set.
 
 ## Another server
 
@@ -124,13 +126,15 @@ machine's own sign-in.
 
 ## Limits
 
-A provider's refusal for its rate is waited out as the provider asks, and tried again. `concurrency_limit` bounds how
+A provider's refusal for its rate is waited out as the provider asks, for two minutes at most, and tried again, up to
+four times. `concurrency_limit` bounds how
 many requests of a model are under way at once, over every Branch that uses it. `timeout` is the seconds one request
-may take, 600 when left out. It is not for a function: put `asyncio.wait_for` around what it waits for.
+may take, 600 when left out, and each try has as many. `deadline` is for all the tries together. Neither is for a function:
+put `asyncio.wait_for` around what it waits for.
 
 ## When a call fails
 
-The operation raises an `ExecutionError`. What the provider or your function raised is its `__cause__`. When a server
+The operation raises an `ExecutionError`. Only `parse` does not: it returns the text it was given, with the reason. What the provider or your function raised is its `__cause__`. When a server
 refused the request, `details` has the HTTP status:
 
 ```python

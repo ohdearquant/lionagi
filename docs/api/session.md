@@ -97,6 +97,3 @@ and all the kinds of events.
         - before_model
         - "on"
         - bus
-        - send
-        - sync
-        - receive

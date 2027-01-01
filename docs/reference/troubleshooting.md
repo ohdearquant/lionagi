@@ -16,9 +16,9 @@ A notebook already runs an event loop. Use `await branch.communicate(...)` in th
 ## An answer comes back as text instead of an object
 
 `operate` returns the text of the last turn when none of five had an answer in the form of `response_format`.
-`handle_validation="raise"` raises instead, and the error says which field was wrong.
+`handle_validation="raise"` raises a `ValueError` instead, which says that the text holds no JSON or which field is wrong:
 
-<!-- the model answers: ["no", "no", "no", "no", "no"] -->
+<!-- the model answers: [{"n": "many"}, {"n": "many"}, {"n": "many"}, {"n": "many"}, {"n": "many"}] -->
 ```python
 from pydantic import BaseModel
 
@@ -52,12 +52,14 @@ time.
 
 ## A run ends with an error
 
-`error.details["reason"]` names the limit it reached: see [runs](../api/run.md#limits).
+`error.details["reason"]` names the limit it reached: see [runs](../api/run.md#limits). When a request to the model failed
+there is no reason: `details` has the HTTP `status` if there was one, and `error.__cause__` is what happened.
 
 ## The conversation is too long for the model
 
 `branch.token_budget` says how much of the model's context the messages take, as lionagi counts it. Set the model's
-own limit with `max_input_tokens=` on the `iModel`, and pass `progression=` to show the model fewer messages. A request over
+own limit with `max_input_tokens=` on the `iModel`, and pass `progression=`
+to show the model [fewer messages](../api/run.md#long-runs). A request over
 the limit is not sent and raises `InputTokenCapError`.
 
 ## Something of 1.x is missing

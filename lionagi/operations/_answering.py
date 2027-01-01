@@ -146,7 +146,7 @@ class _Answering(_Acting):
     ) -> None:
         self._form, self._reader, self._how = form, read, calls
         self._name = None if form is None else spec_name(form)
-        self._shown, self._once, self._record = shown, once, record
+        self._once, self._record = once, record
         self._pacing = {} if calls is None else calls.params.default_kw()
         self._places = asyncio.Semaphore(_ANY)
         self._starts = 0.0  # when the next call may start
@@ -158,7 +158,7 @@ class _Answering(_Acting):
         # only the turns bound it, whatever they hold
         bounds = {"max_turns": turns, "max_idle": turns, "max_refusals": turns + 1}
         tools = _offered(branch, calls.tools) if calls else []
-        super().__init__(branch, _Unread(), tools, model, options, bounds)
+        super().__init__(branch, _Unread(), tools, model, options, bounds, shown)
 
     def answer(self) -> Answer:
         made = sorted(self._made, key=itemgetter(0))

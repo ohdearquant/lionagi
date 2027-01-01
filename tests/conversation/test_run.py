@@ -103,6 +103,22 @@ async def test_without_tools_a_run_is_one_chat(tools):
 
 
 @pytest.mark.parametrize("tools", [None, ["add"]])
+async def test_the_program_chooses_the_earlier_messages_the_model_is_shown(tools):
+    program = New("One.", "Two.", "Three.", "Four.", tools=[add])
+    branch = program.branch
+    for text in ("Oslo", "Rome"):
+        await branch.communicate(text)
+    await everything(branch.run("Lima", tools=tools, progression=list(branch.progression)[2:]))
+    assert len(branch.messages) == 6  # all of them stay
+    await everything(branch.run("Kiev", tools=tools, progression=[]))
+    words = [str(sent) for sent in program.sent[2:]]
+    assert [[t in w for t in ("Oslo", "Rome", "Lima", "Kiev")] for w in words] == [
+        [False, True, True, False],
+        [False, False, False, True],
+    ]
+
+
+@pytest.mark.parametrize("tools", [None, ["add"]])
 async def test_closed_at_the_instruction_the_model_is_not_asked(tools):
     store = Kept()
     program = New(store=store, tools=[add])

@@ -62,6 +62,7 @@ if TYPE_CHECKING:
     from lionagi.conversation._models import Model
     from lionagi.conversation.branch import Branch
     from lionagi.protocols.action.tool import Tool
+    from lionagi.protocols.generic import ID
     from lionagi.protocols.messages import (
         ActionResponse,
         AssistantResponse,
@@ -105,6 +106,7 @@ def run(
     context: JsonValue = None,
     sender: SenderRecipient | None = None,
     recipient: SenderRecipient | None = None,
+    progression: ID.IDSeq | None = None,
     images: list[Any] | None = None,
     image_detail: Literal["low", "high", "auto"] | None = None,
     response_format: type[BaseModel] | BaseModel | None = None,
@@ -125,7 +127,9 @@ def run(
             "as often as it asks for them. Leave it out; the model's timeout bounds that turn"
         )
     bounds = {"max_turns": max_turns, "time_budget": time_budget, "cost_budget": cost_budget}
-    acting = _Acting(branch, feed, offered, model, options, bounds) if offered else None
+    acting = (
+        _Acting(branch, feed, offered, model, options, bounds, progression) if offered else None
+    )
     close = feed.close if acting is None else acting.close
     broken: LoopBreak | None = None
 
@@ -153,7 +157,15 @@ def run(
                 image_detail=image_detail or ("auto" if images else None),
             )
             if acting is None:
-                await chat(branch, asked, model=model, options=options, record=True, feed=feed)
+                await chat(
+                    branch,
+                    asked,
+                    progression=progression,
+                    model=model,
+                    options=options,
+                    record=True,
+                    feed=feed,
+                )
             else:
                 await acting(asked)
             if broken is not None:
@@ -200,10 +212,11 @@ class _Acting:
         model: Any,
         options: Mapping[str, Any] | None,
         bounds: Mapping[str, Any],
+        shown: ID.IDSeq | None = None,
     ) -> None:
         self._branch, self._feed, self._model = branch, feed, model
         self._notices = Notices(branch, model)
-        self._bounds = bounds
+        self._bounds, self._shown = bounds, shown
         self._run: Run | None = None
         self._said: Turn | None = None  # the model's last turn, until its results are in
         # made since the turn before was told of, by the order they were asked for in
@@ -299,6 +312,7 @@ class _Acting:
             instruction,
             self._notices,
             model=self._model,
+            progression=self._shown,
             record=True,
             feed=self._feed,
             apart=True,

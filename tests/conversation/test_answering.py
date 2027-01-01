@@ -285,6 +285,14 @@ async def test_a_model_with_no_tools_is_not_told_how_to_call_one():
     assert "OUT{sum:" in system and not re.search("<lact|COMMANDS|add", system)
 
 
+@pytest.mark.parametrize("tools", [[], (), False])
+async def test_an_empty_list_of_tools_offers_none_and_none_is_called(tools):
+    made = New(call(), THREE, tools=[add])
+    got = await operate(made, tools=tools)
+    assert "add" not in made.sent[0][0]["content"]
+    assert got.total == 3 and 3 not in outputs(made.branch)
+
+
 async def test_the_default_of_a_secret_is_shown_masked():
     class Login(BaseModel):
         name: str

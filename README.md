@@ -64,10 +64,11 @@ if __name__ == "__main__":
 
 ## What it does
 
-- **Objects as answers.** Give a pydantic model and get one back. An answer in the wrong form is asked for again.
-- **Tools.** Any annotated function, the tools of an MCP server, and tools on files and the web that you turn on by
-  name.
-- **Runs with limits.** `branch.run` goes on until the model has its answer, and ends at the turns, the time or the
+- **Objects as answers.** Give a pydantic model and get one back. An answer in the wrong form is asked for again, a few
+  times at most.
+- **Tools.** A function with named, annotated parameters, the tools of an MCP server, and tools on files and the web that
+  you turn on by name.
+- **Runs with limits.** `branch.run` calls tools until the model has its answer, and ends at the turns, the time or the
   cost you allow.
 - **Flows.** A graph of operations, run at the same time where they do not depend on each other.
 - **A record.** What was asked, what was said and each call with its result, in memory or in a SQLite file.

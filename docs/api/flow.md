@@ -22,7 +22,7 @@ assert result["operation_results"][report] == "Costs fell and sales rose."
 
 An operation is the name of a Branch's method, such as `communicate`, `operate` or `ReAct`, and its arguments. `run`
 gives messages one at a time and cannot be one: call it in [your own operation](#your-own-operations). What the
-operations before it gave is in the `context` of its instruction.
+operations it depends on gave is in the `context` of its instruction, for each that succeeded.
 
 `depends_on` left out chains the operation after the one added before it. `depends_on=[]` says it depends on
 nothing, which is what lets several start together. An id the builder does not know raises an error.
@@ -36,7 +36,7 @@ operations and does not call it again. An operation that is under way in one flo
 
 `branch=` takes a Branch of the Session, or its id. Operations on the same Branch share its conversation and run one at a time. Without it, an
 operation that depends on others runs on a clone of the flow's Branch. With `inherit_context=True` it begins with the
-conversation of the first one it depends on.
+conversation of the first one it depends on. Of several that depend on nothing and may run at once, each has a clone.
 
 ## Whether an operation runs
 
@@ -78,20 +78,22 @@ verdict is the reason in the results of those.
 
 | Key | Holds |
 |---|---|
-| `operation_results` | each operation's result, by its id |
+| `operation_results` | each operation's result, by its id. One whose `when` said no may have none |
 | `completed_operations` | the ids of those that ran, the failed ones too |
 | `failed_operations`, `skipped_operations` | ids |
 | `final_context` | the context the operations shared |
-| `operation_branches` | the Branch each one ran on |
+| `operation_branches` | the id of the Branch each one ran on, for `session.get_branch` |
 | `run` | the id of the flow in the Session's store: `await session.store.steps(result["run"])` gives its operations |
 
 An operation that fails does not end the flow. Its result is `{"error": "..."}` and its id is in
 `failed_operations`. An operation that depends on it runs as long as something else it depends on succeeded, and is
-skipped otherwise. With `needs_all_success=True` one failure is enough to skip it.
+skipped otherwise. With `session.flow(..., needs_all_success=True)` one failure is enough to skip it. That is an
+argument of the flow: `add_operation` takes it for one of the operation's own.
 
 ## Read events as they come
 
-`flow_stream` gives an event for each operation when it is over:
+`flow_stream` gives an event for each operation when it is over. Its `operation_id` is the id `add_operation` returned,
+as text, and `status`, `result` and `ok` say what came of it:
 
 <!-- the model answers: ["One.", "Two."] -->
 ```python
@@ -131,7 +133,7 @@ assert result["operation_results"][step] == "the text of report.txt"
 ```
 
 It is called with the arguments you gave, and `**_` takes what the flow adds: `context`, a dict with the result of each
-operation before it under `"<id>_result"`, and `instruction` when it is tried again.
+operation it depends on under `"<id>_result"`, and `instruction` when it is tried again.
 
 ## An operation that asks for more
 
@@ -163,7 +165,7 @@ An added operation follows the one that asked for it and is given its result, un
 
 An operation that returns an `EscalationRequest` is tried again, with the reason in its instruction. What depends on it
 waits for the last try and is given that result. In `operation_results` each try is under an id of its own: the first
-under the id of the operation, and the later ones under ids that are in `spawned_ids`. With `urgency="fyi"` it is only told as an event. A flow adds at most `max_spawn`
+under the id of the operation, and the later ones under ids that are in `spawned_ids`. With `urgency="fyi"` it is only told as an event, unless its `context` has `"route": "higher_tier"`. A flow adds at most `max_spawn`
 operations, 50 unless you say otherwise, tries included.
 
 The result has four keys more: `spawned_operations`, how many were added, `spawned_ids`, `escalated_operations`, and
