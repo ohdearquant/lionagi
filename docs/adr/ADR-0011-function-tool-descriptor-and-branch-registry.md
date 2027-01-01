@@ -18,8 +18,10 @@ name, and of a default nothing. A model that followed it had to make up a value 
 
 - The spec is `function_handler(f).spec`. So a parameter with a default is not in `required` and its default is told, a bound or a
   description of an `Annotated` type is told, a pydantic model is told by its fields, and `additionalProperties` is false.
-- The docstring says the rest: its first paragraph is the description of the function, and what it says of a parameter goes before the
-  description in the annotation.
+- The docstring says the rest: its first paragraph is the description of the function, and what it says of a parameter is told in place
+  of a description in the annotation.
+- An annotation that is a string is evaluated in the function's own module (`typing.get_type_hints`), as it was when the tool was
+  registered. It is code of whoever wrote the function.
 - A type or a default that JSON has no word for is left out of what is told. The parameter stays.
 - A function that could not be registered has no schema either: one with `*args`, `**kwargs` or a positional-only parameter, with an
   annotation that does not resolve, or with a parameter whose name no field of a pydantic model can have (`model_config`, or one that
