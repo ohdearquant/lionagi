@@ -18,6 +18,7 @@ from typing import Any, ClassVar
 from pydantic import BaseModel
 
 from lionagi.runtime.actor import Message, Reply
+from lionagi.runtime.parts import AnswerPart, Parts
 from lionagi.runtime.spec import Spec, spec_name
 
 from ._transport import (
@@ -38,6 +39,7 @@ from ._transport import (
 from .credentials import CredentialError, CredentialProvider, Key, ask, named
 from .markup import (
     _COMMAND,
+    _MARKED,
     _UNOFFERED,
     _UNREAD,
     native_calls_text,
@@ -91,7 +93,11 @@ class HTTPBackend:
     """One model behind one endpoint. Every setting but the model is given by name."""
 
     images: ClassVar[bool] = True  # a message's images are sent (lionagi ADR-0158 D7)
+    # an answer is given as it is written, to `on_part` (ADR-0159 Amendment 19)
+    parts: ClassVar[bool] = True
     _error: ClassVar[type[BackendError]] = BackendError
+    # the fields that ask for an answer as it is written
+    _streamed: ClassVar[dict] = {"stream": True}
 
     model: str
     _: KW_ONLY
@@ -159,9 +165,10 @@ class HTTPBackend:
         key: str | None,
         messages: list[Message],
         heard: Callable[[dict], None],
+        say: Callable[[str], None] | None = None,
     ) -> dict:
         """One request: the body of its answer. `heard` takes the response's headers as soon as they are
-        read."""
+        read, and `say` the text of an answer that comes as a stream, as it comes."""
         raise NotImplementedError
 
     def _spend(self, data: dict) -> dict:
@@ -195,23 +202,34 @@ class HTTPBackend:
 
     # the call
 
-    async def __call__(self, messages: list[Message]) -> str:
+    async def __call__(
+        self, messages: list[Message], *, on_part: Callable[[AnswerPart], None] | None = None
+    ) -> str:
+        """The model's answer. `on_part` is given its text as it is written too: joined, what came of the last
+        attempt is the text returned."""
         # cut at the deadline, the call's own cancellation lands its envelope, naming the deadline
         try:
             async with _bounded(self.deadline) as limit:
-                return await self._call(messages, limit)
+                return await self._call(messages, limit, on_part)
         except TimeoutError:
             if self.deadline is None or not limit.expired():
                 raise
         raise self._error(_past(self.deadline))  # past the handler, with no context (S32)
 
-    async def _call(self, messages: list[Message], limit: asyncio.Timeout) -> str:
+    async def _call(
+        self,
+        messages: list[Message],
+        limit: asyncio.Timeout,
+        on_part: Callable[[AnswerPart], None] | None = None,
+    ) -> str:
         t0 = time.monotonic()
         account = None  # the key's account, once the provider has answered
         counted = None  # the request's input as the estimate counted it, when it was counted
         over = False  # whether the estimate is over the model's ceiling
         try:
             body = self.body(messages)
+            if on_part is not None:
+                body = {**self._streamed, **body}
             if self.max_input_tokens is not None:
                 # off the loop: a long body takes a while to count, and the encoding's first use reads its file
                 counted, estimate = await asyncio.to_thread(
@@ -244,6 +262,7 @@ class HTTPBackend:
         headers: dict = {}  # the last response's
         posting = False  # a request is out: cancelled there, its bill is unknown, not absent
         sent = 0  # requests sent, the attempts a cancelled or unreadable call reports
+        parts = None if on_part is None else Parts(on_part, _MARKED)
 
         def heard(got: dict) -> None:
             nonlocal headers
@@ -263,7 +282,8 @@ class HTTPBackend:
                 try:
                     posting = True
                     sent += 1
-                    data = await self._send(payload, key, messages, heard)
+                    say = None if parts is None else _said_in(parts, sent)
+                    data = await self._send(payload, key, messages, heard, say)
                 except BackendError as e:
                     posting = False
                     headers = e.headers or headers
@@ -363,6 +383,10 @@ class HTTPBackend:
                 refused=refused,
                 limited=said.finish == "length",
             )
+            if parts is not None:
+                # an attempt of which nothing has come yet is one too
+                parts.add(AnswerPart("", sent))
+                parts.end(reply)
         except CancelledError:
             if posting:
                 spent.append({})
@@ -409,6 +433,10 @@ class HTTPBackend:
                 **({"account": account} if named(account) else {}),
             }
         )
+
+
+def _said_in(parts: Parts, attempt: int) -> Callable[[str], None]:
+    return lambda text: parts.add(AnswerPart(text, attempt))
 
 
 def _transient(message: str) -> bool:

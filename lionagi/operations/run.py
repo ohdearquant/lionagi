@@ -53,6 +53,7 @@ from lionagi.runtime.actor import (
     RunRequest,
     Success,
 )
+from lionagi.runtime.parts import Parts
 
 from ._guards import refuse_form
 from .act import _act, _cut_off, _refused
@@ -72,6 +73,7 @@ if TYPE_CHECKING:
         SenderRecipient,
     )
     from lionagi.runtime.bus import Event
+    from lionagi.runtime.parts import AnswerPart
     from lionagi.runtime.spec import Spec
 
 __all__ = ("run",)
@@ -111,15 +113,17 @@ def run(
     images: list[Any] | None = None,
     image_detail: Literal["low", "high", "auto"] | None = None,
     response_format: type[BaseModel] | BaseModel | None = None,
+    parts: bool = False,
     options: Mapping[str, Any] | None = None,
-) -> AsyncGenerator[RoledMessage, None]:
-    """`Branch.run`: the messages of one run, each recorded before it is given.
+) -> AsyncGenerator[RoledMessage | AnswerPart, None]:
+    """`Branch.run`: the messages of one run, each recorded before it is given, and with `parts` the text of
+    each answer before its message, as it is written.
 
-    An order left with `Branch.control` is read before a message is given, a call is made and the model is
+    An order left with `Branch.control` is read before a message or a part is given, a call is made and the model is
     asked. CANCEL ends the run there as closing it does, and BREAK raises `LoopBreak`."""
     options = dict(options or {})
     refuse_form(response_format, read=False)
-    feed, offered = Feed(), _offered(branch, tools)
+    feed, offered = Feed(parts), _offered(branch, tools)
     model = branch.chat_model if chat_model is None else named(chat_model, made=True)
     if offered and max_turns is not None and getattr(model, "is_cli", False):
         raise ValueError(
@@ -130,7 +134,6 @@ def run(
     acting = (
         _Acting(branch, feed, offered, model, options, bounds, progression) if offered else None
     )
-    close = feed.close if acting is None else acting.close
     broken: LoopBreak | None = None
 
     def heed() -> None:
@@ -140,7 +143,7 @@ def run(
             return
         if order.directive is LoopDirective.BREAK:
             broken = LoopBreak(order.reason)
-        close()
+        feed.close()
 
     feed.heed = heed
 
@@ -171,7 +174,7 @@ def run(
             if broken is not None:
                 raise broken
 
-    return given(feed, work, close=close)
+    return given(feed, work, close=feed.close)
 
 
 def _offered(branch: Branch, tools: Any) -> list[Tool]:
@@ -254,6 +257,7 @@ class _Acting:
 
             async def prepare(run: Run) -> Prepared:
                 self._run, backend.run, admission.run = run, run, run.id
+                self._feed.cut = run.interrupt
                 return await self._opening(admission, instruction)
 
             limit = getattr(model, "max_input_tokens", None)
@@ -295,7 +299,9 @@ class _Acting:
                 raise
             if self._error is not None:
                 raise self._error
-            if self._feed.closed:
+            if self._feed.closed:  # says nothing when no turn was cut short
+                cut = asyncio.CancelledError()
+                self._notices.after("error", error=cut, latency_ms=backend.latency_ms)
                 return
             branch._earlier.appendleft(held(run))
             self._ended(run)
@@ -340,12 +346,6 @@ class _Acting:
             self._said = turn_of(answer, self._run.id, self._model)
         self._feed.put(answer)
 
-    def close(self) -> None:
-        """The program wants no more. A command-line agent at work on its turn is ended with it."""
-        self._feed.close()
-        if self._run is not None:  # one that has not begun asks `_stop` before it asks the model
-            self._run.interrupt()
-
     def _stop(self) -> bool:
         if self._error is not None:
             raise self._error
@@ -375,13 +375,20 @@ class _Acting:
     async def _ask(self, call: Callable[[], Any]) -> Any:
         """One turn of the model, recorded before the loop reads it for commands."""
         branch, backend = self._branch, self._backend
+        parts = None
+        if self._feed.parts and backend.streams:
+            parts = Parts(self._feed.put, lndl._BEGINS)
+            backend.on_part = parts.add
         self._notices.before()
         reply = await call()
         self._notices.after("completed", latency_ms=backend.latency_ms, tokens=backend.tokens)
         if not isinstance(reply, str):
             raise TypeError(f"the backend answered a {type(reply).__name__}, not text")
         await self._refusals()  # a command-line agent's, which it made in its turn
-        self._keep(answer_of(branch, self._run.id, backend, lndl.prose(reply)))
+        said = lndl.prose(reply)
+        if parts is not None:
+            parts.end(said)
+        self._keep(answer_of(branch, self._run.id, backend, said))
         return reply
 
     async def _call(self, tool: Tool, request: _Given, _: Any) -> Any:

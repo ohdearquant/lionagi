@@ -307,7 +307,7 @@ class _Unread:
     """The feed of a run whose messages no program takes one by one."""
 
     admission: Admission | None = None
-    closed = False
+    closed = parts = False
 
     def put(self, item: Any) -> None:
         pass

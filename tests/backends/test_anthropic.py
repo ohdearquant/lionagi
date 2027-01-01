@@ -58,7 +58,7 @@ def _ok(text, stop="end_turn", usage=None, blocks=None):
 def _answers(*replies, headers=None, bodies=None):
     it = iter(replies)
 
-    async def post(payload, timeout, account, heard=None):
+    async def post(payload, timeout, account, heard=None, stream=None):
         if bodies is not None:
             bodies.append(json.loads(payload))
         r = next(it)
@@ -605,7 +605,7 @@ def test_the_key_comes_from_the_credential_provider_asked_once_per_call(monkeypa
 
     sent = []
 
-    async def post(payload, timeout, key, heard=None):
+    async def post(payload, timeout, key, heard=None, stream=None):
         sent.append(key)
         if len(sent) == 1:
             raise AnthropicError("HTTP 500: overloaded", status=500)
@@ -800,7 +800,7 @@ def test_a_refusal_before_dispatch_keeps_the_tail_and_a_cancellation_while_posti
     assert backend._tail == "j1" and backend.calls[-1]["attempts"] == 0  # nothing went out
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-made-up-key-0123456789")
 
-    async def cancelled(body, timeout, key, heard=None):
+    async def cancelled(body, timeout, key, heard=None, stream=None):
         raise asyncio.CancelledError()
 
     monkeypatch.setattr(mod, "_post", cancelled)

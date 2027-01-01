@@ -1,0 +1,398 @@
+"""An answer that comes as a stream is the answer that would have come whole, given part by part as well
+(ADR-0159 Amendment 19). Every case runs against every backend of the conformance suite."""
+
+import asyncio
+import json
+
+import httpx
+import pytest
+from hypothesis import given
+from hypothesis import strategies as st
+
+from lionagi.backends import _call as _call_mod
+from lionagi.backends._transport import _Cleaned, _redact, _windows
+from lionagi.runtime.actor import Message
+from lionagi.runtime.parts import AnswerPart
+from tests.wire import answer_with
+
+from .test_conformance import BACKENDS, Drop, Put, _Clock
+
+TEXT = "The first line,\nthen a second with caf\u00e9, \u4f60\u597d and a \u2028 in it."
+CALLS = [("call_1", "put", {"name": "w1"}), ("call_2", "drop", {"name": "w0"})]
+
+
+def pieces(text, size=7):
+    return [text[i : i + size] for i in range(0, len(text), size)]
+
+
+def chat_events(body):
+    (choice,) = body["choices"]
+    message, top = choice["message"], {"object": "chat.completion.chunk", "usage": None}
+    rest = {k: v for k, v in body.items() if k not in ("choices", "usage")}
+
+    def chunk(delta, finish=None):
+        return {
+            **rest,
+            **top,
+            "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
+        }
+
+    yield chunk({"role": "assistant", "content": ""})
+    for text in pieces(message["content"] or ""):
+        yield chunk({"content": text})
+    for at, call in enumerate(message.get("tool_calls") or []):
+        told = {"name": call["function"]["name"], "arguments": ""}
+        first = {"index": at, "id": call["id"], "type": "function", "function": told}
+        yield chunk({"tool_calls": [first]})
+        for text in pieces(call["function"]["arguments"], 3):
+            yield chunk({"tool_calls": [{"index": at, "function": {"arguments": text}}]})
+    yield chunk({}, choice["finish_reason"])
+    if "usage" in body:
+        yield {**rest, **top, "choices": [], "usage": body["usage"]}
+    yield "[DONE]"
+
+
+def responses_events(body):
+    yield {"type": "response.created", "response": {**body, "status": "in_progress", "output": []}}
+    for at, item in enumerate(body["output"]):
+        for part in item.get("content", []):
+            for text in pieces(part["text"]):
+                yield {"type": "response.output_text.delta", "output_index": at, "delta": text}
+    yield {"type": f"response.{body['status']}", "response": body}
+
+
+def gemini_events(body):
+    (candidate,) = body["candidates"]
+    rest = {k: v for k, v in body.items() if k not in ("candidates", "usageMetadata")}
+    sent = []
+    for part in candidate["content"]["parts"]:
+        sent += [{"text": t} for t in pieces(part["text"])] if "text" in part else [part]
+    for at, part in enumerate(sent or [None]):
+        content = {"role": "model", "parts": [part] if part else []}
+        piece = {"content": content, "index": 0}
+        usage = body.get("usageMetadata")
+        if at == max(len(sent) - 1, 0):
+            piece["finishReason"] = candidate["finishReason"]
+        elif usage:
+            usage = {**usage, "candidatesTokenCount": 1}
+        yield {**rest, "candidates": [piece], **({"usageMetadata": usage} if usage else {})}
+
+
+def messages_events(body):
+    usage = body.get("usage")
+    begun = {**body, "content": [], "stop_reason": None}
+    yield {
+        "type": "message_start",
+        "message": {**begun, "usage": {**usage, "output_tokens": 1}} if usage else begun,
+    }
+    yield {"type": "ping"}
+    for at, block in enumerate(body["content"]):
+        if block["type"] == "text":
+            empty = {**block, "text": ""}
+            deltas = [{"type": "text_delta", "text": t} for t in pieces(block["text"])]
+        else:
+            empty = {**block, "input": {}}
+            written = pieces(json.dumps(block["input"]), 3)
+            deltas = [{"type": "input_json_delta", "partial_json": t} for t in ["", *written]]
+        yield {"type": "content_block_start", "index": at, "content_block": empty}
+        for delta in deltas:
+            yield {"type": "content_block_delta", "index": at, "delta": delta}
+        yield {"type": "content_block_stop", "index": at}
+    told = {"usage": {"output_tokens": usage["output_tokens"]}} if usage else {}
+    yield {"type": "message_delta", "delta": {"stop_reason": body["stop_reason"]}, **told}
+    yield {"type": "message_stop"}
+
+
+EVENTS = {
+    "openai_responses": responses_events,
+    "gemini": gemini_events,
+    "anthropic": messages_events,
+}
+
+
+def events(backend, body):
+    return list(EVENTS.get(backend.name, chat_events)(body))
+
+
+def written(events):
+    said = [e if isinstance(e, str) else json.dumps(e, ensure_ascii=False) for e in events]
+    return [b": a comment\n\n", *(f"event: any\ndata: {line}\n\n".encode() for line in said)]
+
+
+class Body(httpx.AsyncByteStream):
+    """A body that comes chunk by chunk, and says whether it was closed before its end."""
+
+    def __init__(self, chunks, then=None):
+        self.chunks, self.then = chunks, then
+        self.ended = self.closed = False
+
+    async def __aiter__(self):
+        for chunk in self.chunks:
+            yield chunk
+        if self.then is not None:
+            await self.then()
+        self.ended = True
+
+    async def aclose(self):
+        self.closed = True
+
+
+def stream(chunks, then=None):
+    return coming(Body(chunks, then))
+
+
+def coming(body):
+    kind = {"content-type": "text/event-stream; charset=utf-8"}
+    return httpx.Response(200, headers=kind, stream=body)
+
+
+async def broken():
+    raise httpx.RemoteProtocolError("the peer closed the connection")
+
+
+@pytest.fixture(params=BACKENDS, ids=lambda b: b.name)
+def served(request, monkeypatch):
+    """A backend, a way to answer its requests in order, and the requests."""
+    backend, sent = request.param, []
+    monkeypatch.setenv(backend.env, backend.key)
+    monkeypatch.setattr(_call_mod, "asyncio", _Clock())
+
+    def serve(*responses):
+        left = list(responses)
+
+        def answer(request):
+            sent.append(request)
+            return left.pop(0)
+
+        answer_with(monkeypatch, answer)
+
+    return backend, serve, sent
+
+
+def ask(model, **given):
+    return asyncio.run(model([Message("user", "hi")], **given))
+
+
+def told(model):
+    return {k: v for k, v in model.calls[-1].items() if k != "duration_api_ms"}
+
+
+def joined(parts, attempt=1):
+    return "".join(p.text for p in parts if p.attempt == attempt)
+
+
+def bodies(b):
+    cut = b.answer(TEXT, 40)
+    b.cut(cut)
+    return {
+        "a text": (b.answer(TEXT, 40), ()),
+        "no counts": (b.answer(TEXT, None), ()),
+        "cut at the limit": (cut, ()),
+        "calls after a text": (b.native(TEXT, CALLS, 40), (Put, Drop)),
+        "calls alone": (b.native(None, CALLS, 40), (Put, Drop)),
+        "a tag in the provider's markup": (
+            b.answer('I do it. <\uff5cDSML\uff5c invoke name="lact a1>put(name=1)</lact>', 40),
+            (),
+        ),
+    }
+
+
+@pytest.mark.parametrize("case", list(bodies(BACKENDS[0])))
+def test_a_streamed_answer_is_the_whole_one_given_in_parts(served, case):
+    backend, serve, sent = served
+    body, tools = bodies(backend)[case]
+    serve(httpx.Response(200, json=body), stream(written(events(backend, body))))
+    parts, models = [], [backend.make(retries=0, tools=tools) for _ in range(2)]
+    whole, streamed = ask(models[0]), ask(models[1], on_part=parts.append)
+    assert str(streamed) == str(whole) == joined(parts)
+    for field in ("prompt_tokens", "cost", "refused", "limited"):
+        assert getattr(streamed, field) == getattr(whole, field)
+    envelopes = [told(model) for model in models]
+    for envelope in envelopes:  # what names the shape it came in
+        envelope.pop("object", None)
+    assert envelopes[0] == envelopes[1]
+    if case != "calls alone":
+        assert len(parts) > 2
+    plain, asked = (json.loads(request.content) for request in sent)
+    asks = {k: asked.pop(k) for k in ("stream", "stream_options") if k in asked}
+    assert plain == asked and (asks or ":streamGenerateContent?alt=sse" in str(sent[1].url))
+    assert "stream" not in str(sent[0].url)
+
+
+def test_every_way_the_bytes_are_cut_reads_the_same(served):
+    backend, serve, _ = served
+    whole = b"".join(written(events(backend, backend.answer(TEXT, 40))))
+    for size in (1, 5, 64, len(whole)):
+        serve(stream([whole[i : i + size] for i in range(0, len(whole), size)]))
+        parts = []
+        assert ask(backend.make(retries=0), on_part=parts.append) == TEXT == joined(parts)
+
+
+@pytest.mark.parametrize("breaks", ["the connection", "the stream", "an event"])
+def test_an_answer_that_breaks_off_is_begun_again_under_a_higher_number(served, breaks):
+    backend, serve, _ = served
+    good = events(backend, backend.answer(TEXT, 40))
+    begun = written(good[:5])
+    if breaks == "an event":
+        begun.append(b"data: {not json\n\n")
+    first = stream(begun, broken if breaks == "the connection" else None)
+    serve(first, stream(written(good)))
+    parts, model = [], backend.make(retries=1)
+    assert ask(model, on_part=parts.append) == TEXT == joined(parts, 2)
+    assert joined(parts, 1) and TEXT.startswith(joined(parts, 1))
+    assert [p.attempt for p in parts] == sorted(p.attempt for p in parts)
+    assert model.calls[-1]["attempts"] == 2 and model.calls[-1]["usage_complete"] is False
+
+    serve(stream(begun))
+    with pytest.raises(backend.error, match="^request failed: "):
+        ask(backend.make(retries=0), on_part=parts.append)
+
+
+FAILS = {
+    "openai_responses": lambda passing: {
+        "type": "error",
+        "code": "server_error" if passing else "invalid_prompt",
+        "message": "it broke",
+    },
+    "gemini": lambda passing: {"error": {"code": 503 if passing else 400, "message": "it broke"}},
+    "anthropic": lambda passing: {
+        "type": "error",
+        "error": {
+            "type": "overloaded_error" if passing else "invalid_request_error",
+            "message": "it broke",
+        },
+    },
+}
+
+
+def test_an_error_in_a_stream_is_tried_again_when_the_provider_says_it_passes(served):
+    backend, serve, _ = served
+    fails = FAILS.get(
+        backend.name,
+        lambda passing: {
+            "error": {"code": 502 if passing else 400, "message": "it broke"},
+            "choices": [{"index": 0, "delta": {"content": ""}, "finish_reason": "error"}],
+        },
+    )
+    good = events(backend, backend.answer(TEXT, 40))
+    serve(stream(written([*good[:4], fails(True)])), stream(written(good)))
+    parts = []
+    assert ask(backend.make(retries=1), on_part=parts.append) == TEXT == joined(parts, 2)
+    serve(stream(written([*good[:4], fails(False)])))
+    model = backend.make(retries=1)
+    with pytest.raises(backend.error, match="it broke"):
+        ask(model, on_part=parts.append)
+    assert model.calls[-1]["usage_complete"] is False
+
+
+def test_an_answer_that_comes_whole_all_the_same_is_one_part(served):
+    backend, serve, _ = served
+    serve(httpx.Response(200, json=backend.answer(TEXT, 40)))
+    parts = []
+    assert ask(backend.make(retries=0), on_part=parts.append) == TEXT
+    assert parts == [AnswerPart(TEXT, 1)]
+
+
+def test_no_part_holds_the_key(served):
+    backend, serve, _ = served
+    text = f"I was sent {backend.key} and {backend.key.encode().hex()}, no more."
+    serve(stream(written(events(backend, backend.answer(text, 40)))))
+    parts, model = [], backend.make(retries=0)
+    answer = ask(model, on_part=parts.append)
+    assert answer == joined(parts) == _redact(text, backend.key)
+    assert answer.count("[key]") == 2 and backend.key[-8:] not in answer
+    assert model.calls[-1]["key_redacted"] is True
+
+
+def test_a_call_that_is_cancelled_ends_the_request(served):
+    backend, serve, _ = served
+    begun = written(events(backend, backend.answer(TEXT, 40)))[:5]
+    body = Body(begun, asyncio.Event().wait)
+    serve(coming(body))
+    model = backend.make(retries=0)
+
+    async def main():
+        came = asyncio.Event()
+        call = asyncio.create_task(model([Message("user", "hi")], on_part=lambda part: came.set()))
+        await asyncio.wait_for(came.wait(), 5)
+        call.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await call
+
+    asyncio.run(main())
+    assert body.closed and not body.ended
+    assert model.calls[-1]["error"] == "cancelled" and model.calls[-1]["cost_complete"] is False
+
+
+def test_each_block_and_each_message_of_text_is_a_line_of_its_own(monkeypatch):
+    by_name = {b.name: b for b in BACKENDS}
+    claude, openai = by_name["anthropic"], by_name["openai_responses"]
+    two = claude.answer("One.", 40)
+    two["content"].append({"type": "text", "text": "Two."})
+    both = openai.answer("One.", 40)
+    both["output"].append(
+        {**both["output"][1], "content": [{"type": "output_text", "text": "Two."}]}
+    )
+    for backend, body in ((claude, two), (openai, both)):
+        monkeypatch.setenv(backend.env, backend.key)
+        answer_with(monkeypatch, lambda _, b=backend, m=body: stream(written(events(b, m))))
+        parts = []
+        assert ask(backend.make(retries=0), on_part=parts.append) == "One.\nTwo." == joined(parts)
+
+
+@pytest.mark.parametrize("index", [0, None])
+def test_calls_a_server_writes_at_one_index_are_told_apart_by_their_ids(monkeypatch, index):
+    (backend,) = (b for b in BACKENDS if b.name == "groq")
+    monkeypatch.setenv(backend.env, backend.key)
+    calls = [
+        {"index": index, "id": ident, "function": {"name": name, "arguments": json.dumps(args)}}
+        for ident, name, args in CALLS
+    ]
+    chunks = [{"choices": [{"index": 0, "delta": {"tool_calls": [call]}}]} for call in calls]
+    chunks.append({"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]})
+    answer_with(monkeypatch, lambda _: stream(written(chunks)))
+    answer = ask(backend.make(retries=0, tools=(Put, Drop)), on_part=lambda part: None)
+    assert answer == "<lact call_1>put(name='w1')</lact>\n<lact call_2>drop(name='w0')</lact>"
+
+
+def test_a_list_that_comes_in_pieces_is_kept_whole(monkeypatch):
+    (backend,) = (b for b in BACKENDS if b.name == "groq")
+    monkeypatch.setenv(backend.env, backend.key)
+    details = [{"type": "reasoning.text", "text": text, "index": 0} for text in ("I ", "think")]
+    chunks = [
+        {"choices": [{"index": 0, "delta": {"reasoning_details": [detail]}}]} for detail in details
+    ]
+    chunks.append({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]})
+    answer_with(monkeypatch, lambda _: stream(written(chunks)))
+    model = backend.make(retries=0)
+    assert ask(model, on_part=lambda part: None) == ""
+    assert model.calls[-1]["message"]["reasoning_details"] == details
+
+
+KEY = "sk-ant-api03-made.up.key.0123456789"
+BITS = st.sampled_from(
+    [
+        KEY,
+        KEY[:9],
+        KEY[13:],
+        KEY[20:29],
+        KEY.encode().hex(),
+        "sk-ant-api03-",
+        "a word ",
+        "q",
+        '{"a":1}',
+        " ",
+    ]
+)
+
+
+@given(st.lists(BITS, max_size=6), st.lists(st.integers(0, 200), max_size=8))
+def test_a_text_in_pieces_is_cleaned_as_the_whole_is(bits, cuts):
+    text = "".join(bits)
+    got = []
+    cleaned = _Cleaned(got.append, KEY, _windows(KEY))
+    ends = sorted({min(c, len(text)) for c in cuts} | {len(text)})
+    for start, end in zip([0, *ends], ends, strict=False):
+        cleaned.add(text[start:end])
+    cleaned.end()
+    assert "".join(got) == _redact(text, KEY)

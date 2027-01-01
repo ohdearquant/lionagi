@@ -148,8 +148,9 @@ async def test_an_acting_run_closed_before_it_begins_asks_nothing():
     program = New(store=store, tools=[add])
     branch = program.branch
     offered = _offered(branch, True)
-    acting = _Acting(branch, Feed(), offered, branch.chat_model, None, {})
-    acting.close()
+    feed = Feed()
+    acting = _Acting(branch, feed, offered, branch.chat_model, None, {})
+    feed.close()
     await acting(_instruction_of(instruction="Hello"))
     assert program.sent == [] and await store.outcomes() == ["stopped"]
 
@@ -853,6 +854,9 @@ async def test_closing_the_run_ends_a_command_line_agents_turn(monkeypatch):
     )
     await asyncio.wait_for(run.aclose(), 5)
     assert agent.ended == ["cut"] and made == []
+    asked, answered = branch.actor.bus.events("model.")
+    assert (asked.kind, answered.kind) == ("model.asked", "model.answered")
+    assert (answered.payload["status"], answered.payload["error"]) == ("error", "CancelledError")
     assert await store.outcomes() == ["stopped"]
     assert await asyncio.wait_for(branch.chat("Again"), 5) == "because"
 

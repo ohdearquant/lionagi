@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from lionagi.ln._lazy_init import lazy_import
 
 if TYPE_CHECKING:
+    from ._chat import AnswerPart
     from ._mcp import MCPTools, load_mcp_tools
     from ._operation import LoopBreak, LoopControl, LoopDirective
     from ._turns import ToolCall, Turn
@@ -16,6 +17,7 @@ if TYPE_CHECKING:
     from .session import Session
 
 __all__ = (
+    "AnswerPart",
     "Branch",
     "LoopBreak",
     "LoopControl",
@@ -29,6 +31,7 @@ __all__ = (
 )
 
 _LAZY_MAP = {
+    "AnswerPart": ("_chat", None),
     "Branch": ("branch", None),
     "LoopBreak": ("_operation", None),
     "LoopControl": ("_operation", None),

@@ -1,9 +1,10 @@
-"""The HTTP client lionagi's own requests go out on: a call of a model, a web search."""
+"""The HTTP client lionagi's own requests go out on: a call of a model, a web search. And the reader of an
+event stream."""
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, AsyncIterator
 from http.cookiejar import CookieJar, DefaultCookiePolicy
 
 import httpx
@@ -59,3 +60,42 @@ async def client() -> httpx.AsyncClient:
         _CLIENTS[loop] = made, holder
         await anext(holder)
     return _CLIENTS[loop][0]
+
+
+class EventTooLongError(Exception):
+    """An event of a stream is over the bytes one may have."""
+
+
+async def events(chunks: AsyncIterator[bytes], limit: int | None = None) -> AsyncGenerator[bytes]:
+    """The data of each event of a `text/event-stream` body. One the stream ends in the middle of is no event.
+    Lines are cut at the line ends of the format alone: U+2028 and its like may stand inside an event's text."""
+    rest = bytearray()
+    data: list[bytes] = []
+    held = 0
+    after_return = False
+    async for chunk in chunks:
+        if after_return and chunk.startswith(b"\n"):
+            chunk = chunk[1:]  # the second half of a line end the last chunk was cut in
+        after_return = chunk.endswith(b"\r")
+        chunk = chunk.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+        rest += chunk
+        if b"\n" in chunk:
+            *lines, last = bytes(rest).split(b"\n")
+            rest = bytearray(last)
+            for line in lines:
+                if not line:
+                    if data:
+                        yield b"\n".join(data)
+                        # a burst already read does not keep other tasks from running
+                        await asyncio.sleep(0)
+                    data, held = [], 0
+                    continue
+                field, _, value = line.partition(b":")
+                if field == b"data":
+                    data.append(value.removeprefix(b" "))
+                    held += len(value) + 1
+                    # before the event is given, should it end in this chunk
+                    if limit is not None and held > limit:
+                        break
+        if limit is not None and held + len(rest) > limit:
+            raise EventTooLongError

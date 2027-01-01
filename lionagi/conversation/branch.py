@@ -46,6 +46,7 @@ if TYPE_CHECKING:
     from lionagi.protocols.messages import ActionRequest
     from lionagi.runtime.actor import Actor, AfterFn, Backend, BeforeFn
     from lionagi.runtime.bus import Event
+    from lionagi.runtime.parts import AnswerPart
     from lionagi.runtime.runstore import RunStore
 
     from ._budget import TokenBudget
@@ -699,8 +700,9 @@ class Branch(Element):
         images: list[Any] | None = None,
         image_detail: Literal["low", "high", "auto"] | None = None,
         response_format: type[BaseModel] | BaseModel | None = None,
+        parts: bool = False,
         **kwargs: Any,
-    ) -> AsyncGenerator[RoledMessage, None]:
+    ) -> AsyncGenerator[RoledMessage | AnswerPart, None]:
         """Asks the model, and gives each message once the Branch has it: the instruction, then the answer.
 
         With `tools`, the names of tools the Branch has or True for all of them, the model may call those. It
@@ -722,8 +724,13 @@ class Branch(Element):
 
         `progression` are the earlier messages the model is shown, all of them when left out.
 
+        With `parts` each turn is given as it is written too, in `AnswerPart` items before its message. They hold
+        the text the message will have, the calls left out. When an attempt at the answer fails and is made again,
+        the next item has a higher `attempt`, and what came under a lower one is to be thrown away. Only the
+        message is recorded. A function and a command-line agent give none.
+
         The Branch is held until the last message is given or this is closed, and a call made on it meanwhile
-        is part of the run. Closing this ends the run, and what was given stays. Any other keyword is an
+        is part of the run. Closing this ends the run, and the messages given stay. Any other keyword is an
         option of the requests.
 
         A command-line agent's turn counts in its model's `concurrency_limit` until it ends, and lends its place

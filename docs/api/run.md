@@ -1,7 +1,8 @@
 # Runs
 
 `branch.run` asks the model, calls the tools it asks for, tells it what they gave, and goes on until it answers. It
-gives each message, whole, once the Branch has it:
+gives each message, whole, once the Branch has it, and [the text of an answer as it is written](#an-answer-as-it-is-written)
+when you ask for that:
 
 <!-- the model answers: [{"call": "temperature", "arguments": {"city": "Oslo"}}, "It is 4 degrees in Oslo."] -->
 ```python
@@ -20,10 +21,40 @@ assert kinds[-3:] == ["ActionRequest", "ActionResponse", "AssistantResponse"]
 ```
 
 An `ActionResponse` has the tool's name as `message.function` and what it gave as `message.output`. A model's turn that
-only calls a tool is an `AssistantResponse` with no text. An answer is not given in parts as it is written.
+only calls a tool is an `AssistantResponse` with no text.
 
 `tools` names the tools to offer, or is `True` for all the Branch has. With none to offer a run is one question and one
 answer, and the limits below are not read.
+
+## An answer as it is written
+
+With `parts=True` a run gives the pieces of each answer as they arrive, and then its message as without it:
+
+<!-- the model answers: ["It is 4 degrees in Oslo."] -->
+```python
+from lionagi import Branch
+from lionagi.conversation import AnswerPart
+
+branch = Branch(chat_model="openai/gpt-4.1-mini")
+shown = ""
+async for item in branch.run("How cold is it in Oslo?", parts=True):
+    if isinstance(item, AnswerPart):
+        print(item.text, end="", flush=True)
+        shown += item.text
+    else:
+        message = item
+assert shown == message.response == "It is 4 degrees in Oslo."
+```
+
+A part is for showing. It is what the model has written so far, and nothing has checked it: the message that follows is
+what the Branch, its store and `on_turn` have. A tool the model calls is in no part, and where a text may be the
+beginning of a call, it is held until that is clear, at the latest at the end of the turn.
+
+`item.attempt` is 1, and one higher each time a request that broke off is made again. The answer then begins anew, so
+throw away what came under the number before. When the new one begins with a tool call, a part with no text says so.
+
+Every provider that is reached over HTTP gives parts. A command-line agent and a function of your own as `chat_model`
+give none, and the run is then the same as without `parts=`.
 
 ## Limits
 
@@ -102,7 +133,7 @@ assert report == Report(city="Oslo", celsius=4)
 
 ## Stop a run
 
-Closing the generator ends the run. From elsewhere, such as a hook or another task, leave the Branch a directive:
+Closing the generator ends the run, and within an answer that comes in parts also the request. From elsewhere, such as a hook or another task, leave the Branch a directive:
 
 <!-- the model answers: [{"call": "check", "arguments": {}}] -->
 ```python

@@ -14,6 +14,7 @@ dated below, per request at the request's tier; a served model the table lacks h
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import ClassVar
@@ -23,7 +24,7 @@ from lionagi.runtime.record import Image
 
 from . import _transport
 from ._call import BackendError, HTTPBackend, Said
-from ._transport import _extra, _retry_after
+from ._transport import _extra, _retry_after, _Stream
 from .credentials import CredentialProvider, Environment
 
 __all__ = (
@@ -45,6 +46,13 @@ _STOP = {
     "stop_sequence": "stop",
     "max_tokens": "length",
     "tool_use": "tool_calls",
+}
+# the errors a stream names in words, as the HTTP status each has when it is the answer itself
+_AS_STATUS = {
+    "rate_limit_error": 429,
+    "api_error": 500,
+    "timeout_error": 504,
+    "overloaded_error": 529,
 }
 _COUNT_MAX = 10**9  # tokens; a count past this is no attempt's, and reads as unknown
 
@@ -152,9 +160,11 @@ class Anthropic(HTTPBackend):
         key: str | None,
         messages: list[Message],
         heard: Callable[[dict], None],
+        say: Callable[[str], None] | None = None,
     ) -> dict:
         self._tail = messages[-1].name  # the provider may hold the prefix whatever comes back
-        return await _post(payload, self.timeout, key, heard)
+        stream = None if say is None else _Blocks(say)
+        return await _post(payload, self.timeout, key, heard, stream)
 
     def _spend(self, data: dict) -> dict:
         # the request's TTL beside the usage: every breakpoint carried it, so a write the response does not
@@ -198,6 +208,67 @@ class Anthropic(HTTPBackend):
 
     def _told(self, headers: dict) -> dict:
         return {"limits": _limits(headers)}
+
+
+class _Blocks(_Stream):
+    """The events of a message, whose blocks come one after the other."""
+
+    def __init__(self, say: Callable[[str], None]) -> None:
+        super().__init__(say)
+        self._message: dict = {}
+        self._usage: dict = {}
+        self._blocks: dict[int, dict] = {}
+        self._written: dict[int, list[str]] = {}  # the text of a block, or the JSON of its input
+
+    def add(self, event: dict) -> str:
+        kind = event["type"]
+        if kind == "message_start":
+            self._message = {k: v for k, v in event["message"].items() if k != "usage"}
+            self._usage = dict(event["message"].get("usage") or {})
+        elif kind == "content_block_start":
+            block = event["content_block"]
+            again = any(b["type"] == "text" for b in self._blocks.values())
+            self._blocks[event["index"]] = block
+            if block["type"] == "text":
+                self._written[event["index"]] = [block["text"]]
+                # a line of its own, as `_said` reads it
+                return ("\n" if again else "") + block["text"]
+        elif kind == "content_block_delta":
+            delta = event["delta"]
+            if delta["type"] == "text_delta":
+                self._written[event["index"]].append(delta["text"])
+                return delta["text"]
+            if delta["type"] == "input_json_delta":
+                self._written.setdefault(event["index"], []).append(delta["partial_json"])
+        elif kind == "message_delta":
+            self._message |= event["delta"]
+            # the counts so far, those of the start among them
+            self._usage |= {k: v for k, v in (event.get("usage") or {}).items() if v is not None}
+        elif kind == "message_stop":
+            self.ended = True
+        elif kind == "error":
+            error = event["error"]
+            code = _AS_STATUS.get(error["type"], error["type"])
+            said = f"{error['type']}: {error.get('message')}"
+            # the counts of an answer that broke off are not what it will be billed for
+            self._message["error"], self._usage = {"code": code, "message": said}, {}
+            self.ended = True
+        return ""
+
+    def whole(self) -> dict:
+        content = []
+        for at, block in sorted(self._blocks.items()):
+            written = "".join(self._written.get(at, ()))
+            if block["type"] == "text":
+                block = {**block, "text": written}
+            elif written:
+                try:
+                    block = {**block, "input": json.loads(written)}
+                except (ValueError, RecursionError):  # cut at the output limit: kept as written
+                    block = {**block, "input": written}
+            content.append(block)
+        usage = {"usage": self._usage} if self._usage else {}
+        return {**self._message, "content": content, **usage}
 
 
 COUNTS = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens")
@@ -348,13 +419,24 @@ def _limits(headers: dict) -> dict:
 
 
 async def _post(
-    payload: bytes, timeout: float, key: str, heard: Callable[[dict], None] | None = None
+    payload: bytes,
+    timeout: float,
+    key: str,
+    heard: Callable[[dict], None] | None = None,
+    stream: _Stream | None = None,
 ) -> dict:
     """One request under the key: the parsed body, redacted of the key. `heard` takes the response's
     headers, lowercased and redacted too, as soon as they are read."""
     sent = {"x-api-key": key, "anthropic-version": VERSION, "content-type": "application/json"}
     answer = await _transport._post(
-        URL, sent, payload, key, timeout, lambda data: data if _readable(data) else None, heard
+        URL,
+        sent,
+        payload,
+        key,
+        timeout,
+        lambda data: data if _readable(data) else None,
+        heard,
+        stream,
     )
     if answer.data is None:
         raise AnthropicError(

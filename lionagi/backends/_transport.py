@@ -1,6 +1,7 @@
 """What the HTTP backends share: the form a key takes, the redaction that keeps every readable copy
 of it out of what the provider sends back, the one request they send, on connections kept between
-requests, and the wait before a retry (lionagi ADR-0157 D5).
+requests, the reading of an answer that comes as a stream (ADR-0159 Amendment 19), and the wait before
+a retry (lionagi ADR-0157 D5).
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ import math
 import re
 import urllib.parse
 from collections.abc import Callable, Collection
+from contextlib import aclosing
 from dataclasses import dataclass
 
 import httpx
@@ -46,6 +48,26 @@ class _Answer:
     status: int | None = None
 
 
+class _Stream:
+    """An answer that comes as events, put together as the body it would have been. A backend brings `add`,
+    which takes the next event, gives the text it adds to the answer and sets `ended` at the one the answer
+    ends with, and `whole`, the body. `say` is given the text as it comes, with the key taken out of it."""
+
+    def __init__(self, say: Callable[[str], None]) -> None:
+        self.say = say
+        self.ended = False
+
+    def add(self, event: dict) -> str:
+        raise NotImplementedError
+
+    def whole(self) -> dict:
+        raise NotImplementedError
+
+
+# what reading an event in another shape than the protocol's raises
+_MISREAD = (ValueError, RecursionError, TypeError, AttributeError, KeyError, IndexError)
+
+
 async def _post(
     url: str,
     headers: dict[str, str],
@@ -54,13 +76,15 @@ async def _post(
     timeout: float,
     read: Callable[[object], dict | None],
     heard: Callable[[dict[str, str]], None] | None = None,
+    stream: _Stream | None = None,
 ) -> _Answer:
     """One request, sent and answered within `timeout` as a whole. `read` gives the parsed body in the
     shape its backend reads, or None for one it cannot. Everything the provider sent back, the body, the
     headers and the text of any error, is redacted of the key before it leaves here; a body that needed
     it says so (`key_redacted`). `heard` takes the headers as soon as they are read, so a call cancelled
     while the body is still coming names its response. An error is returned and not raised, so none
-    carries the exception it came from, whose text the provider wrote (lion1 ADR-0009 S32)."""
+    carries the exception it came from, whose text the provider wrote (lion1 ADR-0009 S32). `stream` reads an
+    answer that comes as an event stream; one that comes whole all the same is read as without it."""
     windows = _windows(key) if key else {}
     # a header's name is case-insensitive and kept lowered, so it is matched in any case in one pass:
     # a hop may hand the key in it case-folded, and lowering only after redacting would let it through
@@ -69,6 +93,10 @@ async def _post(
     def red(text: str) -> str:
         # with no key sent there is nothing of it to find; an empty key would match everywhere
         return _redact(text, key, windows) if key else text
+
+    def unreadable(raw: str) -> _Answer:
+        # an answer nothing can read: transient like a cut body, and the billed attempts before it stay
+        return _Answer(got, error=f"request failed: unreadable response body: {red(raw)[:500]}")
 
     try:
         client = await _http.client()
@@ -91,7 +119,30 @@ async def _post(
                 heard(got)
             if not response.is_success:
                 status = response.status_code
-            raw = (await response.aread()).decode(errors="replace")
+            kind = response.headers.get("content-type", "").partition(";")[0].strip().lower()
+            if stream is not None and status is None and kind == "text/event-stream":
+                clean = _Cleaned(stream.say, key, windows) if key else None
+                async with aclosing(_http.events(response.aiter_bytes())) as events:
+                    async for event in events:
+                        raw = event.decode(errors="replace")
+                        if raw.strip() == "[DONE]":
+                            stream.ended = True
+                            continue
+                        try:
+                            said = stream.add(json.loads(raw))
+                        except _MISREAD:
+                            return unreadable(raw)
+                        if said:
+                            (clean.add if clean else stream.say)(said)
+                if not stream.ended:
+                    return _Answer(
+                        got, error="request failed: the stream ended before the answer did"
+                    )
+                if clean:
+                    clean.end()
+                raw, body = "", stream.whole()
+            else:
+                raw, body = (await response.aread()).decode(errors="replace"), None
     except (httpx.HTTPError, httpx.InvalidURL, OSError) as e:
         if status is not None:
             detail = f"(the body could not be read: {type(e).__name__})"
@@ -105,15 +156,14 @@ async def _post(
         # redacted whole, then cut: cut first, an echo across the 500th character kept its start
         return _Answer(got, error=f"HTTP {status}: {red(raw)[:500]}", status=status)
     try:
-        data = read(json.loads(raw))
+        data = read(json.loads(raw) if body is None else body)
         if data is not None:
             # the parser decodes an escape the text held, so a key written in escapes shows here
             data, redacted = _scrubbed(data, key, windows) if key else (data, False)
             return _Answer(got, {**data, "key_redacted": True} if redacted else data)
     except (ValueError, RecursionError):
         pass  # not JSON, an integer past the parser's digit limit, or nested past its depth
-    # an answer nothing can read: transient like a cut body, and the billed attempts before it stay
-    return _Answer(got, error=f"request failed: unreadable response body: {red(raw)[:500]}")
+    return unreadable(raw)
 
 
 def _windows(key: str) -> dict[int, frozenset[str]]:
@@ -162,27 +212,63 @@ def _redact(text: str, key: str, windows: dict[int, frozenset[str]] | None = Non
     envelope or reply (lion1 ADR-0028/C3). An echo built to evade, split or re-encoded, is not recognised:
     the provider holds the key already, and what this guards is an accidental copy into the records."""
     text = text.replace(key, "[key]")
-    windows = _windows(key) if windows is None else windows
-    spans = sorted(
+    out, at = [], 0
+    for start, end in _spans(text, _windows(key) if windows is None else windows):
+        out += [text[at:start], "[key]"]
+        at = end
+    return "".join(out) + text[at:]
+
+
+def _spans(text: str, windows: dict[int, frozenset[str]]) -> list[list[int]]:
+    """Where the windows stand in the text, those that touch taken as one."""
+    merged: list[list[int]] = []
+    for start, end in sorted(
         (j, j + w)
         for w, ws in windows.items()
         if ws
         for j in range(len(text) - w + 1)
         if text[j : j + w] in ws
-    )
-    if not spans:
-        return text
-    merged = [list(spans[0])]
-    for start, end in spans[1:]:
-        if start <= merged[-1][1]:
+    ):
+        if merged and start <= merged[-1][1]:
             merged[-1][1] = max(merged[-1][1], end)
         else:
             merged.append([start, end])
-    out, at = [], 0
-    for start, end in merged:
-        out += [text[at:start], "[key]"]
-        at = end
-    return "".join(out) + text[at:]
+    return merged
+
+
+# every character a key, or a form of it, is written in
+_PRINTED = "".join(map(chr, range(0x21, 0x7F)))
+
+
+class _Cleaned:
+    """Gives a text that comes in pieces on without the key, as `_redact` leaves the whole of it: what could
+    begin a copy of the key is held until what comes after it shows whether it does. No copy holds a space, so
+    that is never more than the last word."""
+
+    def __init__(
+        self, give: Callable[[str], None], key: str, windows: dict[int, frozenset[str]]
+    ) -> None:
+        self._give, self._key, self._windows = give, key, windows
+        self._copies = {**windows, len(key): windows.get(len(key), frozenset()) | {key}}
+        self._widest = max(self._copies)
+        self._held = ""
+
+    def add(self, text: str) -> None:
+        text = self._held + text
+        word = len(text) - len(text.rstrip(_PRINTED))
+        # a copy that is not all here begins within the last characters, one fewer than the widest has
+        cut = len(text) - min(word, self._widest - 1)
+        if word >= self._widest:
+            for start, end in _spans(text, self._copies):
+                if start < cut <= end:  # a copy that what comes next may go on
+                    cut = start
+        self._held = text[cut:]
+        if text[:cut]:
+            self._give(_redact(text[:cut], self._key, self._windows))
+
+    def end(self) -> None:
+        if self._held:
+            self._give(_redact(self._held, self._key, self._windows))
 
 
 def _scrubbed(value: object, key: str, windows: dict[int, frozenset[str]]) -> tuple[object, bool]:
@@ -317,13 +403,16 @@ def _retries(value: object) -> None:
 
 def _extra(value: object, written: Collection[str], what: str = "extra") -> None:
     """Refuses a caller's own request fields the backend cannot send beside its own: a field it writes
-    itself, and `stream`, since an answer is read whole."""
+    itself, and `stream`, which it writes when it is asked for the parts of an answer."""
     if not isinstance(value, dict) or not all(isinstance(name, str) for name in value):
         raise TypeError(f"{what} is a dict of request fields by name")
     if taken := sorted(set(value) & set(written)):
         raise ValueError(f"{what} names {', '.join(taken)}, which the backend writes itself")
     if value.get("stream"):
-        raise ValueError(f"{what} asks for a stream, and an answer is read whole")
+        raise ValueError(
+            f"{what} asks for a stream: the backend does for a run that gives the parts of an answer, "
+            "`Branch.run(..., parts=True)`"
+        )
 
 
 def _past(deadline: float) -> str:

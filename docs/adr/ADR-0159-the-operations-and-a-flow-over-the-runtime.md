@@ -5,8 +5,8 @@
 - **Implementation-status**: implemented; the operations are on the `Branch` of `lionagi.conversation`, with
   `on_turn` and the tools of MCP servers, and the flow and the registered functions on its `Session` (D1 to
   D7), 1.x warns of each row of D8 and of Amendments 1, 4, 5, 7 and 8 (`lionagi/_removed.py::REMOVED`), and the
-  change of D9 is in: the 1.x classes, the hub, Studio and `li` are on the `release/1.x` branch. Amendment 19 is not
-  built yet
+  change of D9 is in: the 1.x classes, the hub, Studio and `li` are on the `release/1.x` branch. The parts of an
+  answer (Amendment 19) are in `lionagi/runtime/parts.py` and the HTTP backends
 - **Area**: operations
 - **Date**: 2026-12-25
 - **Relations**: decides step 5 of [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) D6, under its
@@ -590,6 +590,8 @@ result and take no `parts`.
 
 **P2. A part is not the answer.** The message that ends the turn is given after its parts and holds the whole text. Only that is
 checked, acted on, recorded and told to `on_turn`. The record of a run is the same with parts and without, apart from the times in it.
+Checked means here that a tool is called for what the text asks and that a form is read from it. A part is text nobody has checked, for the
+caller to show.
 
 **P3. An attempt that fails is begun again, and says so.** A backend asks again after a failure it takes for a passing one, also when
 a part of the answer had come. The next part then has a higher `attempt`, and what came under a lower one is to be thrown away. When no attempt
@@ -745,10 +747,10 @@ only with a command-line agent, and shows that agent using its own tools. In 2.0
   `Success`, with the text as its output.
 - **Amendment 15:** with `tools=`, it begins with the results the Branch has as entries of its record.
 
-Closing the iterator early ends the run as `stopped`. What was yielded stays recorded. **Amended by
+Closing the iterator early ends the run as `stopped`. The messages that were yielded stay recorded. **Amended by
 Amendment 2:** a call is made once the program asks for the message after its request, and a command-line
 agent's calls come before the text of their turn. **Amended by Amendment 19:** with `parts=True` an answer is also
-given as it is written.
+given as it is written, and a part is never recorded.
 
 The tools a model is offered are the ones named in this call and nothing else. A program that keeps its
 history in another process over MCP calls that process itself. It does not pass that connection in

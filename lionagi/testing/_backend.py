@@ -20,6 +20,7 @@ from lionagi.backends.credentials import CredentialProvider
 from lionagi.backends.markup import native_calls_text
 from lionagi.backends.openrouter import ChatCompletions, ChatCompletionsError
 from lionagi.runtime.actor import Message
+from lionagi.runtime.parts import AnswerPart
 
 from ._env import DEFAULT_SCRIPTED_MODEL, ENV_SCRIPT_PATH, resolve_script_path
 from ._script import ScriptExhaustedError, ScriptModel
@@ -106,7 +107,12 @@ class Scripted(ChatCompletions):
     routing: bool = False
     _player: ScriptPlayer = field(default_factory=ScriptPlayer, repr=False)
 
-    async def _call(self, messages: list[Message], limit: asyncio.Timeout) -> str:
+    async def _call(
+        self,
+        messages: list[Message],
+        limit: asyncio.Timeout,
+        on_part: Callable[[AnswerPart], None] | None = None,
+    ) -> str:
         try:
             chosen = [self._player.take(self.body(messages))]
         except ScriptExhaustedError as e:
@@ -114,7 +120,7 @@ class Scripted(ChatCompletions):
             raise
         token = _CHOSEN.set(chosen)
         try:
-            return await super()._call(messages, limit)
+            return await super()._call(messages, limit, on_part)
         finally:
             _CHOSEN.reset(token)
 
@@ -124,6 +130,7 @@ class Scripted(ChatCompletions):
         key: str | None,
         messages: list[Message],
         heard: Callable[[dict], None],
+        say: Callable[[str], None] | None = None,
     ) -> dict:
         chosen = _CHOSEN.get()
         try:
@@ -135,6 +142,11 @@ class Scripted(ChatCompletions):
             said = _ERRORS[entry.kind]
             status = int(said[5:8]) if said.startswith("HTTP ") else None
             raise ChatCompletionsError(said + entry.message, status=status)
+        if say is not None:
+            call.was_streamed = True
+            for text in _texts(entry):
+                say(text)
+                await asyncio.sleep(0)  # a reader takes it before the next one comes
         call.response = {
             "id": f"chatcmpl-scripted-{uuid4().hex[:12]}",
             "object": "chat.completion",
@@ -168,7 +180,14 @@ class Scripted(ChatCompletions):
         elif isinstance(entry, StructuredResponse):
             content = json.dumps(entry.data)
         elif isinstance(entry, StreamResponse):
-            content = "".join(c.content or "" for c in entry.chunks if c.type == "text")
+            content = "".join(_texts(entry))
         else:
             content = entry.content
         return {"message": {"role": "assistant", "content": content}, "finish_reason": "stop"}
+
+
+def _texts(entry: ResponseEntry) -> list[str]:
+    """The pieces a reply is scripted to come in. Any but a `StreamResponse` comes whole."""
+    if not isinstance(entry, StreamResponse):
+        return []
+    return [c.content or "" for c in entry.chunks if c.type == "text"]
