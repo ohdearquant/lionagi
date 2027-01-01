@@ -113,7 +113,14 @@ def test_a_tool_that_takes_a_command_is_refused(schema):
             "os_command",
             "rawCommand",
         ),
-        *("shellCmd", "shell_command_line", "systemCommand", "terminal_command"),
+        *(
+            "shellCmd",
+            "shell_command_line",
+            "systemCommand",
+            "terminal_command",
+            "shell-command_text",
+            "Shell_cmd-line",
+        ),
     ],
 )
 def test_a_command_is_known_however_it_is_written(written):
@@ -147,18 +154,46 @@ def test_a_schema_deeper_than_python_calls_is_read():
 
 
 @pytest.mark.parametrize(
-    "schema",
+    ("most", "more"),
     [
-        {"allOf": [{}] * 10_000},
-        {"patternProperties": {f"^x{n}$": True for n in range(10_000)}},
+        ({"enum": [1] * 19_999}, {"enum": [1] * 20_000}),
+        ({"allOf": [{}] * 19_999}, {"allOf": [{}] * 20_000}),
+        (
+            _object(**dict.fromkeys(map(str, range(19_998)), True)),
+            _object(**dict.fromkeys(map(str, range(19_999)), True)),
+        ),
+        (
+            {"patternProperties": {f"^x{n}$": True for n in range(1_818)}},
+            {"patternProperties": {f"^x{n}$": True for n in range(1_819)}},
+        ),
     ],
-    ids=["parts", "patterns"],
+    ids=["a list of values", "a list of schemas", "properties", "patterns"],
 )
-def test_a_schema_too_large_to_read_is_refused_unless_it_is_named(schema):
-    with pytest.raises(PermissionError, match=r"more than 10,000 parts.*command_tools=frozenset"):
-        validate_mcp_tool_admission("maintenance", schema, None)
-    validate_mcp_tool_admission("maintenance", schema, None, allowed=["maintenance"])
-    validate_mcp_tool_admission("maintenance", {"allOf": [{}] * 9_997, "enum": [1] * 20_000}, None)
+def test_a_schema_too_large_to_read_is_refused_unless_it_is_named(most, more):
+    validate_mcp_tool_admission("maintenance", most, None)
+    with pytest.raises(PermissionError, match=r"more than 20,000 values.*command_tools=frozenset"):
+        validate_mcp_tool_admission("maintenance", more, None)
+    validate_mcp_tool_admission("maintenance", more, None, allowed=["maintenance"])
+
+
+def test_no_more_is_read_of_a_schema_than_that():
+    class Wide(dict):
+        def __len__(self):
+            return 10**9
+
+        def __iter__(self):
+            raise AssertionError("it was read")
+
+        items = values = keys = __iter__
+
+    for schema in (
+        Wide(),
+        {"properties": Wide()},
+        {"patternProperties": Wide()},
+        {"default": Wide()},
+    ):
+        with pytest.raises(PermissionError, match="more than 20,000 values"):
+            validate_mcp_tool_admission("maintenance", schema, None)
 
 
 @pytest.mark.parametrize(

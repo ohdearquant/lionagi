@@ -11,7 +11,7 @@ import os
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from itertools import product
+from itertools import chain, product
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -85,8 +85,17 @@ _TOGETHER = (
     (_SHELLS, frozenset({"code", "input", "text"})),
 )
 _KEYS = {key.replace("_", ""): key for pair in _TOGETHER for keys in pair for key in keys}
+# Each of them as a pattern may have it, with `_`, `-` or nothing between any two of its words
+_SPELLED = [
+    ("".join(chain(*zip(key.split("_"), (*by, ""), strict=True))), key)
+    for key in _KEYS.values()
+    for by in product(("_", "-", ""), repeat=key.count("_"))
+]
 _SCALARS = frozenset({"boolean", "integer", "null", "number"})
-_MAX_PARTS = 10_000  # the objects, lists and patterns of a schema that are read; the tools of servers have some tens
+_MAX_VALUES = (
+    20_000  # the values of a schema that are read, at any depth; a tool of a server has some tens
+)
+_A_PATTERN = 10  # how many values one of its patterns counts for, each being tried on every name
 
 
 def _words(text: str) -> str:
@@ -100,7 +109,7 @@ def _joined(name: str) -> str:
 
 def _takes(schema: object) -> tuple[set[str], set[str]] | None:
     """Which of `_KEYS` the schema has at any depth, and for which of them a model may write a text of its own. None
-    when it has more than `_MAX_PARTS`."""
+    when it has more than `_MAX_VALUES`."""
     named: set[str] = set()
     written: set[str] = set()
 
@@ -111,27 +120,26 @@ def _takes(schema: object) -> tuple[set[str], set[str]] | None:
                 written.add(key)
 
     left = [schema]
-    parts = 0
+    values = 0
     while left:
         part = left.pop()
-        parts += isinstance(part, list | Mapping)
-        if isinstance(part, list):
-            left.extend(part)
-        elif isinstance(part, Mapping):
-            left.extend(part.values())
-            if isinstance(properties := part.get("properties"), Mapping):
-                for name, value in properties.items():
-                    if (key := _KEYS.get(_joined(str(name)))) is not None:
-                        add(key, value)
-            if isinstance(patterns := part.get("patternProperties"), Mapping):
-                parts += len(patterns)
-                if parts > _MAX_PARTS:
-                    return None
-                for pattern, value in patterns.items():
-                    for key in (key for key in _KEYS.values() if _matches(pattern, key)):
-                        add(key, value)
-        if parts > _MAX_PARTS:
+        if not isinstance(part, list | Mapping):
+            continue
+        properties = patterns = None
+        if isinstance(part, Mapping):
+            properties, patterns = part.get("properties"), part.get("patternProperties")
+        named_here = properties if isinstance(properties, Mapping) else {}
+        patterns = patterns if isinstance(patterns, Mapping) else {}
+        values += len(part) + _A_PATTERN * len(patterns)
+        if values + len(named_here) > _MAX_VALUES:
             return None
+        left.extend(part if isinstance(part, list) else part.values())
+        for name, value in named_here.items():
+            if (key := _KEYS.get(_joined(str(name)))) is not None:
+                add(key, value)
+        for pattern, value in patterns.items():
+            for key in _matched(pattern):
+                add(key, value)
     return named, written
 
 
@@ -141,11 +149,12 @@ def _may_be_text(schema: object) -> bool:
     return not kinds or not all(isinstance(k, str) and k in _SCALARS for k in kinds)
 
 
-def _matches(pattern: str, key: str) -> bool:
+def _matched(pattern: str) -> Iterable[str]:
     try:
-        return any(re.search(pattern, key.replace("_", by), re.I) for by in ("_", "-", ""))
+        known = re.compile(pattern, re.I)
     except re.error:
-        return True
+        return _KEYS.values()
+    return {key for spelled, key in _SPELLED if known.search(spelled)}
 
 
 def _why_not(name: str, schema: object, description: object) -> str | None:
@@ -156,7 +165,7 @@ def _why_not(name: str, schema: object, description: object) -> str | None:
     elif isinstance(description, str) and _SAYS_IT_RUNS_COMMANDS.search(_words(description)):
         by = "its description"
     elif (takes := _takes(schema)) is None:
-        return f"its schema has more than {_MAX_PARTS:,} parts, so it was not read whether it takes a command"
+        return f"its schema has more than {_MAX_VALUES:,} values, so it was not read whether it takes a command"
     else:
         named, written = takes
         pairs = [(named & one, written & other) for one, other in _TOGETHER]

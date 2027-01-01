@@ -59,8 +59,8 @@ of three things tells it:
 
 The schema is read at every depth, whatever the keyword. A part that is never applied, such as a definition nobody refers
 to, counts like any other, so a keyword that JSON Schema does not have yet hides nothing. What is refused without a need
-is taken by naming it. So is a tool whose schema has more than `_MAX_PARTS` objects, lists and patterns, which is not read to
-the end. What is not seen is a tool that runs commands and says so nowhere: that the server is one to
+is taken by naming it. So is a tool whose schema has more than `_MAX_VALUES` values at all its depths, which is not read
+to the end. A list or an object is counted before it is walked, and a pattern counts for ten. What is not seen is a tool that runs commands and says so nowhere: that the server is one to
 trust is what `allow_commands` and `allow_urls` are for.
 
 ## lionagi/testing/

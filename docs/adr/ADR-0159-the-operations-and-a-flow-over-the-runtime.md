@@ -534,8 +534,8 @@ program may take it by naming it.**
 - Case, `_` and `-` make no difference in a name. A choice from a list is no text of the model's own. A program counts in a pair
   whether the model writes it or picks it from a list, and whatever is on the list: `bash` may be, and a list of the programs that run others
   would never be complete. So a tool that gives a linter any arguments is refused as well, until it is named.
-- A schema of more than 10,000 objects, lists and patterns is not read to the end, and its tool is refused until it is named. So no
-  server holds up a load by the size of a schema.
+- A schema of more than 20,000 values, at all its depths together, is not read to the end, and its tool is refused until it is named. A
+  list or an object is counted before it is walked, and a pattern counts for ten. So no server holds up a load by the size of a schema.
 - `MCPSecurityConfig(command_tools=...)` takes the names of the tools that are wanted all the same, as they are registered,
   `mcp__<server>__<tool>`. The error of a refusal has the name to write. Naming a tool starts no server and reaches no address.
 - A name is that of one tool of one server: the first `__` after `mcp__` ends the server's name. A server whose own name has `__` in
@@ -545,9 +545,9 @@ program may take it by naming it.**
 
 **What was compared.** The 156 descriptors that the tests of the old rule and of the servers use were given to both. 111 are refused by
 both and 20 taken by both. 25 are refused by the new rule alone: 24 are named `exec` or `spawn_process` with a closed schema, and one has
-more than 10,000 parts. Their 139 schemas were tried again under three names that say nothing, 417 in all: 66 refused by both, 327 taken
-by both, and 24 refused by the new rule alone. 21 of these have a `command` in a part that JSON Schema does not apply or under a pattern
-that is none, and 3 are the large one. None is refused by the old rule and taken by the new.
+more than 20,000 values. Their 139 schemas were tried again under three names that say nothing, 417 in all: 66 refused by both, 321 taken
+by both, and 30 refused by the new rule alone. 21 of these have a `command` in a part that JSON Schema does not apply or under a pattern
+that is none, and 9 are of three large schemas. None is refused by the old rule and taken by the new.
 
 **What it does not see.** A tool that runs commands and says so nowhere, or takes them under a name that is not one of these, as before. One that takes an object of any keys is such a
 tool: an object of JSON Schema takes more keys than it names unless it says otherwise, so this tells of no tool in particular. Whether a server is to be trusted is said by
