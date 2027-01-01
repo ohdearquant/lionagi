@@ -27,9 +27,9 @@ This is the second of the two languages a model can act in. The first, three tag
 
 ### C1: a program is read and checked whole, and then it runs
 
-Before anything runs, every line has been read, every command is one the model has, every name it points at is there, and no name is bound twice. If not,
-the turn is refused and the model is told the line and the reason. So a slip in the last line never leaves half of the work done. What fails later, while it
-runs, does not undo what has run.
+Before anything runs, every line has been read, every command is one the model has, every name a line points at is bound on an earlier line or on the
+record, and no name is bound twice. If not, the turn is refused and the model is told the line and the reason. So a slip in the last line never leaves half of
+the work done, and no two lines can wait for each other. What fails later, while it runs, does not undo what has run.
 
 - **Violated when**: a command of a program runs that is then refused.
 - **Tests**: `test_a_syntax_error_refuses_the_whole_message_and_nothing_runs`,
