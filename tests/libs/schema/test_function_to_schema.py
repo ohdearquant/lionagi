@@ -1,13 +1,22 @@
-"""`function_to_schema`: the schema of a function, from its signature and its docstring. What each annotation
-gives is in `test_postponed_tool_annotations.py`."""
+"""`function_to_schema`: a model is told of a function what its calls are validated against."""
+
+from __future__ import annotations
+
+import warnings
+from collections.abc import Callable
+from typing import Annotated, Any, Literal
 
 import pytest
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from lionagi.libs.schema.function_to_schema import FunctionSchema, function_to_schema
 
 
-def find(title: str, count: int, tags):
+class Form(BaseModel):
+    title: str
+
+
+def find(title: str, count: int = 3, tags=None):
     """Finds a book by its title,
     author or year.
 
@@ -17,8 +26,8 @@ def find(title: str, count: int, tags):
     """
 
 
-class Form(BaseModel):
-    title: str
+def _told(function, **given):
+    return function_to_schema(function, **given)["function"]
 
 
 def test_a_function_gives_its_name_its_description_and_its_parameters():
@@ -29,32 +38,78 @@ def test_a_function_gives_its_name_its_description_and_its_parameters():
             "type": "object",
             "properties": {
                 "title": {"type": "string", "description": "what to look for"},
-                "count": {"type": "number", "description": "how many"},
-                "tags": {"type": "string", "description": None},
+                "count": {"type": "integer", "description": "how many", "default": 3},
+                "tags": {"default": None},
             },
-            "required": ["title", "count", "tags"],
+            "required": ["title"],
+            "additionalProperties": False,
         },
         "strict": None,
     }
     assert function_to_schema(find) == {"type": "function", "function": schema}
     made = function_to_schema(find, return_obj=True)
     assert isinstance(made, FunctionSchema) and made.model_dump() == schema
-    assert function_to_schema(find, strict=True)["function"] == {**schema, "strict": True}
+    assert _told(find, strict=True) == {**schema, "strict": True}
 
 
 def test_a_function_that_says_nothing_has_a_schema():
-    given = function_to_schema(lambda: None)["function"]
+    given = _told(lambda: None)
     assert given["name"] == "<lambda>" and given["description"] is None
-    assert given["parameters"] == {"type": "object", "properties": {}, "required": []}
+    assert given["parameters"]["properties"] == {} and given["parameters"]["required"] == []
+
+
+def test_a_parameter_is_told_as_it_is_validated():
+    def send(
+        to: Annotated[str, Field(description="who", max_length=9)],
+        how: Literal["now", "later"],
+        form: Form,
+        pair: tuple[int, str] | None = None,
+    ):
+        """Sends.
+
+        Args:
+            form: what to send
+        """
+
+    given = _told(send)["parameters"]
+    assert given["required"] == ["to", "how", "form"]
+    assert given["properties"]["to"] == {"type": "string", "description": "who", "maxLength": 9}
+    assert given["properties"]["how"] == {"type": "string", "enum": ["now", "later"]}
+    assert given["properties"]["form"] == {"$ref": "#/$defs/Form", "description": "what to send"}
+    assert given["$defs"]["Form"]["properties"] == {"title": {"type": "string"}}
+    assert [one["type"] for one in given["properties"]["pair"]["anyOf"]] == ["array", "null"]
+
+
+def test_what_json_has_no_word_for_is_left_out():
+    def each(do: Callable[[Any], Any], at: Any = object()):
+        pass
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        given = _told(each)["parameters"]
+    assert given["properties"] == {"do": {}, "at": {}} and given["required"] == ["do"]
+
+
+def test_a_function_no_call_could_be_validated_for_is_refused():
+    def gather(*places):
+        pass
+
+    def missing(at: Absent):  # noqa: F821
+        pass
+
+    with pytest.raises(TypeError, match="'places' collects extra positional arguments"):
+        function_to_schema(gather)
+    with pytest.raises(TypeError, match="cannot be resolved"):
+        function_to_schema(missing)
 
 
 def test_what_is_given_goes_before_the_docstring():
-    given = function_to_schema(find, func_description="Looks.")["function"]
+    given = _told(find, func_description="Looks.")
     assert given["description"] == "Looks."
     assert given["parameters"]["properties"]["count"]["description"] == "how many"
-    given = function_to_schema(find, parametert_description={"tags": "only these"})["function"]
+    given = _told(find, parametert_description={"tags": "only these"})
     assert given["description"] == "Finds a book by its title, author or year."
-    said = {name: one["description"] for name, one in given["parameters"]["properties"].items()}
+    said = {k: v.get("description") for k, v in given["parameters"]["properties"].items()}
     assert said == {"title": None, "count": None, "tags": "only these"}
 
 
@@ -65,16 +120,19 @@ def test_a_docstring_in_the_rest_style():
         :param at: where
         """
 
-    given = function_to_schema(look, style="rest")["function"]["parameters"]["properties"]
+    given = _told(look, style="rest")["parameters"]["properties"]
     assert given == {"at": {"type": "string", "description": "where"}}
 
 
 def test_the_parameters_may_be_given_as_a_schema_or_a_class():
     schema = {"type": "object", "properties": {"q": {"type": "string"}}, "required": ["q"]}
-    given = function_to_schema(find, request_options=schema)["function"]
-    assert given["parameters"] == schema
-    given = function_to_schema(find, request_options=Form)["function"]
-    assert given["parameters"] == Form.model_json_schema()
+    assert _told(find, request_options=schema)["parameters"] == schema
+    assert _told(find, request_options=Form)["parameters"] == Form.model_json_schema()
     assert FunctionSchema(name="find").to_dict()["function"]["parameters"] is None
     with pytest.raises(ValueError, match="Invalid model type: 3"):
         FunctionSchema(name="find", parameters=3)
+
+
+def test_a_class_is_told_by_its_fields_and_only_its_own_docstring():
+    given = _told(Form)
+    assert given["parameters"] == Form.model_json_schema() and given["description"] is None

@@ -30,7 +30,7 @@ MAY_IMPORT = {
     "backends": "runtime",
     "handlers": "runtime",
     "_class_registry": "ln",
-    "libs": "ln",
+    "libs": "handlers ln",
     "_paths": "_errors",
     "config": "_paths",
     "settings": "_errors _paths",

@@ -51,62 +51,21 @@ def test_tool_str_representation():
     assert "tool_schema" in str_rep
 
 
-def test_tool_tool_schemageneration():
+def test_only_a_parameter_without_a_default_is_required():
     tool = Tool(func_callable=example_func)
-    schema = tool.tool_schema
-
-    assert "function" in schema
-    assert "name" in schema["function"]
-    assert "description" in schema["function"]
-    assert "parameters" in schema["function"]
-
-    params = schema["function"]["parameters"]
-    assert "properties" in params
-    assert "x" in params["properties"]
-    assert "y" in params["properties"]
-
-    # Check parameter types
-    assert params["properties"]["x"]["type"] == "number"  # int maps to number in JSON schema
-    assert params["properties"]["y"]["type"] == "string"
-
-    # Check required parameters - all parameters are required in OpenAI function format
-    assert "required" in params
-    assert "x" in params["required"]
-    assert "y" in params["required"]  # Even parameters with defaults are marked as required
-
-
-def test_tool_required_fields():
-
-    def func_without_defaults(a, b, c):
-        return a + b + c  # type: ignore
-
-    tool = Tool(func_callable=func_without_defaults)
-    # required_fields as derived from the tool schema. For OpenAI, typically all function parameters are "required".
-    # Validate that the function schema's `required` matches the property.
-    assert tool.required_fields == {
-        "a",
-        "b",
-        "c",
-    }, f"Expected all params 'a', 'b', 'c' to be required, got {tool.required_fields}"
-
-
-def test_tool_minimum_acceptable_fields():
-
-    def func_mixed_args(x, y="default", *args, **kwargs):
-        return x + 1  # type: ignore
-
-    tool = Tool(func_callable=func_mixed_args)
-    # Only "x" has no default in the signature (others are either defaulted or *args/**kwargs).
-    assert tool.minimum_acceptable_fields == {"x"}, (
-        f"Expected only 'x' to be the minimum required, got {tool.minimum_acceptable_fields}"
-    )
+    assert set(tool.tool_schema["function"]["parameters"]["properties"]) == {"x", "y"}
+    assert tool.required_fields == tool.minimum_acceptable_fields == {"x"}
 
 
 def test_the_rest_of_the_arguments_is_required_by_no_name():
     def find(x, *places, y=1, **options):
         return x
 
-    assert Tool(func_callable=find).minimum_acceptable_fields == {"x"}
+    given = {"function": {"name": "find", "parameters": {}}}
+    tool = Tool(func_callable=find, tool_schema=given)
+    assert tool.minimum_acceptable_fields == {"x"} and tool.required_fields == set()
+    with pytest.raises(TypeError, match="'places' collects extra positional arguments"):
+        Tool(func_callable=find)
 
 
 def test_tool_strict_func_call():
