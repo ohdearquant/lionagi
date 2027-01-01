@@ -289,10 +289,6 @@
       "layer": "foundation",
       "owner": "primitives"
     },
-    "lionagi.ln._structural": {
-      "layer": "foundation",
-      "owner": "primitives"
-    },
     "lionagi.ln._to_list": {
       "layer": "foundation",
       "owner": "primitives"
