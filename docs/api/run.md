@@ -51,7 +51,7 @@ what the Branch, its store and `on_turn` have. A tool the model calls is in no p
 beginning of a call, it is held until that is clear, at the latest at the end of the turn.
 
 `item.attempt` is 1, and one higher each time a request that broke off is made again. The answer then begins anew, so
-throw away what came under the number before.
+throw away what came under the number before. When the new one begins with a tool call, a part with no text says so.
 
 Every provider that is reached over HTTP gives parts. A command-line agent and a function of your own as `chat_model`
 give none, and the run is then the same as without `parts=`.

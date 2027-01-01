@@ -163,6 +163,23 @@ async def test_an_attempt_that_fails_within_a_call_leaves_nothing_of_it():
     ]
 
 
+@pytest.mark.parametrize(
+    ("answer", "given"),
+    [
+        (["Let me ", 2, "<lact a1>add(a=1)", "</lact>"], [("Let me ", 1), ("", 2)]),
+        (["Let me ", 2, "<lact a1>", 3, "<lact a1>add(a=1)</lact>"], [("Let me ", 1), ("", 2)]),
+        (["Let me ", 2, "<la", "ctose"], [("Let me ", 1), ("", 2), ("<lactose", 2)]),
+        # the reader has nothing of the attempt that failed
+        (["<lact a1>", 2, "<lact a1>add(a=1)</lact>"], []),
+    ],
+)
+async def test_an_attempt_that_shows_no_text_says_that_the_one_before_it_failed(answer, given):
+    branch = Branch(chat_model=Writes(answer, LAST), tools=[add])
+    items = await all_of(branch.run("What is 1 + 2?", tools=True, parts=True))
+    first = items[1 : texts(items).index("AssistantResponse")]
+    assert [(p.text, p.attempt) for p in first] == given
+
+
 @pytest.mark.parametrize("tools", [None, True])
 async def test_without_parts_a_run_gives_messages_and_the_record_is_the_same(tools):
     stores, runs = [Kept(), Kept()], []

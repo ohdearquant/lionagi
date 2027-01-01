@@ -226,6 +226,8 @@ class _Chunks(_Stream):
                     self._call(v or [])
                 elif isinstance(v, str) and k != "role":
                     self._texts.setdefault(k, []).append(v)
+                elif isinstance(v, list):  # the details of a reasoning come a few at a time
+                    self._message[k] = [*(self._message.get(k) or []), *v]
                 elif v is not None:
                     self._message[k] = v
         self.ended = self.ended or bool(

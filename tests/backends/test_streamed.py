@@ -355,6 +355,20 @@ def test_calls_a_server_writes_at_one_index_are_told_apart_by_their_ids(monkeypa
     assert answer == "<lact call_1>put(name='w1')</lact>\n<lact call_2>drop(name='w0')</lact>"
 
 
+def test_a_list_that_comes_in_pieces_is_kept_whole(monkeypatch):
+    (backend,) = (b for b in BACKENDS if b.name == "groq")
+    monkeypatch.setenv(backend.env, backend.key)
+    details = [{"type": "reasoning.text", "text": text, "index": 0} for text in ("I ", "think")]
+    chunks = [
+        {"choices": [{"index": 0, "delta": {"reasoning_details": [detail]}}]} for detail in details
+    ]
+    chunks.append({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]})
+    answer_with(monkeypatch, lambda _: stream(written(chunks)))
+    model = backend.make(retries=0)
+    assert ask(model, on_part=lambda part: None) == ""
+    assert model.calls[-1]["message"]["reasoning_details"] == details
+
+
 KEY = "sk-ant-api03-made.up.key.0123456789"
 BITS = st.sampled_from(
     [

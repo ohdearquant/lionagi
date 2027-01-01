@@ -12,7 +12,8 @@ __all__ = ("AnswerPart", "Parts")
 @dataclass(frozen=True, slots=True)
 class AnswerPart:
     """A piece of an answer that is still being written, and the attempt at the answer it is of, counted from
-    1. An attempt that fails is begun again, and what came under its number is then to be thrown away."""
+    1. An attempt that fails is begun again, and what came under its number is then to be thrown away. The first
+    part of the next one has no text when there is none to give yet."""
 
     text: str
     attempt: int = 1
@@ -25,16 +26,15 @@ class Parts:
 
     def __init__(self, give: Callable[[AnswerPart], None], begins: re.Pattern[str]) -> None:
         self._give, self._begins = give, begins
-        self._again(1)
-
-    def _again(self, attempt: int) -> None:
-        self._attempt = attempt
-        self._given: list[str] = []
+        self._attempt = 1
+        self._given: list[str] = []  # of this attempt
         self._held = ""
+        self._stale = False  # the reader has text of an attempt that failed, and was not told so
 
     def add(self, part: AnswerPart) -> None:
         if part.attempt != self._attempt:
-            self._again(part.attempt)
+            self._stale = self._stale or bool(self._given)
+            self._attempt, self._given, self._held = part.attempt, [], ""
         # the last character given tells whether what is held begins a word
         before = self._given[-1][-1] if self._given else ""
         text = before + self._held + part.text
@@ -50,6 +50,8 @@ class Parts:
         self._hand(whole[len(given) :] if whole.startswith(given) else "")
 
     def _hand(self, text: str) -> None:
+        if text or self._stale:
+            self._stale = False
+            self._give(AnswerPart(text, self._attempt))
         if text:
             self._given.append(text)
-            self._give(AnswerPart(text, self._attempt))
