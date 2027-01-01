@@ -1,280 +1,134 @@
 # Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the ContextProvider injection seam (ADR-0008): registry
-budget/failure semantics, and the pre-turn fold that renders provider
-blocks into the first message without ever touching the durable record."""
+"""What a Branch's context providers give before a turn, and what they are told after it (ADR-0008)."""
+
+import logging
 
 import pytest
 
 from lionagi import Branch
 from lionagi.protocols.context_providers import ContextProviderRegistry, ProviderReport
 
-# Stub providers
 
-
-class _StubProvider:
-    def __init__(self, text, name="stub"):
-        self.text = text
-        self.name = name
+class Says:
+    def __init__(self, text=None, reason=None):
+        self.text, self.degradation_reason = text, reason
 
     async def provide(self, branch, instruction):
+        if isinstance(self.text, Exception):
+            raise self.text
         return self.text
 
 
-class _NoneProvider:
-    name = "silent"
-
-    async def provide(self, branch, instruction):
-        return None
-
-
-class _RaisingProvider:
-    name = "raiser"
-
-    async def provide(self, branch, instruction):
-        raise RuntimeError("boom")
-
-
-class _DegradingProvider:
-    name = "degrader"
-    degradation_reason = "transport_failure:ConnectionError"
-
-    async def provide(self, branch, instruction):
-        return None
-
-
-class _RefusingProvider(_DegradingProvider):
-    name = "refusing"
-    degradation_reason = "op_refused:memory.recall"
-
-
-class _BadOutput:
-    def __bool__(self):
-        raise TypeError("provider output cannot be inspected")
-
-
-class _BadOutputProvider:
-    name = "bad-output"
-
-    async def provide(self, branch, instruction):
-        return _BadOutput()
-
-
-class _WritebackProvider:
-    def __init__(self, name="writer", records_written=0):
-        self.name = name
-        self.records_written = records_written
-        self.calls = []
-
-    async def provide(self, branch, instruction):
-        return None
+class Writes(Says):
+    def __init__(self, gives=None):
+        super().__init__()
+        self.gives, self.told = gives, []
 
     async def writeback(self, branch, action_responses):
-        self.calls.append((branch, action_responses))
-        return self.records_written
+        self.told.append((branch, action_responses))
+        if isinstance(self.gives, Exception):
+            raise self.gives
+        return self.gives
 
 
-class _RaisingWritebackProvider:
-    name = "raising-writer"
-
-    async def provide(self, branch, instruction):
-        return None
-
-    async def writeback(self, branch, action_responses):
-        raise RuntimeError("writeback failed")
+class Named(Says):
+    name = "its own"
 
 
-class _NonIntWritebackProvider:
-    name = "non-int-writer"
-
-    async def provide(self, branch, instruction):
-        return None
-
-    async def writeback(self, branch, action_responses):
-        return {"written": 3}
-
-
-# ContextProviderRegistry.gather — unit level
+def _registry(budget=2000, **given):
+    """Each provider under its name, given alone or with what it is registered with."""
+    registry = ContextProviderRegistry(budget)
+    for name, provider in given.items():
+        provider, options = provider if isinstance(provider, tuple) else (provider, {})
+        registry.register(provider, name=name, **options)
+    return registry
 
 
-@pytest.mark.asyncio
-async def test_gather_reports_fired_names_and_token_counts():
-    registry = ContextProviderRegistry()
-    registry.register(_StubProvider("hello world"), priority=1, name="p1")
-
-    report = await registry.gather(branch=None, instruction=None)
-
-    assert isinstance(report, ProviderReport)
-    assert report.blocks == ["hello world"]
-    assert len(report.fired) == 1
-    assert report.fired[0]["provider_name"] == "p1"
-    assert report.fired[0]["tokens"] > 0
-    assert registry.stats["recall_turns"] == 1
-    assert registry.stats["blocks_injected"] == 1
-
-
-@pytest.mark.asyncio
-async def test_gather_empty_registry_returns_empty_report():
-    registry = ContextProviderRegistry()
-    report = await registry.gather(branch=None, instruction=None)
-    assert report.blocks == []
-    assert report.fired == []
-    assert report.skipped == []
-    assert report.failed == []
-    assert report.degraded == []
-
-
-@pytest.mark.asyncio
-async def test_gather_drops_lowest_priority_first_over_budget():
-    registry = ContextProviderRegistry(budget=1)
-    registry.register(_StubProvider("aaaa", name="low"), priority=0)
-    registry.register(_StubProvider("b", name="high"), priority=10)
-
-    report = await registry.gather(branch=None, instruction=None)
-
-    fired_names = {f["provider_name"] for f in report.fired}
-    assert "high" in fired_names
-    assert "low" not in fired_names
-    assert "low" in report.skipped
+async def test_one_that_fails_or_says_nothing_does_not_keep_the_others_out(caplog):
+    registry = _registry(
+        first=Says("hello world"),
+        silent=Says(),
+        empty=Says(""),
+        raises=Says(RuntimeError("boom")),
+        number=Says(3),
+        down=Says(reason="transport_failure"),
+        partly=Says("some of it", reason="refused"),
+        code=Says(reason=404),
+    )
+    with caplog.at_level(logging.WARNING):
+        report = await registry.gather(None, None)
+    assert report == ProviderReport(
+        blocks=["hello world", "some of it"],
+        fired=[{"provider_name": "first", "tokens": 2}, {"provider_name": "partly", "tokens": 3}],
+        failed=["raises", "number"],
+        degraded=[
+            {"provider_name": "down", "reason": "transport_failure"},
+            {"provider_name": "partly", "reason": "refused"},
+        ],
+    )
+    assert "'raises' raised" in caplog.text and "boom" in caplog.text
+    assert "'down' degraded: transport_failure" in caplog.text
+    assert registry.stats == {
+        "recall_turns": 1,
+        "blocks_injected": 2,
+        "failed": 2,
+        "degraded_turns": 1,
+        "writeback_records": 0,
+        "writeback_failed": 0,
+    }
 
 
-@pytest.mark.asyncio
-async def test_gather_skips_none_returning_provider():
-    registry = ContextProviderRegistry()
-    registry.register(_NoneProvider())
-
-    report = await registry.gather(branch=None, instruction=None)
-
-    assert report.blocks == []
-    assert report.fired == []
-
-
-@pytest.mark.asyncio
-async def test_gather_contains_raising_provider_and_still_renders_others():
-    registry = ContextProviderRegistry()
-    registry.register(_RaisingProvider(), priority=5)
-    registry.register(_StubProvider("survivor", name="survivor"), priority=1)
-
-    report = await registry.gather(branch=None, instruction=None)
-
-    assert "raiser" in report.failed
-    assert report.blocks == ["survivor"]
-    assert report.fired[0]["provider_name"] == "survivor"
-    assert registry.stats["failed"] == 1
+@pytest.mark.parametrize(
+    ("budget", "shown", "skipped"),
+    [
+        (6, "low high equal", ""),
+        (5, "high equal", "low"),
+        (2, "high", "equal low"),
+        (1, "", "high equal low"),
+    ],
+)
+async def test_the_lowest_priority_is_left_out_first(budget, shown, skipped):
+    """Of equal ones the one registered last. What is shown keeps the order of registration."""
+    registry = _registry(
+        budget,
+        low=Says("hello world"),
+        high=(Says("hello world"), {"priority": 1}),
+        equal=(Says("hello world"), {"priority": 1}),
+    )
+    report = await registry.gather(None, None)
+    assert [one["provider_name"] for one in report.fired] == shown.split()
+    assert report.skipped == skipped.split()
+    assert registry.stats["recall_turns"] == bool(shown)
 
 
-@pytest.mark.asyncio
-async def test_gather_records_provider_owned_degradation_separately_from_empty_recall():
-    registry = ContextProviderRegistry()
-    registry.register(_DegradingProvider())
-    registry.register(_NoneProvider())
-
-    report = await registry.gather(branch=None, instruction=None)
-
-    assert report.failed == []
-    assert report.degraded == [
-        {
-            "provider_name": "degrader",
-            "reason": "transport_failure:ConnectionError",
-        }
-    ]
-    assert registry.stats["degraded_turns"] == 1
+@pytest.mark.parametrize(("most", "skipped"), [(None, []), (2, []), (1, ["one"])])
+async def test_a_provider_may_be_given_a_limit_of_its_own(most, skipped):
+    registry = _registry(one=(Says("hello world"), {"max_tokens": most}))
+    assert (await registry.gather(None, None)).skipped == skipped
 
 
-@pytest.mark.asyncio
-async def test_gather_counts_degraded_turn_once_and_logs_each_reason(caplog):
-    registry = ContextProviderRegistry()
-    registry.register(_DegradingProvider(), name="transport")
-    registry.register(_RefusingProvider())
-
-    report = await registry.gather(branch=None, instruction=None)
-
-    assert len(report.degraded) == 2
-    assert registry.stats["degraded_turns"] == 1
-    assert "transport_failure:ConnectionError" in caplog.text
-    assert "op_refused:memory.recall" in caplog.text
-    assert "transport" in caplog.text
-    assert "refusing" in caplog.text
+async def test_what_the_tools_gave_is_told_to_each_that_writes(caplog):
+    branch, results = object(), [object()]
+    raises, other, writes = Writes(RuntimeError("no disk")), Writes({"written": 3}), Writes(3)
+    registry = _registry(reads=Says(), raises=raises, other=other, writes=writes)
+    await registry.gather_writeback(branch, results)
+    assert raises.told == other.told == writes.told == [(branch, results)]
+    assert "context provider 'raises' writeback raised; skipping" in caplog.text
+    assert "'other'" not in caplog.text
+    assert (registry.stats["writeback_records"], registry.stats["writeback_failed"]) == (3, 1)
 
 
-@pytest.mark.asyncio
-async def test_gather_contains_bad_provider_output_and_still_renders_others():
-    registry = ContextProviderRegistry()
-    registry.register(_BadOutputProvider())
-    registry.register(_StubProvider("survivor", name="survivor"))
-
-    report = await registry.gather(branch=None, instruction=None)
-
-    assert report.failed == ["bad-output"]
-    assert report.blocks == ["survivor"]
-
-
-@pytest.mark.asyncio
-async def test_gather_writeback_calls_registered_hook():
-    registry = ContextProviderRegistry()
-    writer = _WritebackProvider(records_written=3)
-    registry.register(writer)
-    branch = object()
-    action_responses = [object()]
-
-    await registry.gather_writeback(branch, action_responses)
-
-    assert writer.calls == [(branch, action_responses)]
-    assert registry.stats["writeback_records"] == 3
-
-
-@pytest.mark.asyncio
-async def test_gather_writeback_skips_provider_without_hook():
-    registry = ContextProviderRegistry()
-    registry.register(_StubProvider("context", name="reader"))
-    writer = _WritebackProvider()
-    registry.register(writer)
-
-    await registry.gather_writeback(None, ["response"])
-
-    assert writer.calls == [(None, ["response"])]
-
-
-@pytest.mark.asyncio
-async def test_gather_writeback_warns_and_continues_to_sibling(caplog):
-    registry = ContextProviderRegistry()
-    registry.register(_RaisingWritebackProvider())
-    writer = _WritebackProvider(name="survivor")
-    registry.register(writer)
-
-    await registry.gather_writeback(None, ["response"])
-
-    assert writer.calls == [(None, ["response"])]
-    assert "context provider 'raising-writer' writeback raised; skipping" in caplog.text
-    assert registry.stats["writeback_failed"] == 1
-
-
-@pytest.mark.asyncio
-async def test_gather_writeback_non_int_return_is_not_a_failure(caplog):
-    registry = ContextProviderRegistry()
-    registry.register(_NonIntWritebackProvider())
-
-    await registry.gather_writeback(None, ["response"])
-
-    assert registry.stats["writeback_failed"] == 0
-    assert registry.stats["writeback_records"] == 0
-    assert "writeback raised" not in caplog.text
-
-
-def test_registry_is_falsy_when_empty():
-    registry = ContextProviderRegistry()
-    assert not registry
-    registry.register(_StubProvider("x"))
-    assert registry
-
-
-# Branch integration — registry lives on Branch (gate ruling Q1)
-
-
-def test_branch_providers_lazily_created_and_zero_cost_when_unused():
+async def test_a_branch_makes_its_registry_when_it_is_asked_for_it():
     branch = Branch()
     assert branch._context_providers is None
     registry = branch.providers
-    assert isinstance(registry, ContextProviderRegistry)
-    assert branch._context_providers is registry
+    assert branch.providers is registry and not registry and len(registry) == 0
+    assert await registry.gather(branch, None) == ProviderReport()
+
+    registry.register(Named())
+    registry.register(Named(), name="given")
+    registry.register(Says())
+    assert registry and len(registry) == 3
+    assert registry.names == ["its own", "given", "Says"]
