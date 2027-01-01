@@ -36,8 +36,8 @@ A part is a module or a folder directly under `lionagi`. These rules are the pro
   used.
 - **`import lionagi` does nothing outside its process**, and neither does the use of a public name: no connection, database, thread or process, no
   file written, nothing read in the home folder, and the environment and the import path as they were.
-- **A required package is one that a module of lionagi needs to load, and an extra names one that is imported only when it is used.** There are four
-  required ones, `httpx`, `pydantic`, `tiktoken` and `typing-extensions`, and three extras of one package each, `rich`, `pandas` and `xml`. `pytest`
+- **A package that a module of lionagi needs to load is required, and an extra names one that is imported only when it is used.** There are four
+  required ones, `httpx`, `pydantic`, `typing-extensions` and `tiktoken`, which counts the tokens of a request, and three extras of one package each, `rich`, `pandas` and `xml`. `pytest`
   and `ipython` are in neither: who wants the helpers that need them has them. Python's own `ImportError` names the one that is missing.
 
 - **Violated when**: two parts need each other to load; a part below imports `conversation` or `operations` when it loads; `import lionagi` loads a
