@@ -222,7 +222,7 @@ def test_flake_report_shows_every_signature_and_independent_run_count() -> None:
 
 def test_workflow_keeps_quarantine_outside_fail_closed_gate() -> None:
     workflow = CI_WORKFLOW.read_text()
-    gate = workflow.split("  ci-gate:", 1)[1].split("  publish:", 1)[0]
+    gate = workflow.split("  ci-gate:", 1)[1]
 
     assert "  quarantine:\n    continue-on-error: true" in workflow
     assert '"quarantine"' not in gate
@@ -279,9 +279,7 @@ _UNGATED_JOBS = {
     # Advisory lanes, documented as such in ci.yml.
     "performance",
     "quarantine",
-    # Not a gate subject: publish runs only on main after merge, and ci-gate
-    # is the aggregate itself.
-    "publish",
+    # The aggregate itself.
     "ci-gate",
 }
 
