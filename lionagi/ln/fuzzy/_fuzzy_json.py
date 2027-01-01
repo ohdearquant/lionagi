@@ -62,8 +62,7 @@ def _repaired(text: str) -> str:
         elif part in ("}", "]"):
             if not missing or missing.pop() != part:
                 raise ValueError(f"{part!r} closes nothing")
-            if out[-1] == "," and out[-2] not in _CLOSES:  # `{,}` stays as it is, and is refused
-                out.pop()
+            _drop_last_comma(out)
         elif part in ('"', "'"):
             raise ValueError("a text is not closed")
         elif part[0] in "\"'":
@@ -71,7 +70,14 @@ def _repaired(text: str) -> str:
         elif part not in (",", ":"):
             word, part = part, _WORDS.get(part, part)
         out.append(part)
+    if missing:
+        _drop_last_comma(out)
     return " ".join(out + missing[::-1])
+
+
+def _drop_last_comma(out: list[str]) -> None:
+    if out[-1] == "," and out[-2] not in _CLOSES:  # `{,}` stays as it is, and is refused
+        out.pop()
 
 
 def _escaped(found: re.Match[str]) -> str:
