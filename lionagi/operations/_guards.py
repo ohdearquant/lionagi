@@ -1,54 +1,13 @@
 # Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
-"""What an operation of 1.x took and one of lionagi 2 does not. It is refused by its name, and not sent to a provider
-as an option of the request."""
+"""A `response_format` that is none."""
 
 from __future__ import annotations
 
 from typing import Any
 
-__all__ = ("refuse_form", "refuse_removed")
-
-_STORED = "the Branch's store keeps the record of every call"
-_FORM = "name the form as response_format"
-_CLEARER = "ask for a clearer prompt with `chat`, and give that as the instruction"
-_REMOVED = {
-    "request_model": _FORM,
-    "operative_model": _FORM,
-    "operative": f"1.x made its own and did not use the one given; {_FORM}",
-    "exclude_fields": f"1.x left no field out for it; {_FORM}",
-    "imodel": "it is chat_model=",
-    "stream_persist": _STORED,
-    "persist_dir": _STORED,
-    "snapshot_dir": _STORED,
-    "include_token_usage_to_model": (
-        "a count in the request changes it at every call, so the provider's cache never applies"
-    ),
-    "verbose_analysis": "it is verbose=",
-    "instruct": "give what is in it as instruction=, guidance= and context=",
-    "middle": "call a function of your own that takes the Branch",
-    **dict.fromkeys(
-        (
-            "interpret",
-            "interpret_domain",
-            "interpret_style",
-            "interpret_sample",
-            "interpret_model",
-            "interpret_kwargs",
-        ),
-        _CLEARER,
-    ),
-}
-
-
-def refuse_removed(where: str, options: dict[str, Any], **more: str) -> None:
-    """Raises for an argument in `options` that is gone. One that asks for nothing, such as a None, is taken out.
-    `more` are others that `where` does not take, each with the reason."""
-    for name, why in (_REMOVED | more).items():
-        if options.pop(name, None):
-            raise TypeError(f"{where}() no longer accepts {name!r}: {why}")
-
+__all__ = ("refuse_form",)
 
 # what a JSON schema of an object or a list says beside its `type`, never as a text
 _KEYWORDS = (

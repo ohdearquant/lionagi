@@ -5,10 +5,7 @@
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
-
-_BARE_NAME_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 
 
 def has_traversal(p: Path) -> bool:
@@ -28,14 +25,3 @@ def contain_and_resolve(path: str | Path, root: Path) -> Path:
             f"Repository: {root_resolved}, Workspace: {resolved}"
         ) from None
     return resolved
-
-
-def validate_bare_name(name: str, label: str = "name") -> str:
-    """Validate bare identifier [A-Za-z0-9_-]; rejects empty, separators, dots, globs. Raises ValueError."""
-    if not name or not _BARE_NAME_RE.match(name):
-        raise ValueError(
-            f"invalid {label} {name!r}: must be a bare identifier "
-            "(ASCII letters, digits, underscores, hyphens only — no path "
-            "separators, '.', '..', leading dots, or glob characters)"
-        )
-    return name

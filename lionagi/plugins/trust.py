@@ -46,7 +46,7 @@ def _sha256_file(path: Path) -> str | None:
 
     Callers treat ``None`` as "definitely not the previously-recorded hash" —
     a missing pinned file must revert a plugin to ``changed``, not crash
-    every caller (the plugin list, agent-profile discovery) with an
+    every caller (the plugin list, a tool call) with an
     unhandled ``OSError``.
     """
     try:
@@ -57,7 +57,7 @@ def _sha256_file(path: Path) -> str | None:
 
 
 def compute_manifest_hash(discovered: DiscoveredPlugin) -> str:
-    """sha256 of the canonical-JSON manifest (the same for the TOML and the YAML file of one manifest)."""
+    """sha256 of the canonical-JSON manifest, so a comment in the file changes nothing."""
     assert discovered.manifest is not None
     canonical = json.dumps(
         discovered.manifest.model_dump(mode="json"),
@@ -145,30 +145,16 @@ def trust_state(discovered: DiscoveredPlugin) -> TrustState:
 def build_trust_disclosure(discovered: DiscoveredPlugin) -> dict[str, Any]:
     """Everything a plugin declares, rendered before the trust approval prompt.
 
-    Complete and non-skippable: every hook command's full argv, every
-    target/module path, and every profile/playbook/pack file — a bundle
-    carrying many hook commands cannot bury one in an elided display.
+    Complete and non-skippable: every tool with the file and the function it names.
     """
     assert discovered.manifest is not None
     manifest = discovered.manifest
-    hooks: list[dict[str, Any]] = []
-    for event, matchers in manifest.capabilities.hooks_external.items():
-        for matcher in matchers:
-            for hook in matcher.hooks:
-                hooks.append(
-                    {"event": event, "matcher": matcher.matcher, "argv": list(hook.command)}
-                )
     return {
         "name": manifest.name,
         "version": manifest.version,
         "description": manifest.description,
         "lionagi": manifest.lionagi,
         "tools": [{"name": t.name, "target": t.target} for t in manifest.capabilities.tools],
-        "hooks_external": hooks,
-        "agents": list(manifest.capabilities.agents),
-        "playbooks": list(manifest.capabilities.playbooks),
-        "providers": [p.module for p in manifest.capabilities.providers],
-        "packs": list(manifest.capabilities.packs),
     }
 
 

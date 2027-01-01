@@ -1,18 +1,15 @@
 # Plugin trust
 
 A lionagi plugin is a directory bundle under `.lionagi/plugins/<name>/` carrying
-a `plugin.toml` manifest. Nothing it declares — a tool, a hook, an agent
-profile, a playbook — runs until a human has explicitly trusted that exact
-content. This document covers how that trust is computed and stored. lionagi itself
-uses the tools of an active plugin; the registry lists agent profiles and playbooks for a
-program that wants them.
+a `plugin.toml` manifest, which declares tools. None of them runs until a human has
+explicitly trusted that exact content. This document covers how that trust is computed
+and stored.
 
 ## Trust model
 
 Trust is content-pinned, not declaration-pinned. `compute_trust_hashes()`
 (`lionagi/plugins/trust.py`) hashes the canonical-JSON manifest plus every
-file the manifest declares — tool/provider targets, hook binaries, agent
-profile files, playbook files, pack data files. `trust_plugin()` persists
+file the manifest declares, those of its tools. `trust_plugin()` persists
 those hashes; `trust_state()` recomputes them on every load and returns
 `CHANGED` the instant any one of them differs, `UNTRUSTED` if there's no
 record at all, `TRUSTED` only when every hash still matches. There is no
@@ -62,19 +59,3 @@ are not one step: whatever reads, changes and writes goes through `locked_user_s
 
 The text is made before the file is emptied, so a value that TOML has no form for leaves the
 file as it was. Comments in the file are not kept when it is written.
-
-## The files of 1.x
-
-lionagi 1.x wrote the same settings to `settings.yaml` and read a manifest from `plugin.yaml`.
-2.0 reads neither, and passes over neither in silence:
-
-- A bundle that has only a `plugin.yaml` is listed as invalid, with the command that converts it. A
-  warning gives the command once in a process.
-- When a plugin with a valid `plugin.toml` is found and the settings directory has only a `settings.yaml`, `user_settings_path()`
-  raises `SettingsNotConvertedError`, which names the command. The operation whose tool call asked
-  ends with it (`lionagi/operations/act.py`). Without such a plugin a tool call does not read the settings.
-- A `settings.yaml` or `settings.toml` in the `.lionagi` directory of a project is not read. A warning
-  names it once in a process (`lionagi/plugins/discovery.py`).
-
-The hash of a manifest is taken over its parsed values, so a plugin trusted in 1.x is still trusted
-once its manifest and the settings are converted.

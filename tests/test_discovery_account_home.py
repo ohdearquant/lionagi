@@ -98,7 +98,6 @@ def test_the_user_level_directory_follows_home_not_lionagi_home(layout, monkeypa
         directory = _lionagi(layout.root / name)
         monkeypatch.setenv("HOME", str(layout.root / name))
         assert _found(layout) == [directory]
-        assert _paths.is_user_lionagi_dir(directory)
 
 
 def test_the_git_root_comes_first_and_the_users_own_last(layout, monkeypatch, git_root):

@@ -9,14 +9,12 @@ from pathlib import Path
 import pytest
 
 from lionagi._errors import ConfigurationError
-from lionagi.migration.convert import toml_text
+from lionagi.plugins._toml import toml_text
 from lionagi.plugins._user_settings import locked_user_settings, read_user_settings
 from lionagi.settings import (
     LionagiHomeNotAbsoluteError,
     SettingsError,
     SettingsLocationError,
-    SettingsNotConvertedError,
-    convert_command,
     user_settings_path,
 )
 
@@ -74,10 +72,9 @@ def test_a_leading_tilde_is_expanded(homes, monkeypatch):
     assert user_settings_path() == homes[0]
 
 
-@pytest.mark.parametrize("suffix", [".toml", ".yaml"])
 @pytest.mark.parametrize("linked", [False, True], ids=["file", "dangling-link"])
-def test_a_chosen_home_without_a_file_is_refused_while_home_has_one(homes, suffix, linked):
-    there, missing = (file.with_suffix(suffix) for file in homes)
+def test_a_chosen_home_without_a_file_is_refused_while_home_has_one(homes, linked):
+    there, missing = homes
     if linked:
         there.symlink_to("nothing")
     else:
@@ -91,21 +88,6 @@ def test_a_chosen_home_without_a_file_is_refused_while_home_has_one(homes, suffi
         assert "kept_private" not in message
     assert user_settings_path(check=False) == homes[1]
     assert not homes[1].exists()
-
-
-def test_the_yaml_file_of_1x_alone_is_refused_with_the_command_that_converts_it(entry):
-    old = entry.with_suffix(".yaml")
-    old.write_text("kept_private: {}\n")
-    for read in EACH_WAY:
-        with pytest.raises(SettingsNotConvertedError) as refused:
-            read()
-        assert refused.value.path == old
-        message = str(refused.value)
-        assert str(entry) in message and convert_command(old) in message
-        assert "kept_private" not in message
-    assert not entry.exists()
-    _write(entry, {"plugins": {}})
-    assert read_user_settings() == {"plugins": {}}
 
 
 @pytest.mark.parametrize("value", [".lionagi", "chosen", "./chosen", "../chosen"])

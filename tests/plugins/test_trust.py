@@ -21,7 +21,7 @@ from lionagi.plugins.trust import (
     trust_state,
 )
 
-from ._bundles import RANGE, STOPS, manifest, trust, write
+from ._bundles import RANGE, STOPS, TARGET, manifest, trust, write
 
 CHANGES = {name: stop[0] for name, stop in STOPS.items() if stop[1] is PluginState.CHANGED}
 
@@ -41,8 +41,7 @@ def test_trust_is_recorded_in_the_settings_of_the_user(write_plugin, plugin_home
     record = read_trusted_plugins()["p"]
     assert record["bundle_path"] == str(bundle.resolve())
     assert record["targets"] == {
-        file: hashlib.sha256((bundle / file).read_bytes()).hexdigest()
-        for file in ("tools/t.py", "agents/a.md", "playbooks/a.playbook.yaml")
+        "tools/t.py": hashlib.sha256((bundle / "tools/t.py").read_bytes()).hexdigest()
     }
 
 
@@ -67,20 +66,10 @@ def test_a_plugin_without_a_file_it_declares_cannot_be_trusted(write_plugin):
 
 
 def test_all_that_a_plugin_declares_is_shown_before_it_is_trusted(write_plugin):
-    lists = 'agents = ["a.md"]\nplaybooks = ["b.playbook.yaml"]\npacks = ["c.yaml"]'
-    more = """
-[[capabilities.providers]]
-module = "d.py"
-
-[[capabilities.hooks_external.PreToolUse]]
-matcher = "web_search"
-
-[[capabilities.hooks_external.PreToolUse.hooks]]
-command = ["hooks/guard", "--strict", "--limit=5"]
-"""
-    files = ("tools/t.py", "a.md", "b.playbook.yaml", "c.yaml", "d.py", "hooks/guard")
+    tools = (("greet", TARGET), ("part", "lib/part.py:run"))
+    files = ("tools/t.py", "lib/part.py")
     write_plugin(
-        "p", 'description = "d"\n' + manifest(lists=lists) + more, files=dict.fromkeys(files, "x")
+        "p", 'description = "d"\n' + manifest(tools=tools), files=dict.fromkeys(files, "x")
     )
     (plugin,) = discover_plugins()
     shown = build_trust_disclosure(plugin)
@@ -89,18 +78,7 @@ command = ["hooks/guard", "--strict", "--limit=5"]
         "version": "0.1.0",
         "description": "d",
         "lionagi": RANGE,
-        "tools": [{"name": "greet", "target": "tools/t.py:t"}],
-        "hooks_external": [
-            {
-                "event": "PreToolUse",
-                "matcher": "web_search",
-                "argv": ["hooks/guard", "--strict", "--limit=5"],
-            }
-        ],
-        "agents": ["a.md"],
-        "playbooks": ["b.playbook.yaml"],
-        "providers": ["d.py"],
-        "packs": ["c.yaml"],
+        "tools": [{"name": name, "target": target} for name, target in tools],
     }
     assert trust_plugin(plugin) == shown
     assert set(read_trusted_plugins()["p"]["targets"]) == set(files)

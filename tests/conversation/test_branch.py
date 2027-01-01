@@ -226,14 +226,7 @@ async def test_messages_are_announced_in_the_order_they_are_added():
     assert added == ["Instruction", "AssistantResponse"]
 
 
-@pytest.mark.parametrize("left", ["use_lion_system_message", "log_config", "logs"])
+@pytest.mark.parametrize("left", ["use_lion_system_message", "log_config", "system_template"])
 def test_an_argument_that_left_is_refused_by_its_name(left):
     with pytest.raises(ValueError, match=left):
         New(**{left: True})
-
-
-def test_the_two_template_arguments_are_taken_with_a_warning():
-    for name in ("system_template", "system_template_context"):
-        with pytest.warns(DeprecationWarning, match=f"^{name} is deprecated") as said:
-            assert held(New(**{name: {"a": 1}}).branch) == []
-        assert len(said) == 1

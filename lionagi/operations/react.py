@@ -23,7 +23,7 @@ from lionagi.protocols.messages._context import _react_context
 from lionagi.protocols.messages.instruction import Instruction
 
 from ._forms import MayReason
-from ._guards import refuse_form, refuse_removed
+from ._guards import refuse_form
 from .act import unrecorded
 from .fields import _FORM
 from .operate import operate
@@ -230,7 +230,6 @@ async def ReActStream(  # noqa: N802
 ) -> AsyncGenerator[Any, None]:
     """`Branch.ReActStream`. `options` are those of the requests."""
     options = dict(options or {})
-    refuse_removed("ReAct", options, verbose_action="1.x did not use it")
     of_answer = dict(response_kwargs or {})
     final_format = response_format or of_answer.get("response_format") or Analysis
     refuse_form(response_format)  # now, and not when the rounds are over

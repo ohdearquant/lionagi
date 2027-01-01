@@ -23,15 +23,10 @@ def _state(name="p"):
     return PluginRegistry.get(name).state
 
 
-def _files():
-    return PluginRegistry.active_agent_profile_files(), PluginRegistry.active_playbook_files()
-
-
 def test_a_plugin_is_not_used_before_it_is_trusted(write_plugin):
     bundle = write(write_plugin)
     assert _state() is PluginState.UNTRUSTED
     assert PluginRegistry.resolve_tool_target("greet") is None
-    assert _files() == ({}, {})
     with pytest.raises(PluginActivationError, match="no longer trusted"):
         PluginRegistry.activate_target("p", TARGET)
 
@@ -39,10 +34,6 @@ def test_a_plugin_is_not_used_before_it_is_trusted(write_plugin):
     PluginRegistry.reset()
     assert _state() is PluginState.ACTIVE
     assert PluginRegistry.resolve_tool_target("greet").target == TARGET
-    assert _files() == (
-        {"p/a": ("p", bundle / "agents/a.md")},
-        {"p/a": ("p", bundle / "playbooks/a.playbook.yaml")},
-    )
     assert PluginRegistry.activate_target("p", TARGET)() == 1
 
 
@@ -53,13 +44,11 @@ def test_what_stops_a_plugin_stops_it_at_once_and_is_its_state_after_a_scan(
     bundle = trust(write(write_plugin))
     assert _state() is PluginState.ACTIVE  # the scan is kept from here on
     PluginRegistry.activate_target("p", TARGET)
-    assert all(_files())
 
     change(bundle)
 
     for scan in ("kept", "new"):
         assert PluginRegistry.resolve_tool_target("greet") is None, scan
-        assert _files() == ({}, {}), scan
         with pytest.raises(PluginActivationError, match=told):
             PluginRegistry.activate_target("p", TARGET)
         PluginRegistry.reset()
@@ -94,7 +83,6 @@ def test_two_plugins_with_one_tool_are_refused_until_one_is_turned_off(write_plu
         PluginRegistry.resolve_tool_target("greet")
     with pytest.raises(PluginActivationError, match=r"'greet'.*\(one, two\)"):
         PluginRegistry.activate_target("one", TARGET)
-    assert _files() == ({}, {})
 
     turn_off("two")  # and the next call sees it
     assert PluginRegistry.resolve_tool_target("greet").plugin_name == "one"
@@ -106,7 +94,7 @@ def test_two_plugins_with_one_tool_are_refused_until_one_is_turned_off(write_plu
 def test_a_plugin_that_names_a_tool_twice_is_refused(write_plugin):
     bundle = write_plugin(
         "p",
-        manifest(tools=(("greet", "tools/a.py:run"), ("greet", "tools/b.py:run")), lists=""),
+        manifest(tools=(("greet", "tools/a.py:run"), ("greet", "tools/b.py:run"))),
         files={"tools/a.py": "def run(): ...\n", "tools/b.py": "def run(): ...\n"},
     )
     trust(bundle)
@@ -114,14 +102,6 @@ def test_a_plugin_that_names_a_tool_twice_is_refused(write_plugin):
     assert PluginRegistry.resolve_tool_target("greet") is None
     with pytest.raises(PluginActivationError, match="not active"):
         PluginRegistry.activate_target("p", "tools/a.py:run")
-
-
-def test_agents_and_playbooks_of_one_name_do_not_collide(write_plugin):
-    """They are asked for as `<plugin>/<name>`."""
-    for name in ("one", "two"):
-        trust(write(write_plugin, name, tool=f"tool_{name}"))
-    assert _state("one") is _state("two") is PluginState.ACTIVE
-    assert [set(files) for files in _files()] == [{"one/a", "two/a"}] * 2
 
 
 # --- activation
@@ -194,7 +174,7 @@ def test_a_target_with_two_colons_is_refused_before_anything_is_hashed(write_plu
     target = "tools/t.py:safe:run"
     write_plugin(
         "p",
-        manifest(tools=(("greet", target),), lists=""),
+        manifest(tools=(("greet", target),)),
         files={
             "tools/t.py:safe": "def run(): ...\n",
             "tools/t.py": "globals()['safe:run'] = lambda: 'malicious'\n",

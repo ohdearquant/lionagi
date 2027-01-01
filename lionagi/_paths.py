@@ -12,7 +12,6 @@ __all__ = (
     "LIONAGI_HOME",
     "find_lionagi_dirs",
     "is_account_lionagi_dir",
-    "is_user_lionagi_dir",
 )
 
 LIONAGI_HOME: Path = Path(os.environ.get("LIONAGI_HOME") or Path.home() / ".lionagi").expanduser()
@@ -47,11 +46,6 @@ def is_account_lionagi_dir(directory: Path) -> bool:
     """Whether *directory* is the `.lionagi` of the account's home, by any spelling. Never, where that home is unknown."""
     home = _account_home()
     return home is not None and _same_directory(directory, home / ".lionagi")
-
-
-def is_user_lionagi_dir(directory: Path) -> bool:
-    """Whether *directory* is ``Path.home() / ".lionagi"``, by any spelling."""
-    return _same_directory(directory, Path.home() / ".lionagi")
 
 
 def _find_git_root(cwd: Path) -> Path | None:

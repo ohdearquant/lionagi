@@ -68,7 +68,7 @@ guidelines and instructions for contributing to this project.
 1. **Writing Tests**: Include unit and integration tests for your code. Tests
    mirror the package layout (`lionagi/<area>/x.py` → `tests/<area>/test_x.py`)
    and are tagged with markers (`unit`, `integration`, `slow`, `performance`,
-   `asyncio`, `property`, `migration`, `network`). Every behavioral change needs
+   `asyncio`, `property`, `network`). Every behavioral change needs
    a test in the same patch; changes to a trust boundary (auth, paths, URLs,
    untrusted input) need a fail-closed regression test.
 

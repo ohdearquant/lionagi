@@ -13,7 +13,7 @@ from lionagi.ln.types import Undefined
 
 from ._asking import ask, no_answer, request_of, turn
 from ._forms import form_of, matching
-from ._guards import refuse_form, refuse_removed
+from ._guards import refuse_form
 
 if TYPE_CHECKING:
     from pydantic import BaseModel, JsonValue
@@ -51,7 +51,6 @@ async def communicate(
     of a `FuzzyMatchKeysParams`, which match the keys of an answer to the fields of its form, and a
     `handle_validation`, for which `"raise"` is taken when it has none."""
     options = dict(options or {})
-    refuse_removed("communicate", options)
     settings = dict(options.pop("fuzzy_match_kwargs", None) or {})
     otherwise = settings.pop("handle_validation", "raise")
     refuse_form(response_format, read=not skip_validation)

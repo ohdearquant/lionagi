@@ -45,4 +45,4 @@ print(city.population)
 
 lionagi 2.0 is the core library alone. `lionhub`, Lion Studio and the `li` command ship with the 1.x line, the
 default install, which is kept with fixes. A program that needs them should require `lionagi<2`. See
-[moving a program](migration/1.x-to-2.0.0-code.md) and [converting stored data](migration/1.x-to-2.0.0-data.md).
+[moving a program](migration/1.x-to-2.0.0-code.md) and [loading stored data](migration/1.x-to-2.0.0-data.md).
