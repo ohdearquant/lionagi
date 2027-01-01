@@ -317,16 +317,6 @@ class Message(Element):
         return d
 
     @property
-    def is_broadcast(self) -> bool:
-        """True if no specific recipient (broadcast to all)."""
-        return self.recipient is None
-
-    @property
-    def is_direct(self) -> bool:
-        """True if has specific recipient (point-to-point)."""
-        return self.recipient is not None
-
-    @property
     def chat_msg(self) -> dict[str, Any] | None:
         """Project this message into a chat payload.
 
@@ -415,14 +405,6 @@ class Message(Element):
         cloned = type(self).from_dict(data)
         cloned.metadata["clone_from"] = str(original_id)
         return cloned
-
-    @property
-    def image_content(self) -> list[dict[str, Any]] | None:
-        """Extract structured image data from the message content."""
-        msg_ = self.chat_msg
-        if isinstance(msg_, dict) and isinstance(msg_["content"], list):
-            return [i for i in msg_["content"] if i["type"] == "image_url"]
-        return None
 
 
 _JSON_SAFE_LEAF_TYPES = (type(None), bool, int, float, str, bytes)

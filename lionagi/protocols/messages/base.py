@@ -10,7 +10,6 @@ from ..generic.element import ID, Element, _is_observable
 
 __all__ = (
     "MessageRole",
-    "MessageField",
     "MESSAGE_FIELDS",
     "validate_sender_recipient",
     "serialize_sender_recipient",
@@ -31,19 +30,7 @@ SenderRecipient: TypeAlias = MessageRole | str | UUID
 """Sender/recipient: a UUID, string ID, or MessageRole enum value."""
 
 
-class MessageField(str, Enum):
-    """Common field names used in message objects."""
-
-    CREATED_AT = "created_at"
-    ROLE = "role"
-    CONTENT = "content"
-    ID = "id"
-    SENDER = "sender"
-    RECIPIENT = "recipient"
-    METADATA = "metadata"
-
-
-MESSAGE_FIELDS = list(MessageField.allowed())
+MESSAGE_FIELDS = ["created_at", "role", "content", "id", "sender", "recipient", "metadata"]
 
 
 def validate_sender_recipient(value: Any, /) -> SenderRecipient:

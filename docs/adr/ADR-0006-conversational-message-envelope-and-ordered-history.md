@@ -6,6 +6,23 @@
 - **Date**: 2026-07-09
 - **Relations**: amended by ADR-0163 Amendment 3: a message is an `Element`, and `Sendable` of D1 and D6 is gone
 
+## Amendment 1 (2026-12-31): what a message no longer answers
+
+**What was there.** D1 gave a message `is_direct` and `is_broadcast`, for the `Exchange` of D5. The `Exchange` is not in 2.0.0. A
+recipient that was never given is `MessageRole.UNSET`, so `is_direct` was true of a message to nobody, as row 2 of the delta table
+says. `image_content`, `render_compact` and `render_summary` were for programs of 1.x that are not in 2.0.0, and the enum
+`MessageField` had the same seven names as the list `MESSAGE_FIELDS`.
+
+**D7. A message does not say how it is delivered, and its content has one text, `rendered`.**
+
+- `is_direct`, `is_broadcast` and `image_content` of `Message`, `render_compact` of `ActionRequestContent`, `render_summary` of
+  `ActionResponseContent` and `MessageField` are gone. This closes row 2.
+- `sender`, `recipient`, `channel`, `rendered` and `chat_msg` stay as they are, and so does what is saved.
+- **Violated when**: a message says to whom it would be delivered, or a content has a second text beside `rendered`.
+- **Tests**: `tests/protocols/messages/test_message.py`, `tests/protocols/messages/test_rendering.py`.
+
+**Rejected**: to repair `is_direct`, since no delivery is left that it could tell about.
+
 ## Context
 
 LionAGI uses one identifiable record shape for both conversational turns and routed inter-branch
