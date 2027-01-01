@@ -108,10 +108,10 @@ existing warning-level diagnostics remain visible in the CI summary and the
    `E F W B I UP N S A` rule set enforces most of this (incl. import sorting,
    pyupgrade, naming, and bandit security checks).
 
-3. **Conventions**: new or materially changed Python files under `lionagi/`
-   should keep/add the Apache-2.0 SPDX header,
-   `from __future__ import annotations`, and an `__all__` tuple for public
-   surface. This is an async-first SDK — no blocking I/O in async paths.
+3. **Conventions**: a module with public names lists them in an `__all__` tuple,
+   right below its imports. This is an async-first SDK — no blocking I/O in
+   async paths. A new file needs no licence header: `LICENSE` covers the
+   repository. A header a file has stays, as the licence asks.
 
 4. **Public-surface changes**: a public name is removed or renamed directly, without
    an alias or a warning first, and the change is listed in the changelog. See
@@ -125,6 +125,16 @@ existing warning-level diagnostics remain visible in the CI summary and the
 
 1. **Managing Dependencies**: Do not add or update dependencies without prior
    approval from the maintainers.
+
+2. **A package that only a rarely used feature needs** is installed by the user,
+   and the error that misses it names it. It is not an extra: an extra's packages
+   are in `uv.lock` and in every security alert, for people who never use them
+   (the maintainer's decision, 2026-10-23).
+
+3. **Model providers are reached through `lionagi.backends`**, which speaks each
+   provider's own interface. LiteLLM is not used: a layer that holds every
+   provider's key is one more place to lose them (the maintainer's decision,
+   2026-10-26).
 
 ## Documentation
 

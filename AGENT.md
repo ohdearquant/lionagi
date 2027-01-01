@@ -65,7 +65,7 @@ A part that is individually redundant is not necessarily wrong — redundancy ac
 
 - Line length: 100 chars (`ruff format` + `ruff check`; `[tool.ruff]` in `pyproject.toml` is the source of truth). Target `py311`.
 - Ruff lint selects `E F W B I UP N S A` (incl. bugbear, isort, pyupgrade, naming, bandit).
-- New or materially changed `.py` files under `lionagi/` should keep/add the Apache-2.0 SPDX header, `from __future__ import annotations`, and an `__all__` tuple for public surface.
+- A module under `lionagi/` with public names lists them in an `__all__` tuple right below its imports. A new file needs no licence header; one a file has stays.
 - Reuse existing abstractions before creating new ones — `lionagi.ln` (`alcall`, `fuzzy_json`, `json_dumps`, sentinels), `Element`, `iModel`. Don't fork near-duplicates.
 - What Python 3.11 has is used from Python. A lionagi helper is for what it does not have: `alcall` for bounded parallel calls with retries, `fuzzy_json` for JSON that a model wrote.
 - Keep code async-safe; avoid blocking calls in async execution paths.

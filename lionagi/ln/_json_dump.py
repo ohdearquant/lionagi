@@ -22,11 +22,11 @@ from uuid import UUID
 
 from ._json_load import json_loads
 
-__all__ = [
+__all__ = (
     "get_json_default",
     "json_dumpb",
     "json_dumps",
-]
+)
 
 # Types written without asking default(). With passthrough_datetime set, only UUID is.
 _NATIVE = (dt.datetime, dt.date, dt.time, UUID)
