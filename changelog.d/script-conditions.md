@@ -5,4 +5,6 @@
 
 ### Changed
 
+- A condition on the prompt reads the last user message of `messages`. `ScriptModel.next` no longer reads a top-level `input` of the request it is
+  given.
 - A script with an entry of an unknown `type` is refused with pydantic's own message, which names the types there are.
