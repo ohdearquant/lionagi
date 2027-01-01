@@ -176,7 +176,6 @@
       "fuzzy_validate_mapping"
     ],
     "lionagi/ln/fuzzy/_string_similarity.py": [
-      "MatchResult",
       "cosine_similarity",
       "hamming_similarity",
       "jaro_distance",

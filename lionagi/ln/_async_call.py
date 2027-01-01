@@ -9,11 +9,10 @@ import asyncio
 from collections.abc import Callable
 from contextlib import nullcontext
 from dataclasses import dataclass
+from functools import partial
 from typing import Any, ClassVar
 
-from pydantic import BaseModel
-
-from ._to_list import to_list
+from ._list_call import _as_answer, _as_items, _one_function
 from .concurrency import (
     Semaphore,
     create_task_group,
@@ -29,62 +28,11 @@ __all__ = (
 )
 
 
-def _validate_func(func: Any) -> Callable:
-    """Return callable from func or raise ValueError."""
-    if callable(func):
-        return func
-
-    try:
-        func_list = list(func)
-    except TypeError:
-        raise ValueError("func must be callable or an iterable containing one callable.") from None
-
-    if len(func_list) != 1 or not callable(func_list[0]):
-        raise ValueError("Only one callable function is allowed.")
-
-    return func_list[0]
-
-
-def _normalize_input(
-    input_: Any,
-    *,
-    flatten: bool,
-    dropna: bool,
-    unique: bool,
-    flatten_tuple_set: bool,
-) -> list:
-    """Convert input to a flat list, treating model instances as single items."""
-    if flatten or dropna or unique:
-        # Route through to_list when unique is requested too, so unique without
-        # flatten raises the documented "unique=True requires flatten=True"
-        # instead of being silently ignored.
-        return to_list(
-            input_,
-            flatten=flatten,
-            dropna=dropna,
-            unique=unique,
-            flatten_tuple_set=flatten_tuple_set,
-        )
-
-    if isinstance(input_, list):
-        return input_
-
-    if isinstance(input_, BaseModel):
-        return [input_]
-
-    try:
-        iter(input_)
-        return list(input_)
-    except TypeError:
-        return [input_]
-
-
 async def _call_with_timeout(
     func: Callable,
     item: Any,
     is_coro: bool,
     timeout: float | None,
-    **kwargs,
 ) -> Any:
     """Invoke function with optional timeout, handling both sync and async."""
     # What the thread did, also after the timeout.
@@ -92,13 +40,13 @@ async def _call_with_timeout(
 
     def call() -> None:
         try:
-            ended.append((func(item, **kwargs), None))
+            ended.append((func(item), None))
         except BaseException as exc:  # noqa: BLE001 - raised below
             ended.append((None, exc))
 
     with move_on_after(timeout):
         if is_coro:
-            return await func(item, **kwargs)
+            return await func(item)
         await run_sync(call)
     # The timeout cannot interrupt a thread. What it returned or raised late still counts, as alcall says.
     if not ended:
@@ -119,7 +67,6 @@ async def _execute_with_retry(
     backoff: float,
     max_attempts: int,
     default: Any,
-    **kwargs,
 ) -> Any:
     """Execute function with exponential backoff retry; returns the result or the
     default. Cancellation is never retried (respects structured concurrency)."""
@@ -128,7 +75,7 @@ async def _execute_with_retry(
 
     while True:
         try:
-            return await _call_with_timeout(func, item, is_coro, timeout, **kwargs)
+            return await _call_with_timeout(func, item, is_coro, timeout)
 
         except Exception:
             attempts += 1
@@ -172,8 +119,15 @@ async def alcall(
     ``func`` runs in a worker thread that the timeout cannot interrupt: the call ends
     when the thread returns, and returns that result or error even after the timeout.
     """
-    func = _validate_func(func)
-    input_ = _normalize_input(
+    func = _one_function(func)
+    output = {
+        "flatten": output_flatten,
+        "dropna": output_dropna,
+        "unique": output_unique,
+        "flatten_tuple_set": output_flatten_tuple_set,
+    }
+    _as_answer([], **output)  # options that do not go together are refused before the first call
+    input_ = _as_items(
         input_,
         flatten=input_flatten,
         dropna=input_dropna,
@@ -185,17 +139,15 @@ async def alcall(
         await asyncio.sleep(delay_before_start)
 
     semaphore = Semaphore(max_concurrent) if max_concurrent else None
-    throttle_delay = throttle_period or 0
     is_coro = is_coro_func(func)
-    n_items = len(input_)
-    out: list[Any] = [None] * n_items
+    called = partial(func, **kwargs)  # bound here, so that no name of an argument is taken
+    out: list[Any] = [None] * len(input_)
 
     async def task_wrapper(item: Any, idx: int) -> None:
         try:
-            ctx = semaphore if semaphore is not None else nullcontext()
-            async with ctx:
+            async with semaphore or nullcontext():
                 result = await _execute_with_retry(
-                    func,
+                    called,
                     item,
                     is_coro=is_coro,
                     timeout=retry_timeout,
@@ -203,7 +155,6 @@ async def alcall(
                     backoff=retry_backoff,
                     max_attempts=retry_attempts,
                     default=retry_default,
-                    **kwargs,
                 )
             out[idx] = result
         except BaseException as exc:
@@ -215,32 +166,25 @@ async def alcall(
         async with create_task_group() as tg:
             for idx, item in enumerate(input_):
                 tg.start_soon(task_wrapper, item, idx)
-                if throttle_delay and idx < n_items - 1:
-                    await asyncio.sleep(throttle_delay)
+                if throttle_period and idx < len(input_) - 1:
+                    await asyncio.sleep(throttle_period)
     except BaseExceptionGroup as eg:
-        if not return_exceptions:
-            _, rest = eg.split(asyncio.CancelledError)
-            if rest is not None:
-                # Unwrap single-exception groups for ergonomic catching
-                if len(rest.exceptions) == 1:
-                    raise rest.exceptions[0] from rest
-                raise rest from eg
+        # With return_exceptions no call raises, and none comes here.
+        _, rest = eg.split(asyncio.CancelledError)
+        if rest is None:
             raise
+        # Unwrap single-exception groups for ergonomic catching
+        if len(rest.exceptions) == 1:
+            raise rest.exceptions[0] from rest
+        raise rest from eg
 
-    return to_list(
-        out,
-        flatten=output_flatten,
-        dropna=output_dropna,
-        unique=output_unique,
-        flatten_tuple_set=output_flatten_tuple_set,
-    )
+    return _as_answer(out, **output)
 
 
 @dataclass(slots=True, init=False, frozen=True, eq=False)
 class AlcallParams(Params):
     # ClassVar attributes
     _config: ClassVar[ModelConfig] = ModelConfig(none_as_sentinel=True)
-    _func: ClassVar[Any] = alcall
 
     # input processing
     input_flatten: bool
