@@ -102,30 +102,20 @@ class InstructionContent(MessageContent):
             if k in data and data[k]:
                 setattr(inst, k, data[k])
 
-        handle_context = data.get("handle_context", "extend")
-        if handle_context not in {"extend", "replace"}:
+        if data.get("handle_context", "extend") not in {"extend", "replace"}:
             raise ValueError("handle_context must be either 'extend' or 'replace'")
 
         ctx_key = "context" if "context" in data else "prompt_context"
         if ctx_key in data:
             ctx = data.get(ctx_key)
-            if ctx is None:
-                ctx_list: list[Any] = []
-            elif isinstance(ctx, list):
-                ctx_list = list(ctx)
-            else:
-                ctx_list = [ctx]
-            if handle_context == "replace":
-                inst.prompt_context = list(ctx_list)
-            else:
-                inst.prompt_context.extend(ctx_list)
+            inst.prompt_context = ctx if isinstance(ctx, list) else [] if ctx is None else [ctx]
 
         if ts := data.get("tool_schemas"):
             # Accept a flat list or the {"tools": [...]} wrapper from
             # ActionManager.get_tool_schema; store flat to avoid nesting.
             if isinstance(ts, dict):
                 ts = ts.get("tools", [ts])
-            inst.tool_schemas.extend(ts if isinstance(ts, list) else [ts])
+            inst.tool_schemas = ts if isinstance(ts, list) else [ts]
 
         if "images" in data:
             imgs = data.get("images") or []

@@ -1,16 +1,20 @@
 # Copyright (c) 2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
-"""Equivalence and invalidation coverage for the per-message render cache."""
+"""A stored message is rendered once for all the requests it is in, and again when what is shown of it changed."""
 
-import json
+import copy
+import pickle
 from typing import Any
 
 import pytest
 from pydantic import BaseModel, Field
 
 from lionagi import Branch
+from lionagi.conversation._compile import compile_chat
 from lionagi.conversation._messages import _instruction_of
+from lionagi.protocols.messages import AssistantResponse
+from lionagi.protocols.messages.instruction import Instruction, InstructionContent
 
 
 class _SelectionResponse(BaseModel):
@@ -19,302 +23,168 @@ class _SelectionResponse(BaseModel):
     selected: list[Any] = Field(default_factory=list)
 
 
-def chat_msgs(messages, *, _use_render_cache=True):
-    """The chat form of each message, in order, as the request is built from them."""
-    return [m._chat_msg(use_render_cache=_use_render_cache) for m in messages.messages]
+class _Held(BaseModel):
+    value: str
 
 
-def test_content_object_replacement_invalidates_rendering():
+def _branch(**shown):
+    """A Branch whose first message is past: an instruction that was answered."""
     branch = Branch()
-    message = branch.msgs.add(_instruction_of(instruction="Original text."))
-
-    assert "Original text." in chat_msgs(branch.msgs)[0]["content"]
-
-    # update() swaps in a brand-new content object at revision zero; the
-    # cache must key on the content object itself, not its address, so the
-    # replacement can never be confused with a prior same-address content.
-    message.update(instruction="Replaced text.")
-    entry = message._render_cache["chat"]
-    assert entry[0] is not message.content
-
-    rendered = chat_msgs(branch.msgs)[0]["content"]
-    assert "Replaced text." in rendered
-    assert "Original text." not in rendered
-    assert message._render_cache["chat"][0] is message.content
-
-
-def test_render_cache_is_message_identity_scoped_across_branches():
-    first = Branch()
-    second = Branch()
-    first_message = first.msgs.add(_instruction_of(instruction="Same text."))
-    second_message = second.msgs.add(_instruction_of(instruction="Same text."))
-
-    assert chat_msgs(first.msgs) == chat_msgs(second.msgs)
-    second_before = second_message._render_cache["chat"]
-
-    first_message.content.instruction = "First branch changed."
-    assert "First branch changed." in chat_msgs(first.msgs)[0]["content"]
-    assert chat_msgs(second.msgs)[0]["content"] != chat_msgs(first.msgs)[0]["content"]
-    assert second_message._render_cache["chat"] is second_before
-
-
-def test_a_response_format_is_shown_from_the_tracked_copy():
-    schema = {"answer": {"type": "string", "description": "before"}}
-    branch = Branch()
-    message = branch.msgs.add(_instruction_of(instruction="historic", response_format=schema))
-    chat_msgs(branch.msgs)
-
-    # Mutating the caller's original dict is invisible: what is shown
-    # comes from the tracked copy, so cached and uncached renderings agree.
-    schema["answer"]["description"] = "external-alias-edit"
-    cached = chat_msgs(branch.msgs)
-    uncached = chat_msgs(branch.msgs, _use_render_cache=False)
-    assert json.dumps(cached) == json.dumps(uncached)
-    assert "external-alias-edit" not in cached[0]["content"]
-
-    # Mutating the tracked field advances the revision and stays in parity.
-    revision = message.content._render_revision
-    message.content.response_format["answer"]["description"] = "tracked-edit"
-    assert message.content._render_revision > revision
-    assert json.dumps(chat_msgs(branch.msgs)) == json.dumps(
-        chat_msgs(branch.msgs, _use_render_cache=False)
-    )
-
-
-def test_response_format_nested_object_mutated_in_place_invalidates_cache():
-    from pydantic import BaseModel
-
-    class Answer(BaseModel):
-        note: str
-
-    answer = Answer(note="draft")
-    branch = Branch()
-    branch.msgs.add(_instruction_of(instruction="historic", response_format={"answer": answer}))
-
-    first = chat_msgs(branch.msgs)[0]["content"]
-    assert "draft" in first
-
-    # `answer` is a live object nested inside a tracked dict value; mutating
-    # its own field in place advances no `_TrackedDict`/`_TrackedList`
-    # revision, so a naive revision-keyed cache would keep serving the
-    # pre-mutation rendering.
-    answer.note = "final"
-
-    cached = chat_msgs(branch.msgs)[0]["content"]
-    uncached = chat_msgs(branch.msgs, _use_render_cache=False)[0]["content"]
-    assert "final" in cached
-    assert "draft" not in cached
-    assert cached == uncached
-
-
-def test_response_format_mutable_dict_key_mutation_invalidates_cache():
-    class Key:
-        """A hashable, mutable key whose repr changes with its state — used
-        as a `response_format` dict key, not a value."""
-
-        def __init__(self, value: str):
-            self.value = value
-
-        def __repr__(self) -> str:
-            return f"Key({self.value!r})"
-
-    key = Key("draft")
-    branch = Branch()
-    branch.msgs.add(_instruction_of(instruction="historic", response_format={key: "string"}))
-
-    first = chat_msgs(branch.msgs)[0]["content"]
-    assert "draft" in first
-
-    # `key` is a live object used as a dict KEY (not a value) inside a
-    # tracked `response_format` dict; the untracked-mutable walk must
-    # inspect keys too, or this mutation goes undetected and the cache
-    # keeps serving the pre-mutation rendering.
-    key.value = "final"
-
-    cached = chat_msgs(branch.msgs)[0]["content"]
-    uncached = chat_msgs(branch.msgs, _use_render_cache=False)[0]["content"]
-    assert "final" in cached
-    assert "draft" not in cached
-    assert cached == uncached
-
-
-@pytest.mark.parametrize("tracked_by", [None, "another message"], ids=["plain", "borrowed"])
-def test_a_dict_held_by_a_tuple_renders_as_it_is_now(tracked_by):
-    branch = Branch()
-    selection = {"menu": "draft"}
-    if tracked_by:
-        # A dict another message tracks reports its changes to that message only.
-        other = branch.msgs.add(_instruction_of(instruction="other", context=[selection]))
-        selection = other.content.prompt_context[0]
-    message = branch.msgs.add(_instruction_of(instruction="historic", context=[(selection,)]))
-
-    assert "draft" in message.chat_msg["content"]
-    selection["menu"] = "final"
-
-    cached = message.chat_msg["content"]
-    uncached = message._chat_msg(use_render_cache=False)["content"]
-    assert "final" in cached
-    assert "draft" not in cached
-    assert cached == uncached
-
-
-def test_cyclic_prompt_context_does_not_raise_recursion_error():
-    branch = Branch()
-
-    # A tuple/list cycle: `_track_mutable` only wraps list/dict values into
-    # revision-tracking containers (not tuples), so a cycle that closes
-    # through a tuple boundary reaches the untracked-mutable guard intact
-    # instead of blowing the stack earlier, in unrelated tracked-container
-    # construction (list/dict cycles recurse infinitely there — a
-    # separate, pre-existing limitation of `_TrackedList`/`_TrackedDict`,
-    # not the guard under test here).
-    inner_list: list = []
-    cyclic_tuple = (inner_list,)
-    inner_list.append(cyclic_tuple)
-
-    # `plain_content` short-circuits rendering before `prompt_context` is
-    # ever read (InstructionContent._format_text_content), so this isolates
-    # the untracked-mutable guard itself: the guard still walks every
-    # allowed() field, including `prompt_context`, regardless of what the
-    # renderer actually uses.
-    message = branch.msgs.add(
-        _instruction_of(instruction="ignored", plain_content="stable", context=[cyclic_tuple])
-    )
-
-    chat = message.chat_msg
-    assert chat is not None
-    assert chat["content"] == "stable"
-    # The untracked-mutable guard must REFUSE to cache content it cannot
-    # safely fingerprint: a cyclic structure trips the fail-safe path, so the
-    # render cache stays empty rather than pinning a value that can silently
-    # go stale. (Pre-fix this test passed on "no exception" alone, which did
-    # not prove the bypass — assert the bypass directly.)
-    assert message._render_cache == {}
-    assert chat_msgs(branch.msgs)[0]["content"] == "stable"
-
-
-def test_json_safe_content_untracked_mutable_walk_runs_once_per_revision(monkeypatch):
-    import lionagi.protocols.messages.message as message_module
-
-    branch = Branch()
-    branch.msgs.add(_instruction_of(instruction="historic", context=[{"a": 1, "b": [1, 2, 3]}]))
-
-    calls: list = []
-    original = message_module._content_has_untracked_mutable
-
-    def counting(content):
-        calls.append(content)
-        return original(content)
-
-    monkeypatch.setattr(message_module, "_content_has_untracked_mutable", counting)
-
-    chat_msgs(branch.msgs)
-    assert len(calls) == 1
-
-    # Two more warm, revision-unchanged renders: the walk verdict is
-    # memoized per (content identity, tracked revision), so the fast path
-    # must not re-run the full traversal on either hit.
-    chat_msgs(branch.msgs)
-    chat_msgs(branch.msgs)
-    assert len(calls) == 1
-
-
-def test_message_deepcopy_and_pickle_roundtrip():
-    import copy
-    import pickle
-
-    from lionagi.protocols.messages.instruction import Instruction, InstructionContent
-
-    content = InstructionContent(
-        instruction="copy me",
-        prompt_context=[{"nested": [1]}],
-        tool_schemas=[{"name": "lookup"}],
-        images=["data:image/png;base64,aGVsbG8="],
-    )
-    message = Instruction(content=content)
-
-    duplicate = copy.deepcopy(message)
-    assert duplicate.rendered == message.rendered
-
-    restored = pickle.loads(pickle.dumps(message))
-    assert restored.rendered == message.rendered
-
-    # The copy tracks revisions independently of the original.
-    revision = duplicate.content._render_revision
-    duplicate.content.prompt_context.append({"more": [2]})
-    assert duplicate.content._render_revision > revision
-    assert "more" not in str(message.content.prompt_context)
-
-
-@pytest.mark.parametrize("via", ["deepcopy", "pickle"])
-def test_a_copied_dict_response_format_is_shown_as_it_is_now(via: str):
-    import copy
-    import pickle
-
-    from lionagi.protocols.messages.instruction import Instruction, InstructionContent
-
-    message = Instruction(
-        content=InstructionContent(
-            instruction="copy",
-            response_format={"answer": {"description": "before"}},
-        )
-    )
-    if via == "deepcopy":
-        clone = copy.deepcopy(message)
-    else:
-        clone = pickle.loads(pickle.dumps(message))
-
-    # What is shown is read off the field of the copy, so a change of it there is seen.
-    revision = clone.content._render_revision
-    clone.content.response_format["answer"]["description"] = "after"
-    assert clone.content._render_revision > revision
-    assert "after" in clone.rendered
-    assert "before" not in clone.rendered
-    assert "before" in message.rendered
-
-    from lionagi.conversation._messages import Messages
-
-    manager = Messages([clone])
-    cached = chat_msgs(manager)
-    uncached = chat_msgs(manager, _use_render_cache=False)
-    assert json.dumps(cached) == json.dumps(uncached)
-    assert "after" in json.dumps(cached)
-
-
-def test_model_response_format_message_pickles_after_render():
-    import copy
-    import pickle
-
-    from lionagi.protocols.messages.instruction import Instruction, InstructionContent
-
-    for response_format in (_SelectionResponse, _SelectionResponse(selected=["x"])):
-        message = Instruction(
-            content=InstructionContent(instruction="model", response_format=response_format)
-        )
-        rendered = message.rendered  # caches the dynamic request-model class
-        for protocol in (2, pickle.HIGHEST_PROTOCOL):
-            restored = pickle.loads(pickle.dumps(message, protocol=protocol))
-            assert restored.rendered == rendered
-        assert copy.deepcopy(message).rendered == rendered
-
-
-def test_warmed_message_clone_starts_uncached():
-    import copy
-    import pickle
-
-    from lionagi.conversation._messages import Messages
-    from lionagi.protocols.messages.instruction import Instruction, InstructionContent
-
-    source = Instruction(
-        content=InstructionContent(instruction="warm", response_format={"answer": "before"})
-    )
-    source.content.response_format["answer"] = "changed"
-    chat_msgs(Messages([source]))
-    assert source._render_cache
-
-    for op in (copy.deepcopy, lambda x: pickle.loads(pickle.dumps(x, pickle.HIGHEST_PROTOCOL))):
-        clone = op(source)
-        assert clone._render_cache == {}
-        chat_msgs(Messages([clone]))
-        assert clone._render_cache
-    assert source._render_cache
+    message = branch.msgs.add(_instruction_of(**{"instruction": "historic", **shown}))
+    branch.msgs.add(AssistantResponse(content={"assistant_response": "answered"}))
+    return branch, message
+
+
+def _asked(branch) -> str:
+    """The first turn of the next request."""
+    made = compile_chat(branch, _instruction_of(instruction="next"), progression=None, blocks=())
+    return str(made.history[0].content)
+
+
+def _counted(monkeypatch) -> list[str]:
+    """The instruction of each content that is rendered from here on."""
+    seen: list[str] = []
+    rendered = InstructionContent.rendered
+
+    def count(content):
+        seen.append(content.instruction)
+        return rendered.fget(content)
+
+    monkeypatch.setattr(InstructionContent, "rendered", property(count))
+    return seen
+
+
+def test_a_past_message_is_rendered_once_until_it_changes(monkeypatch):
+    branch, message = _branch(context=[{"a": 1, "b": [1, 2, 3]}, ("x", {"y": None})])
+    seen = _counted(monkeypatch)
+    first = _asked(branch)
+    assert seen.count("historic") == 1
+    assert _asked(branch) == _asked(branch) == first
+    assert seen.count("historic") == 1
+
+    message.content.prompt_context[0]["b"].append("four")
+    assert "four" in _asked(branch)
+    assert _asked(branch) != first
+    assert seen.count("historic") == 2
+
+
+def test_what_is_not_shown_of_a_past_message_does_not_render_it_again(monkeypatch):
+    branch, message = _branch(tool_schemas=[{"name": "look"}], response_format={"answer": "text"})
+    first = _asked(branch)
+    seen = _counted(monkeypatch)
+    message.content.tool_schemas[0]["name"] = "find"
+    message.content.response_format = None
+    assert _asked(branch) == first
+    assert "historic" not in seen
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        (1, True),
+        (0, False),
+        (1, 1.0),
+        (0.0, -0.0),
+        (["a"], ("a",)),
+        ({"a": 1, "b": 2}, {"b": 2, "a": 1}),
+    ],
+)
+def test_values_that_are_equal_and_read_otherwise_are_told_apart(before, after):
+    branch, message = _branch(context=[{"n": before}])
+    _asked(branch)
+    message.content.prompt_context[0]["n"] = after
+    assert _asked(branch) == _asked(_branch(context=[{"n": after}])[0])
+
+
+def test_another_content_is_rendered():
+    branch, message = _branch()
+    assert "historic" in _asked(branch)
+    message.update(instruction="replaced")
+    assert "replaced" in _asked(branch) and "historic" not in _asked(branch)
+
+
+def test_a_change_in_one_branch_is_not_seen_in_another():
+    (first, message), (second, _) = _branch(), _branch()
+    before = _asked(second)
+    message.content.instruction = "changed"
+    assert "changed" in _asked(first)
+    assert _asked(second) == before
+
+
+@pytest.mark.parametrize("field", ["context", "response_format"])
+def test_a_change_of_the_callers_own_dict_does_not_reach_the_message(field):
+    given = {"answer": {"description": "before"}}
+    content = _instruction_of(
+        instruction="historic", **{field: [given] if field == "context" else given}
+    ).content
+    given["answer"]["description"] = "after"
+    assert "before" in content.rendered and "after" not in content.rendered
+
+    held = [{"n": "before"}]
+    content.prompt_context = held
+    held[0]["n"] = "after"
+    assert content.prompt_context == [{"n": "before"}]
+
+
+@pytest.mark.parametrize("where", ["value", "tuple"])
+def test_an_object_is_shown_as_it_is_now(where):
+    held = _Held(value="draft")
+    shown = {"value": {"item": held}, "tuple": (held,)}[where]
+    branch, message = _branch(context=[shown])
+    assert "draft" in _asked(branch)
+    held.value = "final"
+    assert "final" in _asked(branch) and "draft" not in _asked(branch)
+    assert "final" in message.chat_msg["content"]
+
+
+def test_a_dict_that_a_tuple_holds_is_shown_as_it_is_now():
+    inner = {"menu": "draft"}
+    branch, _ = _branch(context=[(inner,)])
+    assert "draft" in _asked(branch)
+    inner["menu"] = "final"
+    assert "final" in _asked(branch) and "draft" not in _asked(branch)
+
+
+def test_an_array_is_not_taken_for_the_bytes_it_has():
+    branch, message = _branch(context=[{"n": b"ab"}])
+    assert "YWI=" in _asked(branch)
+    message.content.prompt_context[0]["n"] = bytearray(b"ab")
+    with pytest.raises(TypeError, match="not JSON serializable"):
+        _asked(branch)
+
+
+@pytest.mark.parametrize("times", [1, 2])
+@pytest.mark.parametrize("by", [list, tuple])
+def test_a_context_that_holds_itself_is_kept_as_it_is(by, times):
+    inner: list = []
+    cyclic = by([inner]) if by is tuple else inner
+    inner.extend([cyclic] * times)
+    branch, message = _branch(plain_content="stable", context=[cyclic])
+    assert message.chat_msg["content"] == "stable"
+    assert _asked(branch) == _asked(branch) == "stable"
+    assert not message._render_cache
+
+
+@pytest.mark.parametrize(
+    "clone", [copy.deepcopy, lambda m: pickle.loads(pickle.dumps(m))], ids=["deepcopy", "pickle"]
+)
+def test_a_clone_begins_with_nothing_rendered_and_changes_alone(clone):
+    branch, message = _branch(context=[{"nested": [1]}])
+    before = _asked(branch)
+    assert message._render_cache
+
+    other = clone(message)
+    assert not other._render_cache and message._render_cache
+    assert other.rendered == message.rendered
+    other.content.prompt_context.append({"more": [2]})
+    assert "more" in other.rendered
+    assert _asked(branch) == before
+
+
+@pytest.mark.parametrize("shown", [_SelectionResponse, _SelectionResponse(selected=["x"])])
+def test_a_message_with_a_model_as_its_format_pickles_after_it_was_rendered(shown):
+    message = Instruction(content=InstructionContent(instruction="model", response_format=shown))
+    rendered = message.rendered  # keeps the schema and the example of the class
+    for protocol in (2, pickle.HIGHEST_PROTOCOL):
+        assert pickle.loads(pickle.dumps(message, protocol=protocol)).rendered == rendered
+    assert copy.deepcopy(message).rendered == rendered

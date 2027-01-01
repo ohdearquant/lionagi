@@ -10,6 +10,7 @@ from typing import Any
 from lionagi.libs.schema.minimal_yaml import minimal_yaml
 
 from .action_response import ActionResponse
+from .message import _rendered_once
 
 _WHOLE = ("success", "error")  # whether the call worked and why not is never cut
 
@@ -52,32 +53,23 @@ def _cut(text: str, limit: int) -> str:
 @dataclass(slots=True)
 class _ResultItem:
     owner: ActionResponse | None
-    content: Any
-    revision: int
-    dependencies: tuple | None
     value: Any
 
     @classmethod
     def collect(cls, response: ActionResponse, limit: int | None):
         content = response.content
-        revision = getattr(content, "_render_revision", 0)
         if not hasattr(content, "function"):
-            return cls(None, content, revision, None, content)
+            return cls(None, content)
         output = content.output if limit is None else _shortened(content.output, limit)
-        value = {"function": content.function, "arguments": content.arguments, "output": output}
-        return cls(response, content, revision, None if limit is None else (limit,), value)
+        return cls(
+            response,
+            {"function": content.function, "arguments": content.arguments, "output": output},
+        )
 
     def render(self) -> str:
-        def dump():
+        if self.owner is None:
             return minimal_yaml([self.value])
-
-        if (
-            self.owner is None
-            or self.owner.content is not self.content
-            or getattr(self.content, "_render_revision", 0) != self.revision
-        ):
-            return dump()
-        return self.owner._render_cached("tool_result_item", dump, dependencies=self.dependencies)
+        return _rendered_once(self.owner, "result", self.value, lambda: minimal_yaml([self.value]))
 
 
 def _sequence_text(items: list[_ResultItem], *, at_end: bool) -> str:
@@ -93,12 +85,6 @@ def _sequence_text(items: list[_ResultItem], *, at_end: bool) -> str:
 @dataclass(slots=True)
 class _ToolResultTail:
     items: list[_ResultItem]
-
-    def block(self, use_cache: bool) -> str:
-        if use_cache:
-            body = _sequence_text(self.items, at_end=True)
-            return ("ToolResults:\n" + body).strip() if body else "{}"
-        return minimal_yaml({"ToolResults": [item.value for item in self.items]}).strip()
 
     def render_document(self, doc: dict) -> str:
         context = doc["Context"][:-1]

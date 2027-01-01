@@ -104,7 +104,7 @@ async def test_another_bound_is_not_answered_with_what_was_rendered_for_the_last
 
 
 @pytest.mark.asyncio
-async def test_untracked_result_and_ambiguous_context_use_the_full_current_values():
+async def test_a_tuple_of_a_result_and_ambiguous_context_use_the_full_current_values():
     branch, results = await _history()
     inner = {"label": "before"}
     results[-1].content.output = (inner,)
@@ -119,7 +119,6 @@ async def test_untracked_result_and_ambiguous_context_use_the_full_current_value
         warm = _compile(branch, ins=current)
         assert warm == _compile(branch, ins=current, cached=False)
         assert label.encode() in warm
-        assert "tool_result_item" not in results[-1]._render_cache
 
 
 @pytest.mark.asyncio
@@ -182,21 +181,21 @@ async def test_replacing_a_cached_nested_payload_preserves_deepcopy():
     assert not clone._render_cache and clone.output == "replacement"
 
 
-def test_a_result_edited_after_collection_cannot_publish_old_bytes_under_its_new_revision():
+def test_a_result_edited_after_it_was_collected_is_not_shown_as_it_was():
     from lionagi.protocols.messages._result_render import _ResultItem
 
     response = ActionResponse(content={"function": "reader", "output": "old output"})
     collected = _ResultItem.collect(response, None)
     response.content.output = "current output"
     assert "old output" in collected.render()
-    assert "tool_result_item" not in response._render_cache
     assert "current output" in _ResultItem.collect(response, None).render()
 
 
-def test_legacy_result_content_without_revision_tracking_stays_uncached():
+def test_a_result_content_of_another_class_is_shown_as_it_is_now():
     from lionagi.protocols.messages._result_render import _ResultItem
 
     legacy = SimpleNamespace(function="reader", arguments={}, output="legacy output")
     response = ActionResponse.model_construct(content=legacy)
     assert "legacy output" in _ResultItem.collect(response, None).render()
-    assert not response._render_cache
+    legacy.output = "another output"
+    assert "another output" in _ResultItem.collect(response, None).render()

@@ -93,10 +93,6 @@ class TestInstructionContentAdditions:
 
 
 class TestActionRequestContentAdditions:
-    def test_render_delegates_to_rendered(self):
-        c = ActionRequestContent(function="my_fn", arguments={"a": 1})
-        assert c.render() == c.rendered
-
     def test_role_property(self):
         from lionagi.protocols.messages.message import MessageRole
 
@@ -105,10 +101,6 @@ class TestActionRequestContentAdditions:
 
 
 class TestActionResponseContentAdditions:
-    def test_render_delegates_to_rendered(self):
-        c = ActionResponseContent(function="f", output="result text")
-        assert c.render() == c.rendered
-
     def test_success_when_no_error(self):
         c = ActionResponseContent(function="f", output="ok")
         assert c.success is True
@@ -133,9 +125,9 @@ class TestActionResponseContentAdditions:
 
 
 class TestAssistantResponseContentAdditions:
-    def test_render_delegates_to_rendered(self):
+    def test_rendered_is_the_text(self):
         c = AssistantResponseContent(assistant_response="hello")
-        assert c.render() == "hello"
+        assert c.rendered == "hello"
 
     def test_role_property(self):
         from lionagi.protocols.messages.message import MessageRole

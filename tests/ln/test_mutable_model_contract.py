@@ -29,11 +29,11 @@ class MutableContext(DataClass):
     values: list[int] = field(default_factory=list)
 
 
-# The fieldless DataClass base is checked directly for container admission. Its
-# supported mutation contract is exercised through a declared-field subclass.
+# The two bases have no field: each is checked directly for container admission, and
+# that it can be changed is checked on a subclass with a field.
 MUTATION_CASES = [
     (DataClass, DataClass, None, None, None),
-    (MessageContent, MessageContent, "_revision", 0, 1),
+    (MessageContent, MessageContent, None, None, None),
     (AssistantResponseContent, AssistantResponseContent, "assistant_response", "", "changed"),
     (ActionRequestContent, ActionRequestContent, "function", "", "changed"),
     (ActionResponseContent, ActionResponseContent, "output", None, "changed"),
@@ -91,7 +91,7 @@ def test_mutable_family_refuses_container_admission_and_remains_mutable(
     assert model_type.__hash__ is None
     _reject_container_admission(instance)
 
-    if model_type is DataClass:
+    if attribute is None:
         instance = MutableContext([1])
         instance.values.append(2)
         assert instance.values == [1, 2]
@@ -140,8 +140,7 @@ def test_mutable_dataclass_equality_and_updates_preserve_exact_type():
 def test_message_generated_equality_remains_in_force():
     first = ActionResponseContent(output=[1])
     equal = ActionResponseContent(output=[1])
-    equal._revision = first._revision + 1
-    assert first == equal  # The revision field declares compare=False.
+    assert first == equal
     assert ActionResponseContent.__eq__ is not DataClass.__eq__
     equal.output.append(2)
     assert first != equal

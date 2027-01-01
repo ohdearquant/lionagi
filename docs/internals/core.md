@@ -86,11 +86,9 @@ blocks the turn. `gather_writeback` (post-turn hook): providers with an
 optional `writeback(branch, action_responses)` method get a chance to persist
 from the turn's action responses, under the same raise-warns-skips containment.
 
-**`messages/message.py`** — `Message._render_cached`: rendering cache keyed
-by content identity + revision, served only when the stored content **is**
-the current content object — an `id()`-based key alone could cross-wire two
-content objects with non-overlapping lifetimes that happen to reuse the same
-address.
+**`messages/message.py`** — `_rendered_once`: a part of a message is rendered
+again only when what is shown of it changed (see *What a message keeps of its
+rendering* below).
 
 **`messages/instruction.py`** — `_DATA_IMAGE_RE`: only a bitmap MIME
 allowlist is accepted for inline image data URIs, payload must be non-empty
@@ -98,7 +96,7 @@ base64; active-content types (HTML, JS, SVG — can carry scripts) and other
 `data:` schemes are rejected by design. `_SHOWN` keeps, for each class given as
 `response_format`, the schema and the example a request shows of it; it is keyed
 weakly, so a class made while the program runs goes with its last message. A
-dict is read from the tracked copy each time, never from the caller's. `to_dict` includes
+dict is read from the message's own copy each time, never from the caller's. `to_dict` includes
 `response_format` only when it's a plain dict (JSON-serializable); excluded
 for type/`BaseModel` references, which can't round-trip through
 `to_dict` → `from_dict`.
@@ -126,44 +124,29 @@ A Branch and a Session give tuples (ADR-0162, Amendment 2). A loop over a dict
 that is changed meanwhile raises the dict's own `RuntimeError`, so no item is
 passed over without a word.
 
-### Message render-cache safety
+### What a message keeps of its rendering
 
-`Message._render_cached` caches a rendering keyed by content identity plus a
-tracked revision counter, bypassing the cache entirely when content holds a
-value the revision tracker cannot observe in-place mutation of.
-`_content_is_render_safe` memoizes the JSON-safety verdict per (content
-identity, tracked revision) so a warm JSON-safe content is walked at most once
-per revision instead of on every render — but only the *safe* verdict is ever
-cached. An untracked-mutable object can mutate without bumping the tracked
-revision (that's the whole reason the render cache must bypass for it), so a
-cached *unsafe* verdict has no revision to reliably invalidate on; recomputing
-it every call is the only way to keep it honest.
+A long conversation is sent whole with each model call, and nearly all of it is as
+it was. `_rendered_once` keeps three things with a message: the turn that the chat
+compiler makes of it, its context items, and the YAML entry of a tool's result. Each
+is kept with the bytes of the values it was made of, and is given again while these
+bytes are the same. Writing the bytes takes a small part of the time that rendering
+takes, so nothing has to note when a list or a dict of a message is changed.
 
-The chat compiler keeps the turn it makes of a stored message in the same cache,
-so a long conversation renders each message once and not once per call. The id of
-the message is part of the key, because a shallow copy shares the cache. A
-message the compile changes, such as an instruction that takes the results before
-it, is a copy and its turn is made anew.
+- The bytes tell apart what Python calls equal and a request shows otherwise, such
+  as `1`, `1.0` and `True`, and a dict with its keys in another order.
+- Only text, numbers, lists, tuples and dicts are compared. An object of a class can
+  change and not show it, and an array has the bytes of another: a message with one
+  is rendered each time.
+- What a past turn does not show is left out: an instruction that was answered offers
+  no tools and asks for no format, so their schemas are not read.
+- The id of the message is part of a turn, because a shallow copy shares what is
+  kept. A message that the compile changes, such as an instruction that takes the
+  results before it, is a copy, and its turn is made anew.
+- A deep copy of a message, and one that is saved and read, begin with nothing kept.
 
-The chat compiler keeps one YAML sequence entry on each action response. The
-merged instruction and the separate prompt-cache result block use the same
-entry. Each compile still projects the current record and merges equal context
-values before assembly. An edit, bound change, recovery index change or new
-retained-character constraint invalidates the entry. A borrowed projection authority or
-a different original bypasses this cache. The entry lives with the message,
-is replaced on the next miss and is discarded on clone or serialization.
-
-`_has_untracked_mutable` walks a value looking for anything besides JSON-safe
-primitives and list/dict/tuple/frozenset nesting of them — `type` objects are
-exempt, since content only ever reads their class-level schema, never live
-instance state. A list or dict held by a tuple counts as untracked too:
-`_track_mutable` copies lists and dicts into revision-tracking containers but
-leaves tuples as they are, so whatever a tuple holds changes without touching
-the content's revision. It's iterative (explicit stack, not recursion) so deeply
-nested-but-safe input cannot raise `RecursionError`, and it fails safe
-(returns `True` without raising) for a self-referential (cyclic) container or
-once traversal exceeds a bounded depth, since neither can be proven safe to
-cache.
+A content copies the lists and dicts it is given, so that a change the caller makes
+afterwards does not reach the message. `chat_msg` and `rendered` always render.
 
 ### Plugin-shadow diagnostics of a Branch's tools
 
