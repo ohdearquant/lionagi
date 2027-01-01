@@ -2,149 +2,17 @@
 
 - **Status**: Accepted
 - **Kind**: Retrospective
-- **Implementation-status**: implemented; lion1 recorded it as operating (what it still owed is withdrawn, S18)
+- **Implementation-status**: implemented
 - **Area**: utilities
 - **Date**: 2026-09-23
-- **Relations**: migrated whole from lion1's record 0008 by [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) Amendment 1 A7; extends [ADR-0151](ADR-0151-the-language.md), [ADR-0152](ADR-0152-command-handling-the-bus-and-hooks.md), [ADR-0154](ADR-0154-the-record-the-view-and-the-notes.md)
-
-> **Superseded in part by lionagi ADR-0147 D3.** The runtime keeps no notes, so a program has no
-> note assignment and no `note["key"]` read: C4 is withdrawn, and what the other clauses said of a note or
-> of the write to one is taken out of them. A program writes a host's notes only through that host's
-> commands. The rest of the program form stands.
+- **Relations**: taken over from lion1 by [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md); extends [ADR-0151](ADR-0151-the-language.md),
+  [ADR-0152](ADR-0152-command-handling-the-bus-and-hooks.md) and [ADR-0154](ADR-0154-the-record-the-view-and-the-notes.md); the full text of 2026 is on
+  [`release/1.x`](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0155-the-program.md)
 
 ## Context
 
-A command whose result the model must read costs a turn today: the model asks, the result lands in
-its view, the model reads it and asks again. Finding books similar to one and keeping those over a
-threshold takes two model calls, and the candidate list passes through the context twice, as a
-result and retyped into the output. A script does it in one pass and hands back only what was asked
-for.
-
-The dispatcher is already a dataflow executor: one task per command, a reference to another command
-waits for it to settle, a pointer is dereferenced at execution time, and `OUT{}` waits for what it
-names ([ADR-0152/C1](ADR-0152-command-handling-the-bus-and-hooks.md)).
-
-Missing above it: expressions over values, control flow, and a reading that fixes small slips without executing a message it could not read.
-
-The grammar exists as a parser with no evaluator and no consumer: the symbolic phase of the `krons`
-LNDL package (lexer, Pratt parser, AST with `if`/`elif`/`else` by indent, inline `if`, `return`,
-`note["key"]`, `DO`). This record adopts it as the program form, compiled onto the existing
-dispatcher. Source: `lionagi/runtime/lndl.py`, `Actor._dispatch` and `_perform` in `lionagi/runtime/actor.py`,
-`krons/lndl/symbolic_*.py` and `krons/lndl/fuzzy.py`.
-
-## Definitions
-
-- **program form**: the message written as a fenced block of statements, blocks by indent; a profile
-  option beside the tag form.
-- **graph**: what a message compiles to: nodes for commands, values, conditionals and the output;
-  edges for the references between them.
-- **node**: one unit the dispatcher runs: a command, a value, a conditional holding sub-graphs, or
-  the output.
-- **control result**: what a block finishes with: Continue, Return(value) or Failed; only Continue
-  runs the block's lexical suffix.
-- **expression**: a computation over values, evaluated by the runtime when its node executes (C3).
-- **repair catalogue**: the closed list of normalisations applied before compilation (C2).
-- **consumed result**: a RESULT whose only readers are other nodes, and that `OUT{}` does not
-  name.
-- **`language`**: the profile's choice, `core` (the tag form) or `program`.
-
-## Assumptions
-
-| #  | statement                                                                                          | source                                                                                        | if false                                                   |
-| -- | -------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| A1 | Most unreadable messages are small slips with one obvious repair, not wrong programs.                 | 55 recorded unreadable messages: closers, commas, quotes, line breaks; 5 left after four readings | C2's repair catalogue buys little; the tax is elsewhere    |
-| A2 | A model that can write a two-line shell pipeline can write a two-line program in this form.        | assumption; bench messages already chain `*a` into a second command in one turn                 | the program form stays a per-profile option (C6)           |
-| A3 | Intermediate results the model never reads cost context and buy nothing.                          | on the bench the view held every RESULT for a turn whether or not the model used it          | C5's curation saves less than the view budget already does |
-
-## Claims
-
-### C1: A message is compiled whole, then run; one that does not compile runs nothing _(enforced: mechanical)_ ^c1
-
-- **Subject**: every message under the program form.
-- **Violated when**: a node executes before the whole message compiled, or a message with a syntax
-  error executes in part.
-
-The message is read into the graph first. The graph is checked before anything runs: every command
-name is in the profile's subset, every reference names a node or a record entry, no cycle over
-reference, control and effect edges together, every expression well-formed, no alias collision. A
-failed check refuses the message as one retry, naming the line and the reason
-([ADR-0149/C1](ADR-0149-the-run.md)); nothing ran, so nothing is half done.
-
-Whole-message admission is the decision: nothing runs until every line is read and checked, so a
-syntax error never leaves the world changed. A graph, not a tree walk, because the dispatcher
-schedules by dependency and each node needs an identity. A node that fails at execution leaves the
-settled nodes settled: the check refuses, it does not roll back.
-
-### C2: Fuzzy reading is a normalisation pass with a closed catalogue, and every repair is named _(enforced: mechanical)_ ^c2
-
-- **Subject**: every program before it is compiled. The tag form's readings are
-  [ADR-0151/C3](ADR-0151-the-language.md)'s.
-- **Violated when**: a repair outside the catalogue is applied, a repair is applied silently, or a
-  repaired message that still does not compile runs.
-
-A program that does not read as written is read again with a fixed list of repairs, in this order:
-missing closers, line breaks inside a string, a missing comma. Seven readings are tried, in this order:
-closers; line breaks; comma; closers and line breaks; closers and comma; line breaks and comma; all
-three. Within one reading the repairs are applied in the order of the list. The first that reads is
-taken, so the fewest repairs are applied. One that no repair makes readable is refused as it was written. The
-line a repair changed rides the next notification as it was read
-([ADR-0153/C2](ADR-0153-the-notification.md)), so a model that meant something else can say so.
-
-A name is never repaired: the nearest known name is not the meant one when that is absent from the
-subset. An unknown name refuses the message and is measured against the nearest known one (D2).
-
-### C3: Expressions over values are evaluated at execution, not by the model _(enforced: mechanical)_ ^c3
-
-- **Subject**: every argument, assignment and `OUT{}` field under the program form.
-- **Violated when**: an expression is evaluated by anything but the runtime's own evaluator, or can
-  call anything that is not a command node.
-
-The expression language is the symbolic grammar's: a pointer `*a`, field access `.title`, index
-`[0]`, `+ - * /`, comparisons, `and`, `or`, `not`, literals, an inline `a if c else b`. One comprehension is added, `(x for x in *r if x.score > 0.8)`.
-
-The runtime's evaluator (never `eval`) computes it when its node executes; a pending reference
-waits. Values are data (scalars, strings, lists, dicts, Spec fields); access and indexing never
-call. A type error settles the node `invalid`, naming both. The only loop is the comprehension,
-whose name a `DO` inside it reads; a call is a command node, `DO name(...)` (C6). A build past 100,000
-characters and items settles `invalid`.
-
-### C4: A command's result may be assigned to a note, and then it is not in the view _(enforced: mechanical)_ ^c4
-
-> **Removed by [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) D3.** The runtime keeps no notes; this section
-> describes lion1's.
-
-- **Subject**: every assignment `note.key = ...` and `note.key.path = ...`.
-- **Violated when**: a note assignment renders its value in the view, a note is written before its
-  value settled or in a block not reached, or a failed result is written as a note's value.
-
-A note assignment is a node: `note.book1 = {...}` writes when its block reaches it, never hoisted
-past a branch or `return` ([ADR-0154/C5](ADR-0154-the-record-the-view-and-the-notes.md)); two assignments from one
-producer are two writes. `note.book1.similar = search(...)` runs the command; at settle its result
-is written there (a dotted path writes into a JSON note) and the RESULT renders as a placeholder,
-name and size, never in full. The record keeps the value; the pointer and `context.show` reach it.
-
-A producer that failed, was refused or cancelled writes nothing: the note keeps its value and the
-assignment is told not written; a store failing after the producer settled keeps the RESULT and
-claims no write.
-
-### C5: The view is curated: consumed intermediates render as placeholders _(enforced: mechanical)_ ^c5
-
-- **Subject**: every RESULT produced by a program.
-- **Violated when**: a result consumed only by other nodes renders in full, or a result the program
-  left unconsumed is hidden.
-
-A RESULT that another node consumed renders as a placeholder in the turn it lands; a RESULT nothing consumed renders in full as today, and so does what `OUT{}` names.
-The model asks to see a consumed value by pointing at it or by `context.show`. This is a rendering
-rule, not a record rule: the record holds every value whole
-([ADR-0154/C2](ADR-0154-the-record-the-view-and-the-notes.md)).
-
-### C6: The program form is a profile option; the three constructs stay the core _(enforced: mechanical)_ ^c6
-
-- **Subject**: every profile.
-- **Violated when**: a profile without the option is shown program guidance, or a program message is
-  accepted from it.
-
-A program is written in a fenced block, statements by line, blocks by indent:
+A model that needs the result of one command for the next one asks, reads, and asks again. To find the books like one book and keep those over a threshold
+takes it two turns, and the whole list passes through its context twice. In a program it does the same in one turn and reads only what is left:
 
 ```text
 book1 = {title: "…", description: "…", author: "…"}
@@ -153,241 +21,121 @@ chosen = *similar if *similar != [] else DO search_similar(input=*book1.title, c
 OUT{similar_books: (b for b in *chosen if b.similarity > 0.8)}
 ```
 
-Prose outside the block is scratch; inside, a `#` line is a comment. A command runs when its block
-reaches it ([ADR-0149/C1](ADR-0149-the-run.md)); one inside an `if` only when its branch is taken;
-`return` ends the program with a value for `OUT{}` (C7). A name bound in a branch stays there; one
-that escapes is bound outside by the inline `if`. Inside, what is written runs or is refused; a
-value costs nothing until dereferenced.
+This is the second of the two languages a model can act in. The first, three tags in its text, is [ADR-0151](ADR-0151-the-language.md).
 
-The tag form of [ADR-0151/C1](ADR-0151-the-language.md) is read by a reader of its own, under its own
-admission: an unknown name or a taken alias refuses that command, not the message
-([ADR-0152/C1](ADR-0152-command-handling-the-bus-and-hooks.md)); C1's check is the program's. From dispatch on, a
-command of either form takes the one path. A profile names its language, `core` (default), `program`, or
-`plain` for no language at all ([ADR-0158](ADR-0158-branch-and-session-over-the-runtime.md) D2), and sees
-only its guidance.
+## Decision
 
-### C7: A block finishes with a control result, and only Continue runs its suffix _(enforced: mechanical)_ ^c7
+### C1: a program is read and checked whole, and then it runs
 
-- **Subject**: every block of a program: the top level and each branch.
-- **Violated when**: a node runs after its block returned or failed, an untaken branch runs, or a
-  refused `return` falls into the suffix it skipped.
+Before anything runs, every line has been read, every command is one the model has, every name it points at is there, and no name is bound twice. If not,
+the turn is refused and the model is told the line and the reason. So a slip in the last line never leaves half of the work done. What fails later, while it
+runs, does not undo what has run.
 
-Continue runs what follows in the block; Return(value) hands `OUT{}` one candidate and ends the
-program through every enclosing block; Failed likewise. A conditional's control result gates every
-later node of its block, and a taken `return` inside it propagates outward, so a nested suffix is
-gated as the top level is. A refused candidate is a retry ([ADR-0150/C4](ADR-0150-the-bounds.md)),
-never a fall into the skipped suffix. A forward pointer that crosses its own `return` guard is a
-cycle over reference and control edges and refuses the message (C1).
+- **Violated when**: a command of a program runs that is then refused.
+- **Tests**: `test_a_syntax_error_refuses_the_whole_message_and_nothing_runs`,
+  `test_a_check_that_fails_refuses_the_whole_message_naming_the_line`.
 
-## Decisions
+### C2: three slips are repaired, and the model is told
 
-### D1: A compiler in `lionagi/runtime/lndl.py`, its graph handed to the existing dispatcher ^d1
+A program that cannot be read is read again with a missing closer added, a line break inside a string escaped, or a missing comma put in, and then with
+these together. The first reading that works is taken, so as little as possible is changed. The next notification quotes the line as it was read. A name is
+never repaired: the nearest known name may not be the one that was meant.
 
-Serves C1, C3, C6 and C7. `read` parses the block with Python's own parser, repairs it when it must
-(C2), and lowers the AST to the graph, an `if` becoming a conditional node whose control result gates
-its suffix (C7). `check` validates it over reference, control and effect edges, and the nodes are dispatched as
-commands are, the evaluator called at dereference. The consumed mark is a directive dated at the
-consumption, on the next notification or the closure ([ADR-0154/D2](ADR-0154-the-record-the-view-and-the-notes.md)), so a
-resumed chat folds it and recompiles nothing; the record keeps four kinds
-([ADR-0154/C1](ADR-0154-the-record-the-view-and-the-notes.md)).
+- **Violated when**: a repaired line runs and the model is not told.
+- **Tests**: `test_each_catalogue_repair_is_named_and_counted`, `test_a_block_no_repair_reads_is_refused_with_the_first_error`.
 
-- **Landing evidence**: `lionagi/runtime/lndl.py`, the program form after the three constructs;
-  `tests/runtime/test_program.py`: `test_the_records_example_resolves_in_one_turn`,
-  `test_a_syntax_error_refuses_the_whole_message_and_nothing_runs`,
-  `test_a_check_that_fails_refuses_the_whole_message_naming_the_line`,
-  `test_a_build_past_the_size_limit_settles_the_node_invalid`,
-  `test_a_comprehension_counts_each_item_it_builds_toward_the_size_limit`,
-  `test_a_dicts_keys_count_toward_the_size_limit`,
-  `test_a_dict_whose_keys_are_not_strings_counts_each_key_as_one_item`,
-  `test_a_missing_field_of_a_dict_with_mixed_keys_is_a_language_error_not_a_crash`,
-  `test_a_dict_is_read_at_any_key_it_holds`,
-  `test_a_key_a_dict_cannot_hold_is_a_language_error_not_a_crash`,
-  `test_an_arithmetic_result_too_large_for_a_number_is_a_language_error_not_a_crash_or_infinity`,
-  `test_an_unnamed_command_skips_an_auto_name_the_record_already_holds`,
-  `test_if_elif_else_runs_only_the_taken_branch_and_a_return_ends_the_program`,
-  `test_a_command_inside_a_comprehension_reads_the_comprehensions_name`,
-  `test_each_catalogue_repair_is_named_and_counted`,
-  `test_a_cancelled_run_cancels_the_commands_its_program_launched_and_returns`,
-  `test_a_cancelled_program_returns_only_once_every_task_it_launched_is_through`. A pointer reaches
-  an earlier line's name or the record: no cycle.
+### C3: the runtime computes the expressions
 
-### D2: The repair catalogue is data, and each repair is counted ^d2
+An expression has pointers (`*a`), fields, indexes, `+ - * /`, comparisons, `and`, `or`, `not`, literals, `a if c else b`, and one comprehension,
+`(x for x in *r if ...)`. The runtime has its own evaluator for these and does not use Python's `eval`. Values are data, and reading one calls nothing. The
+only call is a command, which inside an expression is written `DO name(...)`. What cannot be computed is the failure of that line.
 
-Serves C2. A table of repairs, each a name and a rewrite: those of the readings of
-[ADR-0151/C3](ADR-0151-the-language.md). The notification names the repair
-as "<line>: read as X; if that is not what you meant, write it again", and the run counts repairs by
-name so the bench can say which slips models make.
+A value a program builds may have 100,000 characters and items, counted together and through its parts. What would be larger is refused as it is built.
 
-- **Landing evidence**: `test_the_tag_forms_repairs_are_counted_by_name`,
-  `test_the_tag_form_counts_every_repair_one_call_needed`,
-  `test_a_repair_is_counted_when_the_check_then_refuses_the_program`,
-  `test_an_unknown_name_is_measured_against_the_nearest_known_name_in_both_forms`,
-  `test_every_unknown_command_in_a_message_is_named_and_measured_not_only_the_first`. A run keeps
-  `repairs` by name, and `misnamed` as name, nearest known name and Levenshtein distance.
+- **Violated when**: an expression calls something that is not a command.
+- **Tests**: `test_the_evaluator_computes_over_data`, `test_the_evaluator_names_what_it_could_not_compute`,
+  `test_a_build_past_the_size_limit_settles_the_node_invalid`.
 
-### D3: View curation in the dispatcher's settle ^d3
+### C5: a result that the program used up is not shown to the model
 
-Serves C5. A RESULT counts as consumed once a reader settled ok. The runtime's hide, dated at that
-settle, rides the next notification, or the closure when no turn follows
-([ADR-0153/C1](ADR-0153-the-notification.md)); directives fold by date, so a later `context.show`
-stands over it ([ADR-0154/C3](ADR-0154-the-record-the-view-and-the-notes.md)). A reader in an untaken branch, or failed,
-consumes nothing. A RESULT `OUT{}` names is never consumed; a consumed RESULT renders as a
-placeholder.
+Once a later line has read a result and succeeded, the view has a line with its name in its place. A result that nothing read is shown whole, and so is what
+`OUT{}` names. The record has everything ([ADR-0154](ADR-0154-the-record-the-view-and-the-notes.md)), so the model can still point at it or bring it back.
 
-- **Landing evidence**:
-  `test_a_consumed_result_never_reaches_the_backend_yet_its_pointer_and_context_show_do`,
-  `test_a_result_the_output_names_is_never_consumed`,
-  `test_the_consumed_hide_survives_the_log_as_a_directive`,
-  `test_the_context_figure_counts_a_consumed_result_as_its_placeholder`,
-  `test_a_result_read_through_a_value_is_consumed_only_when_the_values_reader_settles_ok`,
-  `test_a_show_later_in_the_same_program_stands_over_the_hide_of_what_it_consumed`,
-  `test_a_show_dated_with_the_branch_that_consumed_its_target_stands_over_the_hide` (a consumption
-  precedes the entry it is dated at). The hide rides the notification's `meta["consumed"]`, beside
-  the fold's `meta["directive"]`, and the closure's `meta` when no turn follows:
+- **Violated when**: a result that nothing read is hidden.
+- **Tests**: `test_a_consumed_result_never_reaches_the_backend_yet_its_pointer_and_context_show_do`, `test_a_result_the_output_names_is_never_consumed`.
+
+### C6: a profile chooses its language
+
+`Profile(language=...)` is `core`, the tags, by default; `program`; or `plain`, for a model that does not act. A model is told of its own language only, and
+a program from a model of another language is text.
+
+A program stands in one fenced block. Text outside it runs nothing. There is one statement to a line, blocks are indented, and `#` begins a comment. A
+command runs when its line is reached, so one inside an `if` runs only if that branch is taken. A name bound in a branch stays in it. A value is computed
+when it is first read.
+
+- **Violated when**: a model is told of a language that is not its own.
+- **Tests**: `test_a_profile_sees_only_its_languages_guidance`, `test_a_core_profile_runs_nothing_from_a_fenced_program`.
+
+### C7: `return` ends the program from any branch
+
+`return {...}` gives the output as `OUT{}` does and nothing after it runs, in its own block or in those around it. A condition that cannot be computed ends
+the program too. If the output is refused, the model is asked again and the lines after the `return` still do not run.
+
+- **Violated when**: a line runs after a `return` that was reached, or in a branch that was not taken.
+- **Test**: `test_if_elif_else_runs_only_the_taken_branch_and_a_return_ends_the_program`.
+
+### D1: a program runs through the same dispatcher as the tags
+
+Python's own parser reads the block. Its lines become commands, values, branches and the output, and the commands are dispatched like those of the tags: a
+command waits for what it points at, and those that wait for nothing run side by side.
+
+### D2: repairs and wrong names are counted
+
+A run has `repairs`, by the name of the repair, and `misnamed`, each unknown name with the nearest known one. They show which slips a model makes.
+
+### D3: what was used up is hidden by a directive
+
+The directive is dated when the result was read and is kept on the next notification, or on the closing one if no turn follows. So a later
+`context.show` stands over it, and a conversation that is taken up again hides the same results. A line that failed, or was not reached, uses nothing up.
+
+### D4: a value lasts for the run
+
+A value nobody has read yet is kept with the record as it was written, and one that was computed as its value. A run that replays the record has both, and
+runs nothing to get them. A value that could not be computed stays failed.
+
+- **Tests**: `test_a_value_nothing_read_is_bound_again_after_the_log_replays_it_and_reads_as_it_would_have`,
   `test_a_replay_binds_and_hides_what_a_last_turn_left_on_the_closure`.
 
-### D4: A value is bound for the run, and a computed one rides the record ^d4
+### D5: the time budget of the run holds for a program
 
-Serves C3 and C6. A name is bound once; a value nothing has read stays bound past its turn. Its
-first reader computes it; the walk reads a branch or an output as it reaches it, a command's arguments
-when it starts. The notification, or the closure, carries an unread value as its expression (`meta["bound"]`), a
-computed one as its value (`meta["values"]`); a replay binds both, running nothing. A failed
-computation binds its failure.
+- A command still running at the deadline is cancelled. One that would start after it is refused, also when it was asked for by a value that another line reads.
+- A comprehension gives way to other work after every 100,000 items it has looked at, and that is where the deadline stops it. An output that is computed
+  after the deadline is not taken.
+- When more time is granted in the middle (`run.more`), the program goes on to the new deadline. A grant that comes after the deadline does not bring back
+  what was cancelled.
+- Without a time budget nothing limits how long a comprehension works, only how large its result gets.
 
-- **Landing evidence**:
-  `test_a_value_nothing_read_stays_bound_into_later_turns_and_its_name_stays_taken`,
-  `test_a_value_computed_on_the_record_resolves_after_the_log_replays_it_and_nothing_runs_again`,
-  `test_a_value_whose_computation_failed_stays_failed_and_what_it_ran_never_runs_again`,
-  `test_a_value_nothing_read_is_bound_again_after_the_log_replays_it_and_reads_as_it_would_have`. A
-  last turn's values are on the closure:
-  `test_a_replay_binds_and_hides_what_a_last_turn_left_on_the_closure`.
-
-## Alternatives
-
-| approach                                          | rejected because                                                                                          |
-| ------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| Interpret the message line by line                   | an interpreter that parses whole first is the same decision; the graph is chosen for scheduling and node identities, not for the preflight |
-| Run the readable commands of a broken message        | the same partial state, plus a model that learns half its message ran; a syntax error refuses whole (C1)     |
-| A general expression language (Python subset)     | `eval` is a second runtime with its own attack surface; the closed set covers select, join and filter     |
-| A model call to filter or summarise results       | a second model on the data path costs a call and reads the whole result; the filter runs in the runtime   |
-| `DEF` and `while`                                 | no message of a model has asked for a named sub-program (S18); no unbounded loop |
-| "Only what `OUT{}` names runs" (the scratch rule)  | told three times its edit had not run, a model rewrote the same message; every top-level command runs (C6)  |
-| Rebinding a name across branches | not specified here: a name is bound once, and the inline `if` selects between aliases |
-| A terminal `OUT{}` as the only exit | a model with its answer inside a branch must copy it out through the inline `if`; the control result costs one edge per block (C7) |
-| Making the program form the only form | today's models write the three constructs well and the program form poorly; the profile chooses (C6)      |
+- **Violated when**: a command of a program runs past the deadline, or is still running when the run has ended.
+- **Tests**: those of `tests/runtime/test_program.py` with `deadline` or `grant` in their name.
 
 ## Consequences
 
-- **S1**: A message is a small program; the model call count for select-join-filter work drops to
-  one and the intermediate data never enters the context.
-- **S2**: A refused message costs a turn as today; the fuzzy pass is expected to make refusals
-  rarer, and its counts say by how much.
-- **S3**: The symbolic grammar gains what it lacks today: an evaluator, an executor (the dispatcher)
-  and a consumer.
-- **S4**: A resumed chat replays programs by folding, as it replays directives; the long-running
-  agent's continuous run has a checkpoint (lion1 ADR-0013/C7), no other run
-  does.
-- **S5**: The raw message on the TEXT entry is what the model wrote. What a repair made of it is the
-  line the next notification quotes, so it is on the record too, but for a run's last turn.
-- **S6**: A list or dict stops at the part that takes it past the size limit: no later part runs,
-  and the part that crossed it has run. A key a dict writes twice counts by its value at the time,
-  so a dict that passes the limit on the way is refused though the key's last value would fit. The
-  fields of `OUT{}` are one dict: past the limit together, the turn is a retry that names it.
-  `test_a_list_or_dict_past_the_size_limit_runs_no_part_after_the_one_that_took_it_there`,
-  `test_a_key_a_dict_writes_twice_counts_once_toward_the_size_limit` and
-  `test_the_fields_of_out_are_held_together_to_the_size_limit_as_a_dict_literal_is` pin it.
-- **S7**: Comprehensions let other tasks run every 100,000 items they examine, kept or rejected,
-  counted once per task across nesting. So the deadline cancels one at its next yield wherever it is
-  computed: in a command's arguments, in a branch's test or an `OUT{}` field, and in a value still
-  computing once its turn's commands settle, whether the settle returns or raises. A test or a field
-  runs on to that yield and commits nothing (S11).
-  `test_a_long_comprehension_lets_other_tasks_run_every_limit_items_it_examines_rejected_ones_too`,
-  `test_an_output_field_that_runs_past_the_deadline_between_two_yields_commits_nothing`,
-  `test_the_runs_deadline_cancels_a_command_whose_argument_is_still_a_long_comprehension`,
-  `test_the_runs_deadline_stops_a_branch_test_or_an_output_field_still_in_a_long_comprehension`,
-  `test_a_value_whose_reader_the_deadline_cancelled_stops_computing_before_the_run_returns` and
-  `test_a_walk_whose_settle_raises_stops_a_value_waiting_on_something_no_budget_ends` pin it.
-- **S8**: The run's time budget is the only bound on a comprehension's total work: without one it is
-  unbounded by design, and no number of rejected items stops it, while the items it keeps stop it at
-  the size limit. The deadline is cooperative: a comprehension is cut at a 100,000-item yield, and
-  the loop runs one more interval first, so for scalar items the overrun is under two intervals.
-  Between yields each kept item is sized synchronously, so one large item holds the loop for its own
-  scan.
-- **S9**: A `run.more` that raises the time budget moves the deadline of a walk computing its own
-  expressions and of the settlement of the turn's commands, argument evaluation included, so what
-  follows runs to the new deadline. A refused grant moves nothing and the late command is cancelled.
-  A grant after the walk's own deadline fired raises the bound for what follows the walk; nothing
-  the walk held commits. The reap at the run's end has no deadline.
-  `test_a_time_extension_granted_inside_the_walk_moves_the_deadline_the_walk_runs_under`,
-  `test_a_grant_of_time_by_a_commands_argument_moves_the_deadline_its_turns_settle_waits_under`,
-  `test_a_grant_of_time_while_the_turns_commands_settle_moves_the_deadline_they_settle_under`,
-  `test_a_refused_grant_during_settlement_leaves_the_deadline_and_the_late_command_cancelled`,
-  `test_a_grant_of_time_moves_the_deadline_of_every_limit_a_run_has_registered`,
-  `test_a_settle_cancelled_while_it_waits_leaves_no_time_limit_on_the_run`,
-  `test_a_grant_of_time_during_the_reap_gives_it_no_deadline_so_a_cleanup_runs_to_its_end` and
-  `test_a_grant_of_time_landing_after_a_walks_deadline_fired_raises_the_bound_and_moves_nothing` pin
-  it.
-- **S10**: A `TimeoutError` raised by what the walk reads is that error: only the walk's own
-  deadline reads as the budget spent. That refusal names the budget the walk ran under, and a grant
-  that landed after the deadline fired beside it. It stays on the run's `refused` list; the spent
-  budget ends the run before a notification tells it, and the closure names the outcome and the
-  cancelled commands, no refusal.
-  `test_the_runs_deadline_stops_a_branch_test_or_an_output_field_still_in_a_long_comprehension`,
-  `test_a_walk_a_grant_missed_names_the_budget_it_ran_under_and_the_late_grant`,
-  `test_the_same_walk_without_the_grant_is_cut_at_the_deadline_it_began_with` and
-  `test_a_walk_a_grant_reached_in_time_names_the_raised_budget_when_it_runs_out` pin it.
-- **S11**: The deadline lands at the walk's next yield. An output field that runs on past it commits
-  nothing, and the turn is refused as the budget spent (S7). An output whose field still waits for a
-  command at the deadline is cut with its turn, and no refusal is counted.
-  `test_an_output_field_that_runs_past_the_deadline_between_two_yields_commits_nothing` and
-  `test_an_output_the_deadline_finds_is_refused_and_counted_or_cut_with_its_turn` pin it.
-- **S12**: A command the settlement's deadline cuts is a cancelled result, and no refusal of the turn. A
-  grant landing after the cut, or as it fires, moves no deadline. A synchronous grant that holds the
-  loop past the deadline lands late, and the walk is cut. A command that would start after the cut is
-  refused before its handler runs, and one that joined while the turn settled is cut with the rest.
-  `test_a_command_the_settlement_cut_is_a_cancelled_result_and_not_a_refusal_of_the_turn`,
-  `test_a_command_launched_after_the_deadline_cut_the_turn_never_runs_and_is_seen_through`,
-  `test_a_command_a_value_launched_while_the_turn_settled_is_cut_at_the_deadline_with_the_rest`,
-  `test_a_settle_sees_through_a_task_that_joined_its_list_after_the_cut` and
-  `test_a_grant_whose_callback_held_the_loop_past_the_deadline_lands_late_and_cuts_the_walk` pin it.
-- **S13**: A command gets its own copy of the stored list or dict a pointer names (ADR-0154/C1), so
-  it changes no part of a list, dict, comprehension or `OUT{}` counted before it: each part counts
-  once, as it lands. The output is a copy as a capture is; anything but a string, list, tuple or
-  dict counts as one, however copied. **Amended 2026-12-29:** a command used to hold the stored
-  value itself, and what was built was measured a second time for what a command had made of it.
-  `test_a_command_that_grows_a_list_a_pointer_brought_it_grows_its_own_copy` and
-  `test_a_value_of_a_kind_a_capture_shares_is_shared_in_the_output` pin it.
-- **S14**: A key written again gives back what it landed as. The output's copy is the program's
-  candidate; hooks and `accept` may rewrite it after. A failed copy (a model's copy raising, too deep
-  a nesting) refuses the turn; the run goes on. An output built before a late grant commits under the
-  raised bound (S9).
-  `test_a_field_of_out_written_twice_counts_by_its_value_at_the_time_as_a_dict_literals_key_does`,
-  `test_an_output_built_before_a_late_grant_commits_under_the_raised_bound_when_no_write_was_cut` and
-  `test_an_output_that_cannot_be_copied_refuses_the_turn_and_the_run_goes_on` pin it.
-- **S15**: A command the walk launched is refused before its handler starts once the walk's or the
-  settlement's deadline fired, whatever bound a later grant raised. One queued behind a synchronous
-  grant that held the loop past the deadline runs no handler, though the run's bound reads unspent
-  by then. The refusal is the command's own result, and the output commits.
-  `test_a_command_queued_behind_a_held_grant_is_refused_alone_and_the_output_commits` pins it.
-- **S16**: A whole number past 64 bits counts toward the size limit as its digits, one for every
-  three bits, and a product of two whole numbers that would pass the limit is refused before it is
-  built. A number was one item before, whatever its length: a program squaring one for twenty lines
-  held the loop 2.7 s under a 0.5 s time budget, three times longer for each line more, and no
-  deadline lands inside arithmetic.
-  `test_a_long_whole_number_counts_as_its_digits_and_a_product_past_the_limit_is_never_built` pins
-  it.
-- **S17**: A command launched while its turn settles, by a `DO` in a value a command's argument
-  reads, is settled with the turn: waited for and cancelled at the same deadline. One launched after
-  the deadline is refused before its handler starts (S15), and waited for too. A value that failed
-  with no reader left is seen through at the walk's end. Before, a 0.4 s time budget gave a 3.0 s
-  run.
-  `test_a_command_a_value_launched_while_the_turn_settled_is_cut_at_the_deadline_with_the_rest`,
-  `test_a_late_launch_outliving_every_command_the_settle_began_with_is_cut_at_the_deadline`,
-  `test_a_command_launched_after_the_deadline_cut_the_turn_never_runs_and_is_seen_through` and
-  `test_a_settle_sees_through_a_task_that_joined_its_list_after_the_cut` pin it.
-- **S18**: Amended 2026-12-31. Four things this record owed are withdrawn, and nothing here waits on
-  them. The tag form lowered to the program's nodes: the two readers meet at dispatch, and one graph
-  above it would change nothing a run does. The repair of names: it waited on a measurement by a bench
-  that is no longer in the repository, and a wrong guess runs a command nobody asked for. The
-  normalised program on the TEXT entry (S5). `DEF` and the other semantic operators. Each would be a
-  record of its own, with the case that asks for it.
+- To select, join and filter takes one turn, and what is thrown away is never in the model's context.
+- A refused program costs a turn.
+- Models write the tags better than they write programs, so the tags are the default.
+
+## Alternatives considered
+
+- **Run the lines that can be read.** The work would be half done, and the model would have to find out which half.
+- **Python, or a part of it, as the language.** It would be a second runtime that can do more than the commands allow.
+- **A model that filters the results.** It costs a call and reads everything that was to be left out.
+- **Loops and named parts of a program.** No model has asked for one, and a loop may not end.
+
+## Amendment 1 (2027-01-01): the record holds what is true of 2.0 and no more
+
+This comes from the maintainer's request of 2027-01-01 to remove the constraints this project had set for itself. What takes their place is the project's own
+choice.
+
+- **C4 has left.** It was about notes, which the runtime does not keep ([ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) D3).
+- **The eighteen consequences S1 to S18 have left.** What they said of time is D5, and what they said of size is in C3. The rest told the history of single
+  defects, each of which has its test.
