@@ -218,14 +218,35 @@ class Catalog:
         return Resolved(provider=provider.key, model=model, facts=facts, backend=backend)
 
 
+# input tokens each Claude model accepts, as Anthropic's table of models gives them; a dated release and
+# a later one of the same generation read their family's row
+_ANTHROPIC_MODELS = {
+    "claude-fable-5": Model(context_window=1000000),
+    "claude-mythos-5": Model(context_window=1000000),
+    "claude-opus-5": Model(context_window=1000000),
+    "claude-sonnet-5": Model(context_window=1000000),
+    "claude-haiku-5": Model(context_window=1000000),
+    "claude-opus-4-8": Model(context_window=1000000),
+    "claude-opus-4-7": Model(context_window=1000000),
+    "claude-opus-4-6": Model(context_window=1000000),
+    "claude-opus-4": Model(context_window=200000),
+    "claude-sonnet-4-6": Model(context_window=1000000),
+    "claude-sonnet-4": Model(context_window=200000),
+    "claude-haiku-4": Model(context_window=200000),
+    "claude-3": Model(context_window=200000),
+}
+
+
 # input tokens each model accepts, carried from lionagi 1.x's provider tables; a model none of these
 # names is sent as written with its window unknown
 _OPENROUTER_MODELS = {
+    # OpenRouter writes a version with a dot where Anthropic writes a dash; either is read
+    **{
+        f"anthropic/{spelled}": facts
+        for name, facts in _ANTHROPIC_MODELS.items()
+        for spelled in (name, re.sub(r"(\d)-(\d)", r"\1.\2", name))
+    },
     "google/gemini-3.8-flash": Model(context_window=1048576),
-    "anthropic/claude-fable-5.1": Model(context_window=1000000),
-    "anthropic/claude-opus-5.5": Model(context_window=1000000),
-    "anthropic/claude-sonnet-5.5": Model(context_window=1000000),
-    "anthropic/claude-haiku-5.5": Model(context_window=1000000),
     "openai/gpt-6.1-sol": Model(context_window=1050000),
     "openai/gpt-6.1-terra": Model(context_window=1050000),
     "openai/gpt-6-astra": Model(context_window=1050000),
@@ -233,29 +254,8 @@ _OPENROUTER_MODELS = {
     "openai/gpt-6-luna": Model(context_window=1050000),
     "google/gemini-2.5-flash": Model(context_window=1048576),
     "google/gemini-2.5-pro": Model(context_window=1048576),
-    "anthropic/claude-opus-4-5": Model(context_window=200000),
-    "anthropic/claude-sonnet-4-5": Model(context_window=200000),
     "openai/gpt-4.1": Model(context_window=1000000),
     "meta-llama/llama-3.3-70b-instruct": Model(context_window=128000),
-}
-
-
-# input tokens each model of the Messages endpoint accepts, carried from lionagi 1.x's table for that
-# provider; a dated release reads its family's row
-_ANTHROPIC_MODELS = {
-    "claude-fable-5-1": Model(context_window=1000000),
-    "claude-mythos-5-1": Model(context_window=1000000),
-    "claude-opus-5-5": Model(context_window=1000000),
-    "claude-sonnet-5-5": Model(context_window=1000000),
-    "claude-haiku-5-5": Model(context_window=1000000),
-    "claude-opus-4-7": Model(context_window=1000000),
-    "claude-opus-4-6": Model(context_window=1000000),
-    "claude-sonnet-4-6": Model(context_window=1000000),
-    "claude-sonnet-4-5": Model(context_window=200000),
-    "claude-haiku-4-5": Model(context_window=200000),
-    "claude-3-5-sonnet": Model(context_window=200000),
-    "claude-3-5-haiku": Model(context_window=200000),
-    "claude-3-opus": Model(context_window=200000),
 }
 
 
@@ -294,6 +294,7 @@ _GEMINI_MODELS = {
     "gemini-2.5-flash": Model(context_window=1048576),
     "gemini-2.5-pro": Model(context_window=1048576),
     "gemini-2.0-flash": Model(context_window=1048576),
+    "gemini-helium": Model(context_window=1048576),
 }
 
 
@@ -393,6 +394,8 @@ CATALOG = Catalog(
         ),
     )
 )
+# every row of every provider
+_EVERYONES = {name: facts for p in CATALOG.providers for name, facts in p.models.items()}
 
 
 def context_window(model: str, provider: str | None = None) -> int | None:
@@ -401,8 +404,7 @@ def context_window(model: str, provider: str | None = None) -> int | None:
     own = _AGENTS.get(provider or "") or next(
         (p.models for p in CATALOG.providers if p.key == provider), {}
     )
-    everyones = {name: facts for p in CATALOG.providers for name, facts in p.models.items()}
-    for table in (own, everyones):
+    for table in (own, _EVERYONES):
         if held := [name for name in table if name in model.lower()]:
             return table[max(held, key=len)].context_window
     return None

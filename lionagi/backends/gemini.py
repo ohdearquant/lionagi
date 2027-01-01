@@ -70,7 +70,7 @@ class Gemini(ChatCompletions):
         _refuse_set(self, ("provider", "url", "routing", "limit_field"))
 
     def _check_extra(self, extra: object) -> None:
-        _extra(extra, ("contents", "systemInstruction", "tools"))
+        _extra(extra, ("contents", "systemInstruction"))
         if "generationConfig" in extra:  # type: ignore[operator]  # `_extra` let only a dict through
             _extra(
                 extra["generationConfig"],  # type: ignore[index]

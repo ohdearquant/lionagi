@@ -96,7 +96,7 @@ class Anthropic(HTTPBackend):
         written = {"model", "max_tokens", "messages", "system", "temperature", "stop_sequences"}
         # the two an effort is written as, which are the caller's to give when there is none
         effort = set() if self.effort is None else {"thinking", "output_config"}
-        _extra(extra, written | {"tools"} | effort)
+        _extra(extra, written | effort)
 
     def body(self, messages: list[Message]) -> dict:
         """The request for the view: the head as `system` with a breakpoint, the rest as text blocks, the

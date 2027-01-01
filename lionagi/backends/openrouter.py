@@ -118,7 +118,7 @@ class ChatCompletions(HTTPBackend):
 
     def _check_extra(self, extra: object) -> None:
         written = {"model", "messages", "max_tokens", "max_completion_tokens", "temperature"}
-        written |= {"stop", "tools"}
+        written |= {"stop"}
         _extra(extra, written | {"usage", "provider", "reasoning"} if self.routing else written)
 
     def body(self, messages: list[Message]) -> dict:

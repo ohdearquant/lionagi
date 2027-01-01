@@ -26,6 +26,7 @@ from ._transport import (
     _calibrated,
     _ceiling,
     _deadline,
+    _extra,
     _input_estimate,
     _over_ceiling,
     _passed,
@@ -135,6 +136,9 @@ class HTTPBackend:
         self._check_protocol()
         if self.extra is not None:
             self._check_extra(self.extra)
+            # with none offered, the field is the caller's: a provider has tools of its own
+            if self.tools:
+                _extra(self.extra, ("tools",))
 
     # what a backend brings
 

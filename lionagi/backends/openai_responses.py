@@ -51,7 +51,6 @@ class OpenAIResponses(ChatCompletions):
             "store",
             "temperature",
             "reasoning",
-            "tools",
         )
         _extra(extra, written)
 
