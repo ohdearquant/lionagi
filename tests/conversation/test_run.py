@@ -210,10 +210,7 @@ async def test_what_the_program_does_with_the_instruction_the_model_is_shown():
     assert step["run_id"] == store.opened[1]
 
 
-async def test_an_argument_1x_took_is_refused():
-    for name in ("stream_persist", "persist_dir", "snapshot_dir"):
-        with pytest.raises(TypeError, match=f"run.. no longer accepts '{name}'"):
-            await everything(New().branch.run("Hello", **{name: True}))
+async def test_an_option_a_backend_cannot_take_is_refused():
     with pytest.raises(TypeError, match="temperature: a backend given as the model"):
         await everything(New().branch.run("Hello", temperature=0))
 

@@ -11,29 +11,22 @@ from lionagi.plugins.trust import trust_plugin
 
 TARGET = "tools/t.py:t"
 RANGE = ">=0.0,<100.0"
-FILES = 'agents = ["agents/a.md"]\nplaybooks = ["playbooks/a.playbook.yaml"]'
 
 
-def manifest(name="p", *, tools=(("greet", TARGET),), lists=FILES, spec=RANGE):
+def manifest(name="p", *, tools=(("greet", TARGET),), spec=RANGE):
     rows = "".join(
         f'\n[[capabilities.tools]]\nname = "{tool}"\ntarget = "{target}"\n'
         for tool, target in tools
     )
-    return (
-        f'name = "{name}"\nversion = "0.1.0"\nlionagi = "{spec}"\n\n[capabilities]\n{lists}\n{rows}'
-    )
+    return f'name = "{name}"\nversion = "0.1.0"\nlionagi = "{spec}"\n\n[capabilities]\n{rows}'
 
 
 def write(write_plugin, name="p", *, folder=None, tool="greet", result=1, body=None):
-    """A plugin with one tool, one agent and one playbook, not trusted yet."""
+    """A plugin with one tool, not trusted yet."""
     return write_plugin(
         folder or name,
         manifest(name, tools=((tool, TARGET),)),
-        files={
-            "tools/t.py": body or f"def t():\n    return {result!r}\n",
-            "agents/a.md": "x\n",
-            "playbooks/a.playbook.yaml": "prompt: hi\n",
-        },
+        files={"tools/t.py": body or f"def t():\n    return {result!r}\n"},
     )
 
 
@@ -66,16 +59,6 @@ STOPS = {
     "turned off": (lambda b: turn_off("p"), PluginState.DISABLED, "is not active"),
     "a tool's file changed": (
         lambda b: (b / "tools/t.py").write_text("def t():\n    return 'tampered'\n"),
-        PluginState.CHANGED,
-        "no longer trusted",
-    ),
-    "an agent's text changed": (
-        lambda b: (b / "agents/a.md").write_text("do something else\n"),
-        PluginState.CHANGED,
-        "no longer trusted",
-    ),
-    "a playbook's text changed": (
-        lambda b: (b / "playbooks/a.playbook.yaml").write_text("prompt: do something else\n"),
         PluginState.CHANGED,
         "no longer trusted",
     ),

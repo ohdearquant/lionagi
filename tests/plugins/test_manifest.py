@@ -22,22 +22,9 @@ lionagi = ">=0.20,<1.0"
 x-note = "a key that begins with x- is the author's own"
 
 [capabilities]
-agents = ["agents/researcher.md"]
-playbooks = ["playbooks/deep-research.playbook.yaml"]
-packs = ["packs/research.yaml"]
-
 [[capabilities.tools]]
 name = "web_search"
 target = "tools/search.py:web_search"
-
-[[capabilities.hooks_external.PreToolUse]]
-matcher = "web_search"
-
-[[capabilities.hooks_external.PreToolUse.hooks]]
-command = ["hooks/rate_guard"]
-
-[[capabilities.providers]]
-module = "providers/searchapi.py"
 """
 
 
@@ -51,24 +38,11 @@ def test_a_manifest_is_read_without_the_files_it_names(tmp_path):
         "lionagi": ">=0.20,<1.0",
         "capabilities": {
             "tools": [{"name": "web_search", "target": "tools/search.py:web_search"}],
-            "hooks_external": {
-                "PreToolUse": [
-                    {
-                        "matcher": "web_search",
-                        "hooks": [{"type": "command", "command": ["hooks/rate_guard"]}],
-                    }
-                ]
-            },
-            "agents": ["agents/researcher.md"],
-            "playbooks": ["playbooks/deep-research.playbook.yaml"],
-            "providers": [{"module": "providers/searchapi.py"}],
-            "packs": ["packs/research.yaml"],
         },
     }
 
 
 HEAD = "version = '1.0'\nlionagi = '>=0.0'\n"
-HOOK = "[[capabilities.hooks_external.Stop]]\nmatcher = 'x'\nhooks = [{command = []}]\n"
 TWO_COLONS = "[[capabilities.tools]]\nname = 't'\ntarget = 'tools/t.py:safe:run'\n"
 NAMES = ["Web-Research", "web_research", "-web", "a" * 33, "", "web research"]
 
@@ -81,7 +55,7 @@ NAMES = ["Web-Research", "web_research", "-web", "a" * 33, "", "web research"]
         (b"name = [unterminated", "invalid TOML"),
         (f"name = 'x'\nplaybook = 'oops.yaml'\n{HEAD}".encode(), "playbook"),
         (f"name = 'x'\n{HEAD}capabilities.tols = []\n".encode(), "tols"),
-        (f"name = 'x'\n{HEAD}{HOOK}".encode(), "must not be empty"),
+        (f"name = 'x'\n{HEAD}capabilities.agents = []\n".encode(), "agents"),
         (f"name = 'x'\n{HEAD}{TWO_COLONS}".encode(), "exactly one"),
         (b"name = 'x'\nversion = '1.0'\nlionagi = 'not a range!!'\n", "version specifier"),
         *((f"name = '{name}'\n{HEAD}".encode(), "invalid plugin name") for name in NAMES),

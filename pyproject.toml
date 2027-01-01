@@ -165,7 +165,6 @@ markers = [
     "unit: marks tests as unit tests",
     "asyncio: marks tests as async",
     "property: marks tests as property-based tests",
-    "migration: marks tests as migration/compatibility tests",
     "network: requires network access",
     "seatbelt: starts a command under macOS Seatbelt; skipped where sandbox-exec cannot apply a policy",
 ]
@@ -190,7 +189,6 @@ build-backend = "hatchling.build"
 packages = ["lionagi"]
 artifacts = [
     "lionagi/py.typed",
-    "lionagi/migration/mapping-*.json",
 ]
 
 [tool.hatch.build]

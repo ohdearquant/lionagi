@@ -6,8 +6,6 @@
 from __future__ import annotations
 
 import os
-import shlex
-import sys
 from pathlib import Path
 
 from lionagi._errors import ConfigurationError
@@ -16,7 +14,6 @@ __all__ = (
     "LionagiHomeNotAbsoluteError",
     "SettingsError",
     "SettingsLocationError",
-    "SettingsNotConvertedError",
     "user_settings_path",
 )
 
@@ -67,35 +64,6 @@ class LionagiHomeNotAbsoluteError(SettingsLocationError):
         )
 
 
-class SettingsNotConvertedError(SettingsError):
-    """The settings directory has the ``settings.yaml`` of lionagi 1.x and no ``settings.toml``.
-
-    The YAML file says which plugins the user turned off and which are trusted, so going on
-    without it would read as if nothing had been decided.
-    """
-
-    def __init__(self, path: Path) -> None:
-        self.path = path
-        super().__init__(
-            f"{path} is a settings file of lionagi 1.x. lionagi 2 reads "
-            f"{path.with_suffix('.toml')}, which does not exist. Write it with: "
-            f"{convert_command(path)}. The YAML file stays as it is, for lionagi 1.x. The command "
-            "reads YAML with PyYAML, which lionagi 1.x installs: where lionagi 2 is installed alone, "
-            "run 'pip install pyyaml' first."
-        )
-
-
-def convert_command(path: Path) -> str:
-    """The command that writes the TOML file of a 1.x YAML file, beside it."""
-    words = ["python", "-m", "lionagi.migration", "convert", "--output-dir"]
-    words += [str(path.parent), str(path)]
-    if sys.platform == "win32":  # its shells do not read the quotes shlex writes
-        from subprocess import list2cmdline
-
-        return list2cmdline(words)
-    return shlex.join(words)
-
-
 def user_settings_path(*, check: bool = True) -> Path:
     """The user's settings file: ``settings.toml`` in ``LIONAGI_HOME``.
 
@@ -107,9 +75,7 @@ def user_settings_path(*, check: bool = True) -> Path:
     Raises, with ``check``:
         LionagiHomeNotAbsoluteError: ``LIONAGI_HOME`` is a relative path after a leading ``~``
             is expanded.
-        SettingsNotConvertedError: the file does not exist and the ``settings.yaml`` of lionagi
-            1.x is beside it.
-        SettingsLocationError: ``LIONAGI_HOME`` is set and has neither file, and ``~/.lionagi``
+        SettingsLocationError: ``LIONAGI_HOME`` is set and has no such file, and ``~/.lionagi``
             has one.
     """
     home_path = Path.home() / ".lionagi" / "settings.toml"
@@ -121,13 +87,9 @@ def user_settings_path(*, check: bool = True) -> Path:
         raise LionagiHomeNotAbsoluteError(configured)
     if os.path.lexists(path):
         return path
-    old = path.with_suffix(".yaml")
-    if os.path.lexists(old):
-        raise SettingsNotConvertedError(old)
     if configured and not _is_one_directory(path.parent, home_path.parent):
-        for found in (home_path, home_path.with_suffix(".yaml")):
-            if os.path.lexists(found):
-                raise SettingsLocationError(path.with_suffix(found.suffix), found)
+        if os.path.lexists(home_path):
+            raise SettingsLocationError(path, home_path)
     return path
 
 

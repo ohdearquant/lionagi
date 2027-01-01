@@ -7,7 +7,6 @@ the runtime of `lionagi.runtime`, which is loaded when the first one starts.
 from __future__ import annotations
 
 import asyncio
-import warnings
 from collections import deque
 from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable, Mapping
 from contextlib import aclosing
@@ -18,7 +17,6 @@ from uuid import UUID
 
 from pydantic import BaseModel, JsonValue, PrivateAttr, field_serializer
 
-from lionagi._deprecation import KEPT_USE_REMOVAL_RELEASE
 from lionagi.ln import is_coro_func, json_dumps, json_loads
 from lionagi.ln._utils import quick_factory
 from lionagi.protocols.generic import ID, Element
@@ -163,8 +161,6 @@ class Branch(Element):
         parse_model: Model | None = None,
         tools: FuncTool | LionTool | list[FuncTool | LionTool] | None = None,
         system_datetime: bool | str | None = None,
-        system_template: Any = None,
-        system_template_context: dict[str, Any] | None = None,
         memory: MemoryStore | None = None,
         store: RunStore | None = None,
         on_turn: Callable[[Turn], Any] | None = None,
@@ -172,19 +168,6 @@ class Branch(Element):
         **kwargs: Any,
     ) -> None:
         super().__init__(user=user, name=name, **kwargs)
-        for given, value in (
-            ("system_template", system_template),
-            ("system_template_context", system_template_context),
-        ):
-            if value is not None:
-                warnings.warn(
-                    f"{given} is deprecated and has no effect. Template rendering has been removed "
-                    "from the message system. This parameter will be removed in lionagi "
-                    f"{KEPT_USE_REMOVAL_RELEASE}.",
-                    DeprecationWarning,
-                    stacklevel=2,
-                )
-
         self._memory = memory
         if isinstance(privileges, str):
             raise TypeError(f"privileges are names, each an item: pass ({privileges!r},) for one")
@@ -577,12 +560,11 @@ class Branch(Element):
         is shown inside the first instruction of a conversation, so one that has `plain_content` is sent without
         it. What a context provider adds is put before the plain content.
         """
-        from lionagi.operations._guards import refuse_form, refuse_removed
+        from lionagi.operations._guards import refuse_form
 
         from ._chat import admitted, chat
 
         refuse_form(response_format, read=False)
-        refuse_removed("chat", kwargs)
         if chat_model is None:
             chat_model = imodel
         elif imodel is not None:

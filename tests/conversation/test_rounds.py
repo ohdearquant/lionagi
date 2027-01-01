@@ -88,7 +88,7 @@ async def test_the_run_says_what_was_asked(name):
 
 async def test_react_may_be_given_no_instruction():
     async def ask(branch):
-        return await branch.ReAct(guidance="Be brief.", include_token_usage_to_model=False)
+        return await branch.ReAct(guidance="Be brief.")
 
     got, sent, _ = await as_in_1x(ask, says("a"), DONE, form=True)
     assert got == "done" and len(sent) == 2
@@ -174,7 +174,7 @@ async def test_a_context_whose_round_was_removed_is_shown_again():
         async def clear(b, number):
             b.msgs.clear()
 
-        given = {"context": {"menu": "soup"}, "include_token_usage_to_model": False}
+        given = {"context": {"menu": "soup"}}
         return await branch.ReAct(instruction="one", between_rounds=clear, **given)
 
     _, sent, _ = await as_in_1x(ask, says("a", more=True), says("b"), DONE, form=True)
@@ -229,8 +229,7 @@ async def test_the_calls_may_be_left_to_the_program():
 )
 async def test_react_asks_and_returns_what_1x_does(how, answers, holds):
     async def ask(branch):
-        given = {"include_token_usage_to_model": False, **how}
-        return await branch.ReAct(instruction="one", **given)
+        return await branch.ReAct(instruction="one", **how)
 
     got, sent, _ = await as_in_1x(ask, *answers, tools=[add], system="You count.", form=True)
     assert got == holds and len(sent) == len(answers)
@@ -247,7 +246,7 @@ async def test_react_gives_every_round_and_asks_the_program_between_them(stream)
             rounds.append((b is branch, number))
             return "and the other half" if number == 1 else None
 
-        given = {"between_rounds": between, "include_token_usage_to_model": False}
+        given = {"between_rounds": between}
         if stream:
             got = [said async for said in branch.ReActStream(instruction="one", **given)]
         else:
@@ -368,44 +367,12 @@ async def test_a_command_line_agent_is_asked_as_any_other_model(monkeypatch):
     assert (await shape(store))[1] == [("run", "success")]
 
 
-@pytest.mark.parametrize(
-    "name, value, why",
-    [
-        ("operative", object(), "name the form as response_format"),
-        ("exclude_fields", ["a"], "name the form as response_format"),
-        ("stream_persist", True, "the Branch's store keeps the record"),
-        ("persist_dir", "x", "the Branch's store keeps the record"),
-        ("snapshot_dir", "x", "the Branch's store keeps the record"),
-        ("verbose_analysis", True, "it is verbose="),
-        ("include_token_usage_to_model", True, "the provider's cache never applies"),
-        ("request_model", Cat, "name the form as response_format"),
-        ("operative_model", Cat, "name the form as response_format"),
-        ("imodel", "openai/m", "it is chat_model="),
-        ("instruct", {"instruction": "one"}, "instruction=, guidance= and context="),
-        ("middle", len, "call a function of your own"),
-        ("interpret", True, "ask for a clearer prompt with `chat`"),
-        ("interpret_model", "openai/m", "ask for a clearer prompt with `chat`"),
-    ],
-)
-async def test_an_argument_of_1x_that_is_gone_is_refused_by_name(name, value, why):
+async def test_an_argument_no_operation_has_is_not_passed_over():
     made = New("an answer")
     for operation in (made.branch.communicate, made.branch.operate, made.branch.ReAct):
-        with pytest.raises(TypeError, match=name) as refused:
-            await operation(instruction="one", **{name: value})
-        assert why in str(refused.value)
-    with pytest.raises(TypeError, match=name):
-        await anext(made.branch.ReActStream(instruction="one", **{name: value}))
+        with pytest.raises(TypeError, match="instruct: a backend given as the model"):
+            await operation(instruction="one", instruct={"instruction": "two"})
     assert made.sent == [] and len(made.branch.messages) == 0
-    assert await made.branch.operate(instruction="one", **{name: None}) == "an answer"
-
-
-async def test_react_shows_no_action_display():
-    with pytest.raises(
-        TypeError, match="ReAct.. no longer accepts 'verbose_action': 1.x did not use it"
-    ):
-        await New().branch.ReAct(instruction="one", verbose_action=True)
-    b = New(says("a"), DONE).branch
-    assert await b.ReAct(instruction="one", verbose_action=False) == "done"
 
 
 async def test_a_last_answer_the_store_did_not_take_stops_the_loop():
@@ -425,7 +392,7 @@ async def test_a_last_answer_the_store_did_not_take_stops_the_loop():
 
 async def test_the_rounds_are_given_as_they_come_and_the_answer_last():
     answers = [says("a", calls("add", a=1), more=True), says("b"), DONE]
-    given = {"tools": True, "include_token_usage_to_model": False}
+    given = {"tools": True}
     stream = New(*answers, tools=[add]).branch.ReActStream(instruction="one", **given)
     *rounds, last = [dumped(r) async for r in stream]
     assert [r["analysis"] for r in rounds] == ["a", "b"] and last == ANSWER
@@ -548,7 +515,7 @@ async def test_the_program_may_call_the_branch_between_two_rounds(way, timed):
         queues = {"asked": asyncio.Queue(), "answered": asyncio.Queue()}
         branch.metadata.update(queues)
         task = asyncio.create_task(worker())
-        rounds = branch.ReActStream(instruction="one", include_token_usage_to_model=False)
+        rounds = branch.ReActStream(instruction="one")
         got = []
         while True:
             # which on CPython 3.11 asks for the item in a task of its own

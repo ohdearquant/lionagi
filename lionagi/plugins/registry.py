@@ -143,7 +143,7 @@ def _tool_owners(plugins: Iterable[DiscoveredPlugin | PluginRecord]) -> dict[str
 def _shared_tool(tool_name: str, plugins: list[str]) -> str:
     return (
         f"tool {tool_name!r} is declared by multiple enabled plugins "
-        f"({', '.join(plugins)}) — disable one with plugins.<name>.enabled: false in the user settings"
+        f"({', '.join(plugins)}) — disable one with enabled = false under [plugins.<name>] in the user settings"
     )
 
 
@@ -202,8 +202,7 @@ def _build_snapshot() -> list[PluginRecord]:
         else:
             candidates[name] = d
 
-    # A tool is called by its bare name, so two that share one are refused. Agents and playbooks
-    # are asked for as `<plugin>/<name>` and may share theirs.
+    # A tool is called by its bare name, so two that share one are refused.
     collided: dict[str, str] = {}
     for tool_name, owners in _tool_owners(candidates.values()).items():
         if len(owners) > 1:
@@ -361,34 +360,6 @@ class PluginRegistry:
         return None
 
     @classmethod
-    def active_agent_profile_files(cls) -> dict[str, tuple[str, Path]]:
-        """``<plugin>/<name>`` -> (plugin name, absolute profile path), for
-        every ACTIVE plugin.
-        """
-        out: dict[str, tuple[str, Path]] = {}
-        active, _ = _fresh_active_plugins(cls._ensure_loaded())
-        for plugin_name, fresh in active.items():
-            assert fresh.manifest is not None
-            for rel in fresh.manifest.capabilities.agents:
-                stem = Path(rel).stem
-                out[f"{plugin_name}/{stem}"] = (plugin_name, fresh.bundle_dir / rel)
-        return out
-
-    @classmethod
-    def active_playbook_files(cls) -> dict[str, tuple[str, Path]]:
-        """``<plugin>/<name>`` -> (plugin name, absolute playbook path), for
-        every ACTIVE plugin.
-        """
-        out: dict[str, tuple[str, Path]] = {}
-        active, _ = _fresh_active_plugins(cls._ensure_loaded())
-        for plugin_name, fresh in active.items():
-            assert fresh.manifest is not None
-            for rel in fresh.manifest.capabilities.playbooks:
-                stem = Path(rel).stem.removesuffix(".playbook")
-                out[f"{plugin_name}/{stem}"] = (plugin_name, fresh.bundle_dir / rel)
-        return out
-
-    @classmethod
     def resolve_tool_target(cls, tool_name: str) -> ToolTarget | None:
         """ADR-0088 D3: ``ActionManager`` tool-name-resolution miss. Returns
         the target when exactly one live-eligible plugin declares *tool_name*,
@@ -452,16 +423,8 @@ class PluginRegistry:
                 owners = list(dict.fromkeys(others[tool_name]))
                 raise refused(_shared_tool(tool_name, [plugin_name, *owners]))
 
-        if any(target == provider.module for provider in manifest.capabilities.providers):
-            raise refused(
-                f"{target!r} of plugin {plugin_name!r} declares a provider, and lionagi 2 takes none from "
-                "a plugin: give the Branch a backend as its chat_model"
-            )
         if all(target != tool.target for tool in manifest.capabilities.tools):
-            raise refused(
-                f"target {target!r} is not declared by plugin {plugin_name!r}'s manifest "
-                "(only tool targets can be activated)"
-            )
+            raise refused(f"target {target!r} is not declared by plugin {plugin_name!r}'s manifest")
 
         module_path, attr = parse_tool_target(target)
         try:

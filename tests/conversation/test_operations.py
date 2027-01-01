@@ -170,13 +170,6 @@ async def test_a_model_given_by_name_is_found_before_anything_is_asked(name, arg
     assert made.sent == [] and len(made.branch.messages) == 0
 
 
-async def test_the_token_count_is_not_put_into_an_operations_request():
-    b = Branch(chat_model=echo)
-    with pytest.raises(TypeError, match="no longer accepts 'include_token_usage_to_model'"):
-        await b.communicate("one", include_token_usage_to_model=True)
-    assert len(b.messages) == 0
-
-
 async def test_an_answer_cut_at_the_output_limit_is_not_sent_to_be_written_again():
     made = New(Reply('{"name": "To', limited=True), Reply(JSON, limited=True))
     with pytest.raises(ValueError, match="stopped at its output token limit"):

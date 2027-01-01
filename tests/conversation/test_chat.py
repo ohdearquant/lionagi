@@ -525,13 +525,6 @@ async def test_a_backend_takes_no_options_from_a_chat():
     assert await b.chat("Hi") == "re: Hi"
 
 
-async def test_the_token_count_is_not_put_into_a_request():
-    b = Branch(chat_model=echo)
-    assert await b.chat("Hi", include_token_usage_to_model=False) == "re: Hi"
-    with pytest.raises(TypeError, match="no longer accepts 'include_token_usage_to_model'"):
-        await b.chat("Hi", include_token_usage_to_model=True)
-
-
 def test_an_argument_a_branch_does_not_have_is_refused():
     with pytest.raises(ValidationError, match="imodels"):
         Branch(chat_model=echo, imodels={})

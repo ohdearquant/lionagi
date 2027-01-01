@@ -23,15 +23,9 @@ _BUILTIN_MODULES = {
     "Branch": "lionagi.conversation.branch",
     "Session": "lionagi.conversation.session",
 }
-# What 1.x saved and 2.0.0 has no class for.
-_LEFT = frozenset(("Edge", "Graph", "Node"))
 
 _MALFORMED = "it is not a dotted class path or a class name"
 _BARE = "a bare name resolves only to a class of lionagi's own; give its dotted path"
-_GONE = (
-    "lionagi 2.0.0 has no such class; docs/migration/1.x-to-2.0.0-data.md in its repository "
-    "shows how to read a saved one with json"
-)
 _DOTTED = (
     "a class is found at the top of a module that is imported already, or whose package is allowed with "
     'lionagi.ln.register_type_prefix("mypkg."), the last dot included; if the class has moved, give its current path'
@@ -79,8 +73,6 @@ def get_class(class_name: str) -> type:
                 return getattr(_utils.import_module(_BUILTIN_MODULES[name]), name)
             except ImportError as e:
                 failed = e
-        if name in _LEFT:
-            raise ValueError(unfound + _GONE)
     if failed is None:
         raise ValueError(unfound + _BARE)
     why = _cut(str(failed.__cause__ or failed))

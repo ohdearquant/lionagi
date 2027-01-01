@@ -3,7 +3,7 @@
 """Plugin manifest schema: a declarative, pure-data description of a plugin bundle.
 
 Parsing a manifest imports nothing and executes nothing — every reference to
-bundle code (``target``/``module`` strings) is a bundle-relative path resolved
+bundle code (a ``target``) is a bundle-relative path resolved
 only when that specific capability is later activated. See ``registry.py`` for
 the two-stage discovery/activation split.
 """
@@ -19,11 +19,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 __all__ = (
     "Capabilities",
-    "HookCommand",
-    "HookMatcher",
     "ManifestError",
     "PluginManifest",
-    "ProviderCapability",
     "ToolCapability",
     "parse_manifest",
     "parse_tool_target",
@@ -170,55 +167,12 @@ class ToolCapability(BaseModel):
         return v
 
 
-class HookCommand(BaseModel):
-    """A single ``hooks_external`` command entry: an argv-list external command reference.
-
-    Declared here as pure data only — parsing a manifest never executes or
-    wires up the referenced command; that is a separate mechanism this
-    package does not implement.
-    """
-
-    model_config = ConfigDict(extra="forbid")
-
-    type: str = "command"
-    command: list[str]
-
-    @field_validator("command")
-    @classmethod
-    def _non_empty_argv(cls, v: list[str]) -> list[str]:
-        if not v:
-            raise ValueError("hook command argv must not be empty")
-        return v
-
-
-class HookMatcher(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    matcher: str
-    hooks: list[HookCommand]
-
-
-class ProviderCapability(BaseModel):
-    """``capabilities.providers[]`` — a bundle-relative provider module, which lionagi 1.x
-    imports. lionagi 2 reads the row, so one bundle serves both, and imports nothing for it."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    module: str
-
-
 class Capabilities(BaseModel):
-    """``capabilities`` table: tools, external hooks, agent profiles, playbooks,
-    providers — plus pack files as data."""
+    """``capabilities`` table: the tools."""
 
     model_config = ConfigDict(extra="forbid")
 
     tools: list[ToolCapability] = Field(default_factory=list)
-    hooks_external: dict[str, list[HookMatcher]] = Field(default_factory=dict)
-    agents: list[str] = Field(default_factory=list)
-    playbooks: list[str] = Field(default_factory=list)
-    providers: list[ProviderCapability] = Field(default_factory=list)
-    packs: list[str] = Field(default_factory=list)
 
 
 class PluginManifest(BaseModel):

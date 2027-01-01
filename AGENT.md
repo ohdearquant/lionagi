@@ -36,7 +36,6 @@ CI tests Python 3.11-3.14 on PRs into `main` and on `main`/`develop` pushes; oth
 - `lionagi/plugins/` — discovery and trust of plugins
 - `lionagi/ln/` — concurrency utils (alcall), fuzzy JSON, sentinels
 - `lionagi/testing/` — scripted models for tests without a provider
-- `lionagi/migration/` — converts data saved by 1.x
 - `li`, Studio, the agent layer and the providers of 1.x: on the `release/1.x` branch, with their tests, examples and guides. A fix to them is a pull request into that branch.
 - `tests/` — mirrors package structure
 - `benchmarks/` — micro-benchmark runners and baselines
@@ -46,7 +45,6 @@ CI tests Python 3.11-3.14 on PRs into `main` and on `main`/`develop` pushes; oth
 - No part of lionagi imports another in a circle, and only `conversation`, `operations` and `testing` import `conversation` or `operations` when they are loaded. `tests/test_imports.py` holds both.
 - `import lionagi` loads names on first use; `tests/test_imports.py` pins what it may load.
 - `Session.flow()`: multiple ops with the same `branch=` reference reuse the Branch without cloning.
-- An argument or a name that 1.x had and 2.0 does not is refused by name, never swallowed by `**kwargs`.
 
 When editing `conversation/` or `operations/`: preserve these contracts unless the task explicitly changes behavior with tests + docs.
 

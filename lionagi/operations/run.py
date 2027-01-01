@@ -51,7 +51,7 @@ from lionagi.runtime.actor import (
     Success,
 )
 
-from ._guards import refuse_form, refuse_removed
+from ._guards import refuse_form
 from .act import _act, _cut_off, _refused
 
 if TYPE_CHECKING:
@@ -115,7 +115,6 @@ def run(
     An order left with `Branch.control` is read before a message is given, a call is made and the model is
     asked. CANCEL ends the run there as closing it does, and BREAK raises `LoopBreak`."""
     options = dict(options or {})
-    refuse_removed("run", options)
     refuse_form(response_format, read=False)
     feed, offered = Feed(), _offered(branch, tools)
     model = branch.chat_model if chat_model is None else named(chat_model, made=True)

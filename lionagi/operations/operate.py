@@ -23,7 +23,7 @@ from ._forms import (
     request_class,
     response_class,
 )
-from ._guards import refuse_form, refuse_removed
+from ._guards import refuse_form
 from .act import CALL_PARAMS, act
 
 if TYPE_CHECKING:
@@ -72,7 +72,6 @@ async def operate(
 ) -> BaseModel | dict[str, Any] | str | None:
     """`Branch.operate`. `options` are those of the requests."""
     options = dict(options or {})
-    refuse_removed("operate", options)
     refuse_form(response_format, read=not skip_validation)
     model = named(chat_model, made=True) or branch.chat_model
     parser = named(parse_model, made=True) or model

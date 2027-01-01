@@ -4,15 +4,13 @@
 """What class saved data may become: a module is imported for a name only under an allowed prefix, and `from_dict`
 gives the class it is called on or one under it (ADR-0001 Amendment 1, ADR-0166)."""
 
-import re
 import sys
-from pathlib import Path
 from types import ModuleType
 from typing import ClassVar
 
 import pytest
 
-from lionagi import Branch, _class_registry
+from lionagi import Branch
 from lionagi._class_registry import get_class
 from lionagi.ln import _utils
 from lionagi.protocols.generic.element import Element
@@ -277,16 +275,3 @@ def test_a_long_name_is_cut(monkeypatch):
         with pytest.raises(ValueError, match="more characters]") as refused:
             Element.from_dict(_named(name))
         assert len(str(refused.value)) < 1000
-
-
-@pytest.mark.parametrize(
-    "name",
-    ["Node", *(f"lionagi.protocols.graph.{n.lower()}.{n}" for n in ("Node", "Edge", "Graph"))],
-)
-def test_a_saved_graph_class_is_refused_with_the_guide_named(name):
-    with pytest.raises(ValueError, match="has no such class") as refused:
-        Element.from_dict(_named(name))
-    [guide] = re.findall(r"docs/\S+\.md", str(refused.value))
-    told = (Path(__file__).parents[3] / guide).read_text(encoding="utf-8")
-    assert "saved `Graph`, `Edge` or `Node`" in told
-    assert not {*_class_registry._LEFT} & {*_class_registry._BUILTIN_MODULES}
