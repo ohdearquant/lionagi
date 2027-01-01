@@ -389,7 +389,10 @@ def _takes_mode(function: Callable[..., Any]) -> bool:
         parameters = inspect.signature(function).parameters
     except (TypeError, ValueError):
         return False
-    return "mode" in parameters or any(p.kind is p.VAR_KEYWORD for p in parameters.values())
+    return any(
+        p.kind is p.VAR_KEYWORD or (p.name == "mode" and p.kind is not p.POSITIONAL_ONLY)
+        for p in parameters.values()
+    )
 
 
 class _Projected(_Plain):
@@ -402,6 +405,8 @@ class _Projected(_Plain):
             return self._list(obj, depth)
         if isinstance(obj, Mapping):
             return self._dict(obj, depth)
+        if isinstance(obj, float) and not math.isfinite(obj):
+            raise _NonFiniteError
         if asked >= _MAX_DEPTH:
             raise TypeError("Recursion limit reached")
         return self.value(self._own(obj), depth, asked + 1)
@@ -417,9 +422,11 @@ class _Projected(_Plain):
                 continue
             function = getattr(method, "__func__", method)
             # the to_dict of `_Declared` itself would only do for a part what is done here for the whole
-            if name != "dict" and function is not _Declared.to_dict and _takes_mode(function):
-                return method(mode="json")
-            return method()
+            if name == "dict" or function is _Declared.to_dict:
+                return method()
+            # any other callable may have no hash, so only a function is remembered
+            takes_mode = _takes_mode if inspect.isfunction(function) else _takes_mode.__wrapped__
+            return method(mode="json") if takes_mode(function) else method()
         return self.default(obj)
 
 

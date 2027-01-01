@@ -246,7 +246,10 @@ def test_nested_serializer_exceptions_are_not_swallowed():
         value.to_dict(mode="json")
 
 
-@pytest.mark.parametrize("value", [float("inf"), float("-inf"), float("nan")])
+@pytest.mark.parametrize(
+    "value",
+    [float("inf"), float("-inf"), float("nan"), type("Metric", (float,), {})("nan")],
+)
 def test_json_projection_rejects_non_finite_numbers_instead_of_writing_null(value):
     projected = ProjectionDataClass(
         params=NestedParams(),
@@ -340,6 +343,31 @@ def test_plain_dataclass_keeps_field_projection_instead_of_claiming_substrate_se
     )
 
     assert value.to_dict(mode="json")["payload"] == {"path": "plain/value.json"}
+
+
+class _Unhashable:
+    __hash__ = None
+
+    def __call__(self, *, mode="python"):
+        return {"mode": mode}
+
+
+class _PositionalMode:
+    def to_dict(self, mode="legacy", /):
+        return {"mode": mode}
+
+
+class _CallableToDict:
+    to_dict = _Unhashable()
+
+
+@pytest.mark.parametrize(
+    ("part", "mode"), [(_PositionalMode(), "legacy"), (_CallableToDict(), "json")]
+)
+def test_a_part_is_told_the_mode_only_where_its_to_dict_takes_it_by_name(part, mode):
+    value = ProjectionDataClass(params=NestedParams(), payload=part)
+
+    assert value.to_dict(mode="json")["payload"] == {"mode": mode}
 
 
 def test_json_projection_rejects_cyclic_containers():
