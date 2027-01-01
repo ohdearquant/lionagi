@@ -5,7 +5,8 @@
 - **Implementation-status**: partial: steps 2 and 3 of D8 are done. `Messages` replaces `MessageManager` and the tools of a
   Branch stand alone without `ActionManager` (D3); `FunctionCalling` is a record and `Event` leaves (D3, D4); the messages
   between Branches leave (D5); `Pile` and `Progression` leave (D2, Amendment 2); what Python 3.11 has is used from
-  Python (Amendment 3); the logs of a Branch leave (Amendment 4); `httpx` is required (Amendment 5)
+  Python (Amendment 3); the logs of a Branch leave (Amendment 4); `httpx` is required (Amendment 5); a settings file of 1.x is not
+  read (Amendment 6)
 - **Area**: core-data-model
 - **Date**: 2026-12-27
 - **Relations**: amends
@@ -19,32 +20,17 @@ Its readers are the hooks, the notification commands and the child processes of 
 
 - 2.0 reads one settings file, the user's `settings.toml`. Only `lionagi.plugins` reads it, for which plugins are off and which are
   trusted. 1.x took neither from a project's file.
-- A project's `.lionagi/settings.yaml` or `.lionagi/settings.toml` is never passed over in silence. When plugins are looked up, a
-  warning names the file, once in a process, and says where a plugin is turned off now.
-- The project directories a user trusted in 1.x stay recorded. The converter carries the records over, and nothing deletes them.
 - `load_settings`, `settings_layers`, `load_project_settings_layer` and `find_project_settings_file` leave with the layer, and with
   them the other names of `lionagi.settings` that served it. Each has a row in the guide.
 
-It also says when the second row of D7's table applies. 2.0 stops at a `settings.yaml` that is alone when it needs the file, which is
-when a plugin with a valid `plugin.toml` is installed. A program without one uses nothing in it, and would otherwise fail at its first tool call on every
-machine that has the file. Where 2.0 stops, the error ends the operation whose tool call asked, and is not given to the model as
-the answer of a tool.
-
-PyYAML reads the old file, and 2.0 does not install it. The converter says so when it is missing.
-
-Required checks, besides D7's:
-
-- A project's settings file that turns a plugin off: the warning names it, and the plugin is on.
-- A 1.x settings file alone, without a plugin: a tool call works. With one: `act`, `operate` and `run` end with the error, and no
-  message holds it.
-- A plugin trusted by 1.x, with the hashes 1.x recorded, is trusted once both files are converted.
+What this amendment said of a YAML file and of a converter for it is replaced by Amendment 6.
 
 ## Amendment 2 (2026-12-28): the collections are Python's own types
 
 D2's open rows are answered with form A. `Pile` and `Progression` leave lionagi 2.0 and stay in 1.x. They are not in
 2.0.0b1.
 
-- `branch.messages`, `branch.logs` and `session.branches` are tuples, `branch.progression` is a tuple of ids, and a graph keeps
+- `branch.messages` and `session.branches` are tuples, `branch.progression` is a tuple of ids, and a graph keeps
   its nodes and edges in dictionaries by id, as form A says. Adding and removing go through `branch.msgs`, and a Branch of a
   Session is found with `session.get_branch`.
 - What 1.x saved still loads: the saved form of a `Pile` is read by a function, without the class.
@@ -73,7 +59,7 @@ and so does one that nothing in lionagi calls now that `Pile` is gone.
   The hashes recorded for trusted plugins stay the same.
 - `async_synchronized`, `union_members`, `is_union_type`, and the filters of `lionagi.ln.types` with `Spec.q`, leave.
 - `lionagi/_toml.py` leaves. `tomllib` reads TOML and does not write it, so a writer is still needed to record a trusted plugin.
-  The data converter has the same one, and that one is used.
+  It is `lionagi/plugins/_toml.py`.
 
 Required checks, besides D6's:
 
@@ -129,6 +115,23 @@ Required checks:
 - An answer that is sent slowly is cut at the time limit of the request, in its headers and in its body.
 - A redirect is a failed attempt, and the key goes to no other address.
 
+## Amendment 6 (2027-01-01): a settings file of 1.x is not read
+
+This comes from the maintainer's request of 2027-01-01 to remove the constraints this project had set for itself. What takes their place
+is the project's own choice. Amendment 1 and D7 had 2.0 stop at a `settings.yaml` that stands alone, warn of a project's settings
+file, and bring a converter that carried the trusted plugins over. No failure had asked for any of it. The cost was a converter inside
+the package, and a search for files that 2.0 has no use for.
+
+- 2.0 reads the user's `settings.toml` and looks for no other settings file. It does not say so when a `settings.yaml` is there.
+- **Nothing runs because of that.** A plugin needs a `plugin.toml`, which 1.x does not read, and runs once its user trusts it in 2.0. What 1.x
+  recorded of it, trusted or turned off, has no effect.
+- The user writes `settings.toml` by hand, or has it written by trusting a plugin. The guide to stored data says so.
+
+Two statements about imports are corrected with it: the runtime, the backends and the tools do use helpers of `lionagi.ln`.
+
+- **Violated when**: a plugin that only a `settings.yaml` names as trusted is used.
+- **Tests**: `tests/plugins/test_trust.py`.
+
 ## Context
 
 The runtime of lionagi 2 (`lionagi/runtime`) imports nothing of the older packages. `Branch`, `Session`, the operations and
@@ -172,7 +175,7 @@ migration guide. This record is the decision.
 | Dependencies | D7: `httpx`, `pydantic` and `tiktoken` |
 | Order | D8: four steps, each a pull request into a beta |
 
-Out of scope: the runtime, the backends and the handlers. They import nothing of the three packages.
+Out of scope: the runtime, the backends and the handlers. Of the three packages they import helpers of `lionagi.ln` alone.
 
 ## Decision
 
@@ -204,7 +207,7 @@ The message classes stay: which kind of message it is, its content and how a mod
 
 `Pile` and `Progression` are collections: a dictionary by id with an order, and a list of ids. Two forms are possible.
 
-- **Form A, recommended: Python's own types.** `branch.messages` and `branch.logs` are tuples, `session.branches` too,
+- **Form A, recommended: Python's own types.** `branch.messages` is a tuple, `session.branches` too,
   `branch.progression` is a tuple of ids, and a graph keeps its nodes and edges in dictionaries by id. `Pile` and `Progression`
   leave. A tuple and not a list, because a program that still appends to it then gets an error, where a list would take the
   message and the Branch would never see it.
@@ -331,18 +334,9 @@ gives for it, and bytes as base64 text. The rest of the document keeps its form,
 prompt into JSON, and a tool result reads the same alone and among others. For `json_dumps` the output of `orjson` is the
 reference. Where `json` cannot give it, the check below puts the difference in the guide.
 
-The settings file is the one change here that a user has to act on. 1.x reads `settings.yaml` in the same directory and may be
-installed on the same machine, so 2.0 reads `settings.toml` beside it and never changes the YAML file:
-
-| In the directory | 2.0 |
-| --- | --- |
-| `settings.toml`, with or without a YAML file | reads the TOML file |
-| `settings.yaml` alone | stops with an error that names the file and the command of the data converter that writes the TOML |
-| neither | has the defaults |
-
-It stops because the file also holds which plugins and which project directories the user trusts. Going on without it would
-read as if nothing had been decided. The converter carries those records over unchanged. `tomllib` reads and does not write, so
-the function that records a trusted plugin gets a small writer for the shapes the file has.
+1.x reads `settings.yaml` in the same directory and may be installed on the same machine, so 2.0 reads `settings.toml` beside it, and
+neither reads nor changes the YAML file (Amendment 6). Without a `settings.toml` it has the defaults. `tomllib` reads and does not
+write, so the function that records a trusted plugin gets a small writer for the shapes the file has.
 
 ### D8: order
 
@@ -369,9 +363,8 @@ Each step is in a beta before the final 2.0.0.
   non-Latin text. A part with a shape the writer does not know comes out as the text
   `json_dumps` gives for it, and bytes as base64, with the rest of the document unchanged.
 - An installation without extras runs a chat, a tool call and a flow, and imports none of the packages that left.
-- `settings.yaml` alone, `settings.toml` alone, both and neither: each does what D7 says, and a plugin trusted in the YAML file is
-  trusted after the conversion and at no time before it.
-- No module under `lionagi/runtime`, `lionagi/backends` or `lionagi/handlers` imports one of the three packages.
+- A plugin trusted in a `settings.yaml` is not trusted in 2.0 (Amendment 6).
+- No module under `lionagi/runtime`, `lionagi/backends` or `lionagi/handlers` imports `lionagi.protocols` or `lionagi.libs`.
 
 ## Consequences
 

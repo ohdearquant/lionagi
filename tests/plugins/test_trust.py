@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import shutil
 
 import pytest
@@ -43,6 +44,14 @@ def test_trust_is_recorded_in_the_settings_of_the_user(write_plugin, plugin_home
     assert record["targets"] == {
         "tools/t.py": hashlib.sha256((bundle / "tools/t.py").read_bytes()).hexdigest()
     }
+
+
+def test_what_1x_trusted_is_not_trusted(write_plugin, plugin_home):
+    trust(write(write_plugin))
+    record = {"trusted_plugins": read_trusted_plugins()}
+    (plugin_home / ".lionagi/settings.toml").unlink()
+    (plugin_home / ".lionagi/settings.yaml").write_text(json.dumps(record))  # YAML takes JSON
+    assert _trust_state() is TrustState.UNTRUSTED
 
 
 @pytest.mark.parametrize("change", CHANGES.values(), ids=CHANGES)
