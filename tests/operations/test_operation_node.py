@@ -36,7 +36,7 @@ async def fails():
 
 def _session(*functions, **named):
     session = Session()
-    for name, function in {f.__name__: f for f in functions}.items() | named.items():
+    for name, function in [(f.__name__, f) for f in functions] + [*named.items()]:
         session.register_operation(name, function)
     return session
 
