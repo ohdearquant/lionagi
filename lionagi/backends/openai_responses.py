@@ -21,7 +21,7 @@ from lionagi.runtime.record import Image
 
 from ._transport import _extra
 from .credentials import CredentialProvider, Environment
-from .openrouter import ChatCompletions, _post_by, _refuse_set, _roled
+from .openrouter import ChatCompletions, _post, _refuse_set, _roled
 
 __all__ = ("URL", "OpenAIResponses")
 
@@ -60,10 +60,8 @@ class OpenAIResponses(ChatCompletions):
             body["reasoning"] = self.reasoning
         return body | (self.extra or {})
 
-    def _send(
-        self, by: float | None, payload: bytes, key: str | None, timeout: float
-    ) -> dict | None:
-        return _post_by(by, payload, key, timeout, URL, False, read=_completion)
+    async def _send(self, payload: bytes, key: str | None) -> dict:
+        return await _post(payload, key, self.timeout, URL, False, read=_completion)
 
 
 def _part(part: str | Image) -> dict:

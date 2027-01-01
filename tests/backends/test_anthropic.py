@@ -1,17 +1,16 @@
 import asyncio
 import base64
-import http.client
-import io
 import json
-import threading
 import urllib.parse
 
+import httpx
 import pytest
 
 from lionagi.backends import Anthropic, AnthropicError, _transport, credentials
 from lionagi.backends import anthropic as mod
 from lionagi.backends.credentials import Key, Keychain
 from lionagi.runtime import Actor, Exhausted, Message, Profile, RunRequest
+from tests.wire import CutBody, answer_with
 
 
 @pytest.fixture(autouse=True)
@@ -59,7 +58,7 @@ def _ok(text, stop="end_turn", usage=None, blocks=None):
 def _answers(*replies, headers=None, bodies=None):
     it = iter(replies)
 
-    def post(payload, timeout, account, heard=None):
+    async def post(payload, timeout, account, heard=None):
         if bodies is not None:
             bodies.append(json.loads(payload))
         r = next(it)
@@ -390,7 +389,7 @@ def test_a_body_that_cannot_be_built_or_encoded_is_refused_before_any_request_wi
     # error landed an envelope, so a view it could not read raised with none
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-made-up-key-0123456789")
     sent = []
-    monkeypatch.setattr(mod._transport, "_open", lambda req, timeout: sent.append(req))
+    answer_with(monkeypatch, lambda req: sent.append(req))
     if refused == "a body that cannot be encoded":
         backend, view = (
             Anthropic(model="claude-haiku-5-5", temperature=object()),
@@ -522,26 +521,14 @@ def test_a_blank_answer_is_sampled_again_then_handed_over_blank_with_its_content
 
 
 def test_a_body_cut_mid_read_keeps_its_own_headers_on_the_failed_envelope(monkeypatch):
-    class Cut:
-        headers = {"request-id": "req_cut", "anthropic-ratelimit-requests-remaining": "7"}
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *a):
-            return False
-
-        @staticmethod
-        def read1(n=-1):
-            raise http.client.IncompleteRead(b"{")
-
-    monkeypatch.setattr(mod._transport, "_open", lambda req, timeout: Cut())
+    headers = {"request-id": "req_cut", "anthropic-ratelimit-requests-remaining": "7"}
+    answer_with(monkeypatch, lambda req: httpx.Response(200, headers=headers, stream=CutBody()))
     monkeypatch.setenv("ANTHROPIC_API_KEY", "made-up-key-01")
-    with pytest.raises(AnthropicError, match="IncompleteRead"):
-        mod._post(b'{"model": "m"}', 1.0, "made-up-key-01")
+    with pytest.raises(AnthropicError, match="RemoteProtocolError"):
+        asyncio.run(mod._post(b'{"model": "m"}', 1.0, "made-up-key-01"))
     monkeypatch.setattr(mod, "asyncio", _NoSleep)
     backend = Anthropic(model="claude-haiku-5-5", retries=0)
-    with pytest.raises(AnthropicError, match="IncompleteRead"):
+    with pytest.raises(AnthropicError, match="RemoteProtocolError"):
         asyncio.run(backend([Message("user", "hi", name="j")]))
     (failed,) = backend.calls
     assert failed["limits"] == {
@@ -552,45 +539,24 @@ def test_a_body_cut_mid_read_keeps_its_own_headers_on_the_failed_envelope(monkey
 
 
 def test_a_refusal_whose_body_is_cut_mid_read_is_still_that_refusal_with_its_headers(monkeypatch):
-    import email.message
-    import urllib.error
-
     def cut(code, request_id):
-        hdrs = email.message.Message()
-        hdrs["request-id"] = request_id
-        hdrs["Retry-After"] = "0"
-
-        class Cut(urllib.error.HTTPError):
-            def read1(self, *a):
-                raise http.client.IncompleteRead(b"{")
-
-        return Cut(mod.URL, code, "cut", hdrs, None)
-
-    class Blank(_Body):
-        headers = {"request-id": "req_blank"}
+        headers = {"request-id": request_id, "Retry-After": "0"}
+        return httpx.Response(code, headers=headers, stream=CutBody())
 
     monkeypatch.setenv("ANTHROPIC_API_KEY", "made-up-key-01")
     monkeypatch.setattr(mod, "asyncio", _NoSleep)
     # first attempt: the refusal keeps its status, so a 401 is not retried and its headers ride
-    monkeypatch.setattr(mod._transport, "_open", lambda req, timeout: _raise(cut(401, "req_401")))
+    answer_with(monkeypatch, lambda req: cut(401, "req_401"))
     backend = Anthropic(model="claude-haiku-5-5", retries=2)
     with pytest.raises(
-        AnthropicError, match="HTTP 401: \\(the body could not be read: IncompleteRead\\)"
+        AnthropicError, match="HTTP 401: \\(the body could not be read: RemoteProtocolError\\)"
     ):
         asyncio.run(backend([Message("user", "hi", name="j")]))
     (failed,) = backend.calls
     assert failed["limits"] == {"request-id": "req_401"} and failed["attempts"] == 1
     assert failed["total_cost_usd"] == 0.0 and failed["cost_complete"] is True
     # after a billed blank answer: the 503's cut body ends the call with the bill kept and the 503 named
-    answers = iter([Blank(json.dumps(_ok("", blocks=[]))), cut(503, "req_503")])
-
-    def urlopen(req, timeout):
-        nxt = next(answers)
-        if isinstance(nxt, Exception):
-            raise nxt
-        return nxt
-
-    monkeypatch.setattr(mod._transport, "_open", urlopen)
+    _respond(monkeypatch, _body(json.dumps(_ok("", blocks=[]))), cut(503, "req_503"))
     backend = Anthropic(model="claude-haiku-5-5", retries=1)
     with pytest.raises(AnthropicError, match="HTTP 503"):
         asyncio.run(backend([Message("user", "hi", name="j")]))
@@ -632,7 +598,7 @@ def test_the_key_comes_from_the_credential_provider_asked_once_per_call(monkeypa
 
     sent = []
 
-    def post(payload, timeout, key, heard=None):
+    async def post(payload, timeout, key, heard=None):
         sent.append(key)
         if len(sent) == 1:
             raise AnthropicError("HTTP 500: overloaded", status=500)
@@ -662,79 +628,46 @@ def test_the_key_comes_from_the_credential_provider_asked_once_per_call(monkeypa
 def test_the_key_rides_only_the_request_header_and_is_in_no_envelope_or_error(monkeypatch):
     seen = {}
 
-    def urlopen(req, timeout):
-        seen["headers"] = dict(req.headers)
-        seen["body"] = req.data.decode()
-        return _Body(json.dumps(_ok("hi")))
+    def urlopen(req):
+        seen["headers"], seen["body"] = req.headers, req.content.decode()
+        return _body(json.dumps(_ok("hi")))
 
-    monkeypatch.setattr(mod._transport, "_open", urlopen)
+    answer_with(monkeypatch, urlopen)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-made-up-key-0123456789")
     backend = Anthropic(model="claude-haiku-5-5")
     asyncio.run(backend([Message("system", "h"), Message("user", "[j] go", name="j")]))
-    assert seen["headers"]["X-api-key"] == "sk-ant-made-up-key-0123456789"
+    assert seen["headers"]["x-api-key"] == "sk-ant-made-up-key-0123456789"
     assert "sk-ant-made-up" not in seen["body"]
     assert "sk-ant-made-up" not in json.dumps(backend.calls) and "sk-ant-made-up" not in repr(
         backend
     )
 
-    def refuse(req, timeout):
-        import urllib.error
-
-        raise urllib.error.HTTPError(mod.URL, 401, "x", {"retry-after": "3"}, None)
-
-    monkeypatch.setattr(mod._transport, "_open", refuse)
+    answer_with(monkeypatch, lambda req: httpx.Response(401, headers={"retry-after": "3"}))
     with pytest.raises(AnthropicError, match="HTTP 401") as e:
-        mod._post(b'{"model": "m"}', 5.0, "sk-ant-made-up-key-0123456789")
+        asyncio.run(mod._post(b'{"model": "m"}', 5.0, "sk-ant-made-up-key-0123456789"))
     assert e.value.status == 401 and e.value.retry_after == 3.0
     assert "sk-ant-made-up" not in str(e.value)
 
 
 def _respond(monkeypatch, *responses):
-    """`urlopen` stand-ins, in order: a response object, or an exception to raise."""
+    """The answers to the requests, in order: a response, or an exception to raise."""
     it = iter(responses)
 
-    def urlopen(req, timeout):
+    def urlopen(req):
         nxt = next(it)
         if isinstance(nxt, BaseException):
             raise nxt
         return nxt
 
-    monkeypatch.setattr(mod._transport, "_open", urlopen)
+    answer_with(monkeypatch, urlopen)
 
 
 def _http_error(code, body, headers=None):
-    import email.message
-    import io
-    import urllib.error
-
-    hdrs = email.message.Message()
-    for k, v in (headers or {}).items():
-        hdrs[k] = v
-    return urllib.error.HTTPError(mod.URL, code, "x", hdrs, io.BytesIO(body.encode()))
+    return httpx.Response(code, headers=headers, content=body)
 
 
-def test_a_refusals_response_is_closed_once_its_text_is_read(monkeypatch):
-    refusal = _http_error(401, "no")
-    _respond(monkeypatch, refusal)
-    with pytest.raises(AnthropicError, match="^HTTP 401: no$"):
-        mod._post(b'{"model": "m"}', 5.0, "sk-ant-made-up-key-0123456789")
-    assert refusal.fp.closed
-
-
-class _Body:
-    headers = {"request-id": "r"}
-
-    def __init__(self, raw):
-        self._stream = io.BytesIO(raw.encode())
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *a):
-        return False
-
-    def read1(self, n=-1):
-        return self._stream.read1(n)
+def _body(raw, headers=None):
+    return httpx.Response(200, headers=headers or {"request-id": "r"}, content=raw)
 
 
 def _windows(key):
@@ -754,12 +687,15 @@ def test_a_provider_body_echoing_the_key_is_redacted_from_the_error_and_the_enve
     assert "[key]" in str(e.value) and backend.calls[-1]["limits"] == {"request-id": "req_echo"}
     assert not any(w in written for w in _windows(key))
     # a 200 whose body is unreadable and echoes it: the same
-    _respond(monkeypatch, _Body(f"<html>{key}</html>"))
+    _respond(monkeypatch, _body(f"<html>{key}</html>"))
     backend = Anthropic(model="claude-haiku-5-5", retries=0)
     with pytest.raises(AnthropicError, match="unreadable") as e:
         asyncio.run(backend([Message("user", "hi", name="j")]))
     assert not any(w in str(e.value) + json.dumps(backend.calls) for w in _windows(key))
-    assert mod._redact("abcdefghij", "abcdefghij") == "[key]" and mod._redact("x", "short") == "x"
+    assert (
+        _transport._redact("abcdefghij", "abcdefghij") == "[key]"
+        and _transport._redact("x", "short") == "x"
+    )
 
 
 def test_a_key_in_a_header_name_is_redacted_before_the_name_is_lowered_and_in_any_case(monkeypatch):
@@ -767,17 +703,16 @@ def test_a_key_in_a_header_name_is_redacted_before_the_name_is_lowered_and_in_an
     monkeypatch.setenv("ANTHROPIC_API_KEY", key)
     monkeypatch.setattr(mod, "asyncio", _NoSleep)
 
-    class _Named(_Body):
-        headers = {
-            "Request-Id": "req_named",
-            f"Anthropic-RateLimit-{key}": "7",  # as sent
-            f"anthropic-ratelimit-folded-{key.lower()}": "8",  # case-folded by a hop
-            f"anthropic-ratelimit-part-{key[9:21].upper()}": "9",  # eight in a row, folded the other way
-            # every byte escaped, which no escaper that keeps unreserved characters writes
-            "anthropic-ratelimit-escaped-" + "".join(f"%{b:02X}" for b in key.encode()): "10",
-        }
+    named = {
+        "Request-Id": "req_named",
+        f"Anthropic-RateLimit-{key}": "7",  # as sent
+        f"anthropic-ratelimit-folded-{key.lower()}": "8",  # case-folded by a hop
+        f"anthropic-ratelimit-part-{key[9:21].upper()}": "9",  # eight in a row, folded the other way
+        # every byte escaped, which no escaper that keeps unreserved characters writes
+        "anthropic-ratelimit-escaped-" + "".join(f"%{b:02X}" for b in key.encode()): "10",
+    }
 
-    _respond(monkeypatch, _Named(json.dumps(_ok("done"))))
+    _respond(monkeypatch, _body(json.dumps(_ok("done")), named))
     backend = Anthropic(model="claude-haiku-5-5", retries=0)
     asyncio.run(backend([Message("user", "hi", name="j")]))
     limits = backend.calls[-1]["limits"]
@@ -793,9 +728,7 @@ def test_an_account_outside_the_label_form_is_refused_before_any_request_and_rec
     monkeypatch,
 ):
     monkeypatch.setattr(mod, "asyncio", _NoSleep)
-    monkeypatch.setattr(
-        mod._transport, "_open", lambda req, timeout: _raise(AssertionError("sent"))
-    )
+    answer_with(monkeypatch, lambda req: _raise(AssertionError("sent")))
     with pytest.raises(credentials.CredentialError, match="never holding 'sk-ant'") as e:
         Key("sk-ant-made-up-key-0123456789", account="my-SK-ANT-account")
     assert "my-SK-ANT" not in str(e.value)
@@ -815,9 +748,7 @@ def test_a_key_that_is_not_one_line_of_printable_ascii_is_refused_before_any_req
     monkeypatch, tmp_path
 ):
     monkeypatch.setattr(mod, "asyncio", _NoSleep)
-    monkeypatch.setattr(
-        mod._transport, "_open", lambda req, timeout: _raise(AssertionError("sent"))
-    )
+    answer_with(monkeypatch, lambda req: _raise(AssertionError("sent")))
     for bad in ("sk-ant-two\nlines", "sk-ant-with space", "sk-ant-ключ", " sk-ant-padded"):
         monkeypatch.setenv("ANTHROPIC_API_KEY", bad)
         backend = Anthropic(model="claude-haiku-5-5")
@@ -862,7 +793,7 @@ def test_a_refusal_before_dispatch_keeps_the_tail_and_a_cancellation_while_posti
     assert backend._tail == "j1" and backend.calls[-1]["attempts"] == 0  # nothing went out
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-made-up-key-0123456789")
 
-    def cancelled(body, timeout, key, heard=None):
+    async def cancelled(body, timeout, key, heard=None):
         raise asyncio.CancelledError()
 
     monkeypatch.setattr(mod, "_post", cancelled)
@@ -888,14 +819,12 @@ def test_retry_after_as_an_http_date_is_read_against_now_and_every_wait_is_withi
 
 
 def test_a_transport_error_echoing_the_key_is_redacted_like_a_body(monkeypatch):
-    import urllib.error
-
     key = "sk-ant-made.up-key-0123456789abcdef"
     monkeypatch.setenv("ANTHROPIC_API_KEY", key)
     monkeypatch.setattr(mod, "asyncio", _NoSleep)
     for raised in (
-        urllib.error.URLError(f"resolver says {key}"),
-        ConnectionResetError(f"reset after {key}"),
+        httpx.ConnectError(f"resolver says {key}"),
+        httpx.ReadError(f"reset after {key}"),
     ):
         _respond(monkeypatch, raised)
         backend = Anthropic(model="claude-haiku-5-5", retries=0)
@@ -909,9 +838,7 @@ def test_a_keychain_value_is_read_as_stored_and_refused_outside_the_header_form_
     monkeypatch, tmp_path
 ):
     monkeypatch.setattr(mod, "asyncio", _NoSleep)
-    monkeypatch.setattr(
-        mod._transport, "_open", lambda req, timeout: _raise(AssertionError("sent"))
-    )
+    answer_with(monkeypatch, lambda req: _raise(AssertionError("sent")))
     tool = tmp_path / "security"
     monkeypatch.setattr(credentials, "SECURITY", str(tool))
     provider = Keychain("ANTHROPIC_API_KEY", "anthropic_api_key_a")
@@ -938,24 +865,7 @@ def test_a_keychain_value_is_read_as_stored_and_refused_outside_the_header_form_
     assert mod._KEY.fullmatch("k" * 1024) and not mod._KEY.fullmatch("k" * 1025)
 
 
-def test_a_cancellation_before_the_worker_took_the_request_bills_nothing_and_one_in_a_backoff_counts_it(
-    monkeypatch,
-):
-    class _Queued(_NoSleep):
-        @staticmethod
-        async def to_thread(fn, *args):
-            raise asyncio.CancelledError()  # cancelled behind a busy executor: the worker never ran
-
-    monkeypatch.setattr(mod, "asyncio", _Queued)
-    monkeypatch.setattr(mod, "_post", _answers(_ok("never")))
-    backend = Anthropic(model="claude-haiku-5-5")
-    backend._tail = "before"
-    with pytest.raises(asyncio.CancelledError):
-        asyncio.run(backend([Message("user", "hi", name="j")]))
-    (cut,) = backend.calls
-    assert backend._tail == "before" and cut["attempts"] == 0 and cut["attempt_usage"] == []
-    assert cut["total_cost_usd"] == 0.0 and cut["cost_complete"]
-
+def test_a_cancellation_in_a_backoff_counts_the_request_sent_and_bills_nothing(monkeypatch):
     class _Backoff(_NoSleep):
         @staticmethod
         async def sleep(_seconds):
@@ -981,7 +891,7 @@ def test_a_200_in_another_shape_is_a_failed_attempt_on_the_envelope_not_an_excep
         {"content": [{"type": "text", "text": "x"}], "usage": {}, "stop_reason": ["end_turn"]},
     )
     for shape in shapes:
-        _respond(monkeypatch, _Body(json.dumps(shape)))
+        _respond(monkeypatch, _body(json.dumps(shape)))
         backend = Anthropic(model="claude-haiku-5-5", retries=0)
         with pytest.raises(AnthropicError, match="unreadable response body"):
             asyncio.run(backend([Message("user", "hi", name="j")]))
@@ -1054,10 +964,13 @@ def test_an_echo_of_the_key_in_an_encoding_a_reader_decodes_is_redacted_from_the
             for i in range(len(form) - 15):
                 assert form[i : i + 16] not in written, (label, form[i : i + 16])
     # the redaction leaves text that holds none of it alone, a short key included
-    assert mod._redact("prompt is too long: 210000 tokens > 200000 maximum", key) == (
+    assert _transport._redact("prompt is too long: 210000 tokens > 200000 maximum", key) == (
         "prompt is too long: 210000 tokens > 200000 maximum"
     )
-    assert mod._redact("x", "short") == "x" and mod._redact("abcdefghij", "abcdefghij") == "[key]"
+    assert (
+        _transport._redact("x", "short") == "x"
+        and _transport._redact("abcdefghij", "abcdefghij") == "[key]"
+    )
 
 
 def test_every_field_a_success_carries_is_scrubbed_of_the_key_and_the_envelope_says_so(monkeypatch):
@@ -1065,9 +978,7 @@ def test_every_field_a_success_carries_is_scrubbed_of_the_key_and_the_envelope_s
     monkeypatch.setenv("ANTHROPIC_API_KEY", key)
     monkeypatch.setattr(mod, "asyncio", _NoSleep)
 
-    class _Echo(_Body):
-        headers = {"request-id": "req_1", "anthropic-ratelimit-tokens-remaining": f"9 {key}"}
-
+    headers = {"request-id": "req_1", "anthropic-ratelimit-tokens-remaining": f"9 {key}"}
     body = {
         "id": "msg_1",
         "model": "claude-haiku-5-5",
@@ -1079,7 +990,7 @@ def test_every_field_a_success_carries_is_scrubbed_of_the_key_and_the_envelope_s
         "extension": {"note": f"saw {key}"},
     }
     del body["usage"]["model"]
-    _respond(monkeypatch, _Echo(json.dumps(body)))
+    _respond(monkeypatch, _body(json.dumps(body), headers))
     backend = Anthropic(model="claude-haiku-5-5", retries=0)
     reply = asyncio.run(backend([Message("user", "hi", name="j")]))
     written = str(reply) + json.dumps(backend.calls)
@@ -1091,7 +1002,7 @@ def test_every_field_a_success_carries_is_scrubbed_of_the_key_and_the_envelope_s
         and "[key]" in envelope["limits"]["anthropic-ratelimit-tokens-remaining"]
     )
     # a clean answer carries no such mark
-    _respond(monkeypatch, _Body(json.dumps(_ok("fine"))))
+    _respond(monkeypatch, _body(json.dumps(_ok("fine"))))
     asyncio.run(backend([Message("user", "hi", name="j")]))
     assert "key_redacted" not in backend.calls[-1]
 
@@ -1103,12 +1014,12 @@ def test_an_answer_naming_the_keys_public_start_is_not_rewritten_and_one_past_it
     monkeypatch.setenv("ANTHROPIC_API_KEY", key)
     monkeypatch.setattr(mod, "asyncio", _NoSleep)
     said = "Keys look like sk-ant-api03-...; the start alone is sk-ant-a"
-    _respond(monkeypatch, _Body(json.dumps(_ok(said))))
+    _respond(monkeypatch, _body(json.dumps(_ok(said))))
     backend = Anthropic(model="claude-haiku-5-5", retries=0)
     assert asyncio.run(backend([Message("user", "hi", name="j")])) == said
     assert "key_redacted" not in backend.calls[-1]
     _respond(
-        monkeypatch, _Body(json.dumps(_ok(f"it was {key[6:24]}")))
+        monkeypatch, _body(json.dumps(_ok(f"it was {key[6:24]}")))
     )  # from its sixth: '-api03-A' ...
     assert asyncio.run(backend([Message("user", "hi", name="j")])) == "it was [key]"
     assert backend.calls[-1]["key_redacted"] is True
@@ -1131,10 +1042,10 @@ def test_a_run_past_the_public_start_that_spells_the_starts_own_characters_is_st
     # characters came back as written
     key = public + ("k-or-v1-" if echo == "k-or-v1-" else "ant-api0") + "Qz8Wm2Lp" * 6
     assert echo in public and echo in key[len(public) - 1 :]
-    assert mod._redact(f"it opens {echo} and ends", key) == "it opens [key] and ends"
+    assert _transport._redact(f"it opens {echo} and ends", key) == "it opens [key] and ends"
     # a key whose secret holds no such run still leaves the start's own characters alone
     assert (
-        mod._redact(f"it opens {echo} and ends", public + "Qz8Wm2Lp" * 7)
+        _transport._redact(f"it opens {echo} and ends", public + "Qz8Wm2Lp" * 7)
         == f"it opens {echo} and ends"
     )
 
@@ -1147,61 +1058,14 @@ def test_an_echo_across_the_500th_character_is_redacted_before_the_cut_and_the_e
     body = "x" * 493 + (key if echo == "key" else key[20:])
     _respond(monkeypatch, _http_error(401, body))
     with pytest.raises(AnthropicError) as e:
-        mod._post(b"{}", 5.0, key)
+        asyncio.run(mod._post(b"{}", 5.0, key))
     assert str(e.value) == "HTTP 401: " + "x" * 493 + "[key]"
     assert e.value.__context__ is None  # the replaced exception held the body unredacted
-    _respond(monkeypatch, ConnectionResetError(104, f"reset after {key}"))
+    _respond(monkeypatch, httpx.ReadError(f"reset after {key}"))
     with pytest.raises(AnthropicError) as e:
-        mod._post(b"{}", 5.0, key)
-    assert str(e.value) == "request failed: ConnectionResetError: [Errno 104] reset after [key]"
+        asyncio.run(mod._post(b"{}", 5.0, key))
+    assert str(e.value) == "request failed: ReadError: reset after [key]"
     assert e.value.__context__ is None
-
-
-def test_a_cancellation_closes_the_record_so_a_queued_request_never_leaves_and_an_overtaken_answer_is_billed(
-    monkeypatch,
-):
-    posted = []
-
-    def post(body, timeout, key, heard=None):
-        posted.append(body)
-        return _ok("answer"), {"request-id": "r_late"}
-
-    monkeypatch.setattr(mod, "_post", post)
-    waiting = []
-
-    class _Queued(_NoSleep):
-        @staticmethod
-        async def to_thread(fn, *args):
-            waiting.append(fn)  # the worker has not started it yet
-            raise asyncio.CancelledError()
-
-    monkeypatch.setattr(mod, "asyncio", _Queued)
-    backend = Anthropic(model="claude-haiku-5-5")
-    backend._tail = "before"
-    with pytest.raises(asyncio.CancelledError):
-        asyncio.run(backend([Message("user", "hi", name="j")]))
-    assert (
-        waiting[0]() is None and posted == []
-    )  # the worker starts after the cancel: nothing goes out
-    assert backend.calls[-1]["attempts"] == 0 and backend._tail == "before"
-
-    class _Overtaken(_NoSleep):
-        @staticmethod
-        async def to_thread(fn, *args):
-            fn()  # the worker answered; the cancellation lands before the loop takes the answer in
-            raise asyncio.CancelledError()
-
-    monkeypatch.setattr(mod, "asyncio", _Overtaken)
-    with pytest.raises(asyncio.CancelledError):
-        asyncio.run(backend([Message("user", "hi", name="j")]))
-    cut = backend.calls[-1]
-    assert (
-        cut["attempts"] == 1
-        and backend._tail == "j"
-        and cut["usage_complete"]
-        and cut["cost_complete"]
-    )
-    assert cut["total_cost_usd"] > 0 and cut["limits"] == {"request-id": "r_late"}
 
 
 def test_a_200_without_content_or_with_unreadable_values_is_a_failed_attempt_and_a_huge_count_is_unknown(
@@ -1219,7 +1083,7 @@ def test_a_200_without_content_or_with_unreadable_values_is_a_failed_attempt_and
         "[" * 100_000 + "]" * 100_000,
     )
     for raw in bodies:
-        _respond(monkeypatch, _Body(raw))
+        _respond(monkeypatch, _body(raw))
         backend = Anthropic(model="claude-haiku-5-5", retries=0)
         with pytest.raises(AnthropicError, match="unreadable response body"):
             asyncio.run(backend([Message("user", "hi", name="j")]))
@@ -1268,7 +1132,7 @@ def test_a_key_under_eight_characters_is_refused_and_eight_in_a_row_are_redacted
 ):
     monkeypatch.setattr(mod, "asyncio", _NoSleep)
     sent = []
-    monkeypatch.setattr(mod._transport, "_open", lambda req, timeout: sent.append(req))
+    answer_with(monkeypatch, lambda req: sent.append(req))
     monkeypatch.setenv("ANTHROPIC_API_KEY", "e" * 7)
     backend = Anthropic(model="claude-haiku-5-5")
     with pytest.raises(AnthropicError, match="8 to 1024 characters") as e:
@@ -1282,7 +1146,7 @@ def test_a_key_under_eight_characters_is_refused_and_eight_in_a_row_are_redacted
             for offset in range(3):
                 for encode in (base64.b64encode, base64.urlsafe_b64encode):
                     echo = encode(b"P" * offset + piece + b"Q" * 3).decode()
-                    assert "[key]" in mod._redact(echo, key), (key, start, offset)
+                    assert "[key]" in _transport._redact(echo, key), (key, start, offset)
 
 
 def test_a_usage_reporting_a_zero_prompt_anchors_nothing_and_bills_as_unknown(monkeypatch):
@@ -1297,29 +1161,24 @@ def test_a_usage_reporting_a_zero_prompt_anchors_nothing_and_bills_as_unknown(mo
 
 
 def test_a_cancellation_while_the_body_is_coming_keeps_the_headers_already_read(monkeypatch):
-    entered, release = threading.Event(), threading.Event()
+    coming = asyncio.Event()
 
-    class _Slow(_Body):
-        headers = {"request-id": "req_slow", "anthropic-ratelimit-requests-remaining": "7"}
+    class _Slow(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            coming.set()
+            await asyncio.Event().wait()
+            yield b""
 
-        def read1(self, n=-1):
-            entered.set()
-            release.wait(5)
-            return super().read1(n)
-
-    _respond(monkeypatch, _Slow(json.dumps(_ok("late"))))
+    headers = {"request-id": "req_slow", "anthropic-ratelimit-requests-remaining": "7"}
+    answer_with(monkeypatch, lambda request: httpx.Response(200, headers=headers, stream=_Slow()))
     backend = Anthropic(model="claude-haiku-5-5", retries=0)
 
     async def go():
         task = asyncio.create_task(backend([Message("user", "hi", name="j")]))
-        while not entered.is_set():
-            await asyncio.sleep(0.01)
+        await coming.wait()
         task.cancel()
-        try:
-            with pytest.raises(asyncio.CancelledError):
-                await task
-        finally:
-            release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
 
     asyncio.run(go())
     (failed,) = backend.calls

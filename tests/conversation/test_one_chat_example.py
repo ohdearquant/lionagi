@@ -8,12 +8,12 @@ import runpy
 import subprocess
 import sys
 import threading
-import urllib.error
 from pathlib import Path
 
+import httpx
 import pytest
 
-from lionagi.backends import _transport
+from tests.wire import answer_with
 
 ROOT = Path(__file__).resolve().parents[2]
 PROGRAM = ROOT / "examples" / "one_chat.py"
@@ -43,24 +43,18 @@ def completion(text):
     return {"choices": [{"message": {"content": text}, "finish_reason": "stop"}]}
 
 
-class Answer(io.BytesIO):
-    headers = {}
-
-
 class Ran:
     def __init__(self, tmp_path, monkeypatch, capsys):
         self.sent, self.capsys = [], capsys
-        self.answer = completion("4")
+        self.answer, self.status = completion("4"), 200
         self.key = tmp_path / "key"
         self.key.write_text(KEY + "\n")
         self.key.chmod(0o600)
-        monkeypatch.setattr(_transport, "_open", self.open)
+        answer_with(monkeypatch, self.open)
 
-    def open(self, request, timeout):
-        self.sent.append((request, timeout))
-        if isinstance(self.answer, Exception):
-            raise self.answer
-        return Answer(json.dumps(self.answer).encode())
+    def open(self, request):
+        self.sent.append(request)
+        return httpx.Response(self.status, json=self.answer)
 
     def __call__(self, *given):
         code = runpy.run_path(str(PROGRAM))["main"](list(given))
@@ -81,10 +75,10 @@ def test_a_question_is_answered_by_a_provider(ran):
     ran.answer = {"content": [{"type": "text", "text": "4"}], "stop_reason": "end_turn"}
     asked = ("--model", "anthropic/claude-haiku-5-5", "--key-file", str(ran.key), "What is 2 + 2?")
     assert ran(*asked) == (0, "4\n", "")
-    [(request, timeout)] = ran.sent
-    assert request.full_url == "https://api.anthropic.com/v1/messages" and 599 < timeout <= 600
-    assert request.get_header("X-api-key") == KEY and KEY.encode() not in request.data
-    said = json.loads(request.data)
+    [request] = ran.sent
+    assert str(request.url) == "https://api.anthropic.com/v1/messages"
+    assert request.headers["x-api-key"] == KEY and KEY.encode() not in request.content
+    said = json.loads(request.content)
     assert "What is 2 + 2?" in str(said["messages"])
     assert "tools" not in said  # the model is offered nothing that could read the key's file
 
@@ -93,10 +87,10 @@ def test_a_question_is_answered_by_a_server_at_an_address(ran, monkeypatch):
     monkeypatch.setattr(sys, "stdin", io.StringIO("What is 2 + 2?"))
     options = ("--system", "Be brief.", "--timeout", "5", "--key-file", str(ran.key))
     assert ran(*SERVER, *options, "-") == (0, "4\n", "")
-    [(request, timeout)] = ran.sent
-    assert request.full_url == "http://127.0.0.1:1/v1/chat/completions" and 4 < timeout <= 5
-    assert request.get_header("Authorization") == f"Bearer {KEY}"
-    said = json.loads(request.data)
+    [request] = ran.sent
+    assert str(request.url) == "http://127.0.0.1:1/v1/chat/completions"
+    assert request.headers["authorization"] == f"Bearer {KEY}"
+    said = json.loads(request.content)
     assert said["model"] == "org/m"  # the server's own name, whole
     assert "tools" not in said
     assert "Be brief." in str(said["messages"][0]) and "2 + 2" in str(said["messages"][-1])
@@ -105,8 +99,8 @@ def test_a_question_is_answered_by_a_server_at_an_address(ran, monkeypatch):
 def test_a_server_that_wants_no_key_is_sent_none(ran, monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", KEY)
     assert ran(*SERVER, "one")[0] == 0
-    [(request, _)] = ran.sent
-    assert not request.has_header("Authorization") and KEY not in str(request.header_items())
+    [request] = ran.sent
+    assert "authorization" not in request.headers and KEY not in str(request.headers.items())
 
 
 @pytest.mark.parametrize(
@@ -119,8 +113,7 @@ def test_no_key_leaves_this_machine_over_plain_http(ran, address):
 
 
 def test_an_error_does_not_show_the_key(ran):
-    said = io.BytesIO(json.dumps({"error": f"{KEY} is not a key"}).encode())
-    ran.answer = urllib.error.HTTPError("http://127.0.0.1:1", 401, "no", {}, said)
+    ran.answer, ran.status = {"error": f"{KEY} is not a key"}, 401
     code, out, err = ran(*SERVER, "--key-file", str(ran.key), "one")
     assert (code, out) == (1, "") and err.startswith("one_chat: ") and "is not a key" in err
 

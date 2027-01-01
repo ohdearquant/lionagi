@@ -6,8 +6,8 @@ import json
 import pytest
 
 from benchmarks import operate_answers as compared
-from lionagi.backends import openrouter
 from tests.conversation.test_run import Served
+from tests.wire import answer_with
 
 TASKS = [*compared.TASKS]
 
@@ -73,7 +73,7 @@ async def test_a_line_says_what_an_answer_took(monkeypatch):
     asked = compared.TASKS["needs a result"](0)
     said = replies(asked)
     served = Served(*({"content": text} for text in (said[0], "I think so.", said[1])))
-    monkeypatch.setattr(openrouter._transport, "_open", served)
+    answer_with(monkeypatch, served)
     monkeypatch.setenv("OPENAI_API_KEY", "a.made.up.key")
     row = await compared._row("openai/m", "needs a result", 0)
     assert (row["right"], row["requests"], row["repaired"]) == (True, 3, 1)

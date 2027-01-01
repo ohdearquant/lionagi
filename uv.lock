@@ -655,6 +655,7 @@ name = "lionagi"
 version = "2.0.0.dev0"
 source = { editable = "." }
 dependencies = [
+    { name = "httpx" },
     { name = "pydantic" },
     { name = "tiktoken" },
     { name = "typing-extensions" },
@@ -662,13 +663,9 @@ dependencies = [
 
 [package.optional-dependencies]
 all = [
-    { name = "httpx" },
     { name = "pandas" },
     { name = "rich" },
     { name = "xmltodict" },
-]
-mcp-http = [
-    { name = "httpx" },
 ]
 pandas = [
     { name = "pandas" },
@@ -705,8 +702,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "httpx", marker = "extra == 'mcp-http'", specifier = ">=0.28.1" },
-    { name = "lionagi", extras = ["mcp-http"], marker = "extra == 'all'" },
+    { name = "httpx", specifier = ">=0.28.1" },
     { name = "lionagi", extras = ["pandas"], marker = "extra == 'all'" },
     { name = "lionagi", extras = ["rich"], marker = "extra == 'all'" },
     { name = "lionagi", extras = ["xml"], marker = "extra == 'all'" },
@@ -717,7 +713,7 @@ requires-dist = [
     { name = "typing-extensions", specifier = ">=4.14.1" },
     { name = "xmltodict", marker = "extra == 'xml'", specifier = ">=0.12.0" },
 ]
-provides-extras = ["rich", "pandas", "xml", "mcp-http", "all"]
+provides-extras = ["rich", "pandas", "xml", "all"]
 
 [package.metadata.requires-dev]
 dev = [

@@ -20,7 +20,7 @@ from lionagi.runtime.record import Image
 from ._transport import _extra
 from .anthropic import _EMPTY
 from .credentials import CredentialProvider, Environment
-from .openrouter import ChatCompletions, _post_by, _refuse_set
+from .openrouter import ChatCompletions, _post, _refuse_set
 
 __all__ = ("URL", "Gemini")
 
@@ -106,12 +106,10 @@ class Gemini(ChatCompletions):
             body["systemInstruction"] = {"parts": [{"text": messages[0].content}]}
         return body | extra
 
-    def _send(
-        self, by: float | None, payload: bytes, key: str | None, timeout: float
-    ) -> dict | None:
+    async def _send(self, payload: bytes, key: str | None) -> dict:
         url = f"{URL}/{urllib.parse.quote(self.model, safe='')}:generateContent"
-        return _post_by(
-            by, payload, key, timeout, url, False, header="x-goog-api-key", read=_completion
+        return await _post(
+            payload, key, self.timeout, url, False, header="x-goog-api-key", read=_completion
         )
 
 

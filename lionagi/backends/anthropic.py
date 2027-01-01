@@ -15,13 +15,8 @@ dated below, per request at the request's tier; a served model the table lacks h
 from __future__ import annotations
 
 import asyncio
-import http.client
 import json
-import threading
 import time
-import urllib.error
-import urllib.parse
-import urllib.request
 from asyncio import CancelledError  # by name: tests stand in for the module's `asyncio`
 from asyncio import timeout as _bounded
 from collections.abc import Callable
@@ -41,18 +36,13 @@ from ._transport import (
     _extra,
     _input_estimate,
     _InputUncountedError,
-    _left,
     _over_ceiling,
     _passed,
     _past,
-    _redact,
     _retries,
     _retry_after,
-    _scrubbed,
-    _sends_by,
     _wait,
     _why,
-    _windows,
 )
 from .credentials import CredentialError, CredentialProvider, Environment, ask, named
 from .markup import normalize, tool_calls_text
@@ -268,67 +258,13 @@ class Anthropic:
         # every response's usage with its served model, so a retried attempt's bill is not lost
         spent: list[dict] = []
         headers: dict = {}
-        # the worker's record of the requests, under one lock: `sent` counts those it took up, refusals
-        # included, and `landed` holds the last one's answer or error once it has one. A cancellation
-        # closes the record and reads it in one step, so no request leaves after the count is taken
-        lock = threading.Lock()
-        closed = False
-        sent = 0
-        landed: tuple[dict, dict] | AnthropicError | None = None
-        handled = 0  # the requests whose outcome the loop took in
-
-        heard: dict = {}  # the headers of the request out, once the worker has read them
-        allowed = self.timeout  # the next request's transport timeout, within the call's deadline
-        by = None  # the call's deadline on the worker's clock (`_sends_by`), or None
+        heard: dict = {}  # the headers of the request out, once they are read
+        posting = False  # a request is out: cancelled there, its bill is unknown, not absent
+        sent = 0  # requests sent, the attempts a cancelled or unreadable call reports
 
         def hear(h: dict) -> None:
             nonlocal heard
-            with lock:
-                heard = h
-
-        def dispatch() -> tuple[dict, dict] | None:
-            nonlocal sent, landed, heard
-            with lock:
-                if closed:
-                    return None  # the call ended while this waited for a worker: nothing goes out
-                if by is not None and time.monotonic() >= by:
-                    # its deadline passed while this waited for a worker: nothing goes out, and the
-                    # loop, which reads None as that, ends the call (lionagi ADR-0029 D2)
-                    return None
-                landed = None
-                heard = {}
-                sent += 1
-            try:
-                answer = _post(payload, allowed, key, heard=hear)
-            except AnthropicError as e:
-                with lock:
-                    landed = e
-                raise
-            with lock:
-                landed = answer
-            return answer
-
-        def overtaken() -> int:
-            # the call ends while a request is out: the worker's record decides what it billed, and the
-            # provider may hold the prefix. The requests sent, read as the record closes
-            nonlocal closed, headers
-            with lock:
-                closed = True
-                count, outcome, seen = sent, landed, heard
-            if count == handled:
-                return count
-            self._tail = tail
-            if isinstance(outcome, tuple):
-                spent.append(self._spend(outcome[0]))  # answered, then overtaken: its bill is known
-                headers = outcome[1]
-            elif isinstance(outcome, AnthropicError) and not str(outcome).startswith(
-                "request failed"
-            ):
-                headers = outcome.headers or headers  # refused by the provider: nothing billed
-            else:
-                spent.append({})  # still out, or lost in transport: billed or not is unknown
-                headers = seen or headers  # its response's, when the worker had read them
-            return count
+            heard = h
 
         try:
             for attempt in range(self.retries + 1):
@@ -339,13 +275,13 @@ class Anthropic:
                     self._bill_failure(spent, _past(self.deadline), sent, t0, headers, account)
                     raise AnthropicError(_past(self.deadline))
                 try:
-                    allowed = _left(limit, self.timeout)
-                    by = _sends_by(limit)
-                    answer = await asyncio.to_thread(dispatch)
+                    posting, heard = True, {}
+                    sent += 1
+                    self._tail = tail  # the provider may hold the prefix whatever comes back
+                    data, headers = await _post(payload, self.timeout, key, heard=hear)
                 except AnthropicError as e:
-                    handled = sent
+                    posting = False
                     headers = e.headers or headers
-                    self._tail = tail  # sent: the provider may hold the prefix whatever came back
                     if str(e).startswith("request failed"):
                         # it went out and no readable answer came back: billed or not is unknown
                         spent.append({})
@@ -354,13 +290,7 @@ class Anthropic:
                         continue
                     self._bill_failure(spent, str(e), attempt + 1, t0, headers, account)
                     raise
-                if answer is None:
-                    # the deadline passed while the request waited for a worker: it was not sent
-                    self._bill_failure(spent, _past(self.deadline), sent, t0, headers, account)
-                    raise AnthropicError(_past(self.deadline))
-                data, headers = answer
-                handled = sent
-                self._tail = tail
+                posting = False
                 spent.append(self._spend(data))
                 content = data.get("content") or []
                 texts = [b.get("text") or "" for b in content if b.get("type") == "text"]
@@ -430,7 +360,10 @@ class Anthropic:
                 limited=envelope["finish_reason"] == "length",
             )
         except CancelledError:
-            self._bill_failure(spent, _why(limit, self.deadline), overtaken(), t0, headers, account)
+            if posting:
+                spent.append({})
+                headers = heard or headers
+            self._bill_failure(spent, _why(limit, self.deadline), sent, t0, headers, account)
             raise
         except AnthropicError:
             raise
@@ -438,7 +371,10 @@ class Anthropic:
             # anything else past the preflight still lands a failed envelope (lion1 ADR-0009/C5); the error names
             # the class only, since its text may carry what the provider sent
             error = f"the response could not be read: {type(e).__name__}"
-            self._bill_failure(spent, error, overtaken(), t0, headers, account)
+            if posting:
+                spent.append({})
+                headers = heard or headers
+            self._bill_failure(spent, error, sent, t0, headers, account)
         else:
             self.calls.append(envelope)
             return reply
@@ -631,95 +567,23 @@ def _transient(message: str) -> bool:
     return message.startswith(("HTTP 429", "HTTP 5", "request failed"))
 
 
-def _post(
+async def _post(
     payload: bytes, timeout: float, key: str, heard: Callable[[dict], None] | None = None
 ) -> tuple[dict, dict]:
-    """One request under the key; the parsed body and the response headers, lowercased. Everything the
-    provider sent back, the body, the headers and the text of any error, is redacted of the key before
-    it leaves here; a body that needed it says so (`key_redacted`). `heard` takes the headers as soon as
-    they are read, so a call that ends while the body is still coming names its response."""
-    windows = _windows(key)
-    req = urllib.request.Request(  # noqa: S310 - the URL is the module constant, https
-        URL,
-        data=payload,
-        headers={
-            "x-api-key": key,
-            "anthropic-version": VERSION,
-            "content-type": "application/json",
-        },
-        method="POST",
+    """One request under the key; the parsed body and the response headers, lowercased, both redacted of
+    the key. `heard` takes the headers as soon as they are read."""
+    sent = {"x-api-key": key, "anthropic-version": VERSION, "content-type": "application/json"}
+    answer = await _transport._post(
+        URL, sent, payload, key, timeout, lambda data: data if _readable(data) else None, heard
     )
-    headers: dict = {}
-    # a header's name is case-insensitive and kept lowered, so it is matched in any case in one pass:
-    # a hop may hand the key in it case-folded, and lowering only after redacting would let it through
-    folded = {w: frozenset(f.lower() for f in fs) for w, fs in windows.items()}
-
-    def read(items) -> dict:
-        return {
-            _redact(k.lower(), key.lower(), folded): _redact(str(v), key, windows) for k, v in items
-        }
-
-    ends = time.monotonic() + timeout  # the whole request, body included, within its timeout
-    try:
-        with _transport._open(req, timeout=timeout) as resp:
-            # the headers first: a body cut mid-read still names its response on the failed envelope
-            headers = read(resp.headers.items())
-            if heard is not None:
-                heard(headers)
-            raw = _transport._read_by(resp, ends, timeout).decode(errors="replace")
-    except urllib.error.HTTPError as e:
-        # the status and headers first: a refusal whose body is cut mid-read is still that refusal
-        headers = read(e.headers.items())
-        if heard is not None:
-            heard(headers)
-        try:
-            # redacted whole, then cut: cut first, an echo across the 500th character kept its start
-            detail = _redact(
-                _transport._read_by(e, ends, timeout).decode(errors="replace"), key, windows
-            )[:500]
-        except (http.client.HTTPException, OSError) as cut:
-            detail = f"(the body could not be read: {type(cut).__name__})"
-        finally:
-            e.close()
-        failed = AnthropicError(
-            f"HTTP {e.code}: {detail}",
-            status=e.code,
-            retry_after=_retry_after(headers),
-            headers=headers,
+    if answer.data is None:
+        raise AnthropicError(
+            answer.error,
+            status=answer.status,
+            retry_after=_retry_after(answer.headers),
+            headers=answer.headers,
         )
-    except urllib.error.URLError as e:
-        # the transport's text can carry a proxy's or a server's line: redacted like a body
-        failed = AnthropicError(f"request failed: {_redact(str(e.reason), key, windows)}")
-    except (http.client.HTTPException, OSError) as e:
-        # a response cut mid-body or a socket that reset: transient, retried like a 503
-        failed = AnthropicError(
-            f"request failed: {type(e).__name__}: {_redact(str(e), key, windows)}", headers=headers
-        )
-    else:
-        failed = None
-    if failed is not None:
-        # raised past the handler, so the error keeps no context: the exception it replaces, whose text
-        # or body the provider wrote, is unredacted (lion1 ADR-0009 S32)
-        raise failed
-    try:
-        data = json.loads(raw)
-    except (ValueError, RecursionError):
-        data = None  # not JSON, an integer past the parser's digit limit, or nested past its depth
-    if _readable(data):
-        try:
-            data, redacted = _scrubbed(data, key, windows)
-        except RecursionError:
-            data = None
-        else:
-            if redacted:
-                data["key_redacted"] = True
-            return data, headers
-    # an answer nothing can read: transient like a cut body, and the billed attempts before it stay; its
-    # headers are kept, so the failed envelope names this response, not an earlier one
-    raise AnthropicError(
-        f"request failed: unreadable response body: {_redact(raw, key, windows)[:500]}",
-        headers=headers,
-    )
+    return answer.data, answer.headers
 
 
 def _readable(data: object) -> bool:

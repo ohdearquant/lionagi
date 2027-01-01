@@ -5,7 +5,7 @@
 - **Implementation-status**: partial: steps 2 and 3 of D8 are done. `Messages` replaces `MessageManager` and the tools of a
   Branch stand alone without `ActionManager` (D3); `FunctionCalling` is a record and `Event` leaves (D3, D4); the messages
   between Branches leave (D5); `Pile` and `Progression` leave (D2, Amendment 2); what Python 3.11 has is used from
-  Python (Amendment 3); the logs of a Branch leave (Amendment 4)
+  Python (Amendment 3); the logs of a Branch leave (Amendment 4); `httpx` is required (Amendment 5)
 - **Area**: core-data-model
 - **Date**: 2026-12-27
 - **Relations**: amends [ADR-0145](ADR-0145-lionagi-2-0-0-compatibility.md) D1 and
@@ -113,6 +113,22 @@ Required checks:
 - For a model that answers and for one that fails, `store.calls(run)` gives one row each, with the status, and the error of the second.
 - Each argument that left is refused by its name.
 
+## Amendment 5 (2027-01-01): `httpx` is required
+
+This changes the row of `httpx` in D7. The maintainer chose `httpx` for the requests of the model backends on 2026-10-22, over a
+design on the standard library alone. D7 made it an extra without naming that choice, and the choice stands.
+
+- The model backends send with `httpx.AsyncClient`, one for each event loop, and it keeps its connections for a minute. A client on
+  `urllib` opened a connection for each call of a model. To a provider nearby that is 30 to 45 ms a call, measured on 2027-01-01.
+  It also needed a thread for each call, and code of our own for a time limit that `urllib` has for one read only.
+- `httpx` is in the dependencies, and the extra `mcp-http` leaves. `httpx` installs `anyio`, which lionagi does not import.
+
+Required checks:
+
+- Two calls in one event loop use one connection, and it is closed when the loop ends.
+- An answer that is sent slowly is cut at the time limit of the request, in its headers and in its body.
+- A redirect is a failed attempt, and the key goes to no other address.
+
 ## Context
 
 The runtime of lionagi 2 (`lionagi/runtime`) imports nothing of the older packages. `Branch`, `Session`, the operations and
@@ -153,7 +169,7 @@ migration guide and a warning in a release of 1.x (ADR-0145 D3). This record is 
 | `Event` | D4: its state goes to `Operation`, and the name leaves |
 | Messages between Branches | D5: `Exchange` leaves, with the methods of a Session over it |
 | `ln` and `libs` | D6: what is not reached leaves; the rest stays where it is |
-| Dependencies | D7: `pydantic` and `tiktoken` |
+| Dependencies | D7: `httpx`, `pydantic` and `tiktoken` |
 | Order | D8: four steps, each a pull request into a beta |
 
 Out of scope: the runtime, the backends and the handlers. They import nothing of the three packages.
@@ -307,7 +323,7 @@ that still imports it is told so by an `ImportError` and not by an object of ano
 | `pydantic-settings` | leaves; `lionagi/config.py` reads the environment and `.env` itself |
 | `pyyaml` | leaves; a settings file and a plugin's manifest are TOML, and what a model is shown is written by a writer of our own, equal byte for byte for the shapes it knows |
 | `packaging` | leaves; a plugin's version bound is compared by a small function |
-| `httpx` | an extra, `lionagi[mcp-http]`, for a remote MCP server |
+| `httpx` | stays (Amendment 5) |
 
 The writer knows text, numbers, `true`, `false`, `null`, lists, and mappings with text or whole numbers as keys. For these the
 output of PyYAML in 1.x is the reference. Anything else is written in its place, at whatever depth, as the JSON text `json_dumps`

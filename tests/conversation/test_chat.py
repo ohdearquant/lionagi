@@ -2,18 +2,15 @@
 
 import asyncio
 import gc
-import io
 import json
 import subprocess
 import sys
-import threading
-import time
 import weakref
 
+import httpx
 import pytest
 from pydantic import ValidationError
 
-import lionagi.backends.openrouter as openrouter
 from lionagi._errors import ExecutionError
 from lionagi.conversation.branch import Branch
 from lionagi.conversation.model import iModel
@@ -21,6 +18,7 @@ from lionagi.protocols.messages import ActionRequest, ActionResponse
 from lionagi.runtime.actor import Reply
 from lionagi.runtime.runstore import InMemoryRunStore, SqliteStore, StoreError
 from lionagi.testing import ErrorResponse, scripted_imodel
+from tests.wire import answer_with
 
 from ._programs import Gate, Kept, echo, settle
 
@@ -534,27 +532,25 @@ class Server:
     """The provider's end of a request: it keeps each body, and counts the requests open at one time."""
 
     def __init__(self):
-        self.bodies, self.most, self._open, self._lock = [], 0, 0, threading.Lock()
+        self.bodies, self.most, self._open = [], 0, 0
 
-    def __call__(self, request, *args, **kwargs):
-        with self._lock:
-            self.bodies.append(json.loads(request.data))
-            self._open += 1
-            self.most = max(self.most, self._open)
-        time.sleep(0.01)
-        with self._lock:
-            self._open -= 1
+    async def __call__(self, request):
+        self.bodies.append(json.loads(request.content))
+        self._open += 1
+        self.most = max(self.most, self._open)
+        await asyncio.sleep(0.01)
+        self._open -= 1
         said = {
             "choices": [{"message": {"content": "hello"}, "finish_reason": "stop"}],
             "usage": {"prompt_tokens": 9, "completion_tokens": 2},
         }
-        return io.BytesIO(json.dumps(said).encode())
+        return httpx.Response(200, json=said)
 
 
 @pytest.fixture
 def server(monkeypatch):
     made = Server()
-    monkeypatch.setattr(openrouter._transport, "_open", made)
+    answer_with(monkeypatch, made)
     return made
 
 

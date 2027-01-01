@@ -1,6 +1,6 @@
 """What the HTTP backends share: the form a key takes, the redaction that keeps every readable copy
-of it out of what the provider sends back, the opener every request goes out on, and the wait before a
-retry (lionagi ADR-0157 D5).
+of it out of what the provider sends back, the one request they send, on connections kept between
+requests, and the wait before a retry (lionagi ADR-0157 D5).
 """
 
 from __future__ import annotations
@@ -9,19 +9,15 @@ import asyncio
 import base64
 import datetime
 import email.utils
-import http.client
 import json
 import math
 import re
-import socket
-import ssl
-import threading
-import time
 import urllib.parse
-import urllib.request
-from collections.abc import Collection
+from collections.abc import AsyncGenerator, Callable, Collection
+from dataclasses import dataclass
 
-from lionagi.ln._lookup import Lookups
+import httpx
+
 from lionagi.runtime.record import IMAGE_TOKENS
 
 # what a header value takes: one line of printable ASCII, no space, and a length no key form approaches;
@@ -36,322 +32,128 @@ _RETRY_AFTER_MAX = (
     120.0  # seconds; the longest one wait: a longer `Retry-After` or backoff waits this many
 )
 
-lookup = Lookups()
+
+def _connect() -> httpx.AsyncClient:
+    """What the backends' requests go out on. No redirect is followed: it would carry the key to an
+    address nobody named. The environment names a proxy for a remote address only, since a key goes to
+    this machine's own over plain http. A connection is kept a minute, so the next turn of a conversation
+    opens none; the time a request may take is `_post`'s."""
+    return httpx.AsyncClient(
+        follow_redirects=False,
+        limits=httpx.Limits(max_keepalive_connections=100, keepalive_expiry=60.0),
+        timeout=httpx.Timeout(None),
+        mounts={f"all://{host}": None for host in ("localhost", "127.0.0.1", "[::1]")},
+    )
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    """Follows no redirect, so a 3xx surfaces as the `HTTPError` it is and ends the attempt. The standard
-    handler copies the request's headers, the key's among them, onto a new request to wherever the
-    `Location` names: another host, or plain http, an address never checked as the backend's own."""
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
+# the client of each event loop that sends, with the generator that closes it as the loop ends
+_CLIENTS: dict[
+    asyncio.AbstractEventLoop, tuple[httpx.AsyncClient, AsyncGenerator[httpx.AsyncClient]]
+] = {}
 
 
-# when, on `time.monotonic`, the request `_open` is sending on this thread must have its response's
-# status line and headers by; unset outside a send
-_SENDING = threading.local()
-
-
-def _bound(sock: socket.socket) -> None:
-    """Cuts *sock*'s wait for its next operation to what is left of the request this thread is sending.
-    A socket timeout bounds one operation, and a connect, a TLS handshake or a `sendall` as a whole,
-    but each read alone: a server or proxy that sends a few bytes at a time keeps the tunnel's reply
-    or the response's status line and headers coming as long as it likes. Cut before each operation,
-    the request's timeout bounds them all together. Past it, `TimeoutError`; outside a send the
-    socket's timeout is left as it is."""
-    ends = getattr(_SENDING, "ends", None)
-    if ends is None:
-        return
-    left = ends - time.monotonic()
-    if left <= 0:
-        raise TimeoutError("timed out")
-    sock.settimeout(left)
-
-
-class _BoundSocket(socket.socket):
-    """A plain connection's socket, every wait cut by `_bound`: the proxy tunnel's reply is read on it,
-    and a plain-http request is sent and answered on it."""
-
-    def recv(self, *args, **kwargs):
-        _bound(self)
-        return super().recv(*args, **kwargs)
-
-    def recv_into(self, *args, **kwargs):
-        _bound(self)
-        return super().recv_into(*args, **kwargs)
-
-    def send(self, *args, **kwargs):
-        _bound(self)
-        return super().send(*args, **kwargs)
-
-    def sendall(self, *args, **kwargs):
-        _bound(self)
-        return super().sendall(*args, **kwargs)
-
-
-class _BoundTLS:
-    """Cuts every wait of a TLS socket by `_bound`: `recv` and `recv_into` read through `read`, and
-    `sendall` sends through `send`. Put in front of the socket class a context already has, so what
-    that class does in its handshake or its reads still runs."""
-
-    def do_handshake(self, *args, **kwargs):
-        _bound(self)
-        return super().do_handshake(*args, **kwargs)
-
-    def read(self, *args, **kwargs):
-        _bound(self)
-        return super().read(*args, **kwargs)
-
-    def send(self, *args, **kwargs):
-        _bound(self)
-        return super().send(*args, **kwargs)
-
-
-class _BoundSSLSocket(_BoundTLS, ssl.SSLSocket):
-    """A TLS connection's socket where the context has the standard socket class."""
-
-
-# each socket class a context had, with `_BoundTLS` in front of it
-_BOUND_TLS: dict[type, type] = {ssl.SSLSocket: _BoundSSLSocket}
-_BOUND_TLS_LOCK = threading.Lock()
-
-
-def _bound_tls(cls: type) -> type:
-    """*cls* with `_BoundTLS` in front of it, made once per class; a class that has it already is
-    returned as it is."""
-    if issubclass(cls, _BoundTLS):
-        return cls
-    with _BOUND_TLS_LOCK:
-        bound = _BOUND_TLS.get(cls)
-        if bound is None:
-            bound = _BOUND_TLS[cls] = type(f"_Bound{cls.__name__}", (_BoundTLS, cls), {})
-        return bound
-
-
-def _time_left(ends: float) -> float:
-    left = ends - time.monotonic()
-    if left <= 0:
-        raise TimeoutError("timed out")
-    return left
-
-
-def _bound_connection(address, timeout, source_address=None) -> _BoundSocket:
-    """What `http.client` connects with, as a `_BoundSocket`. In a send, the host's name is looked up
-    and each of its addresses tried in turn within what is left of the request, as
-    `socket.create_connection` tries them, so neither a slow lookup nor a run of unreachable
-    addresses takes longer than the request's timeout. Outside a send it is `create_connection`."""
-    ends = getattr(_SENDING, "ends", None)
-    if ends is None:
-        sock = socket.create_connection(address, timeout, source_address)
-        wait = sock.gettimeout()
-        bound = _BoundSocket(sock.family, sock.type, sock.proto, sock.detach())
-        bound.settimeout(wait)
-        return bound
-    host, port = address
-    error: OSError | None = None
-    for family, kind, proto, _name, where in lookup(host, port, _time_left(ends)):
-        sock = None
-        try:
-            sock = _BoundSocket(family, kind, proto)
-            sock.settimeout(_time_left(ends))
-            if source_address:
-                sock.bind(source_address)
-            sock.connect(where)
-            return sock
-        except OSError as exc:
-            if sock is not None:
-                sock.close()
-            error = exc
-            if isinstance(exc, TimeoutError) and ends <= time.monotonic():
-                break
-    if error is None:
-        raise OSError("getaddrinfo returns an empty list")
-    raise error
-
-
-class _BoundHTTPConnection(http.client.HTTPConnection):
-    def __init__(self, *args, **kwargs) -> None:
-        super().__init__(*args, **kwargs)
-        self._create_connection = _bound_connection
-
-
-class _BoundHTTPSConnection(http.client.HTTPSConnection):
-    def __init__(self, *args, **kwargs) -> None:
-        super().__init__(*args, **kwargs)
-        self._create_connection = _bound_connection
-        # the context this connection wraps its socket with; set on the context, as `ssl` documents,
-        # because the socket is made inside the wrap. The class the context has stays behind the bound
-        # one, so a check it makes still runs; outside a send the bound class changes nothing
-        self._context.sslsocket_class = _bound_tls(self._context.sslsocket_class)
-
-
-_BOUND = {
-    http.client.HTTPConnection: _BoundHTTPConnection,
-    http.client.HTTPSConnection: _BoundHTTPSConnection,
-}
-
-
-class _BoundOpen:
-    """Opens each connection as its bound kind, so the request's timeout bounds everything up to
-    the response's headers (`_bound`)."""
-
-    def do_open(self, http_class, req, **http_conn_args):
-        return super().do_open(_BOUND.get(http_class, http_class), req, **http_conn_args)
-
-
-class _BoundHTTPHandler(_BoundOpen, urllib.request.HTTPHandler):
-    pass
-
-
-class _BoundHTTPSHandler(_BoundOpen, urllib.request.HTTPSHandler):
-    pass
-
-
-# what a handler defines to open a connection itself: any of them takes part in opening a request
-_OPENS = ("default_open", "http_open", "https_open")
-# how each bound handler opens its scheme: urllib's own `<scheme>_open`, which hands its connection
-# class to `_BoundOpen.do_open`, which opens it bound. A subclass that replaces either opens its
-# connections its own way, whatever its class says
-_KEPT = (
-    (_BoundHTTPHandler, "http_open", urllib.request.HTTPHandler.http_open),
-    (_BoundHTTPSHandler, "https_open", urllib.request.HTTPSHandler.https_open),
-)
-
-
-# how an object answers for its attributes: a handler whose class defines any of them could hand the
-# opener an open these checks never read on its class, so this transport refuses it
-_ANSWERS = ("__getattribute__", "__getattr__", "__dir__")
-
-
-def _build_opener(*handlers: urllib.request.BaseHandler) -> urllib.request.OpenerDirector:
-    """The standard handlers, the environment's proxies among them as `urlopen` has them, with every
-    redirect refused and http and https opened by the bound handlers; *handlers* are added after
-    them.
-
-    A handler that can open a connection itself, whatever its class (one that defines
-    `default_open`, `http_open` or `https_open`), must be a bound handler: a subclass of
-    `_BoundHTTPHandler` opening http, or of `_BoundHTTPSHandler` opening https, which then stands in
-    for the bound handler of its scheme. Any other would open its connections unbound, and a response
-    sent slowly would outlast the request's timeout, so it is refused with `TypeError`. So is a bound
-    handler that replaces how it opens its scheme, on its class or on the instance: it keeps urllib's
-    `http_open` or `https_open` and the bound `do_open`, or it is no bound handler. So is any handler
-    that answers for its own attributes (`__getattribute__`, `__getattr__` or `__dir__`): the opener
-    asks it for its opens, and it could answer with one no check here read. So is a handler whose
-    class is made by a metaclass other than `type`: the checks read the class, and its metaclass could
-    answer them with attributes its instances do not have. A `ProxyHandler` is not
-    such a handler: the opens it is given for its proxies' schemes point the
-    request at the proxy and hand it on to the bound handlers."""
-
-    def kind(h) -> type:
-        return h if isinstance(h, type) else type(h)
-
-    for h in handlers:
-        k = kind(h)
-        if type(k) is not type:
-            raise TypeError(
-                f"{k.__qualname__} is made by the metaclass {type(k).__qualname__}, which could "
-                "answer the checks here with attributes its instances do not have, so the opener "
-                "could be handed an open unbound by the request's timeout; a handler's class is "
-                "made by type"
-            )
-        answers = [m for m in _ANSWERS if getattr(k, m, None) is not getattr(object, m, None)]
-        if answers:
-            raise TypeError(
-                f"{k.__qualname__} answers for its own attributes ({', '.join(answers)}), so the "
-                "opener could be handed an open no check here read, unbound by the request's "
-                "timeout; a handler keeps the plain attribute lookup"
-            )
-        opens = {m for m in _OPENS if any(m in vars(c) for c in k.__mro__)}
-        if not issubclass(k, urllib.request.ProxyHandler):
-            opens |= {m for m in _OPENS if m in getattr(h, "__dict__", {})}
-        own = {} if isinstance(h, type) else getattr(h, "__dict__", {})
-        for bound, name, kept in _KEPT:
-            if not issubclass(k, bound):
-                continue
-            changed = [
-                m
-                for m, want in ((name, kept), ("do_open", _BoundOpen.do_open))
-                if getattr(k, m) is not want or m in own
-            ]
-            if changed:
-                raise TypeError(
-                    f"{k.__qualname__} replaces how a bound handler opens its connections "
-                    f"({', '.join(changed)}), so they would be unbound by the request's timeout; "
-                    f"a bound handler keeps urllib's {name} and the bound do_open"
-                )
-            opens.discard(name)
-        if opens:
-            raise TypeError(
-                f"{k.__qualname__} would open connections itself ({', '.join(sorted(opens))}), "
-                "unbound by the request's timeout; a handler that opens http or https must be a "
-                f"subclass of {_BoundHTTPHandler.__name__} or {_BoundHTTPSHandler.__name__}"
-            )
-    ours = [
-        mine
-        for mine in (_BoundHTTPHandler, _BoundHTTPSHandler)
-        if not any(issubclass(kind(h), mine) for h in handlers)
-    ]
-    return urllib.request.build_opener(_NoRedirect, *ours, *handlers)
-
-
-_OPENER = _build_opener()  # read at each request, so a test can stand another in
-
-
-def _open(req: urllib.request.Request, timeout: float):
-    """One request, sent on `_OPENER`: the only way a backend's request leaves. Connecting, a proxy's
-    tunnel, the TLS handshake, sending, and the response's status line and headers all happen within
-    *timeout* as a whole; the body is read within what is left of it by `_read_by`."""
-    _SENDING.ends = time.monotonic() + timeout
+async def _until_the_loop_ends(client: httpx.AsyncClient) -> AsyncGenerator[httpx.AsyncClient]:
+    """Yields *client* once. `asyncio.run` closes the generators its loop leaves open before it closes
+    the loop, and this one closes the client's connections there."""
     try:
-        return _OPENER.open(req, timeout=timeout)
+        yield client
     finally:
-        _SENDING.ends = None
+        _CLIENTS.pop(asyncio.get_running_loop(), None)
+        await client.aclose()
 
 
-# the most one read of a response body takes; a body is read a read at a time so that the time left is
-# checked between reads
-_CHUNK = 65_536
+async def _client() -> httpx.AsyncClient:
+    """The running loop's client: a connection belongs to the loop it was opened on."""
+    loop = asyncio.get_running_loop()
+    if loop not in _CLIENTS:
+        for ended in [known for known in _CLIENTS if known.is_closed()]:
+            del _CLIENTS[ended]  # closed without closing its generators
+        client = _connect()
+        holder = _until_the_loop_ends(client)
+        _CLIENTS[loop] = client, holder
+        await anext(holder)
+    return _CLIENTS[loop][0]
 
 
-def _socket(resp: object) -> socket.socket | None:
-    """The socket a urllib response reads from, or None when *resp* reads from none, as a recorded
-    response does. A response hands its socket out through no public name: `http.client` keeps it on
-    the reader under `fp.raw._sock`, and an `HTTPError` keeps that response as its own `fp`."""
-    fp = getattr(resp, "fp", None)
-    for _ in range(2):
-        sock = getattr(getattr(fp, "raw", None), "_sock", None)
-        if isinstance(sock, socket.socket):
-            return sock
-        fp = getattr(fp, "fp", None)
-    return None
+@dataclass(frozen=True)
+class _Answer:
+    """What one request came to: `data`, the parsed body, or `error`, what went wrong, with the status a
+    refusal had. Every text in it is the provider's with the key redacted."""
+
+    headers: dict[str, str]
+    data: dict | None = None
+    error: str | None = None
+    status: int | None = None
 
 
-def _read_by(resp, ends: float, timeout: float) -> bytes:
-    """The whole body of *resp*, read before `ends` on `time.monotonic`, the end of the request's
-    `timeout` counted from when it was sent. A socket timeout bounds each read alone, so a server that
-    sends a few bytes at a time keeps one `read()` going as long as it likes, and the worker thread the
-    request runs on with it, past the request's timeout and the call's deadline. Read here a read at a
-    time, each read's wait cut to what is left of the request's time; past it, `TimeoutError`."""
-    parts: list[bytes] = []
-    while True:
-        left = ends - time.monotonic()
-        if left <= 0:
-            raise TimeoutError(f"the response did not arrive in full within {timeout:g} s")
-        # asked each time: a response that gives its length lets go of its socket, and closes it, with
-        # the read that takes its last byte
-        if (sock := _socket(resp)) is not None:
-            sock.settimeout(left)
-        try:
-            part = resp.read1(_CHUNK)
-        except TimeoutError:
-            # the read's wait was cut to the time left, so this is the request's time ending
-            raise TimeoutError(
-                f"the response did not arrive in full within {timeout:g} s"
-            ) from None
-        if not part:
-            return b"".join(parts)
-        parts.append(part)
+async def _post(
+    url: str,
+    headers: dict[str, str],
+    payload: bytes,
+    key: str | None,
+    timeout: float,
+    read: Callable[[object], dict | None],
+    heard: Callable[[dict[str, str]], None] | None = None,
+) -> _Answer:
+    """One request, sent and answered within `timeout` as a whole. `read` gives the parsed body in the
+    shape its backend reads, or None for one it cannot. Everything the provider sent back, the body, the
+    headers and the text of any error, is redacted of the key before it leaves here; a body that needed
+    it says so (`key_redacted`). `heard` takes the headers as soon as they are read, so a call cancelled
+    while the body is still coming names its response. An error is returned and not raised, so none
+    carries the exception it came from, whose text the provider wrote (lion1 ADR-0009 S32)."""
+    windows = _windows(key) if key else {}
+    # a header's name is case-insensitive and kept lowered, so it is matched in any case in one pass:
+    # a hop may hand the key in it case-folded, and lowering only after redacting would let it through
+    folded = {w: frozenset(f.lower() for f in fs) for w, fs in windows.items()}
+
+    def red(text: str) -> str:
+        # with no key sent there is nothing of it to find; an empty key would match everywhere
+        return _redact(text, key, windows) if key else text
+
+    try:
+        client = await _client()
+    except (ImportError, ValueError) as e:  # a proxy of a kind httpx cannot use as installed
+        return _Answer({}, error=f"the environment's proxy cannot be used: {e}")
+    got: dict[str, str] = {}
+    status = None
+    try:
+        async with (
+            asyncio.timeout(timeout),
+            client.stream("POST", url, content=payload, headers=headers) as response,
+        ):
+            # the status and headers first: a refusal whose body is cut mid-read is still that refusal,
+            # and an answer's cut body still names its response
+            got = {
+                _redact(k.lower(), key.lower(), folded) if key else k.lower(): red(v)
+                for k, v in response.headers.multi_items()
+            }
+            if heard is not None:
+                heard(got)
+            if not response.is_success:
+                status = response.status_code
+            raw = (await response.aread()).decode(errors="replace")
+    except (httpx.HTTPError, httpx.InvalidURL, OSError) as e:
+        if status is not None:
+            detail = f"(the body could not be read: {type(e).__name__})"
+            return _Answer(got, error=f"HTTP {status}: {detail}", status=status)
+        # unreachable, out of time, reset or cut mid-body: transient, retried like a 503
+        why = str(e)
+        if isinstance(e, TimeoutError):
+            why = f"the response did not arrive in full within {timeout:g} s"
+        return _Answer(got, error=f"request failed: {type(e).__name__}: {red(why)}")
+    if status is not None:
+        # redacted whole, then cut: cut first, an echo across the 500th character kept its start
+        return _Answer(got, error=f"HTTP {status}: {red(raw)[:500]}", status=status)
+    try:
+        data = read(json.loads(raw))
+        if data is not None:
+            # the parser decodes an escape the text held, so a key written in escapes shows here
+            data, redacted = _scrubbed(data, key, windows) if key else (data, False)
+            return _Answer(got, {**data, "key_redacted": True} if redacted else data)
+    except (ValueError, RecursionError):
+        pass  # not JSON, an integer past the parser's digit limit, or nested past its depth
+    # an answer nothing can read: transient like a cut body, and the billed attempts before it stay
+    return _Answer(got, error=f"request failed: unreadable response body: {red(raw)[:500]}")
 
 
 def _windows(key: str) -> dict[int, frozenset[str]]:
@@ -591,27 +393,6 @@ def _past(deadline: float) -> str:
 def _why(limit: asyncio.Timeout, deadline: float | None) -> str:
     """What a cancelled call's envelope says: the deadline that cut it, or `cancelled`."""
     return _past(deadline) if deadline is not None and limit.expired() else "cancelled"
-
-
-def _left(limit: asyncio.Timeout, timeout: float) -> float:
-    """The transport timeout for the next request: the backend's own, or what the call's deadline
-    leaves when that is less. A request is sent only while the deadline is ahead (`_passed`), so what
-    is left is above zero, which urllib would read as never blocking. The request as a whole is sent
-    and answered within it, up to the response's headers by `_open` and the body by `_read_by`, so a
-    server that keeps sending slowly cannot hold the request's worker past the deadline."""
-    when = limit.when()
-    if when is None:
-        return timeout
-    return max(min(timeout, when - asyncio.get_running_loop().time()), 0.001)
-
-
-def _sends_by(limit: asyncio.Timeout) -> float | None:
-    """The call's deadline on `time.monotonic`, the clock a worker thread reads, or None when the call
-    has none: a request that waited for a worker until past it is not sent."""
-    when = limit.when()
-    if when is None:
-        return None
-    return time.monotonic() + (when - asyncio.get_running_loop().time())
 
 
 def _passed(limit: asyncio.Timeout) -> bool:
