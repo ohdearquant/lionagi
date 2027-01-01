@@ -7,7 +7,7 @@ import asyncio
 
 import pytest
 
-from lionagi.runtime import Actor, InMemoryRunStore, Kind, Profile, Reply, RunRequest, Success
+from lionagi.runtime import Actor, InMemoryRunStore, Kind, Profile, RunRequest, Success
 from lionagi.runtime.actor import SessionPlan
 from tests.runtime.test_actor import scripted
 
@@ -49,22 +49,6 @@ def test_a_close_that_fails_after_the_backend_raised_does_not_hide_the_backends_
     with pytest.raises(ValueError, match="provider down"):
         asyncio.run(actor.run(Profile("p"), RunRequest(inputs=("go",)), backend))
     assert actor.runs == {}
-
-
-def test_a_reply_the_backend_refused_runs_nothing_and_the_model_is_told_why():
-    replies = iter(
-        [Reply('OUT{result: "early"}', refused="a mixed response: text beside a tool call"), DONE]
-    )
-
-    async def backend(messages):
-        return next(replies)
-
-    run = asyncio.run(
-        Actor("a").run(Profile("p"), RunRequest(inputs=("go",), max_turns=3), backend)
-    )
-    assert isinstance(run.outcome, Success) and run.output == {"result": "done"} and run.turn == 2
-    told = "\n".join(str(e.content) for e in run.record if e.kind is Kind.SYSTEM)
-    assert "a mixed response: text beside a tool call" in told
 
 
 class Session:

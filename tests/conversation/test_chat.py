@@ -381,14 +381,6 @@ async def test_the_error_of_a_call_has_the_status_the_server_refused_it_with(kin
     assert raised.value.details == details
 
 
-async def test_a_reply_that_is_no_answer_fails_the_chat():
-    store = Kept()
-    b = Branch(chat_model=lambda view: Reply("", refused="it asked for a tool"), store=store)
-    with pytest.raises(ExecutionError, match="it asked for a tool"):
-        await b.chat_and_record("Hi")
-    assert (await store.outcomes(), len(b.messages)) == (["failed"], 0)
-
-
 async def test_an_answer_cut_at_the_output_limit_is_still_the_answer():
     b = Branch(chat_model=lambda view: Reply("half an ans", limited=True))
     assert await b.chat_and_record("Hi") == "half an ans"

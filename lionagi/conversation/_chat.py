@@ -40,7 +40,6 @@ from lionagi.runtime.actor import (
     Message,
     Prepared,
     Profile,
-    ReplyError,
     Run,
     RunRequest,
     Stopped,
@@ -430,7 +429,7 @@ async def opening(
 
 def failed(backend: Watched, notices: Notices, error: BaseException) -> bool:
     """Tells of what ended a run, and says whether the model's call failed rather than something of ours."""
-    refused = error is backend.error or isinstance(error, ReplyError)
+    refused = error is backend.error
     notices.after(
         "failed" if refused else "error",
         error=error,

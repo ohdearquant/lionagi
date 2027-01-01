@@ -235,13 +235,13 @@ def test_an_error_in_the_body_is_retried_by_its_code_alone(served):
     assert len(sent) == 3
 
 
-def test_a_call_nobody_offered_is_read_as_the_turn_and_refused_beside_text(served):
+def test_a_call_nobody_offered_is_read_as_the_turn_and_after_the_text_beside_it(served):
     asked = {"functionCall": {"name": "put", "args": {"name": "w1"}}}
     served(_answer(asked), _answer({"text": "Putting it."}, asked))
     backend = Gemini(model="m")
     alone, beside = _call(backend), _call(backend)
-    assert ">put(name='w1')</lact>" in alone and alone.refused is None
-    assert beside == "Putting it." and "two channels" in beside.refused
+    assert alone.startswith("<lact auto_") and alone.endswith(">put(name='w1')</lact>")
+    assert beside == f"Putting it.\n{alone}"
 
 
 @pytest.mark.parametrize(

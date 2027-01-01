@@ -54,9 +54,9 @@ if TYPE_CHECKING:
 
 _T = TypeVar("_T")
 
-# how a model call closed: a reply taken, a reply the backend refused to hand on, a call an interrupt
-# cut, a call that raised or that the run's end left open
-CallStatus = Literal["ok", "refused", "cut", "failed"]
+# how a model call closed: a reply taken, a call an interrupt cut, a call that raised or that the run's
+# end left open
+CallStatus = Literal["ok", "cut", "failed"]
 _CALL_STATUSES = get_args(CallStatus)
 _OUTCOMES = (
     "success",

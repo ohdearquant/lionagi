@@ -18,7 +18,7 @@ from lionagi.runtime import (
     Stopped,
     Success,
 )
-from lionagi.runtime.actor import Continue, ReplyError, Result
+from lionagi.runtime.actor import Continue, Result
 from lionagi.runtime.chat import chat
 from tests.runtime.stores import store as fresh_store
 
@@ -163,25 +163,6 @@ def test_a_reply_cut_at_the_output_limit_is_the_reply_and_its_entry_says_so():
     assert asyncio.run(actor.store.history(run.id))[1].meta == {"limited": True}
     _, run, _ = talk(Reply("whole"), inputs=("q",))
     assert run.record.latest(Kind.TEXT).meta == {}
-
-
-def test_a_reply_the_backend_would_not_hand_on_ends_the_run_as_failed():
-    actor, runs = Actor("plain", store=fresh_store()), []
-    actor.bus.subscribe("run.started", lambda ev: runs.append(actor.runs[ev.payload["run"]]))
-    with pytest.raises(ReplyError, match="^text beside a call$"):
-        asyncio.run(
-            actor.run(
-                PLAIN,
-                RunRequest(inputs=("q",)),
-                lambda messages: Reply("half", refused="text beside a call"),
-            )
-        )
-    (run,) = runs
-    row = asyncio.run(actor.store.result(run.id))
-    assert (row["outcome"], row["error"]) == ("failed", "ReplyError: text beside a call")
-    (call,) = asyncio.run(actor.store.calls(run.id))
-    assert (call["status"], call["error"]) == ("refused", "text beside a call")
-    assert run.outcome is None and actor.runs == {}
 
 
 def test_a_call_that_breaks_is_closed_as_failed():
