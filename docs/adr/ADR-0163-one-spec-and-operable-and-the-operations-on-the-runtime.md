@@ -2,7 +2,8 @@
 
 - **Status**: Accepted
 - **Kind**: Aspirational
-- **Implementation-status**: implemented; the branch `release/1.x` warns of the names in D7 and in Amendments 1, 3 and 4
+- **Implementation-status**: implemented; the branch `release/1.x` warns of the names in D7 and in Amendments 1 and 3,
+  and a release of 1.x before the final 2.0.0 will warn of those in Amendment 4
 - **Area**: operations
 - **Date**: 2026-12-30
 - **Relations**: amends [ADR-0159](ADR-0159-the-operations-and-a-flow-over-the-runtime.md) D1, D2, D3, D10 and Amendment 11,
