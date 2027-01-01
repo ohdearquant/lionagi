@@ -44,6 +44,10 @@ def _sent(url: str, detail: str = "auto") -> list[dict]:
         ("http://%31%32%37.0.0.1/image.png", "SSRF"),
         ("http://%6cocalhost/image.png", "SSRF"),
         ("http://[fe80::1%25eth0]/image.png", "SSRF"),
+        (
+            "http://127.0.0.1\\@example.com/image.png",
+            "SSRF",
+        ),  # a browser ends the host at the backslash
         ("http://a..example.com/image.png", "Malformed"),
         ("http://:80/image.png", "missing domain"),
     ],
@@ -69,6 +73,7 @@ def test_a_data_url_is_not_taken_where_a_web_address_is_asked():
     [
         ("https://example.com/photo.jpg", None),
         ("http://example.com/photo.png", None),
+        ("http://example.com/a\\b.png", None),
         ("https://münchen.de/photo.png", None),
         ("https://my_bucket.example.com/photo.png", None),
         ("https://8.8.8.8/photo.png", None),

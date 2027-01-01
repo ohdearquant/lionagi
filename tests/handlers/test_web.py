@@ -1,33 +1,19 @@
-"""The web tools: each provider's adapter against a recorded response with the HTTP call replaced (no
-network in a default run), the failures a provider can answer with, the page reader's refusals, and
-the two commands driven through a real Actor. One live test per provider runs only when its variable
-is set."""
+"""The web tools: each provider's adapter against a recorded response (no network in a default run), the
+failures a provider can answer with, the page reader's refusals, where its requests go, and the two
+commands driven through a real Actor. One live test per provider runs only when its variable is set."""
 
 import asyncio
-import concurrent.futures
-import contextlib
-import http.client
-import http.server
 import importlib
 import inspect
-import io
 import ipaddress
 import json
 import os
 import re
-import signal
 import socket
-import ssl
-import threading
 import time
-import types
-import urllib.error
-import urllib.parse
-import urllib.request
-import warnings
 from datetime import UTC, datetime, timedelta
-from email.message import Message
 
+import httpx
 import pytest
 
 from lionagi.handlers.web import (
@@ -44,11 +30,11 @@ from lionagi.handlers.web import (
     WebSearch,
     web,
 )
-from lionagi.ln import _lookup
-from lionagi.ln._ssrf import _carried_v4
+from lionagi.ln._ssrf import _carried_v4, judged
 from lionagi.runtime import Actor, InMemoryRunStore, Kind, Profile, RunRequest
 from lionagi.runtime.actor import DEFAULT_HANDLERS
 from lionagi.runtime.spec import render_guidance
+from tests.wire import CutBody, served
 
 w = importlib.import_module("lionagi.handlers.web")  # the module, beside its function `web`
 
@@ -63,85 +49,99 @@ def scripted(*turns: str):
 
 
 KEY = "k-SECRET-123"
-PUBLIC = [(2, 1, 6, "", ("93.184.216.34", 443))]
+ADDRESS = "93.184.216.34"
+PUBLIC = [(2, 1, 6, "", (ADDRESS, 443))]
 
 
-class Resp:
-    """What `urlopen` hands back: a body, headers, a context manager."""
+def Resp(body: bytes | str, ctype: str | None = "application/json") -> httpx.Response:
+    return httpx.Response(
+        200,
+        content=body.encode() if isinstance(body, str) else body,
+        headers={"Content-Type": ctype} if ctype else {},
+    )
 
-    length = None  # no declared length: the body ends where it ends
 
-    def __init__(self, body: bytes | str, ctype: str | None = "application/json"):
-        self.body = body.encode() if isinstance(body, str) else body
-        self.headers = Message()
-        if ctype:
-            self.headers["Content-Type"] = ctype
+class Counted(httpx.AsyncByteStream):
+    """A body sent ten bytes at a time, which knows how much of it was read."""
 
-    def read(self, n: int = -1) -> bytes:
-        self.asked = n  # what the caller was willing to read
-        return self.body if n < 0 else self.body[:n]
+    def __init__(self, body: bytes):
+        self.body, self.read = body, 0
 
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc):
-        return False
+    async def __aiter__(self):
+        for i in range(0, len(self.body), 10):
+            self.read = i + 10
+            yield self.body[i : i + 10]
 
 
 class Wire:
-    """Replaces `_urlopen`: records every request, answers from a queue, raises what it is handed."""
+    """What was sent, and what answers it, in order: a response, or what the connection raises."""
 
     def __init__(self):
-        self.requests: list[urllib.request.Request] = []
+        self.requests: list[httpx.Request] = []
         self.answers: list = []
-
-    def __call__(self, req, timeout, guard=False):
-        self.requests.append(req)
-        answer = self.answers.pop(0)
-        if isinstance(answer, BaseException):
-            raise answer
-        return answer
 
 
 @pytest.fixture(autouse=True)
-def no_lookup_left_behind():
-    """A lookup outlives the request that stopped waiting for it, and holds a place in the module's
-    table until it ends. Each test lets the ones it started end."""
-    yield
-    for thread in threading.enumerate():
-        if thread.name == "lionagi-lookup":
-            thread.join(2)
-    assert w.lookup.running == {}
+def no_proxy(monkeypatch):
+    for name in ("ALL_PROXY", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name.lower(), raising=False)
 
 
 @pytest.fixture
 def wire(monkeypatch):
     wire = Wire()
-    monkeypatch.setattr(w, "_urlopen", wire)
+
+    async def answer(self, request):
+        wire.requests.append(request)
+        answer = wire.answers.pop(0)
+        if isinstance(answer, BaseException):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", answer)
     return wire
+
+
+def resolving(monkeypatch, *addresses: str) -> list[str]:
+    """Every name has these addresses. Gives the names asked for."""
+    asked = []
+
+    def answer(host, port, *a, **k):
+        asked.append(host)
+        return [(0, 1, 6, "", (address, port)) for address in addresses]
+
+    monkeypatch.setattr(socket, "getaddrinfo", answer)
+    return asked
 
 
 @pytest.fixture
 def public_dns(monkeypatch):
-    monkeypatch.setattr(w.socket, "getaddrinfo", lambda *a, **k: PUBLIC)
+    return resolving(monkeypatch, ADDRESS)
 
 
-def headers(req: urllib.request.Request) -> dict[str, str]:
-    return {k.lower(): v.replace(KEY, "<key>") for k, v in req.header_items()}
+def headers(req: httpx.Request) -> dict[str, str]:
+    """The headers the adapter set, without the ones every request of the client has."""
+    every = {"host", "user-agent", "accept-encoding", "connection", "content-length"}
+    return {
+        k: v.replace(KEY, "<key>") for k, v in req.headers.items() if k not in every and v != "*/*"
+    }
 
 
-def query(req: urllib.request.Request) -> dict[str, str]:
-    return dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(req.full_url).query))
+def query(req: httpx.Request) -> dict[str, str]:
+    return dict(req.url.params)
 
 
 def run(coro):
     return asyncio.run(coro)
 
 
-def http_error(code: int, body: str = "") -> urllib.error.HTTPError:
-    return urllib.error.HTTPError(
-        "https://x.example/", code, "err", Message(), io.BytesIO(body.encode())
-    )
+def fetch(*args, **kw) -> str:
+    return run(w._fetch(*args, **kw))
+
+
+def http_error(code: int, body: str = "") -> httpx.Response:
+    return httpx.Response(code, text=body)
 
 
 # --- recorded responses ----------------------------------------------------------------------------
@@ -311,8 +311,8 @@ def test_searxng_builds_its_request_and_parses_its_hits(wire):
         )
     )
     (req,) = wire.requests
-    assert req.get_method() == "GET"
-    assert req.full_url.startswith("https://searx.example/search?")
+    assert req.method == "GET"
+    assert str(req.url).startswith("https://searx.example/search?")
     assert query(req) == {"q": "asyncio taskgroup", "format": "json", "time_range": "year"}
     assert headers(req) == {"accept": "application/json"}
     assert hits == [
@@ -340,6 +340,9 @@ def test_searxng_has_no_week_and_no_site_and_says_so(wire):
 def test_searxng_refuses_a_url_that_is_not_an_instance():
     with pytest.raises(WebError, match="not an http or https instance URL"):
         SearXNG("searx.example")
+    with pytest.raises(WebError, match="the instance address is not a URL") as refused:
+        SearXNG("https://user:hushed/1@searx.example")
+    assert "hushed" not in str(refused.value)
 
 
 @pytest.mark.parametrize(
@@ -370,8 +373,8 @@ def test_brave_builds_its_request_and_parses_its_hits(wire):
         )
     )
     (req,) = wire.requests
-    assert req.get_method() == "GET"
-    assert req.full_url.startswith("https://api.search.brave.com/res/v1/web/search?")
+    assert req.method == "GET"
+    assert str(req.url).startswith("https://api.search.brave.com/res/v1/web/search?")
     assert query(req) == {
         "q": "site:docs.python.org asyncio taskgroup",
         "count": "7",
@@ -416,10 +419,10 @@ def test_tavily_builds_its_request_and_parses_its_hits(wire):
         )
     )
     (req,) = wire.requests
-    assert req.get_method() == "POST"
-    assert req.full_url == "https://api.tavily.com/search"
+    assert req.method == "POST"
+    assert str(req.url) == "https://api.tavily.com/search"
     assert headers(req) == {"content-type": "application/json", "authorization": "Bearer <key>"}
-    assert json.loads(req.data) == {
+    assert json.loads(req.content) == {
         "query": "asyncio taskgroup",
         "max_results": 3,
         "include_published_date": True,
@@ -438,7 +441,7 @@ def test_tavily_builds_its_request_and_parses_its_hits(wire):
 
 
 def test_tavily_sends_only_the_filters_it_was_given():
-    body = json.loads(Tavily(KEY).request(WebSearch(query="x")).data)
+    body = json.loads(Tavily(KEY).request(WebSearch(query="x")).content)
     assert body == {"query": "x", "max_results": 5, "include_published_date": True}
 
 
@@ -451,8 +454,8 @@ def test_jina_builds_its_request_and_parses_its_hits(wire):
         Jina(KEY).search(WebSearch(query="asyncio taskgroup", count=2, site="docs.python.org"))
     )
     (req,) = wire.requests
-    assert req.get_method() == "GET"
-    assert req.full_url.startswith("https://s.jina.ai/search?")
+    assert req.method == "GET"
+    assert str(req.url).startswith("https://s.jina.ai/search?")
     assert query(req) == {"q": "asyncio taskgroup", "num": "2", "site": "docs.python.org"}
     assert headers(req) == {"accept": "application/json", "authorization": "Bearer <key>"}
     assert [h.title for h in hits] == ["TaskGroup", "Only content"]  # trimmed to count
@@ -482,10 +485,10 @@ def test_exa_builds_its_request_and_parses_its_hits(wire):
         Exa(KEY).search(WebSearch(query="asyncio taskgroup", count=3, site="docs.python.org"))
     )
     (req,) = wire.requests
-    assert req.get_method() == "POST"
-    assert req.full_url == "https://api.exa.ai/search"
+    assert req.method == "POST"
+    assert str(req.url) == "https://api.exa.ai/search"
     assert headers(req) == {"content-type": "application/json", "x-api-key": "<key>"}
-    assert json.loads(req.data) == {
+    assert json.loads(req.content) == {
         "query": "asyncio taskgroup",
         "numResults": 3,
         "type": "auto",
@@ -509,12 +512,12 @@ def test_exa_builds_its_request_and_parses_its_hits(wire):
 )
 def test_exa_sends_a_recency_as_the_start_date_that_far_back(recency, days):
     before = datetime.now(UTC)
-    body = json.loads(Exa(KEY).request(WebSearch(query="x", recency=recency)).data)
+    body = json.loads(Exa(KEY).request(WebSearch(query="x", recency=recency)).content)
     after = datetime.now(UTC)
     start = datetime.strptime(body["startPublishedDate"], "%Y-%m-%dT%H:%M:%S.000Z")
     start = start.replace(tzinfo=UTC)  # sent to the second, so up to a second before `before`
     assert before - timedelta(days=days, seconds=1) <= start <= after - timedelta(days=days)
-    assert json.loads(Exa(KEY).request(WebSearch(query="x")).data) == {
+    assert json.loads(Exa(KEY).request(WebSearch(query="x")).content) == {
         "query": "x",
         "numResults": 5,
         "type": "auto",
@@ -533,10 +536,10 @@ def test_firecrawl_builds_its_request_and_parses_its_hits(wire):
         )
     )
     (req,) = wire.requests
-    assert req.get_method() == "POST"
-    assert req.full_url == "https://api.firecrawl.dev/v2/search"
+    assert req.method == "POST"
+    assert str(req.url) == "https://api.firecrawl.dev/v2/search"
     assert headers(req) == {"content-type": "application/json", "authorization": "Bearer <key>"}
-    assert json.loads(req.data) == {
+    assert json.loads(req.content) == {
         "query": "asyncio taskgroup",
         "limit": 4,
         "sources": [{"type": "web"}],
@@ -553,9 +556,9 @@ def test_firecrawl_builds_its_request_and_parses_its_hits(wire):
     ("recency", "tbs"), [("day", "qdr:d"), ("week", "qdr:w"), ("month", "qdr:m"), ("year", "qdr:y")]
 )
 def test_firecrawl_maps_each_recency(recency, tbs):
-    body = json.loads(Firecrawl(KEY).request(WebSearch(query="x", recency=recency)).data)
+    body = json.loads(Firecrawl(KEY).request(WebSearch(query="x", recency=recency)).content)
     assert body["tbs"] == tbs
-    assert json.loads(Firecrawl(KEY).request(WebSearch(query="x")).data) == {
+    assert json.loads(Firecrawl(KEY).request(WebSearch(query="x")).content) == {
         "query": "x",
         "limit": 5,
         "sources": [{"type": "web"}],
@@ -588,10 +591,10 @@ def test_perplexity_builds_its_request_and_parses_its_hits(wire):
         )
     )
     (req,) = wire.requests
-    assert req.get_method() == "POST"
-    assert req.full_url == "https://api.perplexity.ai/search"
+    assert req.method == "POST"
+    assert str(req.url) == "https://api.perplexity.ai/search"
     assert headers(req) == {"content-type": "application/json", "authorization": "Bearer <key>"}
-    assert json.loads(req.data) == {
+    assert json.loads(req.content) == {
         "query": "asyncio taskgroup",
         "max_results": 2,
         "search_domain_filter": ["docs.python.org"],
@@ -609,7 +612,7 @@ def test_perplexity_builds_its_request_and_parses_its_hits(wire):
 
 
 def test_perplexity_sends_only_the_filters_it_was_given():
-    body = json.loads(Perplexity(KEY).request(WebSearch(query="x")).data)
+    body = json.loads(Perplexity(KEY).request(WebSearch(query="x")).content)
     assert body == {"query": "x", "max_results": 5}
 
 
@@ -627,14 +630,6 @@ def test_a_bad_key_and_a_rate_limit_are_errors_the_model_reads(wire, make, _body
         run(make().search(WebSearch(query="x")))
     assert KEY not in str(e.value) and ("[credential]" in str(e.value)) == bool(echo)
     assert str(e.value).startswith(make().name + ": ")
-
-
-@pytest.mark.parametrize(("make", "_body"), PROVIDERS)
-def test_a_timeout_in_either_of_its_two_forms(wire, make, _body):
-    wire.answers = [TimeoutError("timed out"), urllib.error.URLError(TimeoutError("timed out"))]
-    for _ in range(2):
-        with pytest.raises(WebError, match="timed out after 20s"):
-            run(make().search(WebSearch(query="x")))
 
 
 @pytest.mark.parametrize(
@@ -659,25 +654,19 @@ def test_a_search_adapter_built_with_a_timeout_gives_it_to_its_request(wire, mak
 @pytest.mark.parametrize(("make", "_body"), PROVIDERS)
 def test_a_network_failure_and_a_cut_body_name_the_provider(wire, make, _body):
     wire.answers = [
-        urllib.error.URLError("name or service not known"),
-        ConnectionResetError("reset"),
+        httpx.ConnectError("name or service not known"),
+        httpx.Response(200, stream=CutBody()),
     ]
-    with pytest.raises(WebError, match="request failed: name or service not known"):
-        run(make().search(WebSearch(query="x")))
-    with pytest.raises(WebError, match="request failed: ConnectionResetError"):
-        run(make().search(WebSearch(query="x")))
+    name = make().name
+    for words in ("ConnectError: name or service", "RemoteProtocolError: the peer closed"):
+        with pytest.raises(WebError, match=f"{name}: request failed: {words}"):
+            run(make().search(WebSearch(query="x")))
 
 
-def test_a_key_of_eight_characters_is_blanked_and_a_shorter_one_is_left():
-    def carrying(**header):
-        return urllib.request.Request("https://p.example/", headers=header)
-
-    assert w._credentials(carrying(Authorization="Bearer 12345678")) == (b"12345678",)
-    assert w._credentials(carrying(**{"X-Subscription-Token": "12345678"})) == (b"12345678",)
-    assert w._credentials(carrying(Authorization="Bearer 1234567")) == ()
-    assert w._credentials(carrying(**{"X-Subscription-Token": "1234567"})) == ()
-    assert w._credentials(carrying(**{"x-api-key": "12345678"})) == (b"12345678",)
-    assert w._credentials(carrying(**{"x-api-key": "1234567"})) == ()
+def test_a_refusal_whose_body_is_cut_is_still_that_refusal(wire):
+    wire.answers = [httpx.Response(429, stream=CutBody())]
+    with pytest.raises(WebError, match="brave: HTTP 429, rate limited; try again later$"):
+        run(Brave(KEY).search(WebSearch(query="x")))
 
 
 @pytest.mark.parametrize("adapter", [Brave, Tavily, Jina, Exa, Firecrawl, Perplexity])
@@ -685,6 +674,20 @@ def test_an_adapter_refuses_a_key_too_short_to_be_blanked(adapter):
     with pytest.raises(ValueError, match="a key under 8 characters is refused"):
         adapter("1234567")
     assert adapter("12345678")._key == "12345678"
+
+
+@pytest.mark.parametrize("key", [KEY + "\n", "k SECRET 123", "k-SECRET-12\u00e9"])
+def test_an_adapter_refuses_a_key_no_header_takes_and_does_not_repeat_it(key):
+    with pytest.raises(ValueError, match="one line of printable ASCII") as refused:
+        Brave(key)
+    assert "SECRET" not in str(refused.value)
+
+
+def test_a_key_across_the_end_of_the_part_of_a_refusal_shown_is_blanked_whole(wire):
+    wire.answers = [http_error(401, "x" * 295 + KEY)]
+    with pytest.raises(WebError) as e:
+        run(Brave(KEY).search(WebSearch(query="x")))
+    assert "k-SE" not in str(e.value)
 
 
 @pytest.mark.parametrize(("make", "_body"), PROVIDERS)
@@ -706,11 +709,10 @@ def test_a_failure_whose_text_carries_the_key_has_it_blanked(wire, make, _body):
     if make().name == "searxng":  # it takes no key
         return
     wire.answers = [
-        http.client.BadStatusLine(f"HTTP/1.1 {KEY}"),
-        urllib.error.URLError(f"refused for {KEY}"),
-        ConnectionResetError(f"reset by {KEY}"),
+        httpx.RemoteProtocolError(f"illegal status line: HTTP/1.1 {KEY}"),
+        httpx.ConnectError(f"refused for {KEY}"),
     ]
-    for _ in range(3):
+    for _ in range(2):
         with pytest.raises(WebError, match="request failed") as e:
             run(make().search(WebSearch(query="x")))
         assert KEY not in str(e.value) and "[credential]" in str(e.value)
@@ -721,10 +723,11 @@ def test_a_provider_answer_past_the_cap_is_refused_and_never_read_whole(
     wire, make, _body, monkeypatch
 ):
     monkeypatch.setattr(w, "MAX_BYTES", 100)
-    wire.answers = [answer := Resp(json.dumps(_body))]
+    answer = Counted(json.dumps(_body).encode())
+    wire.answers = [httpx.Response(200, stream=answer)]
     with pytest.raises(WebError, match="the response is longer than 100 bytes"):
         run(make().search(WebSearch(query="x")))
-    assert answer.asked == 101
+    assert answer.read == 110
 
 
 @pytest.mark.parametrize(("make", "_body"), PROVIDERS)
@@ -804,42 +807,11 @@ def test_a_result_with_an_unusable_field_is_read_as_far_as_it_goes(wire, make, _
     ]
 
 
-def test_a_provider_redirect_is_an_error_and_never_followed(monkeypatch):
-    class Moved(http.server.BaseHTTPRequestHandler):
-        def do_GET(self):
-            seen.append(self.path)
-            if self.path == "/search":
-                self.send_response(302)
-                self.send_header("Location", "/elsewhere")
-                self.send_header("Content-Length", "0")
-                self.end_headers()
-                return
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", "2")
-            self.end_headers()
-            self.wfile.write(b"{}")
-
-        def log_message(self, *args):
-            pass
-
-    seen: list[str] = []
-    server = http.server.HTTPServer(("127.0.0.1", 0), Moved)
-    port = server.server_address[1]
-    monkeypatch.setattr(urllib.request, "getproxies", dict)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    req = urllib.request.Request(
-        f"http://127.0.0.1:{port}/search", headers={"Authorization": f"Bearer {KEY}"}
-    )
-    try:
-        with pytest.raises(WebError, match="p: HTTP 302"):
-            w._send("p", req, timeout=5.0)
-    finally:
-        server.shutdown()
-        server.server_close()
-        thread.join(5)
-    assert seen == ["/search"]  # the header carrying the key went nowhere else
+def test_a_provider_redirect_is_an_error_and_never_followed(wire):
+    wire.answers = [httpx.Response(302, headers={"Location": "https://elsewhere.example/"})]
+    with pytest.raises(WebError, match="brave: HTTP 302"):
+        run(Brave(KEY).search(WebSearch(query="x")))
+    assert len(wire.requests) == 1  # the header carrying the key went nowhere else
 
 
 def test_a_site_that_is_not_a_domain_is_refused():
@@ -1007,9 +979,9 @@ def test_a_search_provider_given_to_web_is_called_as_it_is_and_owes_its_own_fail
 
 
 def test_a_scripted_fetch_reads_a_page_and_a_private_address_is_a_failed_result(wire, monkeypatch):
-    real = w.socket.getaddrinfo
+    real = socket.getaddrinfo
     monkeypatch.setattr(
-        w.socket,
+        socket,
         "getaddrinfo",
         lambda host, *a, **k: PUBLIC if host == "pages.example" else real(host, *a, **k),
     )
@@ -1066,17 +1038,18 @@ def test_html_becomes_text_without_scripts_styles_or_markup():
 
 def test_fetch_caps_the_text_at_max_chars(wire, public_dns):
     wire.answers = [Resp("x" * 500, "text/plain")]
-    out = w._fetch("https://pages.example/long", 100)
+    out = fetch("https://pages.example/long", 100)
     assert out == "x" * 100 + "\n[cut at 100 characters]"
     (req,) = wire.requests
-    assert req.get_method() == "GET" and req.full_url == "https://pages.example/long"
+    assert req.method == "GET" and req.url.path == "/long"
 
 
 def test_fetch_caps_what_it_reads_whatever_max_chars_asks(wire, public_dns, monkeypatch):
     monkeypatch.setattr(w, "MAX_BYTES", 50)
-    wire.answers = [page := Resp(b"y" * 500, "text/plain; charset=latin-1")]
-    assert w._fetch("https://pages.example/huge", 10_000) == "y" * 50 + "\n[cut at 50 characters]"
-    assert page.asked == 51  # read to one byte past the cap, never the whole body
+    page = Counted(b"y" * 500)
+    wire.answers = [httpx.Response(200, stream=page, headers={"Content-Type": "text/plain"})]
+    assert fetch("https://pages.example/huge", 10_000) == "y" * 50 + "\n[cut at 50 characters]"
+    assert page.read == 60  # to the first part past the cap, never the whole body
 
 
 def test_fetch_leaves_a_short_page_alone_and_reads_json_and_charsets(wire, public_dns):
@@ -1084,10 +1057,10 @@ def test_fetch_leaves_a_short_page_alone_and_reads_json_and_charsets(wire, publi
         Resp("caf\xe9".encode("latin-1"), "text/plain; charset=latin-1"),
         Resp('{"a": 1}', "application/json"),
     ]
-    assert w._fetch("https://pages.example/a", 100) == "café"
-    assert w._fetch("https://pages.example/b", 100) == '{"a": 1}'
+    assert fetch("https://pages.example/a", 100) == "café"
+    assert fetch("https://pages.example/b", 100) == '{"a": 1}'
     wire.answers = [Resp("ok", "text/plain; charset=no-such-codec")]
-    assert w._fetch("https://pages.example/c", 100) == "ok"
+    assert fetch("https://pages.example/c", 100) == "ok"
 
 
 @pytest.mark.parametrize(
@@ -1096,7 +1069,7 @@ def test_fetch_leaves_a_short_page_alone_and_reads_json_and_charsets(wire, publi
 def test_fetch_refuses_what_is_not_text(wire, public_dns, ctype):
     wire.answers = [Resp(b"\x89PNG", ctype)]
     with pytest.raises(WebError, match="reads text pages"):
-        w._fetch("https://pages.example/file", 100)
+        fetch("https://pages.example/file", 100)
 
 
 @pytest.mark.parametrize(
@@ -1124,17 +1097,15 @@ def test_fetch_refuses_what_is_not_text(wire, public_dns, ctype):
 )
 def test_fetch_refuses_loopback_link_local_and_private_addresses(wire, url):
     with pytest.raises(WebError, match="not a public address"):
-        w._fetch(url, 100)
+        fetch(url, 100)
     assert wire.requests == []
 
 
 def test_a_v6_form_that_carries_a_public_v4_address_is_judged_by_that_address(wire):
     """An IPv6-only network reaches IPv4 sites through NAT64, so the form is not refused as such."""
     wire.answers = [Resp("ok", "text/plain"), Resp("ok", "text/plain")]
-    assert w._fetch("http://[64:ff9b::5db8:d822]/", 100) == "ok"  # carries 93.184.216.34
-    assert (
-        w._fetch("http://[::ffff:0:5db8:d822]/", 100) == "ok"
-    )  # IPv4-translated, the same address
+    assert fetch("http://[64:ff9b::5db8:d822]/", 100) == "ok"  # carries 93.184.216.34
+    assert fetch("http://[::ffff:0:5db8:d822]/", 100) == "ok"  # IPv4-translated, the same address
     assert _carried_v4(ipaddress.IPv6Address("2001:db8::1")) is None
     assert _carried_v4(ipaddress.IPv6Address("::1")) is None
 
@@ -1233,13 +1204,11 @@ def test_the_local_use_translation_prefix_is_refused_whatever_the_interpreter_ca
         assert ipaddress.ip_address("64:ff9b:1::7f00:1").is_global  # what those releases answered
     wire.answers = [Resp("ok", "text/plain")]
     with pytest.raises(WebError, match="not a public address"):
-        w._fetch(
+        fetch(
             "http://[64:ff9b:1::7f00:1]/", 100
         )  # 64:ff9b:1::/48 translates to a local network's v4
     assert wire.requests == []
-    assert (
-        w._fetch("http://[64:ff9b::5db8:d822]/", 100) == "ok"
-    )  # the well-known prefix, a public v4
+    assert fetch("http://[64:ff9b::5db8:d822]/", 100) == "ok"  # the well-known prefix, a public v4
 
 
 def test_every_address_gets_one_verdict_whichever_table_the_interpreter_has(monkeypatch):
@@ -1252,22 +1221,13 @@ def test_every_address_gets_one_verdict_whichever_table_the_interpreter_has(monk
             points.add(net.network_address - 1)
         if int(net.broadcast_address) < 2**net.max_prefixlen - 1:
             points.add(net.broadcast_address + 1)
-    monkeypatch.setattr(
-        w.socket, "getaddrinfo", lambda host, port, **k: [(0, 1, 6, "", (host, port))]
-    )
-
-    def refused(ip) -> bool:
-        try:
-            w._public_addresses(str(ip), 80)
-        except WebError:
-            return True
-        return False
-
     seen = []
     for name in TABLES:
         with monkeypatch.context() as m:
             use_table(m, name)
-            seen.append(({ip: ip.is_global for ip in points}, {ip: refused(ip) for ip in points}))
+            seen.append(
+                ({ip: ip.is_global for ip in points}, {ip: not judged(str(ip))[1] for ip in points})
+            )
     (old_global, old), (new_global, new) = seen
     disputed = {ip for ip in points if old_global[ip] != new_global[ip]}
     assert disputed >= set(
@@ -1280,1441 +1240,206 @@ def test_every_address_gets_one_verdict_whichever_table_the_interpreter_has(monk
 
 
 def test_fetch_refuses_a_name_that_resolves_to_a_private_address(wire, monkeypatch):
-    mixed = PUBLIC + [(2, 1, 6, "", ("10.1.2.3", 80))]  # one bad answer among good ones is enough
-    monkeypatch.setattr(w.socket, "getaddrinfo", lambda *a, **k: mixed)
+    resolving(monkeypatch, ADDRESS, "10.1.2.3")  # one bad answer among good ones is enough
     with pytest.raises(WebError, match="'internal.example'.*10.1.2.3"):
-        w._fetch("http://internal.example/", 100)
+        fetch("http://internal.example/", 100)
     assert wire.requests == []
 
 
 def test_fetch_refuses_other_schemes_and_hosts_that_do_not_resolve(wire, monkeypatch):
     for url in ("file:///etc/passwd", "ftp://pages.example/a", "/etc/passwd", "https:///nohost"):
         with pytest.raises(WebError, match="http and https|has no host"):
-            w._fetch(url, 100)
+            fetch(url, 100)
 
     def unresolvable(*a, **k):
-        raise w.socket.gaierror(8, "nodename nor servname provided")
+        raise socket.gaierror(8, "nodename nor servname provided")
 
-    monkeypatch.setattr(w.socket, "getaddrinfo", unresolvable)
+    monkeypatch.setattr(socket, "getaddrinfo", unresolvable)
     with pytest.raises(WebError, match="cannot resolve 'nowhere.example'"):
-        w._fetch("https://nowhere.example/", 100)
+        fetch("https://nowhere.example/", 100)
+    with pytest.raises(WebError, match="cannot resolve 'a..b'"):
+        monkeypatch.undo()
+        fetch("https://a..b/", 100)
     assert wire.requests == []
-
-
-def test_a_redirect_is_followed_only_to_a_public_address(public_dns, monkeypatch):
-    req = urllib.request.Request("https://pages.example/a")
-    handler = w._Redirects(True)
-    moved = handler.redirect_request(
-        req, io.BytesIO(), 302, "Found", Message(), "https://pages.example/b"
-    )
-    assert moved is not None and moved.full_url == "https://pages.example/b"
-    for target in ("http://169.254.169.254/", "http://localhost.invalid/", "file:///etc/passwd"):
-        monkeypatch.setattr(
-            w.socket, "getaddrinfo", lambda host, *a, **k: [(2, 1, 6, "", ("127.0.0.1", 80))]
-        )
-        with pytest.raises(WebError):
-            handler.redirect_request(req, io.BytesIO(), 302, "Found", Message(), target)
 
 
 @pytest.mark.parametrize("address", ["224.0.1.1", "ff0e::1"])
 def test_a_multicast_address_is_refused_though_the_library_calls_it_global(monkeypatch, address):
-    family = socket.AF_INET6 if ":" in address else socket.AF_INET
-    monkeypatch.setattr(
-        w.socket, "getaddrinfo", lambda *a, **k: [(family, 1, 6, "", (address, 80))]
-    )
+    resolving(monkeypatch, address)
     assert ipaddress.ip_address(address).is_global  # so only the multicast rule refuses it
     with pytest.raises(WebError, match=f"resolves to {re.escape(address)}, not a public address"):
-        w._check_url("http://group.example/")
+        fetch("http://group.example/", 100)
 
 
 @pytest.mark.parametrize("host", ["2130706433", "0177.0.0.1", "0x7f.0.0.1"])
-def test_a_decimal_octal_or_hex_spelling_of_loopback_is_judged_by_what_it_resolves_to(host):
-    # a spelling means what the system resolver makes of it, and that answer is the one checked: the
-    # decimal and hex forms are loopback everywhere, while one resolver reads the octal as 177.0.0.1
-    (answer,) = {info[4][0] for info in socket.getaddrinfo(host, 80, type=socket.SOCK_STREAM)}
-    assert host == "0177.0.0.1" or answer == "127.0.0.1"
-    if answer == "127.0.0.1":
-        with pytest.raises(WebError, match="resolves to 127.0.0.1, not a public address"):
-            w._check_url(f"http://{host}/")
-    else:
-        assert w._public_addresses(host, 80)[0][4][0] == answer  # the address it would dial
-
-
-class Body:
-    """A 3xx's body, longer than any read may take; it counts what is read of it."""
-
-    def __init__(self):
-        self.read_bytes, self.closed = 0, False
-
-    def read(self, n=-1):
-        if self.closed:
-            return b""
-        size = w.MAX_BYTES + 1 if n is None or n < 0 else min(n, w.MAX_BYTES + 1)
-        self.read_bytes += size
-        return b"x" * size
-
-    def close(self):
-        self.closed = True
-
-
-class Parent:
-    """Stands in for the opener a redirect handler hands the next hop to."""
-
-    def __init__(self):
-        self.opened: list[str] = []
-
-    def open(self, req, timeout=None):
-        self.opened.append(req.full_url)
-        return "followed"
-
-
-def redirect(location: str, monkeypatch):
-    """Runs urllib's own 302 handling, through `_Redirects`, on a response whose body is `Body`."""
-    answers = {
-        "pages.example": PUBLIC,
-        "metadata.example": [(2, 1, 6, "", ("169.254.169.254", 80))],
-    }
-    monkeypatch.setattr(w.socket, "getaddrinfo", lambda host, *a, **k: answers[host])
-    handler, body, headers = w._Redirects(True), Body(), Message()
-    handler.parent = Parent()
-    headers["Location"] = location
-    req = urllib.request.Request("https://pages.example/a")
-    req.timeout = 5.0  # what the opener sets on a request it opens
-    return handler, body, lambda: handler.http_error_302(req, body, 302, "Found", headers)
-
-
-def test_a_redirect_body_past_the_cap_is_closed_unread_and_the_redirect_followed(monkeypatch):
-    handler, body, follow = redirect("/b", monkeypatch)
-    assert follow() == "followed"
-    assert body.read_bytes == 0 and body.closed
-    assert handler.parent.opened == ["https://pages.example/b"]
-
-
-@pytest.mark.parametrize("location", ["ftp://files.example/x", "http://metadata.example/"])
-def test_a_redirect_its_check_refuses_closes_the_response_and_opens_nothing(monkeypatch, location):
-    # urllib follows a redirect to ftp itself; only the check on each hop refuses it
-    handler, body, follow = redirect(location, monkeypatch)
-    with pytest.raises(WebError):
-        follow()
-    assert body.closed and body.read_bytes == 0 and handler.parent.opened == []
-
-
-def test_a_fetch_never_hands_its_request_to_a_configured_proxy(dialed, monkeypatch):
-    asked: list[str] = []
-
-    def resolve(host, *a, **k):
-        asked.append(host)
-        return PUBLIC
-
-    proxy = "http://proxy.example:3128"
-    for name in ("http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY"):
-        monkeypatch.setenv(name, proxy)
-    monkeypatch.setattr(urllib.request, "getproxies", lambda: {"http": proxy, "https": proxy})
-    monkeypatch.setattr(urllib.request, "proxy_bypass", lambda host: False)
-    monkeypatch.setattr(w.socket, "getaddrinfo", resolve)
-    with pytest.raises(WebError, match="request failed: refused"):
-        w._fetch("http://pages.example/", 100, timeout=5.0)
-    # the check, then the checked dial; a proxy's name is never resolved, its address never dialed
-    assert asked == ["pages.example", "pages.example"]
+def test_a_decimal_octal_or_hex_spelling_of_loopback_is_refused(wire, host):
+    with pytest.raises(WebError, match="not a public address|Invalid IPv4 address"):
+        fetch(f"http://{host}/", 100)
+    assert wire.requests == []
 
 
 def test_fetch_errors_are_failed_results_that_name_the_cause(wire, public_dns):
     wire.answers = [
         http_error(404),
-        TimeoutError("x"),
-        urllib.error.URLError("refused"),
-        OSError("reset"),
+        httpx.ConnectError("refused"),
+        httpx.Response(200, stream=CutBody(), headers={"Content-Type": "text/plain"}),
     ]
     for words in (
         "HTTP 404",
-        "timed out after 20s",
-        "request failed: refused",
-        "request failed: OSError: reset",
+        "request failed: ConnectError: refused",
+        "request failed: RemoteProtocolError: the peer closed",
     ):
-        with pytest.raises(WebError, match=words):
-            w._fetch("https://pages.example/a", 100)
-
-
-def test_a_status_that_arrives_after_the_deadline_is_a_timeout(public_dns, monkeypatch):
-    def late(req, timeout, guard=False):
-        w._current.clock._expire()  # the timer fired while the head was read; the status still came back
-        raise http_error(404)
-
-    monkeypatch.setattr(w, "_urlopen", late)
-    with pytest.raises(WebError, match="web_fetch: timed out after 20s"):
-        w._fetch("https://pages.example/a", 100)
+        with pytest.raises(WebError, match=f"web_fetch: {words}"):
+            fetch("https://pages.example/a", 100)
 
 
 @pytest.mark.parametrize(
     "url",
     [
         "http://[::1/",
-        "http://[",
-        "http://a]b/",
         f"http://pages.example{chr(0xFF03)}x/",  # fullwidth number sign: reads as `#` once normalized
         "http://pages.example:80a/",
         "http://pages.example:99999/",
     ],
-    ids=[
-        "open-bracket",
-        "lone-bracket",
-        "close-bracket",
-        "normalized-netloc",
-        "port-not-a-number",
-        "port-range",
-    ],
+    ids=["open-bracket", "normalized-netloc", "port-not-a-number", "port-range"],
 )
 def test_a_url_the_parser_refuses_is_a_failed_result_that_names_it(wire, url):
     with pytest.raises(WebError, match=r"web_fetch: .*" + re.escape(url)):
-        w._fetch(url, 100)
+        fetch(url, 100)
     assert wire.requests == []
 
 
-# --- the connection: a direct fetch dials an address that was checked ---------------------------------
+# --- where a request goes, and for how long ------------------------------------------------------------
 
 
-class Dialed:
-    """Stands in for `socket.socket`: records what it is asked to dial and refuses the connection."""
-
-    made: list["Dialed"] = []
-
-    def __init__(self, family, kind, proto):
-        self.address, self.timeout, self.closed = None, None, False
-        Dialed.made.append(self)
-
-    def settimeout(self, timeout):
-        self.timeout = timeout
-
-    def connect(self, address):
-        self.address = address
-        raise ConnectionRefusedError("refused")
-
-    def close(self):
-        self.closed = True
+def test_a_page_is_asked_for_at_the_address_that_was_checked_by_its_name(wire, public_dns):
+    wire.answers = [Resp("page", "text/plain")]
+    assert fetch("https://b\u00fccher.example:8443/a?b=c", 100) == "page"
+    (request,) = wire.requests
+    assert str(request.url) == f"https://{ADDRESS}:8443/a?b=c"
+    assert request.headers["host"] == "xn--bcher-kva.example:8443"
+    assert request.extensions["sni_hostname"] == "xn--bcher-kva.example"  # the certificate's name
+    assert public_dns == ["xn--bcher-kva.example"]  # looked up once: no second answer can differ
 
 
-@pytest.fixture
-def dialed(monkeypatch):
-    Dialed.made = []
-    monkeypatch.setattr(w.socket, "socket", Dialed)
-    monkeypatch.setattr(urllib.request, "getproxies", dict)
-    return Dialed
+def test_the_next_address_is_tried_when_one_takes_no_connection(wire, monkeypatch):
+    resolving(monkeypatch, "2606:2800:21f:cb07::1", ADDRESS)
+    wire.answers = [httpx.ConnectError("no route"), Resp("page", "text/plain")]
+    assert fetch("http://pages.example/", 100) == "page"
+    assert [r.url.host for r in wire.requests] == ["2606:2800:21f:cb07::1", ADDRESS]
 
 
-def test_the_connection_dials_the_address_that_was_checked_and_never_the_name(dialed, public_dns):
-    with pytest.raises(ConnectionRefusedError):
-        w._connect_public("pages.example", 443, 5.0)
-    assert [(s.address, s.timeout, s.closed) for s in dialed.made] == [
-        (("93.184.216.34", 443), 5.0, True)
+def test_each_redirect_is_checked_and_asked_for_as_the_first_address_was(wire, public_dns):
+    unread = Counted(b"x" * 500)
+    wire.answers = [
+        httpx.Response(
+            302, stream=unread, headers={"Location": "/b", "Set-Cookie": "sid=1; Path=/"}
+        ),
+        httpx.Response(301, headers={"Location": "http://other.example/c"}),
+        Resp("the page", "text/plain"),
     ]
+    assert fetch("https://pages.example/a", 100) == "the page"
+    assert [(r.headers["host"], r.url.path) for r in wire.requests] == [
+        ("pages.example", "/a"),
+        ("pages.example", "/b"),
+        ("other.example", "/c"),
+    ]
+    assert public_dns == ["pages.example", "pages.example", "other.example"]
+    assert unread.read == 0 and not any("cookie" in r.headers for r in wire.requests)
 
 
-def test_a_name_whose_answer_changes_after_the_check_is_refused_at_the_connection(
-    dialed, monkeypatch
-):
-    answers = iter([PUBLIC, [(2, 1, 6, "", ("127.0.0.1", 80))]])  # the check, then the connection
-    monkeypatch.setattr(w.socket, "getaddrinfo", lambda *a, **k: next(answers))
-    with pytest.raises(WebError, match="resolves to 127.0.0.1, not a public address"):
-        w._fetch("http://rebind.example/", 100)
-    assert (
-        dialed.made == [] and next(answers, None) is None
-    )  # both answers were asked for, nothing dialed
-
-
-def test_a_direct_fetch_follows_a_redirect_through_checked_connections(monkeypatch):
-    class Page(http.server.BaseHTTPRequestHandler):
-        def do_GET(self):
-            seen.append((self.path, self.headers["Host"]))
-            if self.path == "/a":
-                self.send_response(302)
-                self.send_header("Location", "/b")
-                self.send_header("Content-Length", "0")
-                self.end_headers()
-                return
-            body = b"the page"
-            self.send_response(200)
-            self.send_header("Content-Type", "text/plain")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-
-        def log_message(self, *args):
-            pass
-
-    seen: list[tuple[str, str]] = []
-    resolved: list[str] = []
-    server = http.server.HTTPServer(("127.0.0.1", 0), Page)
-    port = server.server_address[1]
-
-    def here(host, port):  # the one thing replaced: which address the name is said to have
-        resolved.append(host)
-        return [(2, 1, 6, "", ("127.0.0.1", port))]
-
-    monkeypatch.setattr(w, "_public_addresses", here)
-    monkeypatch.setattr(urllib.request, "getproxies", dict)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
-        assert w._fetch(f"http://pages.example:{port}/a", 100, timeout=5.0) == "the page"
-    finally:
-        server.shutdown()
-        server.server_close()
-        thread.join(5)
-    assert seen == [("/a", f"pages.example:{port}"), ("/b", f"pages.example:{port}")]
-    assert (
-        resolved == ["pages.example"] * 4
-    )  # each hop: once for the check, once for its connection
-
-
-def test_a_body_that_ends_short_of_its_declared_length_is_a_cut_body_not_an_answer(monkeypatch):
-    class Short(http.server.BaseHTTPRequestHandler):
-        def do_GET(self):  # declares 1,000 bytes, sends a valid JSON object of 15, and hangs up
-            self.send_response(200)
-            self.send_header("Content-Type", "text/plain")
-            self.send_header("Content-Length", "1000")
-            self.end_headers()
-            self.wfile.write(b'{"results": []}')
-
-        def log_message(self, *args):
-            pass
-
-    server = http.server.HTTPServer(("127.0.0.1", 0), Short)
-    port = server.server_address[1]
+@pytest.mark.parametrize(
+    "location",
+    ["ftp://files.example/x", "file:///etc/passwd", "http://169.254.169.254/", "//[::1]/"],
+)
+def test_a_redirect_to_another_scheme_or_a_private_address_is_refused(wire, monkeypatch, location):
+    real = socket.getaddrinfo
     monkeypatch.setattr(
-        w, "_public_addresses", lambda host, port: [(2, 1, 6, "", ("127.0.0.1", port))]
+        socket,
+        "getaddrinfo",
+        lambda host, *a, **k: PUBLIC if host == "pages.example" else real(host, *a, **k),
     )
-    monkeypatch.setattr(urllib.request, "getproxies", dict)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    search = urllib.request.Request(f"http://127.0.0.1:{port}/search")
-    try:
-        with pytest.raises(
-            WebError, match=r"p: request failed: IncompleteRead: .*15 bytes read, 985 more"
-        ):
-            w._send("p", search, timeout=5.0)
-        with pytest.raises(
-            WebError, match=r"web_fetch: request failed: IncompleteRead: .*15 bytes read"
-        ):
-            w._fetch(f"http://pages.example:{port}/", 100, timeout=5.0)
-        monkeypatch.setattr(w, "MAX_BYTES", 5)  # the cap reached first is the cap, not a cut body
-        with pytest.raises(WebError, match="p: the response is longer than 5 bytes"):
-            w._send("p", search, timeout=5.0)
-        assert (
-            w._fetch(f"http://pages.example:{port}/", 100, timeout=5.0)
-            == '{"res\n[cut at 5 characters]'
+    wire.answers = [httpx.Response(302, headers={"Location": location})]
+    with pytest.raises(WebError, match="reads http and https|not a public address"):
+        fetch("http://pages.example/", 100)
+    assert len(wire.requests) == 1
+
+
+def test_a_page_that_redirects_for_ever_is_given_up(wire, public_dns):
+    wire.answers = [httpx.Response(302, headers={"Location": "/"}) for _ in range(30)]
+    with pytest.raises(WebError, match="redirects too many times"):
+        fetch("http://pages.example/", 100)
+
+
+def test_a_search_takes_the_environments_proxy_and_a_page_takes_none(monkeypatch):
+    monkeypatch.setenv("ALL_PROXY", "http://proxy.invalid:3128")
+    resolving(monkeypatch, ADDRESS)
+
+    async def answer(writer):
+        writer.write(
+            b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 14\r\n\r\n"
+            b'{"results":[]}'
         )
-    finally:
-        server.shutdown()
-        server.server_close()
-        thread.join(5)
 
+    async def go():
+        async with served(monkeypatch, answer) as connected:
+            assert await SearXNG("http://searx.example").search(WebSearch(query="x")) == []
+            assert await w._fetch("http://pages.example/", 100) == '{"results":[]}'
+            return connected
 
-def test_the_tls_floor_is_1_2_whatever_the_build_defaults_to(monkeypatch):
-    def lax():
-        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        ctx.minimum_version = ssl.TLSVersion.MINIMUM_SUPPORTED
-        return ctx
+    assert run(go()) == ["proxy.invalid", ADDRESS]
 
-    monkeypatch.setattr(ssl, "create_default_context", lax)
-    assert w._tls.__wrapped__().minimum_version is ssl.TLSVersion.TLSv1_2
 
-
-def test_the_tls_connection_verifies_the_name_it_was_asked_for(monkeypatch):
-    context = w._tls()
-    assert context.verify_mode is ssl.CERT_REQUIRED and context.check_hostname
-
-    class Wrapped:
-        def __init__(self, sock, name, handshake_on_connect):
-            self.made = (sock, name, handshake_on_connect)
-            self.shook = False
-
-        def do_handshake(self):
-            self.shook = True
-
-    class Wraps:
-        def wrap_socket(self, sock, server_hostname, do_handshake_on_connect=True):
-            return Wrapped(sock, server_hostname, do_handshake_on_connect)
-
-    monkeypatch.setattr(
-        w, "_connect_public", lambda host, port, timeout: ("raw", host, port, timeout)
-    )
-    monkeypatch.setattr(w, "_tls", Wraps)
-    conn = w._PinnedTLS("pages.example", timeout=5.0, context=context)
-    conn.connect()
-    # the handshake runs after the wrap, once the request's clock can see the socket
-    assert (
-        conn.sock.made == (("raw", "pages.example", 443, 5.0), "pages.example", False)
-        and conn.sock.shook
-    )
-
-
-def test_a_timed_tls_connection_is_watched_from_its_dial_and_before_its_handshake(monkeypatch):
-    # a provider's or a proxy's: the CONNECT exchange and the handshake both read from the socket
-    events: list[tuple] = []
-
-    class Raw:
-        def settimeout(self, timeout):
-            events.append(("timeout", timeout))
-
-        def connect(self, address):
-            events.append(("connect", address))
-
-        def setsockopt(self, *args):
-            pass
-
-    class Wrapped:
-        def do_handshake(self):
-            events.append(("handshake",))
-
-    raw, wrapped = Raw(), Wrapped()
-
-    class Wraps:
-        verify_mode, check_hostname = ssl.CERT_REQUIRED, True
-
-        def wrap_socket(self, sock, server_hostname, do_handshake_on_connect=True):
-            events.append(("wrap", sock, server_hostname, do_handshake_on_connect))
-            return wrapped
-
-    monkeypatch.setattr(w.socket, "socket", lambda *args: raw)
-    monkeypatch.setattr(
-        w.socket, "getaddrinfo", lambda *a, **k: [(2, 1, 6, "", ("192.0.2.1", 3128))]
-    )
-    monkeypatch.setattr(w, "_watch", lambda sock: events.append(("watch", sock)))
-    conn = w._TimedTLS("proxy.example", 3128, timeout=5.0, context=Wraps())
-    conn.set_tunnel("search.example", 443)
-    monkeypatch.setattr(conn, "_tunnel", lambda: events.append(("tunnel",)))
-    conn.connect()
-    assert events == [
-        ("watch", raw),  # before it dials
-        ("timeout", 5.0),
-        ("connect", ("192.0.2.1", 3128)),
-        ("tunnel",),
-        ("wrap", raw, "search.example", False),
-        ("watch", wrapped),
-        ("handshake",),
-    ]
-
-
-# the proxy's dial: `_dial` tries one address at a time through `_connect`, each under the request's clock
-
-
-@pytest.fixture
-def fake_time(monkeypatch):
-    """What `_Clock` and `_left` read as the time, moved by the test."""
-    now = [100.0]
-    monkeypatch.setattr(w, "time", types.SimpleNamespace(monotonic=lambda: now[0]))
-    return now
-
-
-THREE = [(2, 1, 6, "", (f"192.0.2.{n}", 3128)) for n in (1, 2, 3)]
-
-
-def test_each_address_of_a_proxy_is_dialed_with_what_is_left_of_the_deadline(
-    fake_time, monkeypatch
-):
-    tried: list[tuple] = []
-
-    def connect(info, timeout, source_address=None):
-        tried.append((info[4][0], timeout))
-        fake_time[0] += 5  # an address that takes five seconds to refuse
-        raise ConnectionRefusedError("refused")
-
-    monkeypatch.setattr(w.socket, "getaddrinfo", lambda *a, **k: THREE)
-    monkeypatch.setattr(w, "_connect", connect)
-    with w._Clock(10), pytest.raises(TimeoutError, match="deadline passed"):
-        w._dial(("proxy.example", 3128), 20.0)
-    # the second try gets the remainder, not the 10 s the first had; at zero the third is never dialed
-    assert tried == [("192.0.2.1", 10.0), ("192.0.2.2", 5.0)]
-
-
-def test_a_dial_whose_resolution_used_the_deadline_dials_nothing(fake_time, monkeypatch):
-    def resolve(*args, **kwargs):
-        fake_time[0] += 10  # the name took the whole request
-        return THREE
-
-    monkeypatch.setattr(w.socket, "getaddrinfo", resolve)
-    monkeypatch.setattr(w, "_connect", lambda *a: pytest.fail("dialed past the deadline"))
-    with w._Clock(10), pytest.raises(TimeoutError, match="deadline passed"):
-        w._dial(("proxy.example", 3128), 20.0)
-
-
-def test_a_dial_goes_on_to_the_next_address_and_ends_with_the_last_refusal(monkeypatch):
-    tried: list[str] = []
-
-    def second_answers(info, timeout, source_address=None):
-        tried.append(info[4][0])
-        if info[4][0] == "192.0.2.2":
-            return "connected"
-        raise ConnectionRefusedError(info[4][0])
-
-    def none_answers(info, timeout, source_address=None):
-        raise ConnectionRefusedError(info[4][0])
-
-    monkeypatch.setattr(w.socket, "getaddrinfo", lambda *a, **k: THREE)
-    monkeypatch.setattr(w, "_connect", second_answers)
-    assert w._dial(("proxy.example", 3128), 20.0) == "connected" and tried == [
-        "192.0.2.1",
-        "192.0.2.2",
-    ]
-    monkeypatch.setattr(w, "_connect", none_answers)
-    with pytest.raises(ConnectionRefusedError, match="192.0.2.3"):
-        w._dial(("proxy.example", 3128), 20.0)
-    monkeypatch.setattr(w.socket, "getaddrinfo", lambda *a, **k: [])
-    with pytest.raises(OSError, match="'proxy.example' resolves to no address"):
-        w._dial(("proxy.example", 3128), 20.0)
-
-
-def test_a_socket_is_watched_before_it_connects_and_closed_when_it_does_not(monkeypatch):
-    events: list[tuple] = []
-
-    class Raw:
-        def __init__(self, family, kind, proto):
-            events.append(("socket", family))
-
-        def settimeout(self, timeout):
-            events.append(("timeout", timeout))
-
-        def bind(self, address):
-            events.append(("bind", address))
-
-        def connect(self, address):
-            events.append(("connect", address))
-            if address[0] == "192.0.2.1":
-                raise ConnectionRefusedError("refused")
-
-        def close(self):
-            events.append(("close",))
-
-    answers = [(2, 1, 6, "", ("192.0.2.1", 3128)), (10, 1, 6, "", ("2001:db8::1", 3128, 0, 0))]
-    monkeypatch.setattr(w.socket, "socket", Raw)
-    monkeypatch.setattr(w.socket, "getaddrinfo", lambda *a, **k: answers)
-    monkeypatch.setattr(w, "_watch", lambda sock: events.append(("watch", type(sock))))
-    sock = w._dial(("proxy.example", 3128), 5.0, ("198.51.100.7", 0))
-    assert isinstance(sock, Raw)
-    assert events == [
-        ("socket", 2),
-        ("watch", Raw),
-        ("bind", ("198.51.100.7", 0)),
-        ("timeout", 5.0),  # read last before the connect
-        ("connect", ("192.0.2.1", 3128)),
-        ("close",),
-        ("socket", 10),
-        ("watch", Raw),
-        ("bind", ("198.51.100.7", 0)),
-        ("timeout", 5.0),
-        ("connect", ("2001:db8::1", 3128, 0, 0)),
-    ]
-
-
-def test_a_direct_socket_is_watched_before_it_connects_and_closed_when_it_does_not(monkeypatch):
-    events: list[tuple] = []
-
-    class Raw:
-        def __init__(self, family, kind, proto):
-            events.append(("socket", family))
-
-        def settimeout(self, timeout):
-            events.append(("timeout", timeout))
-
-        def connect(self, address):
-            events.append(("connect", address))
-            if address[0] == "192.0.2.1":
-                raise ConnectionRefusedError("refused")
-
-        def close(self):
-            events.append(("close",))
-
-    answers = [(2, 1, 6, "", ("192.0.2.1", 443)), (10, 1, 6, "", ("2001:db8::1", 443, 0, 0))]
-    monkeypatch.setattr(w, "_public_addresses", lambda host, port: answers)
-    monkeypatch.setattr(w.socket, "socket", Raw)
-    monkeypatch.setattr(w, "_watch", lambda sock: events.append(("watch", type(sock))))
-    assert isinstance(w._connect_public("pages.example", 443, 5.0), Raw)
-    assert events == [
-        ("socket", 2),
-        ("watch", Raw),
-        ("timeout", 5.0),  # read last before the connect
-        ("connect", ("192.0.2.1", 443)),
-        ("close",),
-        ("socket", 10),
-        ("watch", Raw),
-        ("timeout", 5.0),
-        ("connect", ("2001:db8::1", 443, 0, 0)),
-    ]
-
-
-@pytest.fixture
-def stepping(fake_time, monkeypatch):
-    """Sockets that move the fake clock: `before` seconds pass as one is made, after the dial read what
-    was left; `during` pass inside its connect, which then returns after the clock's shutdown missed it."""
-    step = types.SimpleNamespace(before=0.0, during=0.0, made=[])
-
-    class Sock:
-        def __init__(self, family, kind, proto):
-            fake_time[0] += step.before
-            self.timeout = self.address = None
-            self.closed, self.sent = False, []
-            step.made.append(self)
-
-        def settimeout(self, timeout):
-            self.timeout = timeout
-
-        def connect(self, address):
-            self.address = address
-            fake_time[0] += step.during
-
-        def setsockopt(self, *args):
-            pass
-
-        def do_handshake(self):
-            pass
-
-        def sendall(self, data):
-            self.sent.append(data)
-
-        def shutdown(self, how):
-            pass
-
-        def close(self):
-            self.closed = True
-
-    monkeypatch.setattr(w.socket, "socket", Sock)
-    monkeypatch.setattr(w.socket, "getaddrinfo", lambda *a, **k: [(2, 1, 6, "", ("192.0.2.1", 80))])
-    return step
-
-
-class Unwrapped:
-    """A TLS context that wraps nothing, so what a request sends is what the socket stub records."""
-
-    verify_mode, check_hostname = ssl.CERT_REQUIRED, True
-
-    def wrap_socket(self, sock, server_hostname, do_handshake_on_connect=True):
-        return sock
-
-
-def timed(https: bool):
-    """A provider's connection of either kind."""
-    if not https:
-        return w._Timed("search.example", 80, timeout=20.0)
-    return w._TimedTLS("search.example", 443, timeout=20.0, context=Unwrapped())
-
-
-@pytest.mark.parametrize("https", [False, True], ids=["http", "https"])
-def test_a_connect_that_returns_after_the_deadline_is_closed_and_no_request_follows(
-    stepping, https
-):
-    stepping.during = 11.0  # the 10 s request's connect comes back a second late
-    conn = timed(https)
-    with w._Clock(10), pytest.raises(TimeoutError, match="deadline passed"):
-        conn.request("GET", "/")
-    (sock,) = stepping.made
-    assert sock.address == ("192.0.2.1", 80) and sock.closed and sock.sent == []
-
-
-@pytest.mark.parametrize("https", [False, True], ids=["http", "https"])
-def test_a_dial_paused_before_its_connect_connects_with_what_is_left_then(stepping, https):
-    stepping.before = 4.0  # paused after the dial read its 10 s, before the connect
-    with w._Clock(10):
-        timed(https).connect()
-    (sock,) = stepping.made
-    assert sock.address == ("192.0.2.1", 80) and sock.timeout == 6.0 and not sock.closed
-
-
-@pytest.mark.parametrize("https", [False, True], ids=["http", "https"])
-def test_a_dial_paused_to_the_deadline_never_connects(stepping, https):
-    stepping.before = 10.0
-    with w._Clock(10), pytest.raises(TimeoutError, match="deadline passed"):
-        timed(https).connect()
-    (sock,) = stepping.made
-    assert sock.address is None and sock.closed
-
-
-# the same three over a page's own connection, which dials the one answer that was checked
-
-PAGE = {False: ("pages.example", 80), True: ("pages.example", 443)}
-
-
-@pytest.fixture
-def pinned(stepping, monkeypatch):
-    monkeypatch.setattr(
-        w, "_public_addresses", lambda host, port: [(2, 1, 6, "", ("192.0.2.1", port))]
-    )
-    monkeypatch.setattr(w, "_tls", Unwrapped)
-    return stepping
-
-
-def direct(https: bool):
-    """A page's connection of either kind."""
-    if not https:
-        return w._Pinned(*PAGE[False], timeout=20.0)
-    return w._PinnedTLS(*PAGE[True], timeout=20.0, context=Unwrapped())
-
-
-@pytest.mark.parametrize("https", [False, True], ids=["http", "https"])
-def test_a_direct_connect_that_returns_after_the_deadline_is_closed_and_no_request_follows(
-    pinned, https
-):
-    pinned.during = 11.0  # the 10 s request's connect comes back a second late
-    with w._Clock(10), pytest.raises(TimeoutError, match="deadline passed"):
-        direct(https).request("GET", "/")
-    (sock,) = pinned.made
-    assert sock.address == ("192.0.2.1", PAGE[https][1]) and sock.closed and sock.sent == []
-
-
-@pytest.mark.parametrize("https", [False, True], ids=["http", "https"])
-def test_a_direct_connect_paused_before_it_connects_connects_with_what_is_left_then(pinned, https):
-    pinned.before = 4.0  # paused after the dial read its 10 s, before the connect
-    with w._Clock(10):
-        direct(https).connect()
-    (sock,) = pinned.made
-    assert sock.address == ("192.0.2.1", PAGE[https][1]) and sock.timeout == 6.0 and not sock.closed
-
-
-@pytest.mark.parametrize("https", [False, True], ids=["http", "https"])
-def test_a_direct_connect_paused_to_the_deadline_never_connects(pinned, https):
-    pinned.before = 10.0
-    with w._Clock(10), pytest.raises(TimeoutError, match="deadline passed"):
-        direct(https).connect()
-    (sock,) = pinned.made
-    assert sock.address is None and sock.closed
-
-
-class Seen(http.server.BaseHTTPRequestHandler):
-    """A local server that records the request line's target and answers with one line."""
-
-    seen: list[str] = []
-
-    def do_GET(self):
-        Seen.seen.append(self.path)
-        body = b"answered"
-        self.send_response(200)
-        self.send_header("Content-Type", "text/plain")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def log_message(self, *args):
-        pass
-
-
-@pytest.fixture
-def local():
-    Seen.seen = []
-    server = http.server.HTTPServer(("127.0.0.1", 0), Seen)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    yield server.server_address[1]
-    server.shutdown()
-    server.server_close()
-    thread.join(5)
-
-
-def loopback(host, port):
-    """Stands in for `_public_addresses`: every name is said to be the local server."""
-    return [(2, 1, 6, "", ("127.0.0.1", port))]
-
-
-def test_a_fetch_takes_no_proxy_whatever_the_environment_or_the_system_sets(local, monkeypatch):
-    # a proxy would resolve the name itself, past the check: a fetch dials the address it checked
-    for name in ("http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY"):
-        monkeypatch.setenv(name, f"http://127.0.0.1:{local}")
-    for name in ("no_proxy", "NO_PROXY"):
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr(urllib.request, "getproxies", lambda: {"http": f"http://127.0.0.1:{local}"})
-    monkeypatch.setattr(urllib.request, "proxy_bypass", lambda host: False)
-    monkeypatch.setattr(w, "_public_addresses", loopback)
-    assert w._fetch(f"http://pages.example:{local}/a", 100, timeout=5.0) == "answered"
-    assert Seen.seen == ["/a"]  # the request line a proxy is sent would be the whole URL
-
-
-@contextlib.contextmanager
-def serving(handler: type[http.server.BaseHTTPRequestHandler]):
-    """A local server, one thread per request, at a port it yields."""
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    server.daemon_threads = True
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
-        yield server.server_address[1]
-    finally:
-        server.shutdown()
-        server.server_close()
-        thread.join(5)
-
-
-def test_a_redirect_body_is_never_read_however_long_it_is(monkeypatch):
-    release = threading.Event()
-
-    class Page(http.server.BaseHTTPRequestHandler):
-        def do_GET(self):
-            if self.path == "/a":
-                self.send_response(302)
-                self.send_header("Location", "/b")
-                self.send_header("Content-Length", str(2 * w.MAX_BYTES))
-                self.end_headers()
-                try:  # past the cap, and short of the length declared: the rest never comes
-                    self.wfile.write(b"x" * (w.MAX_BYTES + 1))
-                    self.wfile.flush()
-                except OSError:  # the client closed it unread
-                    pass
-                release.wait(10)
-                return
-            body = b"the page"
-            self.send_response(200)
-            self.send_header("Content-Type", "text/plain")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-
-        def log_message(self, *args):
-            pass
-
-    monkeypatch.setattr(w, "_public_addresses", loopback)
-    try:
-        with serving(Page) as port:
-            # a read of the whole body would wait for bytes that never come, to the deadline
-            assert w._fetch(f"http://pages.example:{port}/a", 100, timeout=3.0) == "the page"
-    finally:
-        release.set()
-
-
-def test_a_redirect_to_another_scheme_is_refused_before_it_is_followed(monkeypatch):
-    # urllib itself follows a redirect to ftp; only the check on each hop refuses it
-    class Page(http.server.BaseHTTPRequestHandler):
-        def do_GET(self):
-            self.send_response(302)
-            self.send_header("Location", "ftp://files.example/x")
-            self.send_header("Content-Length", "0")
-            self.end_headers()
-
-        def log_message(self, *args):
-            pass
-
-    opened: list[str] = []
-    monkeypatch.setattr(
-        urllib.request.FTPHandler, "ftp_open", lambda self, req: opened.append(req.full_url)
-    )
-    monkeypatch.setattr(w, "_public_addresses", loopback)
-    with (
-        serving(Page) as port,
-        pytest.raises(WebError, match="reads http and https addresses, not 'ftp'"),
-    ):
-        w._fetch(f"http://pages.example:{port}/a", 100, timeout=5.0)
-    assert opened == []
-
-
-def test_the_first_check_runs_under_the_request_deadline(dialed, monkeypatch):
-    release = threading.Event()
-    asked: list[str] = []
-
-    def slow_once(host, *a, **k):
-        asked.append(host)
-        if len(asked) == 1:
-            release.wait(5)  # the check's resolution outlasts the whole request
-        return PUBLIC
-
-    monkeypatch.setattr(w.socket, "getaddrinfo", slow_once)
-    try:
-        with pytest.raises(WebError, match="timed out after 0.3s"):
-            w._fetch("https://pages.example/", 100, timeout=0.3)
-    finally:
-        release.set()
-    assert dialed.made == []  # nothing is dialed once the deadline has passed
-
-
-def test_a_name_the_resolver_never_answers_ends_the_fetch_at_its_deadline(dialed, monkeypatch):
-    # the lookup cannot be cut short; the request stops waiting for it when its deadline passes
-    release = threading.Event()
-
-    def stalled(*a, **k):
-        release.wait(5)
-        return PUBLIC
-
-    monkeypatch.setattr(w.socket, "getaddrinfo", stalled)
-    began = time.monotonic()
-    try:
-        with pytest.raises(WebError, match="timed out after 0.3s"):
-            w._fetch("https://stalled.example/", 100, timeout=0.3)
-        assert time.monotonic() - began < 1.0
-    finally:
-        release.set()
-    assert dialed.made == []
-
-
-def test_lookups_waiting_on_the_resolver_are_shared_by_name_and_capped(dialed, monkeypatch):
-    release = threading.Event()
-    asked: list[str] = []
-
-    def stalled(host, *a, **k):
-        asked.append(host)
-        release.wait(5)
-        return PUBLIC
-
-    monkeypatch.setattr(w.socket, "getaddrinfo", stalled)
-    monkeypatch.setattr(_lookup, "_LOOKUPS_MAX", 1)
-    try:
-        for _ in range(2):  # the second request waits on the lookup the first one started
-            with pytest.raises(WebError, match="timed out after 0.3s"):
-                w._fetch("https://stalled.example/", 100, timeout=0.3)
-        with pytest.raises(WebError, match="name lookups are already waiting on the resolver"):
-            w._fetch("https://other.example/", 100, timeout=0.3)
-        assert asked == ["stalled.example"]
-    finally:
-        release.set()
-
-
-@contextlib.asynccontextmanager
-async def every_web_thread_held():
-    """All of the pool's threads taken by calls that end when the block does; yields their names."""
-    release, taken, names = threading.Event(), threading.Semaphore(0), []
-
-    def held(*_) -> None:
-        names.append(threading.current_thread().name)
-        taken.release()
-        release.wait(10)
-
-    calls = [asyncio.ensure_future(w._off_loop("held", 10, held)) for _ in range(w._CALLS_MAX)]
-    try:
-        for _ in calls:
-            assert await asyncio.to_thread(taken.acquire, timeout=5)
-        yield names
-    finally:
-        release.set()
-        await asyncio.gather(*calls)
-
-
-async def nothing_left_in_the_pool() -> None:
-    """Returns once each of the pool's threads has met the others here, so a call queued before this
-    one has run to its end if it was ever going to run."""
-    met = threading.Barrier(w._CALLS_MAX)
-    await asyncio.gather(
-        *(w._off_loop("met", 10, lambda *_: met.wait(5)) for _ in range(w._CALLS_MAX))
-    )
-
-
-def test_web_calls_run_on_a_bounded_pool_of_their_own_and_a_wait_for_it_ends_at_the_deadline():
-    # calls that stall hold the web handlers' threads, never the event loop's default pool, and a call
-    # queued behind them ends at its own deadline, not some time after a thread comes free
-    ran: list[tuple] = []
-
-    async def main() -> None:
-        async with every_web_thread_held() as names:
-            assert len(set(names)) == w._CALLS_MAX
-            assert all(name.startswith("lionagi-web_") for name in names)
-            with pytest.raises(WebError, match="late: timed out after 0.1s waiting for one"):
-                await w._off_loop("late", 0.1, lambda *a: ran.append(a))
-        await nothing_left_in_the_pool()
-
-    asyncio.run(main())
-    assert ran == []
-
-
-def test_a_web_call_cancelled_before_a_thread_takes_it_never_runs():
-    ran: list[tuple] = []
-
-    async def main() -> None:
-        async with every_web_thread_held():
-            late = asyncio.ensure_future(w._off_loop("late", 10, lambda *a: ran.append(a)))
-            await asyncio.sleep(0)  # it is in the pool's queue once it has run to its first wait
-            late.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await late
-        await nothing_left_in_the_pool()
-
-    asyncio.run(main())
-    assert ran == []
-
-
-def test_a_call_a_thread_takes_as_its_wait_ends_never_runs(monkeypatch):
-    # the thread has the call when the wait gives up on it, so there is nothing left to cancel
-    ran: list[tuple] = []
-
-    class TakenLate:
-        def submit(self, fn, *args):
-            call = concurrent.futures.Future()
-            call.set_running_or_notify_cancel()
-
-            def run() -> None:
-                try:
-                    call.set_result(fn(*args))
-                except Exception as e:
-                    call.set_exception(e)
-
-            threading.Timer(0.2, run).start()
-            return call
-
-    monkeypatch.setattr(w, "_pool", TakenLate)
-    with pytest.raises(WebError, match="late: timed out after 0.1s waiting for one"):
-        asyncio.run(w._off_loop("late", 0.1, lambda *a: ran.append(a)))
-    assert ran == []
-
-
-def test_a_call_a_thread_has_taken_is_waited_for_past_its_deadline():
-    # the request keeps its own deadline and says how it ended; the wait for a thread is over
-    release = threading.Event()
-
-    def slow(*_) -> str:
-        release.wait(5)
-        return "its own answer"
-
-    async def main() -> str:
-        asyncio.get_running_loop().call_later(0.8, release.set)
-        return await w._off_loop("slow", 0.5, slow)
-
-    assert asyncio.run(main()) == "its own answer"
+def test_an_environments_proxy_that_cannot_be_used_is_named_as_the_cause(monkeypatch):
+    monkeypatch.setenv("ALL_PROXY", "ftp://me:hushed@proxy.invalid")
+    with pytest.raises(WebError, match="brave: .*the environment's proxy cannot be used") as e:
+        run(Brave(KEY).search(WebSearch(query="x")))
+    assert "hushed" not in str(e.value)
 
 
 @pytest.mark.parametrize(
-    "call",
-    [
-        lambda began: w._send("x", urllib.request.Request("https://x.example/"), 10, began),
-        lambda began: w._json("x", urllib.request.Request("https://x.example/"), 10, began),
-        lambda began: w._fetch("https://x.example/", 100, 10, began),
-    ],
-    ids=["send", "json", "fetch"],
+    "first",
+    [b"HTTP/1.1 200 OK\r\nX-Pad: ", b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\n"],
+    ids=["headers", "body"],
 )
-def test_the_time_a_call_waited_for_a_thread_is_gone_from_its_request(
-    call, public_dns, monkeypatch
-):
-    left: list[float] = []
-
-    def opened(*_, **__):
-        left.append(w._left(None))
-        raise TimeoutError
-
-    monkeypatch.setattr(w, "_urlopen", opened)
-    with pytest.raises(WebError, match="timed out after 10s"):
-        call(time.monotonic() - 7)
-    assert 0 < left[0] <= 3
-
-
-def test_a_clock_begun_earlier_shuts_its_sockets_that_much_sooner():
-    ours, theirs = socket.socketpair()
-    with ours, theirs:
-        ours.settimeout(5)
-        with w._Clock(60, time.monotonic() - 59.8) as clock:
-            clock.watch(ours)
-            assert ours.recv(1) == b""  # shut by the clock; the socket's own timeout would raise
-        assert clock.expired
-
-
-def test_a_request_whose_wait_used_its_whole_deadline_dials_nothing(dialed, public_dns):
-    with pytest.raises(WebError, match="timed out after 10s"):
-        w._fetch("https://pages.example/", 100, 10, time.monotonic() - 10)
-    assert dialed.made == []
-
-
-@pytest.mark.parametrize("make, body", PROVIDERS)
-def test_a_search_runs_on_the_web_calls_own_threads(make, body, monkeypatch):
-    threads: list[str] = []
-    given: list[tuple] = []
-
-    def answered(name, req, timeout, began):
-        threads.append(threading.current_thread().name)
-        given.append((timeout, began))
-        return body
-
-    monkeypatch.setattr(w, "_json", answered)
-    provider, asked = make(), time.monotonic()
-    provider.timeout = 7.5
-    run(provider.search(WebSearch(query="x")))
-    assert len(threads) == 1 and threads[0].startswith("lionagi-web_"), threads
-    ((timeout, began),) = given
-    assert timeout == 7.5 and asked <= began <= time.monotonic()
-
-
-def test_a_fetch_runs_on_the_web_calls_own_threads(store, monkeypatch):
-    threads: list[str] = []
-    given: list[tuple] = []
-
-    def fetched(url, max_chars, timeout, began):
-        threads.append(threading.current_thread().name)
-        given.append((timeout, began))
-        return "text"
-
-    monkeypatch.setattr(w, "_fetch", fetched)
-    actor = Actor("f", store=store)
-    web(actor, fetch=True)
-    asked = time.monotonic()
-    assert (
-        run(actor.handlers["web_fetch"].fn(WebFetch(url="https://pages.example/"), None)) == "text"
-    )
-    assert len(threads) == 1 and threads[0].startswith("lionagi-web_"), threads
-    ((timeout, began),) = given
-    assert timeout == w.TIMEOUT and asked <= began <= time.monotonic()
-
-
-@pytest.mark.skipif(not hasattr(os, "fork"), reason="the platform has no fork")
-def test_a_forked_child_starts_its_own_web_threads_and_lookups(monkeypatch):
-    # the child has none of the parent's threads: an inherited pool would start no thread for a
-    # call, a lookup running at the fork would hold its name and the one place under the cap, and
-    # the table's lock, held at the fork, would never be released
-    release = threading.Event()
-
-    def stalled(*a, **k):
-        release.wait(5)
-        return PUBLIC
-
-    monkeypatch.setattr(w.socket, "getaddrinfo", stalled)
-    monkeypatch.setattr(_lookup, "_LOOKUPS_MAX", 1)
-    asyncio.run(
-        w._off_loop("idle", 5, lambda *_: None)
-    )  # one web call: the pool holds an idle thread
-
-    def held() -> None:
-        with w._Clock(5), contextlib.suppress(TimeoutError):
-            w.lookup("held.example", 443, w._left(None))
-
-    locked, unlock = threading.Event(), threading.Event()
-
-    def lock_held() -> None:  # by a thread the child will not have
-        with w.lookup.lock:
-            locked.set()
-            unlock.wait(5)
-
-    holder = threading.Thread(target=held)
-    locker = threading.Thread(target=lock_held)
-    holder.start()
-    read, write = os.pipe()
-    try:
-        waited = time.monotonic() + 2
-        while ("held.example", 443) not in w.lookup.running and time.monotonic() < waited:
-            time.sleep(0.01)
-        assert ("held.example", 443) in w.lookup.running
-        locker.start()
-        assert locked.wait(2)
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", DeprecationWarning)  # a fork beside running threads
-            pid = os.fork()
-        if pid == 0:  # the child: report on the pipe, then leave without running pytest's teardown
-            answer = "no answer"
-            try:
-                w.socket.getaddrinfo = lambda *a, **k: PUBLIC
-                name = asyncio.run(
-                    w._off_loop("child", 3, lambda *_: threading.current_thread().name)
-                )
-                with w._Clock(3):
-                    again = w.lookup("held.example", 443, w._left(None)) == PUBLIC
-                    other = w.lookup("other.example", 443, w._left(None)) == PUBLIC
-                answer = f"{name} {again} {other}"
-            except BaseException as e:
-                answer = repr(e)
-            finally:
-                os.write(write, answer.encode())
-                os._exit(0)
-        unlock.set()
-        os.close(write)
-        write = -1
-        ended = time.monotonic() + 15
-        while os.waitpid(pid, os.WNOHANG) == (0, 0):
-            if time.monotonic() > ended:
-                os.kill(pid, signal.SIGKILL)
-                os.waitpid(pid, 0)
-                pytest.fail("the forked child did not finish")
-            time.sleep(0.05)
-        with os.fdopen(read, "rb") as pipe:
-            read = -1
-            answer = pipe.read().decode()
-    finally:
-        for fd in (read, write):
-            if fd >= 0:
-                os.close(fd)
-        unlock.set()
-        release.set()
-        holder.join(5)
-        if locker.ident is not None:  # started
-            locker.join(5)
-    assert answer.startswith("lionagi-web_") and answer.endswith(" True True"), answer
-
-
-@pytest.mark.skipif(not hasattr(os, "fork"), reason="the platform has no fork")
-def test_a_child_forked_inside_a_request_is_under_no_request_clock():
-    # the forking thread is the child's only one; the request's clock it was under has no timer in
-    # the child, so a connection opened there outside a request of its own must not inherit it
-    read, write = os.pipe()
-    try:
-        with w._Clock(0.05):
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore", DeprecationWarning)  # a fork beside running threads
-                pid = os.fork()
-            if (
-                pid == 0
-            ):  # the child: report on the pipe, then leave without running pytest's teardown
-                answer = "no answer"
-                try:
-                    time.sleep(0.2)  # past the parent's deadline
-                    answer = f"{getattr(w._current, 'clock', 'unset')} {w._left(7.0)}"
-                except BaseException as e:
-                    answer = repr(e)
-                finally:
-                    os.write(write, answer.encode())
-                    os._exit(0)
-        os.close(write)
-        write = -1
-        ended = time.monotonic() + 15
-        while os.waitpid(pid, os.WNOHANG) == (0, 0):
-            if time.monotonic() > ended:
-                os.kill(pid, signal.SIGKILL)
-                os.waitpid(pid, 0)
-                pytest.fail("the forked child did not finish")
-            time.sleep(0.05)
-        with os.fdopen(read, "rb") as pipe:
-            read = -1
-            answer = pipe.read().decode()
-    finally:
-        for fd in (read, write):
-            if fd >= 0:
-                os.close(fd)
-    assert answer == "None 7.0", answer
-
-
-def test_a_host_on_the_proxy_bypass_list_is_dialed_at_a_checked_address(local, monkeypatch):
-    resolved: list[str] = []
-
-    def here(host, port):
-        resolved.append(host)
-        return [(2, 1, 6, "", ("127.0.0.1", port))]
-
-    monkeypatch.setattr(urllib.request, "getproxies", lambda: {"http": "http://proxy.invalid:3128"})
-    monkeypatch.setattr(urllib.request, "proxy_bypass", lambda host: True)
-    monkeypatch.setattr(w, "_public_addresses", here)
-    assert w._fetch(f"http://pages.example:{local}/a", 100, timeout=5.0) == "answered"
-    assert (
-        Seen.seen == ["/a"] and resolved == ["pages.example"] * 2
-    )  # the check, then the connection
-
-
-@pytest.mark.parametrize("first", ["proxied", "direct"])
-def test_proxy_settings_that_change_between_two_readings_open_no_unchecked_connection(
-    local, monkeypatch, first
-):
-    # the settings were read once to choose the transport and again to route the request: a change in
-    # between sent a request by name, on a connection nothing had checked, to wherever the name pointed
-    proxy = {"http": "http://proxy.invalid:3128"}
-    readings = iter([proxy, {}] if first == "proxied" else [{}, proxy])
-    answers = iter(
-        [[(2, 1, 6, "", ("93.184.216.34", local))]]
-    )  # the check; after it the name is loopback
-
-    def resolve(host, *a, **k):
-        if host == "proxy.invalid":
-            raise socket.gaierror(8, "no such host")
-        return next(answers, [(2, 1, 6, "", ("127.0.0.1", local))])
-
-    monkeypatch.setattr(urllib.request, "getproxies", lambda: next(readings, {}))
-    monkeypatch.setattr(urllib.request, "proxy_bypass", lambda host: False)
-    monkeypatch.setattr(w.socket, "getaddrinfo", resolve)
-    with pytest.raises(WebError):
-        w._fetch(f"http://rebind.example:{local}/", 100, timeout=5.0)
-    assert Seen.seen == []
-
-
-def test_the_dial_is_chosen_from_what_the_proxy_handler_did_to_the_request(monkeypatch):
-    picked = []
-    monkeypatch.setattr(
-        urllib.request.AbstractHTTPHandler,
-        "do_open",
-        lambda self, cls, req, **kw: picked.append(cls),
-    )
-    for pinned in (True, False):
-        for url, handler in (
-            ("http://pages.example/", w._HTTP(pinned)),
-            ("https://pages.example/", w._HTTPS(pinned)),
-        ):
-            direct, proxied = urllib.request.Request(url), urllib.request.Request(url)
-            proxied.set_proxy("proxy.example:3128", "http")
-            assert not w._via_proxy(direct) and w._via_proxy(proxied)
-            for req in (direct, proxied):
-                getattr(handler, f"{req.type}_open")(req)
-    # a page fetch the proxy did not take is pinned; a provider's connection and a proxy's are timed only
-    assert picked == [w._Pinned, w._Timed, w._PinnedTLS, w._TimedTLS] + [
-        w._Timed,
-        w._Timed,
-        w._TimedTLS,
-        w._TimedTLS,
-    ]
-
-
-# --- the deadline: one for the whole request, however its bytes arrive ---------------------------------
-
-
-class Drip(http.server.BaseHTTPRequestHandler):
-    """Answers a byte at a time, each well inside a socket timeout: in the body, or before the headers end."""
-
-    in_headers = False
-    status = b"200 OK"
-
-    def do_GET(self):
-        self.wfile.write(b"HTTP/1.1 " + Drip.status + b"\r\n")
-        if not Drip.in_headers:
-            self.wfile.write(b"Content-Type: text/plain\r\nContent-Length: 1000\r\n\r\n")
-        for _ in range(200):  # 10 s at most, if nothing cuts it
-            try:
-                self.wfile.write(b"x")
-                self.wfile.flush()
-            except OSError:  # the client shut the socket
-                return
-            time.sleep(0.05)
-
-    do_CONNECT = (
-        do_GET  # as a proxy: CONNECT answered, then the rest of its answer a byte at a time
-    )
-
-    def log_message(self, *args):
-        pass
-
-
-@pytest.fixture
-def drip(monkeypatch):
-    monkeypatch.setattr(urllib.request, "getproxies", dict)
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Drip)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    yield server.server_address[1]
-    Drip.in_headers, Drip.status = False, b"200 OK"
-    server.shutdown()
-    server.server_close()
-    thread.join(5)
-
-
-def test_a_provider_that_sends_a_byte_now_and_then_is_cut_at_the_deadline(drip):
-    began = time.monotonic()
-    with pytest.raises(WebError, match="p: timed out after 0.4s"):
-        w._send("p", urllib.request.Request(f"http://127.0.0.1:{drip}/"), timeout=0.4)
-    assert time.monotonic() - began < 2
-
-
-def test_an_error_whose_detail_outlasts_the_deadline_is_a_timeout(drip):
-    Drip.status = b"401 Unauthorized"  # the status in time, its body a byte at a time
-    began = time.monotonic()
-    with pytest.raises(WebError, match="p: timed out after 0.4s"):
-        w._send("p", urllib.request.Request(f"http://127.0.0.1:{drip}/"), timeout=0.4)
-    assert time.monotonic() - began < 2
-
-
-def test_a_proxy_that_answers_connect_a_byte_now_and_then_is_cut_at_the_deadline(drip, monkeypatch):
-    Drip.in_headers = True  # `200`, then a header line that never ends
-    monkeypatch.setattr(urllib.request, "getproxies", lambda: {"https": f"http://127.0.0.1:{drip}"})
-    monkeypatch.setattr(urllib.request, "proxy_bypass", lambda host: False)
-    began = time.monotonic()
-    with pytest.raises(WebError, match="p: timed out after 0.4s"):
-        w._send("p", urllib.request.Request("https://search.example/"), timeout=0.4)
-    assert time.monotonic() - began < 2
-
-
 @pytest.mark.parametrize(
-    ("url", "proxy"),
+    ("name", "ask"),
     [
-        ("http://search.example/", None),
-        ("http://search.example/", "http://proxy.example:3128"),
-        ("https://search.example/", "http://proxy.example:3128"),
+        ("web_fetch", lambda: w._fetch("http://pages.example/", 100, timeout=0.2)),
+        ("searxng", lambda: SearXNG("http://s.example", 0.2).search(WebSearch(query="x"))),
     ],
-    ids=["direct-http", "proxy-http", "proxy-https"],
 )
-def test_a_name_with_several_stalled_addresses_is_dialed_within_the_deadline(
-    monkeypatch, url, proxy
+def test_an_answer_sent_a_byte_at_a_time_is_cut_at_the_deadline(
+    monkeypatch, public_dns, first, name, ask
 ):
-    # five addresses, each refusing after 0.15 s: the clock's 0.5 s ends the fourth try's wait, and no
-    # try may be given a timeout that reaches past it. The tries move a clock of the test's own, so a
-    # slow machine takes none of the time from them
-    overruns: list[float] = []
-    now = [100.0]
+    async def drip(writer):  # every read is answered in time, so only a limit on the whole ends it
+        writer.write(first)
+        for _ in range(200):
+            writer.write(b"x")
+            await writer.drain()
+            await asyncio.sleep(0.02)
 
-    class Stalled:
-        def __init__(self, family, kind, proto):
-            self.timeout = None
+    async def go():
+        async with served(monkeypatch, drip):
+            began = time.monotonic()
+            with pytest.raises(WebError, match=f"{name}: timed out after 0.2s"):
+                await ask()
+            assert time.monotonic() - began < 1.5
 
-        def settimeout(self, timeout):
-            self.timeout = timeout
-
-        def connect(self, address):
-            overruns.append(now[0] + self.timeout - w._current.clock.deadline)
-            now[0] += min(self.timeout, 0.15)
-            raise (
-                ConnectionRefusedError("refused")
-                if self.timeout > 0.15
-                else TimeoutError("timed out")
-            )
-
-        def shutdown(self, how):
-            pass
-
-        def close(self):
-            pass
-
-    five = [(2, 1, 6, "", (f"192.0.2.{n}", 3128)) for n in range(1, 6)]
-    monkeypatch.setattr(w, "time", types.SimpleNamespace(monotonic=lambda: now[0]))
-    monkeypatch.setattr(w.socket, "socket", Stalled)
-    monkeypatch.setattr(w.socket, "getaddrinfo", lambda *a, **k: five)
-    monkeypatch.setattr(
-        urllib.request, "getproxies", lambda: {"http": proxy, "https": proxy} if proxy else {}
-    )
-    monkeypatch.setattr(urllib.request, "proxy_bypass", lambda host: False)
-    with pytest.raises(WebError, match="p: timed out after 0.5s"):
-        w._send("p", urllib.request.Request(url), timeout=0.5)
-    assert now[0] == pytest.approx(100.5)
-    # each try ends by the deadline, at the latest
-    assert len(overruns) >= 3 and max(overruns) < 0.001
+    run(go())
 
 
-@pytest.mark.parametrize("in_headers", [False, True], ids=["body", "headers"])
-def test_a_page_that_sends_a_byte_now_and_then_is_cut_at_the_deadline(
-    drip, monkeypatch, in_headers
-):
-    Drip.in_headers = in_headers
-    monkeypatch.setattr(
-        w, "_public_addresses", lambda host, port: [(2, 1, 6, "", ("127.0.0.1", port))]
-    )
-    began = time.monotonic()
-    with pytest.raises(WebError, match="web_fetch: timed out after 0.4s"):
-        w._fetch(f"http://pages.example:{drip}/", 100, timeout=0.4)
-    assert time.monotonic() - began < 2
+def test_a_name_whose_lookup_stalls_ends_the_fetch_at_its_deadline(wire, monkeypatch):
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: time.sleep(0.5) or PUBLIC)
 
+    async def go():
+        began = time.monotonic()
+        with pytest.raises(WebError, match="web_fetch: timed out after 0.1s"):
+            await w._fetch("http://pages.example/", 100, timeout=0.1)
+        assert time.monotonic() - began < 0.4
 
-def test_past_the_deadline_no_socket_is_opened_and_one_watched_late_is_shut(monkeypatch):
-    with w._Clock(5) as clock:  # a socket handed to a clock after its deadline is shut at once
-        clock._expire()
-        mine, theirs = socket.socketpair()
-        clock.watch(mine)
-        theirs.settimeout(2)
-        assert theirs.recv(1) == b""
-        mine.close()
-        theirs.close()
-    server = socket.create_server(("127.0.0.1", 0))
-    port = server.getsockname()[1]
-    dialed: list[tuple] = []
-
-    class Late(socket.socket):  # connects, but only once the request's deadline has passed
-        def connect(self, address):
-            dialed.append(address)
-            time.sleep(0.1)
-            super().connect(address)
-
-    def resolve(host, port):
-        if host == "slow.example":
-            time.sleep(0.1)  # the dial's own resolution outlasts the deadline
-        return [(2, 1, 6, "", ("127.0.0.1", port))]
-
-    monkeypatch.setattr(w, "_public_addresses", resolve)
-    monkeypatch.setattr(w.socket, "socket", Late)
-    try:
-        for pinned in (
-            w._Pinned("slow.example", port, timeout=5.0),
-            w._PinnedTLS("slow.example", port),
-        ):
-            with w._Clock(0.05), pytest.raises(TimeoutError):
-                pinned.connect()
-        assert dialed == []  # the deadline passed during the resolution: nothing was dialed
-        late = w._Pinned("late.example", port, timeout=5.0)
-        with w._Clock(0.05), pytest.raises(TimeoutError, match="deadline passed"):
-            late.connect()  # it connects, but after the deadline: closed, never handed back
-        assert late.sock is None
-        peer, _ = server.accept()
-        peer.settimeout(2)
-        assert peer.recv(1) == b""  # the connection that arrived late was closed
-        peer.close()
-    finally:
-        server.close()
-    assert w._left(5.0) == 5.0  # outside a request, a socket keeps its own timeout
+    run(go())
+    assert wire.requests == []
 
 
 # --- live: one per provider, only when its variable is set -----------------------------------------

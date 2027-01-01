@@ -42,8 +42,9 @@ def validate_image_url(url: str) -> None:
         )
 
     try:
-        parsed = urlparse(url)
-        # as a browser reads it: %31 is 1, a fullwidth digit or letter is the plain one, 。 is a dot
+        # as a browser reads it: a backslash is a slash, %31 is 1, a fullwidth digit or letter is the
+        # plain one, 。 is a dot
+        parsed = urlparse(url.replace("\\", "/"))
         host = unquote(parsed.hostname or "").encode("idna").decode().lower()
     except Exception as e:
         raise ValueError(f"Malformed image URL '{url}': {e}") from e

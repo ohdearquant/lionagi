@@ -2,10 +2,9 @@
 `web_fetch` reads one page as text. Everything either returns is text written by strangers: it enters
 the record as a command's result, never as instructions.
 
-HTTP is the standard library's, run in a thread, so lionagi takes no dependency for it. Every provider
-failure (a bad key, a rate limit, a timeout, a body that is not what the provider documents) is raised
-as `WebError`, which the runtime turns into a failed command result the model reads. Each request has
-one deadline, connection to last byte, and reads a bounded body.
+Every provider failure (a bad key, a rate limit, a timeout, a body that is not what the provider
+documents) is raised as `WebError`, which the runtime turns into a failed command result the model
+reads. Each request has one deadline, connection to last byte, and reads a bounded body.
 
 A search provider is built by the host with its own key (`Brave(key)`, `Tavily(key)`, ...) and
 handed to `web`; nothing here reads a key from the process environment. Nothing is registered
@@ -14,28 +13,21 @@ unless `web` is given a provider or `fetch=True`."""
 from __future__ import annotations
 
 import asyncio
-import concurrent.futures
+import contextlib
 import functools
-import http.client
 import json
-import os
 import re
 import socket
 import ssl
-import sys
-import threading
-import time
-import urllib.error
-import urllib.parse
-import urllib.request
-from collections.abc import Callable
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from html.parser import HTMLParser
 from typing import Any, Literal, Protocol
 
+import httpx
 from pydantic import BaseModel, Field
 
-from lionagi.ln._lookup import Lookups
+from lionagi.ln import _http
 from lionagi.ln._ssrf import judged
 from lionagi.runtime.actor import Actor, Context, Handler
 
@@ -57,12 +49,9 @@ __all__ = (
     "web",
 )
 
-# seconds for a whole request, redirects included. The clock starts when the call is made, so a call's
-# wait for a web thread counts; a resolver call runs to its own end
-TIMEOUT = 20.0
+TIMEOUT = 20.0  # seconds for a whole request, a page's redirects included
 MAX_BYTES = 2_000_000  # what a request reads of a body: a page whatever `max_chars` asks, a provider's answer
 SNIPPET_CHARS = 1000
-lookup = Lookups()
 
 
 class WebError(RuntimeError):
@@ -109,376 +98,72 @@ class SearchProvider(Protocol):
 
 # --- transport -------------------------------------------------------------------------------------
 
-
-class _Redirects(urllib.request.HTTPRedirectHandler):
-    """A search provider's redirect is refused: it would carry the key's header to another host. A page
-    fetch follows redirects, but every hop is checked like the first address, and a redirect's own body
-    is never read."""
-
-    def __init__(self, guard: bool) -> None:
-        self.guard = guard
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        if not self.guard:
-            return None  # the caller reads it as the HTTP error it is
-        # urllib reads the 3xx's body whole, with no bound, before it follows; closed here it reads as
-        # empty, and a target refused below leaves no response open
-        fp.close()
-        _check_url(urllib.parse.urljoin(req.full_url, newurl))
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
-
-
-# web calls running at once in the process. A call past this many waits for one to end, so calls that
-# stall (a resolver that never answers, a peer that sends a byte now and then) hold these threads and
-# never the event loop's default pool, which the rest of the process shares
-_CALLS_MAX = 8
-
-
-@functools.cache
-def _pool() -> concurrent.futures.ThreadPoolExecutor:
-    return concurrent.futures.ThreadPoolExecutor(_CALLS_MAX, thread_name_prefix="lionagi-web")
-
-
-def _waited(name: str, timeout: float) -> WebError:
-    return WebError(f"{name}: timed out after {timeout:g}s waiting for one of the web threads")
-
-
-def _taken(
-    name: str, timeout: float, began: float, fn: Callable[..., Any], args: tuple[Any, ...]
-) -> Any:
-    """`fn` on the web thread that took the call, unless its deadline has passed: a thread may take it
-    after the wait has ended and before `_off_loop` cancels it."""
-    if time.monotonic() - began >= timeout:
-        raise _waited(name, timeout)
-    return fn(*args, timeout, began)
-
-
-async def _off_loop(name: str, timeout: float, fn: Callable[..., Any], *args: Any) -> Any:
-    """`fn(*args, timeout, began)` on one of the web calls' own threads, where `began` is now, so the
-    wait for a thread is part of `timeout`. A call no thread has taken by then ends as timed out and
-    never runs, and neither does one cancelled while it waits; `fn` keeps the deadline once it runs."""
-    call = _pool().submit(_taken, name, timeout, time.monotonic(), fn, args)
-    answer = asyncio.wrap_future(call)
-    try:
-        await asyncio.wait({answer}, timeout=timeout)
-    except asyncio.CancelledError:  # `wait` leaves what it waited on running
-        answer.cancel()
-        raise
-    if call.cancel():  # false once a thread has taken it
-        raise _waited(name, timeout)
-    return await answer
-
-
-@functools.cache
-def _tls() -> ssl.SSLContext:
-    ctx = ssl.create_default_context()
-    ctx.minimum_version = ssl.TLSVersion.TLSv1_2  # stated here, never left to the OpenSSL build
-    return ctx
-
-
-class _Clock:
-    """One deadline for one request, redirects included. A socket's timeout bounds each read alone, so a
-    peer sending a byte now and then held a request as long as it liked. When the deadline passes every
-    socket the request opened is shut, which ends a read blocked on it, and no further one is opened.
-    The deadline is `seconds` after `began`, the monotonic time the call was made, or after now."""
-
-    def __init__(self, seconds: float, began: float | None = None) -> None:
-        now = time.monotonic()
-        self.deadline = (now if began is None else began) + seconds
-        self.expired = False
-        self._socks: list[socket.socket] = []
-        self._lock = threading.Lock()
-        self._timer = threading.Timer(max(0.0, self.deadline - now), self._expire)
-        self._timer.daemon = True
-
-    def __enter__(self) -> _Clock:
-        _current.clock = self
-        self._timer.start()
-        return self
-
-    def __exit__(self, *exc: object) -> None:
-        self._timer.cancel()
-        _current.clock = None
-
-    def _expire(self) -> None:
-        with self._lock:
-            self.expired = True
-            socks = list(self._socks)
-        for sock in socks:
-            _shut(sock)
-
-    def watch(self, sock: socket.socket) -> None:
-        with self._lock:
-            self._socks.append(sock)
-            expired = self.expired
-        if expired:
-            _shut(sock)
-
-
-_current = threading.local()  # the clock of the request this thread is making
-
-
-def _shut(sock: socket.socket) -> None:
-    try:  # the plain socket's own: an SSL socket's would drop its SSL object under the reading thread
-        socket.socket.shutdown(sock, socket.SHUT_RDWR)
-    except OSError:  # closed already
-        pass
-
-
-def _watch(sock: socket.socket) -> None:
-    clock = getattr(_current, "clock", None)
-    if clock is not None:
-        clock.watch(sock)
-
-
-def _left(timeout: float | None) -> float | None:
-    """What one socket operation may take: its own timeout, cut to what is left of the request's."""
-    clock = getattr(_current, "clock", None)
-    if clock is None:
-        return timeout
-    left = clock.deadline - time.monotonic()
-    if left <= 0:
-        raise TimeoutError("the request's deadline passed")
-    return min(timeout, left) if isinstance(timeout, (int, float)) else left
-
-
-def _start_afresh_after_fork() -> None:
-    """A forked child has none of its parent's threads. The pool it inherited would count the
-    parent's idle threads and start none. A fork taken inside a request would leave the forking
-    thread, the child's only one, under that request's clock with no timer behind it, so a connection
-    the child opens outside a request of its own would be held to the parent's deadline and watched by
-    a clock that never shuts it. The child starts with a new pool and no request's clock."""
-    _pool.cache_clear()
-    _current.clock = None
-
-
-if hasattr(os, "register_at_fork"):
-    os.register_at_fork(after_in_child=_start_afresh_after_fork)
-
-
-class _Timed(http.client.HTTPConnection):
-    """A connection under the request's clock, to a search provider or an environment proxy."""
-
-    def connect(self) -> None:
-        self.timeout = _left(self.timeout)
-        self._create_connection = _dial
-        super().connect()
-
-
-def _connect(
-    info: tuple, timeout: float | None, source_address: tuple | None = None
-) -> socket.socket:
-    """One try at one address `getaddrinfo` gave. The clock watches the socket before it connects, so the
-    deadline ends a connect that stalls, and before anything reads from it: a proxy's answer to CONNECT
-    may drip too. A worker can be paused after the caller read the time left, and the clock's shutdown
-    fails on a socket not yet connected, so the time left is read again just before the connect and
-    once more after it: a connection that outlived the deadline is closed, never handed back."""
-    family, kind, proto, _, address = info
-    sock = socket.socket(family, kind, proto)
-    try:
-        _watch(sock)
-        if source_address:
-            sock.bind(source_address)
-        sock.settimeout(_left(timeout))  # a TimeoutError is an OSError: the socket is closed below
-        sock.connect(address)
-        _left(timeout)
-    except OSError:
-        sock.close()
-        raise
-    return sock
-
-
-def _dial(
-    address: tuple, timeout: float | None, source_address: tuple | None = None
-) -> socket.socket:
-    """`socket.create_connection` under the request's clock: it gives every address the same timeout,
-    however much of the deadline the ones before it used. Here each try gets what is left, and none is
-    made when nothing is."""
-    failure: OSError | None = None
-    for info in lookup(*address, _left(None)):
-        left = _left(
-            timeout
-        )  # the earlier tries, or the resolution, may have used all of it: then no dial
-        try:
-            return _connect(info, left, source_address)
-        except OSError as e:
-            failure = e
-    raise failure or OSError(f"{address[0]!r} resolves to no address")
-
-
-class _TimedTLS(http.client.HTTPSConnection):
-    def connect(self) -> None:
-        self.timeout = _left(self.timeout)
-        self._create_connection = _dial
-        http.client.HTTPConnection.connect(self)  # the socket, and through a proxy its CONNECT
-        host = self._tunnel_host or self.host
-        self.sock = self._context.wrap_socket(
-            self.sock, server_hostname=host, do_handshake_on_connect=False
-        )
-        _watch(
-            self.sock
-        )  # the handshake waits until the clock watches the socket, as a pinned one's does
-        self.sock.do_handshake()
-
-
-class _Pinned(http.client.HTTPConnection):
-    def connect(self) -> None:
-        sys.audit("http.client.connect", self, self.host, self.port)  # as the connect it replaces
-        self.sock = _connect_public(self.host, self.port, self.timeout)  # watched from its creation
-
-
-class _PinnedTLS(http.client.HTTPSConnection):
-    def connect(self) -> None:
-        sys.audit("http.client.connect", self, self.host, self.port)
-        sock = _connect_public(self.host, self.port, self.timeout)
-        # the handshake waits until the clock watches the socket: a page's host may stall it too
-        self.sock = _tls().wrap_socket(
-            sock, server_hostname=self.host, do_handshake_on_connect=False
-        )
-        _watch(self.sock)
-        self.sock.do_handshake()
-
-
-def _via_proxy(req: urllib.request.Request) -> bool:
-    """Whether the proxy handler took this request. It is read off the request the handler changed, at
-    the moment of the dial, so no second reading of the proxy settings can disagree with the first."""
-    return (
-        req.has_proxy() or getattr(req, "_tunnel_host", None) is not None
-    )  # the second: https by CONNECT
-
-
-class _HTTP(urllib.request.HTTPHandler):
-    """Every connection under the request's clock; with `pinned`, one the proxy does not take dials an
-    address that was checked."""
-
-    def __init__(self, pinned: bool) -> None:
-        super().__init__()
-        self.pinned = pinned
-
-    def http_open(self, req):
-        return self.do_open(_Pinned if self.pinned and not _via_proxy(req) else _Timed, req)
-
-
-class _HTTPS(urllib.request.HTTPSHandler):
-    def __init__(self, pinned: bool) -> None:
-        super().__init__()
-        self.pinned = pinned
-
-    def https_open(self, req):
-        return self.do_open(
-            _PinnedTLS if self.pinned and not _via_proxy(req) else _TimedTLS, req, context=_tls()
-        )
-
-
-def _urlopen(req: urllib.request.Request, timeout: float, guard: bool = False):
-    """`guard` is a page fetch: no proxy, whatever the environment or the system sets, so every
-    connection is a checked dial; redirects followed, each to a checked address. Without it, a
-    provider's request, through the environment's proxy when one is set."""
-    handlers: list[urllib.request.BaseHandler] = [_HTTP(guard), _HTTPS(guard), _Redirects(guard)]
-    if guard:
-        handlers.append(
-            urllib.request.ProxyHandler({})
-        )  # in place of the one that reads the settings
-    opener = urllib.request.build_opener(*handlers)
-    return opener.open(req, timeout=timeout)
-
-
+_FAILED = (httpx.HTTPError, httpx.InvalidURL, OSError)  # a timeout is an OSError
 _KEY_MIN = 8  # a shorter key could not be blanked from an answer without blanking ordinary text
 
 
 def _checked_key(name: str, key: str) -> str:
-    """An adapter's key, refused when it is too short to be blanked out of what the provider sends."""
+    """An adapter's key, refused when it is too short to be blanked out of what the provider sends, or is
+    no header value: the error of a header that cannot be sent would quote it."""
     if len(key) < _KEY_MIN:
         raise ValueError(
             f"{name}: a key under {_KEY_MIN} characters is refused; it could not be blanked out of"
             " what the provider sends back"
         )
+    if not re.fullmatch(r"[\x21-\x7e]+", key):
+        raise ValueError(f"{name}: a key is one line of printable ASCII without a space")
     return key
 
 
-def _credentials(req: urllib.request.Request) -> tuple[bytes, ...]:
-    """The key a provider request carries, the header's value after any auth scheme, longest first. One
-    under `_KEY_MIN` characters is left alone: blanking it would blank ordinary text."""
-    found = {
-        value.split(" ", 1)[-1]
-        for name, value in req.header_items()
-        if name.lower() in ("authorization", "x-subscription-token", "x-api-key")
-    }
-    return tuple(sorted((v.encode() for v in found if len(v) >= _KEY_MIN), key=len, reverse=True))
-
-
-def _blank(data: bytes, credentials: tuple[bytes, ...]) -> bytes:
-    for secret in credentials:
-        data = data.replace(secret, b"[credential]")
-    return data
-
-
-def _failure(
-    name: str, e: BaseException, timeout: float, expired: bool, credentials: tuple[bytes, ...] = ()
-) -> WebError:
-    reason = e.reason if isinstance(e, urllib.error.URLError) else e
-    if expired or isinstance(reason, TimeoutError):
+def _failure(name: str, e: Exception, timeout: float, key: str | None = None) -> WebError:
+    if isinstance(e, TimeoutError):
         return WebError(f"{name}: timed out after {timeout:g}s")
-    if isinstance(e, urllib.error.URLError):
-        text = f"{name}: request failed: {e.reason}"
-    else:
-        text = f"{name}: request failed: {type(e).__name__}: {e}"
-    for secret in credentials:  # an exception's text can quote what the provider sent, the key too
-        text = text.replace(secret.decode(), "[credential]")
-    return WebError(text)
+    text = f"{name}: request failed: {type(e).__name__}: {e}"
+    # an exception's text can quote what the provider sent, the key too
+    return WebError(text.replace(key, "[credential]") if key else text)
 
 
-_FAILED = (
-    OSError,
-    ValueError,
-    http.client.HTTPException,
-)  # URLError is an OSError; a cut body is neither
+async def _body(response: httpx.Response) -> tuple[bytes, bool]:
+    """The first `MAX_BYTES` of a body, and whether it has more."""
+    body = bytearray()
+    async with contextlib.aclosing(response.aiter_bytes()) as parts:
+        async for part in parts:
+            body += part
+            if len(body) > MAX_BYTES:
+                return bytes(body[:MAX_BYTES]), True
+    return bytes(body), False
 
 
-def _read(resp: http.client.HTTPResponse) -> bytes:
-    """A body to one byte past the cap. `read` with a size returns a body the peer cut short of its
-    declared length as if it were whole; here it raises what a read of the whole body would."""
-    body = resp.read(MAX_BYTES + 1)
-    if len(body) <= MAX_BYTES and resp.length:
-        raise http.client.IncompleteRead(body, resp.length)
+async def _send(name: str, request: httpx.Request, timeout: float, key: str | None = None) -> bytes:
+    """One request and its body, within `timeout` and `MAX_BYTES`, with the key it carries blanked out of
+    whatever comes back; every way it can fail is a `WebError` that names the provider."""
+    body, more = b"", False
+    try:
+        async with (
+            asyncio.timeout(timeout),
+            (await _http.client()).stream(
+                request.method, request.url, headers=request.headers, content=request.content
+            ) as response,
+        ):
+            try:
+                body, more = await _body(response)
+            except httpx.HTTPError:
+                if response.is_success:  # a refusal is that refusal, whatever became of its body
+                    raise
+    except _FAILED as e:
+        raise _failure(name, e, timeout, key) from None
+    if key:
+        body = body.replace(key.encode(), b"[credential]")
+    if not response.is_success:
+        detail = body[:300].decode(errors="replace").strip()
+        raise WebError(f"{name}: {_status(response)}" + (f": {detail}" if detail else ""))
+    if more:
+        raise WebError(f"{name}: the response is longer than {MAX_BYTES:,} bytes")
     return body
 
 
-def _send(
-    name: str, req: urllib.request.Request, timeout: float = TIMEOUT, began: float | None = None
-) -> bytes:
-    """One request and its body, within `timeout` and `MAX_BYTES`, with the request's own key blanked
-    out of whatever comes back; every way it can fail is a `WebError` that names the provider."""
-    credentials = _credentials(req)
-    with _Clock(timeout, began) as clock:
-        try:
-            with _urlopen(req, timeout) as resp:
-                body = _read(resp)
-        except urllib.error.HTTPError as e:
-            try:
-                detail = _blank(e.read(300), credentials).decode(errors="replace").strip()
-            except _FAILED:
-                detail = ""
-            e.close()
-            if clock.expired:  # the detail was cut, by a shut socket or a read past the deadline
-                raise WebError(f"{name}: timed out after {timeout:g}s") from None
-            raise WebError(f"{name}: {_http(e.code)}" + (f": {detail}" if detail else "")) from None
-        except WebError:
-            if clock.expired:
-                raise WebError(f"{name}: timed out after {timeout:g}s") from None
-            raise
-        except (
-            _FAILED
-        ) as e:  # a reset socket, a cut body, an address urllib cannot open, the deadline
-            raise _failure(name, e, timeout, clock.expired, credentials) from None
-    if clock.expired:  # the shut socket read as the end of the body
-        raise WebError(f"{name}: timed out after {timeout:g}s")
-    if len(body) > MAX_BYTES:
-        raise WebError(f"{name}: the response is longer than {MAX_BYTES:,} bytes")
-    return _blank(body, credentials)
-
-
-def _http(code: int) -> str:
+def _status(response: httpx.Response) -> str:
+    code = response.status_code
     if code in (401, 403):
         return f"HTTP {code}, the credentials or the instance's settings refused the request"
     if code == 429:
@@ -486,10 +171,8 @@ def _http(code: int) -> str:
     return f"HTTP {code}"
 
 
-def _json(
-    name: str, req: urllib.request.Request, timeout: float = TIMEOUT, began: float | None = None
-) -> dict:
-    raw = _send(name, req, timeout, began)
+async def _json(name: str, request: httpx.Request, timeout: float, key: str | None = None) -> dict:
+    raw = await _send(name, request, timeout, key)
     try:
         data = json.loads(raw)
     except ValueError:
@@ -563,15 +246,18 @@ class SearXNG:
     name = "searxng"
 
     def __init__(self, url: str, timeout: float = TIMEOUT) -> None:
-        parts = urllib.parse.urlsplit(url)
-        if parts.scheme not in ("http", "https") or not parts.netloc:
-            raise WebError(f"searxng: {url!r} is not an http or https instance URL")
-        if parts.username is not None or parts.password is not None:
+        try:
+            parsed = httpx.URL(url)
+        except httpx.InvalidURL:  # its text can hold a part of a password
+            raise WebError("searxng: the instance address is not a URL") from None
+        if parsed.userinfo:
             raise WebError("searxng: an instance URL with a user or a password in it is refused")
+        if parsed.scheme not in ("http", "https") or not parsed.host:
+            raise WebError(f"searxng: {url!r} is not an http or https instance URL")
         self.base = url.rstrip("/")
         self.timeout = timeout
 
-    def request(self, req: WebSearch) -> urllib.request.Request:
+    def request(self, req: WebSearch) -> httpx.Request:
         if req.site is not None:
             raise _unsupported(self.name, "site", req.site)
         params = {"q": req.query, "format": "json"}
@@ -579,8 +265,9 @@ class SearXNG:
             raise _unsupported(self.name, "recency", req.recency)
         if req.recency is not None:
             params["time_range"] = req.recency
-        url = f"{self.base}/search?{urllib.parse.urlencode(params)}"
-        return urllib.request.Request(url, headers={"Accept": "application/json"}, method="GET")  # noqa: S310 (a fixed https address, or one checked as http or https)
+        return httpx.Request(
+            "GET", f"{self.base}/search", params=params, headers={"Accept": "application/json"}
+        )
 
     def parse(self, data: dict, count: int) -> list[Hit]:
         hits = (
@@ -590,8 +277,7 @@ class SearXNG:
         return [h for h in hits if h][:count]
 
     async def search(self, req: WebSearch) -> list[Hit]:
-        request = self.request(req)
-        data = await _off_loop(self.name, self.timeout, _json, self.name, request)
+        data = await _json(self.name, self.request(req), self.timeout)
         return self.parse(data, req.count)
 
 
@@ -609,15 +295,16 @@ class Brave:
         self._key = _checked_key(self.name, key)
         self.timeout = timeout
 
-    def request(self, req: WebSearch) -> urllib.request.Request:
+    def request(self, req: WebSearch) -> httpx.Request:
         query = req.query if req.site is None else f"site:{_domain(req.site)} {req.query}"
         params = {"q": query, "count": str(req.count)}
         if req.recency is not None:
             params["freshness"] = self.FRESHNESS[req.recency]
-        return urllib.request.Request(  # noqa: S310 (a fixed https address, or one checked as http or https)
-            f"{self.URL}?{urllib.parse.urlencode(params)}",
+        return httpx.Request(
+            "GET",
+            self.URL,
+            params=params,
             headers={"Accept": "application/json", "X-Subscription-Token": self._key},
-            method="GET",
         )
 
     def parse(self, data: dict) -> list[Hit]:
@@ -641,8 +328,7 @@ class Brave:
         return [h for h in hits if h]
 
     async def search(self, req: WebSearch) -> list[Hit]:
-        request = self.request(req)
-        data = await _off_loop(self.name, self.timeout, _json, self.name, request)
+        data = await _json(self.name, self.request(req), self.timeout, self._key)
         return self.parse(data)
 
 
@@ -660,7 +346,7 @@ class Tavily:
         self._key = _checked_key(self.name, key)
         self.timeout = timeout
 
-    def request(self, req: WebSearch) -> urllib.request.Request:
+    def request(self, req: WebSearch) -> httpx.Request:
         body: dict[str, Any] = {
             "query": req.query,
             "max_results": req.count,
@@ -670,11 +356,8 @@ class Tavily:
             body["include_domains"] = [_domain(req.site)]
         if req.recency is not None:
             body["time_range"] = req.recency
-        return urllib.request.Request(  # noqa: S310 (a fixed https address, or one checked as http or https)
-            self.URL,
-            data=json.dumps(body).encode(),
-            headers={"Content-Type": "application/json", "Authorization": f"Bearer {self._key}"},
-            method="POST",
+        return httpx.Request(
+            "POST", self.URL, json=body, headers={"Authorization": f"Bearer {self._key}"}
         )
 
     def parse(self, data: dict) -> list[Hit]:
@@ -685,8 +368,7 @@ class Tavily:
         return [h for h in hits if h]
 
     async def search(self, req: WebSearch) -> list[Hit]:
-        request = self.request(req)
-        data = await _off_loop(self.name, self.timeout, _json, self.name, request)
+        data = await _json(self.name, self.request(req), self.timeout, self._key)
         return self.parse(data)
 
 
@@ -708,16 +390,17 @@ class Jina:
         self._key = _checked_key(self.name, key)
         self.timeout = timeout
 
-    def request(self, req: WebSearch) -> urllib.request.Request:
+    def request(self, req: WebSearch) -> httpx.Request:
         if req.recency is not None:
             raise _unsupported(self.name, "recency", req.recency)
         params = {"q": req.query, "num": str(req.count)}
         if req.site is not None:
             params["site"] = _domain(req.site)
-        return urllib.request.Request(  # noqa: S310 (a fixed https address, or one checked as http or https)
-            f"{self.URL}?{urllib.parse.urlencode(params)}",
+        return httpx.Request(
+            "GET",
+            self.URL,
+            params=params,
             headers={"Accept": "application/json", "Authorization": f"Bearer {self._key}"},
-            method="GET",
         )
 
     def parse(self, data: dict, count: int) -> list[Hit]:
@@ -733,8 +416,7 @@ class Jina:
         return [h for h in hits if h][:count]
 
     async def search(self, req: WebSearch) -> list[Hit]:
-        request = self.request(req)
-        data = await _off_loop(self.name, self.timeout, _json, self.name, request)
+        data = await _json(self.name, self.request(req), self.timeout, self._key)
         return self.parse(data, req.count)
 
 
@@ -753,7 +435,7 @@ class Exa:
         self._key = _checked_key(self.name, key)
         self.timeout = timeout
 
-    def request(self, req: WebSearch) -> urllib.request.Request:
+    def request(self, req: WebSearch) -> httpx.Request:
         body: dict[str, Any] = {
             "query": req.query,
             "numResults": req.count,
@@ -765,12 +447,7 @@ class Exa:
         if req.recency is not None:
             start = datetime.now(UTC) - timedelta(days=self.DAYS[req.recency])
             body["startPublishedDate"] = start.strftime("%Y-%m-%dT%H:%M:%S.000Z")
-        return urllib.request.Request(  # noqa: S310 (a fixed https address, or one checked as http or https)
-            self.URL,
-            data=json.dumps(body).encode(),
-            headers={"Content-Type": "application/json", "x-api-key": self._key},
-            method="POST",
-        )
+        return httpx.Request("POST", self.URL, json=body, headers={"x-api-key": self._key})
 
     @staticmethod
     def _snippet(r: dict) -> Any:
@@ -789,8 +466,7 @@ class Exa:
         return [h for h in hits if h]
 
     async def search(self, req: WebSearch) -> list[Hit]:
-        request = self.request(req)
-        data = await _off_loop(self.name, self.timeout, _json, self.name, request)
+        data = await _json(self.name, self.request(req), self.timeout, self._key)
         return self.parse(data)
 
 
@@ -809,7 +485,7 @@ class Firecrawl:
         self._key = _checked_key(self.name, key)
         self.timeout = timeout
 
-    def request(self, req: WebSearch) -> urllib.request.Request:
+    def request(self, req: WebSearch) -> httpx.Request:
         body: dict[str, Any] = {
             "query": req.query,
             "limit": req.count,
@@ -819,11 +495,8 @@ class Firecrawl:
             body["includeDomains"] = [_domain(req.site)]
         if req.recency is not None:
             body["tbs"] = self.TBS[req.recency]
-        return urllib.request.Request(  # noqa: S310 (a fixed https address, or one checked as http or https)
-            self.URL,
-            data=json.dumps(body).encode(),
-            headers={"Content-Type": "application/json", "Authorization": f"Bearer {self._key}"},
-            method="POST",
+        return httpx.Request(
+            "POST", self.URL, json=body, headers={"Authorization": f"Bearer {self._key}"}
         )
 
     def parse(self, data: dict) -> list[Hit]:
@@ -842,8 +515,7 @@ class Firecrawl:
         return [h for h in hits if h]
 
     async def search(self, req: WebSearch) -> list[Hit]:
-        request = self.request(req)
-        data = await _off_loop(self.name, self.timeout, _json, self.name, request)
+        data = await _json(self.name, self.request(req), self.timeout, self._key)
         return self.parse(data)
 
 
@@ -861,17 +533,14 @@ class Perplexity:
         self._key = _checked_key(self.name, key)
         self.timeout = timeout
 
-    def request(self, req: WebSearch) -> urllib.request.Request:
+    def request(self, req: WebSearch) -> httpx.Request:
         body: dict[str, Any] = {"query": req.query, "max_results": req.count}
         if req.site is not None:
             body["search_domain_filter"] = [_domain(req.site)]
         if req.recency is not None:
             body["search_recency_filter"] = req.recency
-        return urllib.request.Request(  # noqa: S310 (a fixed https address, or one checked as http or https)
-            self.URL,
-            data=json.dumps(body).encode(),
-            headers={"Content-Type": "application/json", "Authorization": f"Bearer {self._key}"},
-            method="POST",
+        return httpx.Request(
+            "POST", self.URL, json=body, headers={"Authorization": f"Bearer {self._key}"}
         )
 
     def parse(self, data: dict) -> list[Hit]:
@@ -882,8 +551,7 @@ class Perplexity:
         return [h for h in hits if h]
 
     async def search(self, req: WebSearch) -> list[Hit]:
-        request = self.request(req)
-        data = await _off_loop(self.name, self.timeout, _json, self.name, request)
+        data = await _json(self.name, self.request(req), self.timeout, self._key)
         return self.parse(data)
 
 
@@ -908,6 +576,7 @@ _BREAK = frozenset(
     }
     | {"h1", "h2", "h3", "h4", "h5", "h6", "pre", "blockquote", "hr", "dt", "dd", "title"}
 )
+_REDIRECTS = 20  # the most a page's address may take, as httpx has it
 _TEXT_TYPES = ("application/json", "application/xhtml+xml", "application/xml")
 
 
@@ -957,107 +626,114 @@ def _html_text(html: str) -> str:
     return "\n".join(line for line in lines if line)
 
 
-def _check_url(url: str) -> None:
-    """Refuse an address that is not http(s) or whose host resolves to anything but a public address:
-    loopback, link-local (cloud metadata lives there), private, shared, multicast, unspecified or
-    reserved, v4 or v6, and v6 forms that carry a v4 address (mapped, compatible, translated, NAT64),
-    which are judged by the address they carry; and every address in a range the supported
-    interpreters disagree on (`lionagi.ln._ssrf`).
-
-    What it covers: the address in the request and in every redirect it follows, each resolved here.
-    A fetch takes no proxy, so its socket then dials an answer checked in the same call
-    (`_connect_public`), and a name whose answer changes after this check has nowhere to enter. What
-    it does not: stop a public host from serving what it likes. Run the tool where reaching the open
-    internet, and only that, is acceptable."""
+def _page_address(url: str | httpx.URL) -> httpx.URL:
     try:
-        parts = urllib.parse.urlsplit(url)
-    except ValueError as e:  # an unmatched bracket, a netloc that normalizes into a delimiter
+        parsed = httpx.URL(url)
+    except httpx.InvalidURL as e:
         raise WebError(f"web_fetch: {url!r}: {e}") from None
-    if parts.scheme not in ("http", "https"):
+    if parsed.scheme not in ("http", "https"):
         raise WebError(
-            f"web_fetch reads http and https addresses, not {parts.scheme or 'a bare path'!r}"
+            f"web_fetch reads http and https addresses, not {parsed.scheme or 'a bare path'!r}"
         )
-    host = parts.hostname
-    if not host:
+    if not parsed.host:
         raise WebError(f"web_fetch: {url!r} has no host")
-    try:
-        port = parts.port or (443 if parts.scheme == "https" else 80)
-    except ValueError as e:
-        raise WebError(f"web_fetch: {url!r}: {e}") from None
-    _public_addresses(host, port)
+    if (parsed.port or 0) > 65535:
+        raise WebError(f"web_fetch: {url!r}: no such port")
+    return parsed
 
 
-def _public_addresses(host: str, port: int) -> list[tuple]:
-    """Every address `host` resolves to, as `getaddrinfo` gives them; one that is not public refuses all."""
+async def _public_addresses(host: str, port: int) -> list[str]:
+    """Every address `host` resolves to; one that is not public refuses all: loopback, link-local (cloud
+    metadata lives there), private, shared, multicast, unspecified or reserved, v4 or v6, and v6 forms
+    that carry such a v4 address (`lionagi.ln._ssrf`)."""
     try:
-        infos = lookup(host, port, _left(None))
-    except (socket.gaierror, UnicodeError, ValueError) as e:
+        infos = await asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except (OSError, UnicodeError) as e:
         raise WebError(f"web_fetch: cannot resolve {host!r}: {e}") from None
-    for info in infos:
-        ip, public = judged(str(info[4][0]))
+    addresses = [str(info[4][0]) for info in infos]
+    for address in addresses:
+        ip, public = judged(address)
         if not public:
             raise WebError(f"web_fetch refuses {host!r}: it resolves to {ip}, not a public address")
-    return infos
+    return addresses
 
 
-def _connect_public(host: str, port: int, timeout: float | None) -> socket.socket:
-    """A socket connected to `host`: the name is resolved once here, every answer is checked, and the
-    socket dials one of those answers by its address, never the name again. Each try is `_connect`'s,
-    so it is under the request's clock as a provider's is."""
-    failure: OSError | None = None
-    for info in _public_addresses(host, port):
-        left = _left(
-            timeout
-        )  # the resolution may have outlasted the request's deadline: then no dial
-        try:
-            return _connect(info, left)
-        except OSError as e:
-            failure = e
-    raise failure or OSError(f"{host!r} resolves to no address")
+@functools.cache
+def _certificates() -> ssl.SSLContext:
+    return httpx.create_ssl_context()
 
 
-def _fetch(url: str, max_chars: int, timeout: float = TIMEOUT, began: float | None = None) -> str:
-    with _Clock(timeout, began) as clock:
-        try:
-            _check_url(url)  # under the clock: a resolution that outlasts it leaves no time to dial
-            req = urllib.request.Request(  # noqa: S310 (a fixed https address, or one checked as http or https)
-                url,
+@contextlib.asynccontextmanager
+async def _opened(url: httpx.URL) -> AsyncIterator[httpx.Response]:
+    """The answer of `url`'s host, asked at an address that was checked. The name is resolved once and the
+    request goes to one of those addresses by number, with the name in its `Host` header and as what the
+    certificate is verified for, so a name whose answer changes after the check has nowhere to enter. No
+    proxy, which would resolve the name itself; and a client of its own, so no cookie, and no connection
+    to another host at the same address, is shared with the next request."""
+    host = url.raw_host.decode("ascii")
+    addresses = await _public_addresses(host, url.port or (443 if url.scheme == "https" else 80))
+    async with httpx.AsyncClient(
+        trust_env=False, timeout=httpx.Timeout(None), verify=_certificates()
+    ) as client:
+        for n, address in enumerate(addresses, 1):
+            request = client.build_request(
+                "GET",
+                url.copy_with(host=address),
                 headers={
+                    "Host": url.netloc.decode("ascii"),
                     "User-Agent": "lionagi-web-fetch",
                     "Accept": "text/html,text/plain;q=0.9,*/*;q=0.1",
                 },
-                method="GET",
+                extensions={"sni_hostname": host},
             )
-            with _urlopen(req, timeout, guard=True) as resp:
-                kind = (resp.headers.get("Content-Type") or "").split(";")[0].strip().lower()
-                if not (kind.startswith("text/") or kind in _TEXT_TYPES):
-                    raise WebError(
-                        f"web_fetch reads text pages; {url} is {kind or 'of no declared type'}"
-                    )
-                charset = resp.headers.get_content_charset() or "utf-8"
-                body = _read(resp)
-        except urllib.error.HTTPError as e:
-            e.close()
-            if (
-                clock.expired
-            ):  # a status that came back after the deadline is a timeout, as `_send` reads it
-                raise WebError(f"web_fetch: timed out after {timeout:g}s") from None
-            raise WebError(f"web_fetch: {_http(e.code)}") from None
-        except WebError:  # a head the deadline cut short parses, and then reads as the wrong page
-            if clock.expired:
-                raise WebError(f"web_fetch: timed out after {timeout:g}s") from None
-            raise
-        except _FAILED as e:
-            raise _failure("web_fetch", e, timeout, clock.expired) from None
-    if clock.expired:  # the shut socket read as the end of the page
-        raise WebError(f"web_fetch: timed out after {timeout:g}s")
-    cut = len(body) > MAX_BYTES
+            try:
+                response = await client.send(request, stream=True)
+            except httpx.ConnectError:
+                if n == len(addresses):
+                    raise
+                continue
+            try:
+                yield response
+            finally:
+                await response.aclose()
+            return
+
+
+async def _page(url: str) -> tuple[str, bool]:
+    """The page at `url` as text, and whether it was cut at `MAX_BYTES`. Each address a redirect names is
+    checked as the first was, and a redirect's own body is never read."""
+    at = _page_address(url)
+    for _ in range(_REDIRECTS + 1):
+        async with _opened(at) as response:
+            if response.has_redirect_location:
+                at = _page_address(at.join(response.headers["location"]))
+                continue
+            if not response.is_success:
+                raise WebError(f"web_fetch: {_status(response)}")
+            kind = response.headers.get("content-type", "").split(";")[0].strip().lower()
+            if not (kind.startswith("text/") or kind in _TEXT_TYPES):
+                raise WebError(
+                    f"web_fetch reads text pages; {at} is {kind or 'of no declared type'}"
+                )
+            body, more = await _body(response)
+        try:
+            text = body.decode(response.charset_encoding or "utf-8", errors="replace")
+        except LookupError:  # a charset name Python does not know
+            text = body.decode("utf-8", errors="replace")
+        if kind in ("text/html", "application/xhtml+xml"):
+            text = await asyncio.to_thread(_html_text, text)  # a long page takes a while
+        return text, more
+    raise WebError(f"web_fetch: {url} redirects too many times")
+
+
+async def _fetch(url: str, max_chars: int, timeout: float = TIMEOUT) -> str:
+    """One page as text. A public host serves what it likes: run the tool where reaching the open internet,
+    and only that, is acceptable."""
     try:
-        text = body[:MAX_BYTES].decode(charset, errors="replace")
-    except LookupError:  # a charset name Python does not know
-        text = body[:MAX_BYTES].decode("utf-8", errors="replace")
-    if kind in ("text/html", "application/xhtml+xml"):
-        text = _html_text(text)
+        async with asyncio.timeout(timeout):
+            text, cut = await _page(url)
+    except _FAILED as e:
+        raise _failure("web_fetch", e, timeout) from None
     if len(text) > max_chars:
         text, cut = text[:max_chars], True
     return text + (f"\n[cut at {len(text)} characters]" if cut else "")
@@ -1075,15 +751,7 @@ def web(
     A page fetch takes no proxy: the environment's and the system's proxy settings are not read for
     it, so every connection it opens dials an address it checked. A search provider's request goes
     through the environment's proxy when one is set. `SearXNG`'s instance address is the host's and
-    is not checked as a fetch's address is.
-
-    Name resolution is a blocking system call that no deadline interrupts, so it runs in a thread of
-    its own and a request stops waiting for it at its deadline; the lookup then finishes by itself.
-    At most 32 names are looked up at once, one thread each however many requests ask.
-    Each call runs on one of `_CALLS_MAX` threads of the web handlers' own, and a call past that many
-    waits for one. That wait counts against the call's deadline, and a call still waiting when it
-    passes ends as timed out without running. A call the runtime cancels before a thread takes it
-    never runs; one cancelled after leaves its thread running until the request's deadline ends it."""
+    is not checked as a fetch's address is."""
     made: list[Handler] = []
     if search is not None:
         provider = search
@@ -1096,7 +764,7 @@ def web(
     if fetch:
 
         async def web_fetch(req: WebFetch, ctx: Context) -> str:
-            return await _off_loop("web_fetch", TIMEOUT, _fetch, req.url, req.max_chars)
+            return await _fetch(req.url, req.max_chars)
 
         made.append(Handler(WebFetch, web_fetch, effect="read"))
     return register(actor, made)
