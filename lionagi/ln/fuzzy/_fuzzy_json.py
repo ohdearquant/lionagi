@@ -1,4 +1,5 @@
 import contextlib
+import json
 import re
 from typing import Any
 
@@ -7,6 +8,17 @@ from .._json_load import JSONDecodeError, json_loads
 # Security limit: caps input size to avoid memory exhaustion during parsing/regex ops.
 MAX_JSON_INPUT_SIZE = 10 * 1024 * 1024  # 10 MB
 
+# A text in either kind of quotes, a word outside of them, or a mark. Space between them is skipped. A quote
+# that is never closed is a mark of its own.
+_TOKEN = re.compile(
+    r""" "[^"\\]*(?:\\.[^"\\]*)*" | '[^'\\]*(?:\\.[^'\\]*)*' | [^\s"'{}\[\],:]+ | ["'{}\[\],:] """,
+    re.DOTALL | re.VERBOSE,
+)
+# What may not stand in a JSON text as it is: a backslash with what follows it, a quote, a control character.
+_IN_TEXT = re.compile(r'\\(u[0-9a-fA-F]{4}|.)|["\x00-\x1f]', re.DOTALL)
+_CLOSES = {"{": "}", "[": "]"}
+_WORDS = {"True": "true", "False": "false", "None": "null"}
+
 
 def fuzzy_json(
     str_to_parse: str,
@@ -14,7 +26,7 @@ def fuzzy_json(
     *,
     max_size: int = MAX_JSON_INPUT_SIZE,
 ) -> dict[str, Any] | list:
-    """Parse nearly-valid LLM JSON (single quotes, trailing commas, unquoted keys) via 4-step fallback pipeline; returns dict or list only."""
+    """Parse nearly-valid LLM JSON (single quotes, trailing commas, unquoted keys) via 5-step fallback pipeline; returns dict or list only."""
     _check_valid_str(str_to_parse, max_size=max_size)
 
     # 1. Direct attempt
@@ -26,12 +38,16 @@ def fuzzy_json(
     with contextlib.suppress(JSONDecodeError):
         return _validate_return_type(json_loads(cleaned))
 
-    # 3. Regex-based cleaning fallback
+    # 3. Token by token, each text kept as written
+    with contextlib.suppress(ValueError):
+        return _validate_return_type(json_loads(_repaired(str_to_parse)))
+
+    # 4. Regex-based cleaning fallback
     cleaned_regex = _clean_json_string(str_to_parse.replace("'", '"'))
     with contextlib.suppress(JSONDecodeError):
         return _validate_return_type(json_loads(cleaned_regex))
 
-    # 4. Try fixing brackets (on best cleaned result)
+    # 5. Try fixing brackets (on best cleaned result)
     for candidate in (cleaned, cleaned_regex):
         fixed = fix_json_string(candidate)
         with contextlib.suppress(JSONDecodeError):
@@ -68,6 +84,43 @@ def _validate_return_type(
         return result
 
     raise TypeError(f"fuzzy_json returns dict or list, got primitive type: {type(result).__name__}")
+
+
+def _repaired(text: str) -> str:
+    out: list[str] = []
+    missing: list[str] = []
+    word = None  # the last part as it was written, when it is a word
+    for found in _TOKEN.finditer(text):  # one by one: the first quote that is not closed ends it
+        part = found[0]
+        if part == ":" and word is not None and out[-2:-1] in (["{"], [","]):
+            out[-1] = json.dumps(word)
+        word = None
+        if part in _CLOSES:
+            missing.append(_CLOSES[part])
+        elif part in ("}", "]"):
+            if not missing or missing.pop() != part:
+                raise ValueError(f"{part!r} closes nothing")
+            if out[-1] == ",":
+                out.pop()
+        elif part in ('"', "'"):
+            raise ValueError("a text is not closed")
+        elif part[0] in "\"'":
+            part = f'"{_IN_TEXT.sub(_escaped, part[1:-1])}"'
+        elif part not in (",", ":"):
+            word, part = part, _WORDS.get(part, part)
+        out.append(part)
+    return " ".join(out + missing[::-1])
+
+
+def _escaped(found: re.Match[str]) -> str:
+    after = found[1]
+    if after is None:
+        return json.dumps(found[0])[1:-1]
+    if after == "'":
+        return after
+    if len(after) == 5 or after in '"\\/bfnrt':
+        return found[0]
+    return "\\\\" + json.dumps(after)[1:-1]
 
 
 def _clean_json_string_safe(s: str) -> str:

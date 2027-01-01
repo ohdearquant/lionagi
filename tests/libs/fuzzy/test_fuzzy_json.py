@@ -359,3 +359,39 @@ def test_clean_json_string_safe_mixed_fixes():
     assert "'" not in result or "'" in result
     parsed = json.loads(result)
     assert parsed == {"key": "value"}
+
+
+@pytest.mark.parametrize(
+    ("written", "read"),
+    [
+        ("def f():\n    return 1\n", "def f():\n    return 1\n"),
+        ("a\tb\r\n  c\x01", "a\tb\r\n  c\x01"),
+        ("two  spaces, a: b, {c: 1,} [2,] True", "two  spaces, a: b, {c: 1,} [2,] True"),
+        (r"\d+\.\w \u12 C:\Users", r"\d+\.\w \u12 C:\Users"),
+        (r"\\ \/ \n \u00e9 \ud83d\ude00", "\\ / \n \u00e9 \U0001f600"),
+        ("a\\\nb", "a\\\nb"),
+    ],
+)
+@pytest.mark.parametrize("quote", ['"', "'"])
+def test_a_text_is_kept_as_written_while_the_rest_is_repaired(written, read, quote):
+    assert fuzzy_json(f"{{key: {quote}{written}{quote},}}") == {"key": read}
+    assert fuzzy_json(f"{{'b-c': {{d.e: [{quote}{written}{quote}") == {"b-c": {"d.e": [read]}}
+
+
+def test_a_quote_inside_a_text_is_kept():
+    text = r"""{b-c: 'say "hi"', 'b': "it's", 'c': 'it\'s', "d": "\"e\""}"""
+    assert fuzzy_json(text) == {"b-c": 'say "hi"', "b": "it's", "c": "it's", "d": '"e"'}
+
+
+def test_the_words_of_python_are_read():
+    assert fuzzy_json("{'a': True, 'b': [False, None], None: 1}") == {
+        "a": True,
+        "b": [False, None],
+        "None": 1,
+    }
+
+
+@pytest.mark.parametrize("text", ['{"a": "cut off', '{"a": 1}}', '{"a": 1]', "{'a': 'it's'}"])
+def test_what_no_step_reads_is_refused(text):
+    with pytest.raises(ValueError):
+        fuzzy_json(text)
