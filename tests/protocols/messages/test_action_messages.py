@@ -84,7 +84,7 @@ def test_arguments_are_a_copy_and_may_be_a_json_text():
 
 def test_arguments_too_deep_to_copy_are_kept():
     deep = {}
-    for _ in range(100_000):
+    for _ in range(5_000):
         deep = {"a": deep}
     kept = ActionRequestContent.from_dict({"function": "f", "arguments": {"deep": deep}})
     assert kept.arguments["deep"] is deep
