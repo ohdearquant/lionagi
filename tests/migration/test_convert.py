@@ -8,7 +8,6 @@ from __future__ import annotations
 import ast
 import errno
 import hashlib
-import inspect
 import json
 import os
 import shutil

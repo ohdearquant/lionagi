@@ -10,7 +10,7 @@ import sys
 import time
 import types
 from pathlib import Path
-from typing import Annotated, Any, ClassVar, ForwardRef, Literal, Optional, Union
+from typing import ClassVar
 
 import pytest
 

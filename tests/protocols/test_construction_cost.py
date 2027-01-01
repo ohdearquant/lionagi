@@ -5,7 +5,6 @@ private attribute to inspect, and no plain value is checked against a runtime pr
 """
 
 import inspect
-import threading
 from uuid import UUID, uuid4
 
 import pytest

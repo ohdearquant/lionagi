@@ -2,7 +2,7 @@
 
 import subprocess
 import sys
-from typing import Annotated, Any, Optional, Union
+from typing import Optional
 
 import pytest
 from pydantic import BaseModel

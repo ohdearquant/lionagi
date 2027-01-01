@@ -3,13 +3,10 @@
 
 """Tests for Session lifecycle: basic flow execution and branch management."""
 
-from unittest.mock import AsyncMock
-
 import pytest
 
-from lionagi import Branch, Session, iModel
+from lionagi import Branch, Session
 from lionagi.operations.node import Operation
-from lionagi.protocols.generic.event import EventStatus
 
 
 def make_mock_branch(name: str = "TestBranch") -> Branch:

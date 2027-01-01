@@ -316,16 +316,8 @@ def test_action_request_from_dict_with_empty_nested():
 
 
 def test_action_request_immutable_arguments():
-    """Arguments are properly copied and isolated."""
+    """`from_dict` copies the arguments."""
     original_args = {"key": "value"}
-    content = ActionRequestContent(
-        function="test",
-        arguments=original_args,
-    )
-
-    original_args["key"] = "modified"
-
-    # Note: dataclass doesn't deep copy by default, but from_dict uses copy()
     data = {
         "function": "test",
         "arguments": original_args,

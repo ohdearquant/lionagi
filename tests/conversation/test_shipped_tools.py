@@ -1,7 +1,5 @@
 """The tools lionagi ships are put on a Branch as they are on an actor (ADR-0159 Amendment 6)."""
 
-import json
-
 import pytest
 
 from lionagi.conversation import Branch
