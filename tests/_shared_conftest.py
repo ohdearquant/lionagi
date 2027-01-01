@@ -72,11 +72,9 @@ import lionagi.config as _config  # noqa: E402
 _config.settings._dotenv_files = ()
 
 import asyncio
-import json
 import signal
 import socket
 import subprocess
-import types
 
 import pytest
 

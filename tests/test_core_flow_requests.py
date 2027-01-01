@@ -5,18 +5,13 @@
 
 from __future__ import annotations
 
-import base64
 import json
-import pickle
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
-from pydantic import BaseModel, ValidationError
+from pydantic import ValidationError
 
 from lionagi.protocols import flow_requests
-from lionagi.protocols.generic.element import Element
 
 pytestmark = pytest.mark.unit
 

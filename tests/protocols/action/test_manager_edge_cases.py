@@ -1,10 +1,8 @@
 """The tools of a Branch at their edges: what they register, match and describe."""
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
-from pydantic import BaseModel
 
 from lionagi import Branch
 from lionagi.conversation._mcp import load_mcp_tools, qualified_mcp_name

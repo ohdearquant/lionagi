@@ -127,9 +127,7 @@ extend-immutable-calls = ["pydantic.Field"]
     "E402",   # import after pytest.importorskip (intentional)
     "E721",   # type comparison (test assertions)
     "E731",   # lambda assignment (test fixtures)
-    "F401",   # unused imports (import-bridge tests verify importability)
     "F601",   # repeated dict keys (test fixture patterns)
-    "F841",   # unused variable (test setup patterns)
     "UP045",  # Optional annotations are left as written
     "N",      # naming relaxed in tests
 ]

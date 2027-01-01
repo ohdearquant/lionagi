@@ -3,11 +3,9 @@
 
 """Coverage tests for lionagi.ln._utils."""
 
-import asyncio
 import threading
 import warnings
 from datetime import UTC, datetime
-from typing import Union
 from uuid import UUID, uuid4
 
 import pytest

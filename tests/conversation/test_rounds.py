@@ -15,7 +15,6 @@ from lionagi.conversation.model import iModel
 from lionagi.ln import AlcallParams
 from lionagi.operations.fields import Instruct
 from lionagi.operations.react import ReActAnalysis
-from lionagi.runtime.record import Kind
 from lionagi.runtime.runstore import StoreError
 from lionagi.runtime.spec import spec_name
 

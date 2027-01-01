@@ -27,7 +27,7 @@ async def test_operation_decorator_in_flow():
 
     builder = Builder("DecoratorFlow")
     a = builder.add_operation("first_op", branch=branch1)
-    b = builder.add_operation("second_op", branch=branch2, depends_on=[a])
+    builder.add_operation("second_op", branch=branch2, depends_on=[a])
 
     result = await session.flow(builder.get_graph())
 

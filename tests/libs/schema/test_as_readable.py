@@ -89,6 +89,7 @@ class TestFormatDict:
         result_1 = format_dict(data, indent=1)
         result_2 = format_dict(data, indent=2)
 
+        assert result_0.startswith("key")
         # Higher indent should have more leading spaces
         assert result_1.startswith("  ")
         assert result_2.startswith("    ")

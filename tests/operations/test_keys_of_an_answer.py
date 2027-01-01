@@ -121,9 +121,11 @@ async def test_case_does_not_matter_in_any_alphabet(key, field):
 
 
 def test_a_letter_and_its_capital_are_one():
-    letters = [c for c in map(chr, range(sys.maxunicode + 1)) if len(c.upper()) == 1]
-    apart = [c for c in letters if not _same_words(c, c.upper())]
-    assert apart == ["ı"]  # the i without a dot, whose capital is that of the i with one
+    letters = [
+        c for c in map(chr, range(sys.maxunicode + 1)) if c != c.upper() and len(c.upper()) == 1
+    ]
+    assert len(letters) > 1000
+    assert [c for c in letters if not _same_words(c, c.upper())] == []
 
 
 async def test_a_key_of_separators_alone_is_no_field():

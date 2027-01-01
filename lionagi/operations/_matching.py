@@ -43,7 +43,8 @@ def _words(key: str) -> str:
 
 
 def _small(letter: str) -> str:
-    return folded if len(folded := letter.casefold()) == 1 else letter.lower()
+    # by way of its capital, which `ı` shares with `i`
+    return folded if len(folded := letter.upper().casefold()) == 1 else letter.lower()
 
 
 def _same_words(one: str, other: str) -> float:

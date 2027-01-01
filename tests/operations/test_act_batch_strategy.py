@@ -1,304 +1,111 @@
 # Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
-"""Pins the current behavior of ``act()`` with one turn's action requests, single
-or several: what the ``concurrent`` and ``sequential`` batch strategies do about
-completion order, the order responses are written back, one failing or denied
-request, cancellation mid-batch, and what tool preprocessing does with a rewrite
-of the arguments."""
-
-from __future__ import annotations
+"""What `act` does with several requests, one after the other or together: their order, one that fails or is
+refused, a cancel, and the messages it leaves."""
 
 import asyncio
 
 import pytest
 
 from lionagi import Branch, Session
-from lionagi.operations.act import act
-from lionagi.operations.fields import ActionResponseModel
 from lionagi.protocols.messages import ActionRequest, ActionResponse
 
-# Every test that reaches ActionManager.match_tool reaches the plugin registry,
-# which scans `.lionagi` from the git root, the cwd and its parents, and $HOME.
-# Point HOME and cwd at a scratch dir so that scan never reads the real tree.
+# the first call of a tool reads the plugins of the home folder and the working one
 pytestmark = pytest.mark.usefixtures("plugin_home")
+BOTH = pytest.mark.parametrize("strategy", ["concurrent", "sequential"])
 
 
-def _response_outputs(messages) -> list:
-    return [m.output for m in messages if isinstance(m, ActionResponse)]
+class Tools:
+    """A Branch with a tool that answers after a while, one that answers, one that fails and one that waits."""
 
+    def __init__(self):
+        self.ran, self.waiting = [], asyncio.Event()
+        self.branch = Branch(tools=[self.slow, self.quick, self.fails, self.waits])
 
-# concurrent vs sequential: completion order and write-back order
+    async def slow(self, n: int = 0):
+        self.ran.append("slow begins")
+        await asyncio.sleep(0.01)
+        self.ran.append("slow ends")
+        return f"slow {n}"
 
+    def quick(self, n: int = 0):
+        self.ran.append("quick")
+        return f"quick {n}"
 
-@pytest.mark.asyncio
-async def test_sequential_strategy_runs_requests_one_at_a_time_in_request_order():
-    """'sequential' finishes each request before starting the next, in request
-    order."""
-    branch = Branch()
-    events: list[str] = []
+    def fails(self):
+        self.ran.append("fails")
+        raise RuntimeError("it broke")
 
-    async def tool_one() -> str:
-        events.append("one:start")
-        await asyncio.sleep(0)
-        events.append("one:end")
-        return "one"
-
-    async def tool_two() -> str:
-        events.append("two:start")
-        events.append("two:end")
-        return "two"
-
-    branch.register_tools([tool_one, tool_two])
-    requests = [
-        {"function": "tool_one", "arguments": {}},
-        {"function": "tool_two", "arguments": {}},
-    ]
-
-    results = await act(branch, requests, strategy="sequential")
-
-    assert events == ["one:start", "one:end", "two:start", "two:end"]
-    assert [r.output for r in results] == ["one", "two"]
-    assert _response_outputs(branch.messages) == ["one", "two"]
-
-
-# one request failing: what happens to the others
-
-
-@pytest.mark.asyncio
-async def test_concurrent_suppressed_failure_leaves_other_requests_running():
-    """With suppress_errors=True a failing request degrades to a response with
-    an error as output; its siblings still run and the list keeps request order."""
-    branch = Branch()
-    ran: list[str] = []
-
-    def ok_one() -> str:
-        ran.append("ok_one")
-        return "ok_one"
-
-    def boom() -> None:
-        ran.append("boom")
-        raise RuntimeError("tool exploded")
-
-    def ok_two() -> str:
-        ran.append("ok_two")
-        return "ok_two"
-
-    branch.register_tools([ok_one, boom, ok_two])
-    requests = [
-        {"function": "ok_one", "arguments": {}},
-        {"function": "boom", "arguments": {}},
-        {"function": "ok_two", "arguments": {}},
-    ]
-
-    results = await act(branch, requests, strategy="concurrent", suppress_errors=True)
-
-    assert [results[0].output, results[2].output] == ["ok_one", "ok_two"]
-    assert results[1].output["error"]
-    assert sorted(ran) == ["boom", "ok_one", "ok_two"]
-
-
-@pytest.mark.asyncio
-async def test_sequential_suppressed_failure_leaves_later_requests_running():
-    """The sequential path also continues past a suppressed failure, in order."""
-    branch = Branch()
-    ran: list[str] = []
-
-    def ok_one() -> str:
-        ran.append("ok_one")
-        return "ok_one"
-
-    def boom() -> None:
-        ran.append("boom")
-        raise RuntimeError("tool exploded")
-
-    def ok_two() -> str:
-        ran.append("ok_two")
-        return "ok_two"
-
-    branch.register_tools([ok_one, boom, ok_two])
-    requests = [
-        {"function": "ok_one", "arguments": {}},
-        {"function": "boom", "arguments": {}},
-        {"function": "ok_two", "arguments": {}},
-    ]
-
-    results = await act(branch, requests, strategy="sequential", suppress_errors=True)
-
-    assert [results[0].output, results[2].output] == ["ok_one", "ok_two"]
-    assert results[1].output["error"]
-    assert ran == ["ok_one", "boom", "ok_two"]
-
-
-@pytest.mark.asyncio
-async def test_sequential_unsuppressed_failure_stops_before_later_requests():
-    """The sequential path re-raises at the failing request; requests after it
-    never run."""
-    branch = Branch()
-    ran: list[str] = []
-
-    def boom() -> None:
-        ran.append("boom")
-        raise RuntimeError("tool exploded")
-
-    def later() -> str:
-        ran.append("later")
-        return "later"
-
-    branch.register_tools([boom, later])
-    requests = [
-        {"function": "boom", "arguments": {}},
-        {"function": "later", "arguments": {}},
-    ]
-
-    with pytest.raises(RuntimeError, match="tool exploded"):
-        await act(branch, requests, strategy="sequential", suppress_errors=False)
-
-    assert ran == ["boom"]
-
-
-# one request refused by a hook
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("strategy", ["concurrent", "sequential"])
-async def test_a_refusal_is_a_response_and_does_not_stop_the_batch(strategy):
-    """What a hook refuses becomes a response, and the other requests in the
-    batch still run, under either strategy."""
-    branch = Branch()
-    ran: list[str] = []
-
-    def add(a, b) -> int:
-        ran.append("add")
-        return a + b
-
-    def mul(a, b) -> int:
-        ran.append("mul")
-        return a * b
-
-    branch.register_tools([add, mul])
-    session = Session(default_branch=branch)
-    session.before(lambda run, call, arguments: "no sums" if call.name == "add" else None)
-
-    requests = [
-        {"function": "add", "arguments": {"a": 1, "b": 2}},
-        {"function": "mul", "arguments": {"a": 3, "b": 4}},
-    ]
-
-    results = await act(branch, requests, strategy=strategy)
-
-    assert isinstance(results[0], ActionResponseModel)
-    assert results[0].output["error"] == "refused: no sums"
-    assert results[1].output == 12
-    assert ran == ["mul"]
-
-
-# cancellation mid-batch
-
-
-@pytest.mark.asyncio
-async def test_cancelling_concurrent_batch_cancels_the_in_flight_tool():
-    """Cancelling a concurrent batch propagates to the running tool and
-    re-raises out of act()."""
-    branch = Branch()
-    started = asyncio.Event()
-    cancelled: list[str] = []
-
-    async def hanging() -> str:
-        started.set()
+    async def waits(self):
+        self.waiting.set()
         try:
-            await asyncio.wait_for(asyncio.sleep(30), timeout=5.0)
-        except asyncio.CancelledError:
-            cancelled.append("hanging")
-            raise
-        return "hanging"
+            await asyncio.Event().wait()
+        finally:
+            self.ran.append("stopped")
 
-    def instant() -> str:
-        return "instant"
+    def act(self, *names, **given):
+        asked = [{"function": n, "arguments": {}} if isinstance(n, str) else n for n in names]
+        return self.branch.act(asked, **given)
 
-    branch.register_tools([hanging, instant])
-    requests = [
-        {"function": "hanging", "arguments": {}},
-        {"function": "instant", "arguments": {}},
-    ]
 
-    task = asyncio.create_task(act(branch, requests, strategy="concurrent"))
-    await asyncio.wait_for(started.wait(), timeout=5.0)
+@BOTH
+async def test_the_answers_are_in_the_order_of_the_requests(strategy):
+    tools = Tools()
+    got = await tools.act("slow", "quick", strategy=strategy)
+    one_by_one = ["slow begins", "slow ends", "quick"]
+    together = ["slow begins", "quick", "slow ends"]
+    assert tools.ran == (one_by_one if strategy == "sequential" else together)
+    assert [one.output for one in got] == ["slow 0", "quick 0"]
+    # the messages are in the order in which the tools ended
+    kept = [m.output for m in tools.branch.messages if isinstance(m, ActionResponse)]
+    assert kept == ["slow 0", "quick 0"][:: 1 if strategy == "sequential" else -1]
+
+
+@BOTH
+async def test_one_that_fails_is_answered_and_the_others_run(strategy):
+    tools = Tools()
+    first, failed, last = await tools.act("slow", "fails", "quick", strategy=strategy)
+    assert (first.output, last.output) == ("slow 0", "quick 0")
+    assert "it broke" in failed.output["error"] and "fails" in tools.ran
+
+
+async def test_one_that_fails_ends_what_follows_it_when_errors_are_raised():
+    tools = Tools()
+    with pytest.raises(RuntimeError, match="it broke"):
+        await tools.act("fails", "quick", strategy="sequential", suppress_errors=False)
+    assert tools.ran == ["fails"]
+
+
+@BOTH
+async def test_one_that_is_refused_is_answered_and_the_others_run(strategy):
+    tools = Tools()
+    session = Session(default_branch=tools.branch)
+    session.before(lambda run, call, arguments: "not now" if call.name == "slow" else None)
+    refused, last = await tools.act("slow", "quick", strategy=strategy)
+    assert refused.output["error"] == "refused: not now"
+    assert last.output == "quick 0" and tools.ran == ["quick"]
+
+
+@BOTH
+async def test_a_cancel_reaches_the_tool_that_works(strategy):
+    tools = Tools()
+    task = asyncio.create_task(tools.act("waits", "quick", strategy=strategy))
+    await asyncio.wait_for(tools.waiting.wait(), 5)
     task.cancel()
-
     with pytest.raises(asyncio.CancelledError):
         await task
-
-    assert cancelled == ["hanging"]
-
-
-@pytest.mark.asyncio
-async def test_cancelling_sequential_batch_cancels_the_in_flight_tool():
-    """Cancelling a sequential batch propagates to the running tool and
-    re-raises out of act()."""
-    branch = Branch()
-    started = asyncio.Event()
-    cancelled: list[str] = []
-
-    async def hanging() -> str:
-        started.set()
-        try:
-            await asyncio.wait_for(asyncio.sleep(30), timeout=5.0)
-        except asyncio.CancelledError:
-            cancelled.append("hanging")
-            raise
-        return "hanging"
-
-    def later() -> str:
-        return "later"
-
-    branch.register_tools([hanging, later])
-    requests = [
-        {"function": "hanging", "arguments": {}},
-        {"function": "later", "arguments": {}},
-    ]
-
-    task = asyncio.create_task(act(branch, requests, strategy="sequential"))
-    await asyncio.wait_for(started.wait(), timeout=5.0)
-    task.cancel()
-
-    with pytest.raises(asyncio.CancelledError):
-        await task
-
-    assert cancelled == ["hanging"]
+    assert tools.ran[-1] == "stopped" and (strategy == "concurrent" or len(tools.ran) == 1)
 
 
-# response bookkeeping pinned by the batch
-
-
-@pytest.mark.asyncio
-async def test_batch_writes_one_request_and_one_response_per_action():
-    """Each executed action leaves one ActionRequest and one ActionResponse in
-    branch.messages, and each response names its own request's id: the response
-    for a=1,b=10 links to the request for a=1,b=10, and likewise for a=2,b=20."""
-    branch = Branch()
-
-    def add(a, b) -> int:
-        return a + b
-
-    branch.register_tools([add])
-    requests = [
-        {"function": "add", "arguments": {"a": 1, "b": 10}},
-        {"function": "add", "arguments": {"a": 2, "b": 20}},
-    ]
-
-    await act(branch, requests, strategy="sequential")
-
-    action_requests = [m for m in branch.messages if isinstance(m, ActionRequest)]
-    action_responses = [m for m in branch.messages if isinstance(m, ActionResponse)]
-    assert len(action_requests) == 2
-    assert len(action_responses) == 2
-    # Request and response carry the same arguments, so the pairing is checkable
-    # by content: each response's action_request_id must be its own request's id.
-    request_id_by_arguments = {str(m.content.arguments): str(m.id) for m in action_requests}
-    assert len(request_id_by_arguments) == 2
-    for response in action_responses:
-        assert (
-            response.content.action_request_id
-            == request_id_by_arguments[str(response.content.arguments)]
-        )
+@BOTH
+async def test_each_answer_names_its_own_request(strategy):
+    tools = Tools()
+    asked = [{"function": name, "arguments": {"n": n}} for n, name in enumerate(("slow", "quick"))]
+    await tools.act(*asked, strategy=strategy)
+    requests = [m for m in tools.branch.messages if isinstance(m, ActionRequest)]
+    answers = [m for m in tools.branch.messages if isinstance(m, ActionResponse)]
+    by_id = {str(m.id): m.content.arguments for m in requests}
+    assert len(by_id) == len(answers) == 2
+    assert all(by_id[m.content.action_request_id] == m.content.arguments for m in answers)
+    assert {m.output for m in answers} == {"slow 0", "quick 1"}

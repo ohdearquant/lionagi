@@ -3,8 +3,6 @@
 
 """Tests for copy and is_same_dtype of lionagi/ln/_utils.py."""
 
-from typing import Annotated, Optional, Union
-
 import pytest
 
 from lionagi.ln import copy, is_same_dtype

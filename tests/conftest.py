@@ -1,7 +1,5 @@
 """Shared fixtures for the test tree."""
 
-from pathlib import Path
-
 from tests._shared_conftest import (  # noqa: F401
     _keep_the_interpreter_default_sigpipe,
     _remove_test_home,

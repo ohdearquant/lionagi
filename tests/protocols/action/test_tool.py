@@ -1,5 +1,3 @@
-from typing import Any
-
 import pytest
 
 from lionagi.protocols.action.tool import Tool
