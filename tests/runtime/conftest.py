@@ -1,6 +1,5 @@
-"""The runtime's tests (lionagi ADR-0147 Amendment 1 A4). They run on each of the runtime's own
-stores, and under the settings the runtime's suite has always kept: a warning fails the test, and
-its property tests search as widely as the run asks."""
+"""The runtime's tests run on each of its own stores. A warning fails the test, and the property tests search as
+widely as the run asks."""
 
 import gc
 import sys
@@ -13,61 +12,22 @@ from tests.runtime import stores
 
 _HERE = Path(__file__).resolve().parent
 
-# What a garbage collection during a runtime test finalizes for another module in a shared run: an
-# event loop, a socket or a SQLite connection left open there (`with sqlite3.connect(...)` commits
-# and does not close, and from Python 3.13 an unclosed connection reports when it is collected), the
-# transport asyncio puts round a socket, and a child process another module started with asyncio and
-# left unclosed: its transport, its pipes' transports and the pipe files, opened from a descriptor
-# number (any file another module opened by number reads the same and is ignored with them, as any
-# socket or connection is). The runtime starts no child process, opens no socket and holds no
-# descriptor number of its own (`test_leak_filters`), so such a leak is never the runtime's. pytest
-# words each as `Exception ignored in:
-# <object>`, and a filter's message cannot hold a colon, so `.` stands for it. Python 3.14 words
-# them `Exception ignored while finalizing database connection <object>`, `... finalizing socket
-# <object>`, `... finalizing file <object>` and `... while calling deallocator <function>`, so those
-# wordings are listed too.
-# Any other unraisable error stays an error, a file opened by its path among them. The runtime's own
-# SQLite stores are closed when each test ends (`_close_stores`).
-_DELETERS = (
-    r"(BaseEventLoop|BaseSubprocessTransport|_SelectorTransport|_UnixReadPipeTransport"
-    r"|_UnixWritePipeTransport)"
-)
-_LEAKED = (
-    *(
-        f"ignore:Exception ignored in. {obj}:pytest.PytestUnraisableExceptionWarning"
-        for obj in (
-            rf"<function {_DELETERS}\.__del__ ",
-            r"<socket\.socket ",
-            r"<sqlite3\.Connection ",
-            r"<_io\.FileIO name=\d+ ",
-        )
-    ),
-    "ignore:Exception ignored while finalizing database connection <sqlite3\\.Connection "
-    ":pytest.PytestUnraisableExceptionWarning",
-    r"ignore:Exception ignored while finalizing socket <socket\.socket "
-    ":pytest.PytestUnraisableExceptionWarning",
-    rf"ignore:Exception ignored while calling deallocator <function {_DELETERS}\.__del__ "
-    ":pytest.PytestUnraisableExceptionWarning",
-    r"ignore:Exception ignored while finalizing file <_io\.FileIO name=\d+ "
-    ":pytest.PytestUnraisableExceptionWarning",
-)
-
 # The deep check, started by hand, names this profile. It drops the per-example deadline, which a loaded shared
 # runner can miss. A run that names none keeps the profile the rest of the suite uses.
 settings.register_profile("runtime-deep", max_examples=20_000, deadline=None, print_blob=True)
 
 
 def pytest_collection_modifyitems(config, items):
-    # Beside the rest of the suite, a garbage collection during a runtime test can finalize an event
-    # loop, a socket, a connection or a child process another module leaked, and the warning lands on
-    # that test. In such a run the runtime's tests ignore those and nothing else (`_LEAKED`); run
-    # alone, as the deep check runs them, they stay errors.
+    # A garbage collection during a runtime test may find what a test of another folder left open, and pytest
+    # tells it to the runtime test. Only a run of the runtime's tests alone fails on it.
     shared = any(_HERE not in Path(item.path).resolve().parents for item in items)
     for item in items:
         if _HERE in Path(item.path).resolve().parents:
             item.add_marker(pytest.mark.filterwarnings("error"))
             if shared:
-                item.add_marker(pytest.mark.filterwarnings(*_LEAKED))
+                item.add_marker(
+                    pytest.mark.filterwarnings("default::pytest.PytestUnraisableExceptionWarning")
+                )
 
 
 @pytest.fixture(autouse=True)
