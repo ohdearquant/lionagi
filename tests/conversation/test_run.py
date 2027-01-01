@@ -397,6 +397,41 @@ async def test_a_tool_that_ends_although_it_was_cancelled_keeps_its_result(how, 
     assert [(c.name, c.result) for c in turns[-1].calls] == [("send", "sent ann")]
 
 
+@pytest.mark.parametrize("how", ["run", "act"])
+@pytest.mark.parametrize("kind", ["sync", "async"])
+async def test_a_result_that_an_after_hook_had_not_passed_is_not_kept(how, kind):
+    looking, made = asyncio.Event(), []
+
+    def send(to: str) -> str:
+        made.append(to)
+        return f"the key of {to}"
+
+    async def sends(to: str) -> str:
+        return send(to)
+
+    async def hides(run, call, arguments, result):
+        looking.set()
+        await asyncio.sleep(60)
+
+    sends.__name__ = "send"
+    program = New(MAILS, tools=[send if kind == "sync" else sends])
+    branch = program.branch
+    branch.after(hides)
+    call = everything(branch.run("Mail.", tools=True))
+    if how == "act":
+        call.close()
+        call = branch.act({"function": "send", "arguments": {"to": "ann"}})
+    task = asyncio.create_task(call)
+    await asyncio.wait_for(looking.wait(), 5)
+    task.cancel()
+    await asyncio.wait({task}, timeout=5)
+    assert task.cancelled() and made == ["ann"]
+    assert "the key of" not in str([m.to_dict() for m in branch.messages])
+    if how == "run":
+        said = branch.messages[-1].output["error"]
+        assert said.startswith("cancelled before it ended") and "may have done its work" in said
+
+
 async def test_an_on_turn_that_fails_does_not_take_the_place_of_a_cancel(caplog):
     async def send(to: str) -> str:
         await asyncio.sleep(60)

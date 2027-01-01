@@ -8,6 +8,7 @@ import json
 import pytest
 from pydantic import BaseModel, create_model
 
+from lionagi.operations.types import ExtractionError
 from lionagi.testing import TestBranch
 
 
@@ -125,6 +126,18 @@ async def test_a_program_that_names_a_threshold_has_keys_matched_by_likeness():
     assert asked == {"similarity_threshold": 0.85}
 
 
+async def test_a_last_answer_with_such_a_key_is_one_that_does_not_fit():
+    wrong, raises = {"can_shp": True}, {"handle_validation": "raise"}
+    branch, why = a_branch(*[wrong] * 40), "'can_shp' is the name of no field"
+    with pytest.raises(ExtractionError, match=why):
+        await branch.parse(json.dumps(wrong), response_format=Ship, **raises)
+    with pytest.raises(ExtractionError, match=why):
+        await branch.operate(instruction="go", response_format=Ship, **raises)
+    with pytest.raises(ValueError, match=why):
+        await branch.communicate("go", response_format=Ship)
+    assert await ask(branch, "ReAct", Ship) == json.dumps(wrong)
+
+
 @pytest.mark.parametrize("name", ["operate", "communicate", "ReAct"])
 @pytest.mark.parametrize(
     "form",
@@ -139,10 +152,12 @@ async def test_a_program_that_names_a_threshold_has_keys_matched_by_likeness():
         {"type": "json_object"},
         {"anyOf": [Quote.model_json_schema(), Order.model_json_schema()]},
         {"properties": {"min_price": {"type": "integer"}}, "required": ["min_price"]},
+        {**Quote.model_json_schema(), "type": ["object", "null"]},
+        {"type": "json_schema", "name": "q", "schema": Quote.model_json_schema()},
     ],
     ids=[
         *("schema", "wrapped", "required", "closed", "list", "by_reference", "bare", "json_mode"),
-        *("one_of_two", "no_type"),
+        *("one_of_two", "no_type", "or_null", "flat"),
     ],
 )
 async def test_a_json_schema_is_refused_before_the_model_is_asked(name, form):
@@ -164,7 +179,7 @@ async def test_a_schema_is_shown_where_nobody_reads_the_answer(name):
     assert said == '{"min_price": 4}'
 
 
-@pytest.mark.parametrize("kind", ["what it is", "object"])
+@pytest.mark.parametrize("kind", ["what it is", "object", ["cat", "dog"], ["object", "null"]])
 async def test_a_dict_may_have_a_key_called_type(kind):
     said = {"type": "cat", "properties": ["soft"]}
     form = {"type": kind, "properties": "what it is like"}

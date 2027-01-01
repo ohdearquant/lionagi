@@ -399,7 +399,12 @@ separator is a space, an underscore or a hyphen: any other mark makes another ke
 - `request_fields` of `communicate` is read by the same rule. That call is not repeated, so a key that fits no field is left out of what it returns.
 
 A program that wants likeness says so: `similarity_threshold=` or `similarity_algo=` of `Branch.parse`, or the same in the `fuzzy_match_kwargs` of
-`communicate`. `fuzzy_match_keys` and `FuzzyMatchKeysParams` of `lionagi.ln` are as they were.
+`communicate`. `operate` and `ReAct` take no such argument, as in 1.x, so they have no way back to likeness: a program that needs it there takes
+the text with `skip_validation=True` and gives it to `parse`. `fuzzy_match_keys` and `FuzzyMatchKeysParams` of `lionagi.ln` are as they were.
+
+When the last answer still holds such a key, it is treated as any other that does not fit: `handle_validation` of `operate` and `parse` decides, and
+`ReAct` gives its text. Where that is an error it is an `ExtractionError`, and `SchemaRejectedError` is for what pydantic refused. Both are a
+`ParseError`, which is the one to catch. `communicate` raises a `ValueError`, as it did.
 
 - **Violated when**: an operation called without these arguments gives a field the value of a key with other words, or takes an answer that holds a
   key like a field it leaves out.
@@ -412,8 +417,9 @@ A dict is taken for a schema when one of these holds. Any other dict names keys,
 
 - It has `$schema`, `$ref` or `$defs`, or a list under `allOf`, `anyOf` or `oneOf`.
 - Its `type` is `object` or `array`, and it has another word of a schema for these, such as `required` or `items`, whose value is not a text.
+  A list of types that has one of the two, such as `["object", "null"]`, counts as it.
 - It has no `type`, a dict under `properties` and a list under `required`.
-- Its `type` is `json_schema` and it has a `json_schema`.
+- Its `type` is `json_schema` and it has a `json_schema`, or a dict under `schema`.
 - Its `type` is `object`, `array` or `json_object`, and it has nothing else.
 
 With `skip_validation=True` nobody reads the keys, so a schema is shown to the model as it is.

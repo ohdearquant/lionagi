@@ -498,7 +498,9 @@ The result is an error that says it was cancelled before it ended and may have d
   knows that it cancelled it, and records nothing, as before. The calls an answer of `operate` holds in an `action_requests`
   field of the program's own form are made by `act` after the answer, and are as that has them.
 - A tool that had ended when the cancel was raised keeps what it came to, its result or its error. One that is not async cannot
-  be cancelled, so it always does. This holds for `Branch.act` too.
+  be cancelled, so it does too. This holds for `Branch.act` as well. There is one exception: a cancel that is raised while an
+  async `after` hook looks at the result. What the hook would have put in its place is not known then, and it may be what hides a
+  secret. The call is recorded as cut off, and the result of the tool is in no message.
 - A call that waits in a `before` hook has begun. It is recorded like the others, and the words "may have" hold for it.
 - `on_turn` is told of the call with the turn that made it, so a history kept elsewhere has it too. What `on_turn` raises while the
   run is being cancelled is logged, and the cancel goes on.
