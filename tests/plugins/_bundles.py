@@ -74,6 +74,11 @@ STOPS = {
         PluginState.CHANGED,
         "no longer trusted",
     ),
+    "a playbook's text changed": (
+        lambda b: (b / "playbooks/a.playbook.yaml").write_text("prompt: do something else\n"),
+        PluginState.CHANGED,
+        "no longer trusted",
+    ),
     "a file is gone": (
         lambda b: (b / "tools/t.py").unlink(),
         PluginState.CHANGED,

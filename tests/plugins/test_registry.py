@@ -216,19 +216,21 @@ def test_the_bytes_that_are_checked_are_the_bytes_that_run(write_plugin, monkeyp
     assert read.count(bundle / "tools/t.py") == 1
 
 
-def test_a_file_swapped_after_the_trust_check_does_not_run(write_plugin, monkeypatch):
+def test_a_file_swapped_after_the_trust_check_does_not_run(write_plugin, monkeypatch, tmp_path):
+    ran = tmp_path / "ran"
     trust(write(write_plugin))
     trust_state = registry._trust_state
     PluginRegistry.list_plugins()
 
     def then_swap(plugin):
         state = trust_state(plugin)
-        write(write_plugin, result="swapped")
+        write(write_plugin, body=f"open({str(ran)!r}, 'w').close()\ndef t(): ...\n")
         return state
 
     monkeypatch.setattr(registry, "_trust_state", then_swap)
     with pytest.raises(PluginActivationError, match="does not match the trusted hash"):
         PluginRegistry.activate_target("p", TARGET)
+    assert not ran.exists()
 
 
 def test_each_scan_has_a_number_of_its_own(write_plugin):
