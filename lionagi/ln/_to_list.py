@@ -59,8 +59,6 @@ def _unique(values: Iterable[Any]) -> list[Any]:
 def _items(value: Any, use_values: bool) -> list[Any]:
     if isinstance(value, _ABSENT):
         return []
-    if isinstance(value, list):
-        return value
     if isinstance(value, type) and issubclass(value, Enum):
         members = value.__members__.values()
         return [member.value for member in members] if use_values else list(members)

@@ -39,16 +39,11 @@ def fuzzy_validate_mapping(
             dict_input = to_dict(d, use_model_dump=True, fuzzy_parse=True, suppress=True)
 
         if not isinstance(dict_input, dict):
-            if suppress_conversion_errors:
-                dict_input = {}
-            else:
-                raise ValueError(f"Failed to convert input to dictionary: {type(dict_input)}")
-
+            raise ValueError(type(dict_input))
     except Exception as e:
-        if suppress_conversion_errors:
-            dict_input = {}
-        else:
+        if not suppress_conversion_errors:
             raise ValueError(f"Failed to convert input to dictionary: {e}") from e
+        dict_input = {}
 
     return fuzzy_match_keys(
         dict_input,
