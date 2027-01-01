@@ -448,8 +448,9 @@ non-empty action responses and a registry are present.
 - All providers run before the total budget drops any result, so the budget does not constrain
   retrieval cost.
 - The default 2000-token cap and tokenizer are not calibrated to the selected model.
-- The blocks are joined without the names of their sources, so the model cannot tell one provider's text
-  from another's.
+- The message of the blocks does not say that it is retrieved context, nor whose each block is. To the model it
+  reads as the caller's own words, so an instruction inside a retrieved text can be followed like one of the
+  caller's. The system text, where the blocks stood before, was no better. Delta 1 stays open for this.
 - Task-local and latest-pass reports lose history, conflate outcomes, and retain raw selected text
   in mutable lists.
 - Writeback has a narrower lifecycle than its “post-turn” label suggests and no idempotency or
@@ -472,7 +473,7 @@ non-empty action responses and a registry are present.
 
 | # | Delta | Size | Issue |
 |---|-------|------|-------|
-| 1 | Say in the message which provider each block is of; acceptance requires exact-boundary regression tests for one and multiple providers across chat and run. That the blocks stand apart from the system text and the instruction is done (Amendment 1). | S | (filled at issue-open time) |
+| 1 | Render provider name boundaries and isolate retrieved text syntactically from instructions; acceptance requires exact-boundary regression tests for one and multiple providers across chat and run, one of them with a retrieved text that gives instructions. Amendment 1 gave the blocks a message of their own and did neither: the message does not say that it is retrieved context, nor whose. | S | (filled at issue-open time) |
 | 2 | Replace loose report lists with one typed outcome per registered provider covering rendered, empty, per-provider limit, total-budget exclusion, and failure; acceptance requires stable reason codes, token counts where available, and registration-order correlation. | M | (filled at issue-open time) |
 | 3 | Define report retention and redaction, then emit a per-turn report reference to run metadata or logs; acceptance requires multi-turn attribution without persisting raw provider text unless the selected policy explicitly permits it. | M | (filled at issue-open time) |
 | 4 | Name the existing total limit as a rendered-token budget and decide whether invocation cost also needs a bound; acceptance requires documentation of the chosen semantics and preflight eligibility or cost controls if invocation must be bounded. | M | (filled at issue-open time) |
