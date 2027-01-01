@@ -14,37 +14,17 @@ dated below, per request at the request's tier; a served model the table lacks h
 
 from __future__ import annotations
 
-import asyncio
-import json
-import time
-from asyncio import CancelledError  # by name: tests stand in for the module's `asyncio`
-from asyncio import timeout as _bounded
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import ClassVar
 
-from lionagi.runtime.actor import Message, Reply
+from lionagi.runtime.actor import Message
 from lionagi.runtime.record import Image
 
 from . import _transport
-from ._transport import (
-    _KEY,
-    _KEY_FORM,
-    _calibrated,
-    _ceiling,
-    _deadline,
-    _extra,
-    _input_estimate,
-    _over_ceiling,
-    _passed,
-    _past,
-    _retries,
-    _retry_after,
-    _wait,
-    _why,
-)
-from .credentials import CredentialError, CredentialProvider, Environment, ask, named
-from .markup import normalize, tool_calls_text
+from ._call import BackendError, HTTPBackend, Said
+from ._transport import _extra, _retry_after
+from .credentials import CredentialProvider, Environment
 
 __all__ = (
     "URL",
@@ -84,22 +64,8 @@ PRICES: dict[str, tuple[tuple[int | None, tuple[float, float, float, float, floa
 }
 
 
-class AnthropicError(RuntimeError):
-    def __init__(
-        self,
-        message: str,
-        status: int | None = None,
-        retry_after: float | None = None,
-        headers: dict | None = None,
-        over_ceiling: bool = False,
-    ) -> None:
-        super().__init__(message)
-        self.over_ceiling = over_ceiling  # not sent: its input is over the model's input ceiling
-        self.status = status
-        self.retry_after = retry_after
-        self.headers = (
-            headers or {}
-        )  # the refusing response's, so its limits and request id are kept
+class AnthropicError(BackendError):
+    """A call of the Messages backend that came to no answer."""
 
 
 def priced(model: str) -> bool:
@@ -107,18 +73,10 @@ def priced(model: str) -> bool:
     return model in PRICES
 
 
-@dataclass
-class Anthropic:
-    images: ClassVar[bool] = True  # a message's images are sent (lionagi ADR-0158 D7)
+@dataclass(kw_only=True)
+class Anthropic(HTTPBackend):
+    _error: ClassVar[type[BackendError]] = AnthropicError
 
-    model: str
-    timeout: float = 300.0
-    # a turn is a whole program, sized as the router's is (lion1 ADR-0009/D1)
-    max_tokens: int = 32768
-    temperature: float | None = None
-    stop: list[str] | None = (
-        None  # sequences that end the completion; the text before them is the answer
-    )
     # the model's thinking effort (low, medium, high), fixed for the run; None sends no thinking setting
     # and the model decides. The current models take adaptive thinking under an effort; a budget in
     # tokens is refused (measured 2026-10-09: `thinking.type.enabled` is a 400 on all three)
@@ -126,40 +84,19 @@ class Anthropic:
     # the cache life on every breakpoint: 5m, or 1h for calls spaced past five minutes. None marks none,
     # so nothing is written to the provider's cache
     ttl: str | None = "5m"
-    retries: int = (
-        4  # on a transient failure (429, 5xx, a transport failure, an empty answer), with backoff
-    )
-    # asked for the key once per call (ADR-0157 D5); the account it names rides the call's envelope
-    credentials: CredentialProvider = field(default_factory=lambda: Environment(ENV))
-    calls: list[dict] = field(default_factory=list)  # response envelope per call, minus the text
-    # the whole call's bound, in seconds (lionagi ADR-0029): asking for the key, every attempt and every
-    # wait between them. A call past it ends with its envelope landed and an error naming the deadline.
-    # None bounds each request by `timeout` alone. Keyword-only, so no field moves from its place
-    deadline: float | None = field(default=None, kw_only=True)
-    # request fields the backend has no setting for, sent as written, e.g. {"top_p": 0.9}; one it writes
-    # itself is refused (lionagi ADR-0158 D6)
-    extra: dict | None = field(default=None, kw_only=True)
-    # the input the model accepts, in tokens (lionagi ADR-0130): a request estimated over it is refused
-    # before it is sent, with nothing counted. None checks nothing. Last, so every earlier field keeps
-    # its place
-    max_input_tokens: int | None = None
-    _tail: str | None = field(
-        default=None, init=False, repr=False
-    )  # the previous call's tail, by entry name
-    # the provider's count per token the input estimate counted, raised as calls report it
-    _input_scale: float = field(default=1.0, init=False, repr=False, compare=False)
+    credentials: CredentialProvider | None = Environment(ENV)
+    # the previous call's tail, by entry name
+    _tail: str | None = field(default=None, init=False, repr=False)
 
-    def __post_init__(self) -> None:
-        _ceiling(self.max_input_tokens)
-        _deadline(self.deadline)
-        _retries(self.retries)
+    def _check_protocol(self) -> None:
         if self.ttl is not None and self.ttl not in TTLS:
             raise ValueError(f"ttl is one of {', '.join(TTLS)}, or None, not {self.ttl!r}")
-        if self.extra is not None:
-            written = {"model", "max_tokens", "messages", "system", "temperature", "stop_sequences"}
-            # the two an effort is written as, which are the caller's to give when there is none
-            effort = set() if self.effort is None else {"thinking", "output_config"}
-            _extra(self.extra, written | effort)
+
+    def _check_extra(self, extra: object) -> None:
+        written = {"model", "max_tokens", "messages", "system", "temperature", "stop_sequences"}
+        # the two an effort is written as, which are the caller's to give when there is none
+        effort = set() if self.effort is None else {"thinking", "output_config"}
+        _extra(extra, written | effort)
 
     def body(self, messages: list[Message]) -> dict:
         """The request for the view: the head as `system` with a breakpoint, the rest as text blocks, the
@@ -195,220 +132,72 @@ class Anthropic:
             body["temperature"] = self.temperature
         if self.stop:
             body["stop_sequences"] = self.stop
+        if self._offered:
+            # before the system text in the order the cache reads them, so a breakpoint there holds them too
+            body["tools"] = [
+                {
+                    **{k: v for k, v in tool.items() if k != "parameters"},
+                    "input_schema": tool["parameters"],
+                }
+                for tool in self._offered
+            ]
         if self.effort is not None:
             body["thinking"] = {"type": "adaptive"}
             body["output_config"] = {"effort": self.effort}
         return body | (self.extra or {})
 
-    async def __call__(self, messages: list[Message]) -> str:
-        # cut at the deadline, the call's own cancellation lands its envelope, naming the deadline
-        try:
-            async with _bounded(self.deadline) as limit:
-                return await self._call(messages, limit)
-        except TimeoutError:
-            if self.deadline is None or not limit.expired():
-                raise
-        raise AnthropicError(_past(self.deadline))  # past the handler, with no context (S32)
-
-    async def _call(self, messages: list[Message], limit: asyncio.Timeout) -> str:
-        t0 = time.monotonic()
-        account = None  # the key's account, once the provider has answered
-        counted = None  # the request's input as the estimate counted it, when it was counted
-        over = False  # whether the estimate is over the model's ceiling
-        try:
-            body = self.body(messages)
-            if self.max_input_tokens is not None:
-                # off the loop: a long body takes a while to count, and the encoding's first use reads its file
-                counted, estimate = await asyncio.to_thread(
-                    _input_estimate, body, self.max_input_tokens, self._input_scale
-                )
-                if over := estimate > self.max_input_tokens:
-                    raise AnthropicError(
-                        _over_ceiling(estimate, self.max_input_tokens, self._input_scale)
-                    )
-            got = await ask(self.credentials)
-            if not _KEY.fullmatch(got.value):
-                raise CredentialError(f"{got.source} is not {_KEY_FORM}")
-            key, account = got.value, got.account
-            payload = json.dumps(body).encode()
-        except CancelledError:
-            # cancelled while the provider was asked: nothing was sent, and the envelope says so
-            self._bill_failure([], _why(limit, self.deadline), 0, t0, {})
-            raise
-        except Exception as e:
-            # refused here, nothing sent: the envelope says so, with a known zero (lion1 ADR-0028/C2), and the
-            # tail stays where the last request left it
-            unsent = (
-                str(e)
-                if isinstance(e, (AnthropicError, CredentialError))
-                else f"the request could not be built: {type(e).__name__}"
-            )
-            self._bill_failure([], unsent, 0, t0, {}, account)
-        else:
-            unsent = None
-        if unsent is not None:
-            # past the handler, with no context (lion1 ADR-0009 S32)
-            raise AnthropicError(unsent, over_ceiling=over)
-        tail = messages[-1].name
-        # every response's usage with its served model, so a retried attempt's bill is not lost
-        spent: list[dict] = []
-        headers: dict = {}
-        heard: dict = {}  # the headers of the request out, once they are read
-        posting = False  # a request is out: cancelled there, its bill is unknown, not absent
-        sent = 0  # requests sent, the attempts a cancelled or unreadable call reports
-
-        def hear(h: dict) -> None:
-            nonlocal heard
-            heard = h
-
-        try:
-            for attempt in range(self.retries + 1):
-                if _passed(limit):
-                    # the deadline is due and its timer has not had a turn, held back by work on the
-                    # loop thread (a key answered there, the body serialized): checked with nothing
-                    # between it and the dispatch, so no request goes out past it (lionagi ADR-0029 D2)
-                    self._bill_failure(spent, _past(self.deadline), sent, t0, headers, account)
-                    raise AnthropicError(_past(self.deadline))
-                try:
-                    posting, heard = True, {}
-                    sent += 1
-                    self._tail = tail  # the provider may hold the prefix whatever comes back
-                    data, headers = await _post(payload, self.timeout, key, heard=hear)
-                except AnthropicError as e:
-                    posting = False
-                    headers = e.headers or headers
-                    if str(e).startswith("request failed"):
-                        # it went out and no readable answer came back: billed or not is unknown
-                        spent.append({})
-                    if attempt < self.retries and _transient(str(e)):
-                        await asyncio.sleep(_wait(attempt, e.retry_after))
-                        continue
-                    self._bill_failure(spent, str(e), attempt + 1, t0, headers, account)
-                    raise
-                posting = False
-                spent.append(self._spend(data))
-                content = data.get("content") or []
-                texts = [b.get("text") or "" for b in content if b.get("type") == "text"]
-                uses = [b for b in content if b.get("type") == "tool_use"]
-                text = "\n".join(texts)
-                stop = data.get("stop_reason")
-                if not text.strip() and uses:
-                    # no tools were offered, so a tool_use block is the model's turn in its native shape:
-                    # handed back as the text it wrote, as the router does (ADR-0151/C4)
-                    text = tool_calls_text(
-                        [
-                            {
-                                "id": u.get("id"),
-                                "function": {"name": u.get("name"), "arguments": u.get("input")},
-                            }
-                            for u in uses
-                        ]
-                    )
-                if text or stop == "max_tokens":
-                    break
-                # a finished answer with nothing in it: sampled again, then handed over blank
-                if attempt < self.retries:
-                    await asyncio.sleep(1.0)
-                    continue
-                break
-            envelope = {k: v for k, v in data.items() if k not in ("content", "usage")}
-            envelope["finish_reason"] = _STOP.get(stop, stop)
-            envelope["native_finish_reason"] = stop
-            if uses:
-                envelope["tool_calls"] = uses
-            if not text.strip():
-                # nothing readable came back: keep the content, so the turn can be diagnosed from the
-                # record, less its thinking blocks, which are not kept (D1)
-                envelope["message"] = [
-                    b for b in content if b.get("type") not in ("thinking", "redacted_thinking")
-                ]
-            envelope["attempts"] = attempt + 1
-            envelope["duration_api_ms"] = int(
-                (time.monotonic() - t0) * 1000
-            )  # retries and backoff included
-            envelope["usage"] = _usage(spent)
-            envelope["usage_complete"] = _counted(spent)
-            envelope["total_cost_usd"] = _cost(spent)
-            envelope["cost_complete"] = _complete(spent)
-            envelope["tier"] = _tier(spent[-1])
-            envelope["limits"] = _limits(headers)
-            if account is not None:
-                envelope["account"] = account
-            if len(spent) > 1:
-                envelope["attempt_usage"] = spent
-            refused = None
-            if text.strip() and texts and any(t.strip() for t in texts) and uses:
-                # the model's turn in both channels: read by halves, either could run without the other,
-                # so none of it runs and the model is told (ADR-0151/C4); the envelope keeps the calls
-                refused = (
-                    "the turn came back in two channels, as text and as a native tool call, and nothing in "
-                    "it was executed: write the whole turn as text, the tags included; this conversation "
-                    "has no tool-call API"
-                )
-            prompt = _prompt(spent[-1])
-            self._input_scale = _calibrated(self._input_scale, counted, prompt)
-            reply = Reply(
-                normalize(text),
-                prompt_tokens=prompt,
-                cost=envelope["total_cost_usd"],
-                refused=refused,
-                limited=envelope["finish_reason"] == "length",
-            )
-        except CancelledError:
-            if posting:
-                spent.append({})
-                headers = heard or headers
-            self._bill_failure(spent, _why(limit, self.deadline), sent, t0, headers, account)
-            raise
-        except AnthropicError:
-            raise
-        except Exception as e:
-            # anything else past the preflight still lands a failed envelope (lion1 ADR-0009/C5); the error names
-            # the class only, since its text may carry what the provider sent
-            error = f"the response could not be read: {type(e).__name__}"
-            if posting:
-                spent.append({})
-                headers = heard or headers
-            self._bill_failure(spent, error, sent, t0, headers, account)
-        else:
-            self.calls.append(envelope)
-            return reply
-        raise AnthropicError(error)  # past the handler, with no context (lion1 ADR-0009 S32)
+    async def _send(
+        self,
+        payload: bytes,
+        key: str | None,
+        messages: list[Message],
+        heard: Callable[[dict], None],
+    ) -> dict:
+        self._tail = messages[-1].name  # the provider may hold the prefix whatever comes back
+        return await _post(payload, self.timeout, key, heard)
 
     def _spend(self, data: dict) -> dict:
         # the request's TTL beside the usage: every breakpoint carried it, so a write the response does not
         # split is still priced at it (lion1 ADR-0028/C2)
         return {**(data.get("usage") or {}), "model": data.get("model"), "ttl": self.ttl}
 
-    def _bill_failure(
-        self,
-        spent: list[dict],
-        error: str,
-        attempts: int,
-        t0: float,
-        headers: dict,
-        account: str | None = None,
-    ) -> None:
-        """Every call that ends in an error lands on `calls` as a failed envelope carrying what was
-        observed (lion1 ADR-0009/C5): the attempts the provider billed, or may have billed; none when it was
-        refused before any, here or by the provider, whose cost is a complete zero. The last response's
-        limits and request id ride it, a refusal's included."""
-        self.calls.append(
-            {
-                "error": error,
-                "attempts": attempts,
-                "duration_api_ms": int((time.monotonic() - t0) * 1000),
-                "usage": _usage(spent),
-                "usage_complete": _counted(spent),
-                "total_cost_usd": _cost(spent) if spent else 0.0,
-                "cost_complete": _complete(spent),
-                "limits": _limits(headers),
-                "attempt_usage": spent,
-                # the account as the provider named it, checked again: a name outside the label form
-                # is recorded nowhere
-                **({"account": account} if named(account) else {}),
-            }
+    def _said(self, data: dict) -> Said:
+        content = data.get("content") or []
+        stop = data.get("stop_reason")
+        spent = self._spend(data)
+        return Said(
+            text="\n".join(b.get("text") or "" for b in content if b.get("type") == "text"),
+            calls=[
+                {
+                    "id": b.get("id"),
+                    "type": "function",
+                    "function": {"name": b.get("name"), "arguments": b.get("input")},
+                }
+                for b in content
+                if b.get("type") == "tool_use"
+            ],
+            finish=_STOP.get(stop, stop),
+            native_finish=stop,
+            prompt=_prompt(spent),
+            kept={
+                **{k: v for k, v in data.items() if k not in ("content", "usage")},
+                "tier": _tier(spent),
+            },
+            # its thinking blocks are not kept (D1)
+            message=[b for b in content if b.get("type") not in ("thinking", "redacted_thinking")],
+            finished=True,
         )
+
+    def _bill(self, spent: list[dict], last: dict) -> dict:
+        return {
+            "usage": _usage(spent),
+            "usage_complete": _counted(spent),
+            "total_cost_usd": _cost(spent) if spent else 0.0,
+            "cost_complete": _complete(spent),
+        }
+
+    def _told(self, headers: dict) -> dict:
+        return {"limits": _limits(headers)}
 
 
 COUNTS = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens")
@@ -558,15 +347,11 @@ def _limits(headers: dict) -> dict:
     }
 
 
-def _transient(message: str) -> bool:
-    return message.startswith(("HTTP 429", "HTTP 5", "request failed"))
-
-
 async def _post(
     payload: bytes, timeout: float, key: str, heard: Callable[[dict], None] | None = None
-) -> tuple[dict, dict]:
-    """One request under the key; the parsed body and the response headers, lowercased, both redacted of
-    the key. `heard` takes the headers as soon as they are read."""
+) -> dict:
+    """One request under the key: the parsed body, redacted of the key. `heard` takes the response's
+    headers, lowercased and redacted too, as soon as they are read."""
     sent = {"x-api-key": key, "anthropic-version": VERSION, "content-type": "application/json"}
     answer = await _transport._post(
         URL, sent, payload, key, timeout, lambda data: data if _readable(data) else None, heard
@@ -578,7 +363,7 @@ async def _post(
             retry_after=_retry_after(answer.headers),
             headers=answer.headers,
         )
-    return answer.data, answer.headers
+    return answer.data
 
 
 def _readable(data: object) -> bool:

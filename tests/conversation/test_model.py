@@ -265,6 +265,10 @@ def test_a_providers_own_names_reach_the_setting_they_stand_for():
     claude = iModel(model="anthropic/m", max_tokens=5, stop_sequences=["X"], top_k=3)
     sent = body(claude)
     assert (sent["max_tokens"], sent["stop_sequences"], sent["top_k"]) == (5, ["X"], 3)
+    search = [
+        {"type": "web_search_20260209", "name": "web_search"}
+    ]  # a tool the provider runs itself
+    assert body(iModel(model="anthropic/m", tools=search))["tools"] == search
     # a server that is not OpenRouter may have a `reasoning` of its own
     assert body(iModel(model="groq/m", reasoning={"a": 1}))["reasoning"] == {"a": 1}
     gemini = iModel(model="gemini/m", max_tokens=5, generationConfig={"topP": 0.9})
@@ -285,7 +289,6 @@ def test_prompt_caching_is_on_for_anthropic_unless_it_is_turned_off():
     [
         ({"messages": []}, ValueError, "extra names messages, which the backend writes itself"),
         ({"stream": True}, ValueError, "extra asks for a stream"),
-        ({"tools": [{}]}, ValueError, "extra names tools"),
         ({"hook_registry": {}}, TypeError, "hook_registry is not an option .* `before`"),
         ({"limit_requests": 5}, TypeError, "concurrency_limit bounds the calls"),
         ({"provider_catalog": {}}, TypeError, "give the Branch a backend"),
@@ -348,18 +351,17 @@ def test_each_run_has_its_own_calls_and_what_a_run_learned_is_kept():
     made.learned(lambda messages: "")  # any backend may be a function
 
 
-def test_native_tools_offers_the_profiles_specs_and_only_where_it_can():
+@pytest.mark.parametrize("provider", ["openai", "openai_responses", "anthropic", "gemini"])
+def test_native_tools_offers_the_profiles_specs(provider):
     class Look(BaseModel):
         """Looks."""
 
         at: str
 
-    made = iModel(model="openai/m", native_tools=True)
+    made = iModel(model=f"{provider}/m", native_tools=True)
     assert "tools" not in body(made)
-    assert made.backend(specs=(Look,)).body(ASKED)["tools"][0]["type"] == "function"
-    assert "tools" not in iModel(model="openai/m").backend(specs=(Look,)).body(ASKED)
-    with pytest.raises(ValueError, match="native_tools is not offered for anthropic"):
-        iModel(model="anthropic/m", native_tools=True)
+    assert "Looks." in str(made.backend(specs=(Look,)).body(ASKED)["tools"])
+    assert "tools" not in iModel(model=f"{provider}/m").backend(specs=(Look,)).body(ASKED)
 
 
 # command-line agents

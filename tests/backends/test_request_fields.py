@@ -3,6 +3,7 @@
 import asyncio
 
 import pytest
+from pydantic import BaseModel
 
 from lionagi.backends import (
     CATALOG,
@@ -52,6 +53,20 @@ def test_an_extra_field_the_backend_writes_is_refused_when_it_is_made(backend):
             ValueError, match=f"extra names {name}, which the backend writes itself"
         ):
             backend(model="m", extra={name: 1})
+
+
+class Look(BaseModel):
+    """Looks at one place."""
+
+    at: str
+
+
+@each
+def test_a_providers_own_tools_are_the_callers_to_send_unless_the_backend_offers_some(backend):
+    hosted = {"tools": [{"type": "web_search"}]}
+    assert backend(model="m", extra=hosted).body([ASK])["tools"] == hosted["tools"]
+    with pytest.raises(ValueError, match="extra names tools, which the backend writes itself"):
+        backend(model="m", tools=(Look,), extra=hosted)
 
 
 @each

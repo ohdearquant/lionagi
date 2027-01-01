@@ -4,14 +4,13 @@ The call itself, its retries, its deadline, its bill and the redaction of the ke
 chat-completions backend's. What is here is the request to `generateContent` and the reader that turns
 its answer into the shape that backend reads.
 
-The key rides the `x-goog-api-key` header, never the address. Native tool calling is not offered here:
-ADR-0157 D3 offers it on a backend only once it has been measured on the models that backend lists. A
-call the model makes unasked is read as the chat-completions backend reads one.
+The key rides the `x-goog-api-key` header, never the address.
 """
 
 from __future__ import annotations
 
 import urllib.parse
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from lionagi.runtime.actor import Message
@@ -56,7 +55,7 @@ _COUNTS = (
 )
 
 
-@dataclass
+@dataclass(kw_only=True)
 class Gemini(ChatCompletions):
     """One model behind Google's `generateContent` endpoint. `reasoning` is the protocol's own
     `thinkingConfig` table, such as `{"thinkingLevel": "low"}`, and an `extra` with a `generationConfig`
@@ -68,7 +67,7 @@ class Gemini(ChatCompletions):
     routing: bool = False
 
     def _check_protocol(self) -> None:
-        _refuse_set(self, ("provider", "url", "routing", "limit_field", "tools"))
+        _refuse_set(self, ("provider", "url", "routing", "limit_field"))
 
     def _check_extra(self, extra: object) -> None:
         _extra(extra, ("contents", "systemInstruction"))
@@ -104,9 +103,26 @@ class Gemini(ChatCompletions):
         body: dict = {"contents": contents, "generationConfig": config}
         if headed and messages[0].content.strip():
             body["systemInstruction"] = {"parts": [{"text": messages[0].content}]}
+        if self._offered:
+            # the protocol requires a description, so a spec without one is described by its command
+            declared = [
+                {
+                    "name": tool["name"],
+                    "description": tool.get("description", self._names[tool["name"]]),
+                    "parametersJsonSchema": tool["parameters"],
+                }
+                for tool in self._offered
+            ]
+            body["tools"] = [{"functionDeclarations": declared}]
         return body | extra
 
-    async def _send(self, payload: bytes, key: str | None) -> dict:
+    async def _send(
+        self,
+        payload: bytes,
+        key: str | None,
+        messages: list[Message],
+        heard: Callable[[dict], None],
+    ) -> dict:
         url = f"{URL}/{urllib.parse.quote(self.model, safe='')}:generateContent"
         return await _post(
             payload, key, self.timeout, url, False, header="x-goog-api-key", read=_completion

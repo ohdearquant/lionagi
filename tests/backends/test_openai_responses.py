@@ -6,11 +6,10 @@ import json
 
 import httpx
 import pytest
-from pydantic import BaseModel
 
 from lionagi.backends import CATALOG, ChatCompletionsError, OpenAIResponses
+from lionagi.backends import _call as loop
 from lionagi.backends import openai_responses as mod
-from lionagi.backends import openrouter as loop
 from lionagi.runtime import Message
 from tests.wire import answer_with
 
@@ -97,10 +96,6 @@ def test_the_request_carries_the_whole_view_and_asks_for_no_stored_copy(served):
     assert {"temperature", "reasoning"}.isdisjoint(OpenAIResponses(model="m").body([]))
 
 
-class Put(BaseModel):
-    name: str
-
-
 @pytest.mark.parametrize(
     "setting",
     [
@@ -109,7 +104,6 @@ class Put(BaseModel):
         {"url": "https://api.example.com/v1/responses"},
         {"routing": True},
         {"limit_field": "max_completion_tokens"},
-        {"tools": (Put,)},
     ],
     ids=lambda s: next(iter(s)),
 )

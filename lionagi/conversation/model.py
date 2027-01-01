@@ -370,8 +370,6 @@ class iModel:  # noqa: N801
                     made = replace(made, credentials=_Variable(own.variable))
             if self.base_url:
                 made = self._elsewhere(provider, made)
-        if self.native_tools and type(made) is not ChatCompletions:
-            raise ValueError(f"native_tools is not offered for {provider}")
         return provider, made.model, made
 
     def _scripted(self, model: str | None) -> tuple[str, str, Any]:
