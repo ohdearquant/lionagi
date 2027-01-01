@@ -44,14 +44,9 @@
       "minimal_yaml"
     ],
     "lionagi/libs/validate/common_field_validators.py": [
-      "validate_boolean_field",
       "validate_callable",
       "validate_model_to_type",
-      "validate_nullable_jsonvalue_field",
       "validate_nullable_string_field"
-    ],
-    "lionagi/libs/validate/validate_boolean.py": [
-      "validate_boolean"
     ]
   }
 }

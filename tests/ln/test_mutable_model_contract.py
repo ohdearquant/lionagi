@@ -32,7 +32,6 @@ DATACLASSES = [
 ]
 MODELS = [
     FunctionSchema(name="f", parameters={"type": "object"}),
-    fields.Instruct(instruction="work"),
     fields.Reason(title="reason"),
     fields.ActionRequestModel(function="f", arguments={"n": 1}),
     fields.ActionResponseModel(function="f", output={"n": 1}),

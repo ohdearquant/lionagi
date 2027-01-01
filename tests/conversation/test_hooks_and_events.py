@@ -400,7 +400,7 @@ async def test_react_stops_at_a_refused_request():
         return "enough" if len(seen) == 2 else None
 
     with pytest.raises(RequestRefusedError, match="^enough$"):
-        await made.branch.ReAct({"instruction": "tidy"}, tools=True)
+        await made.branch.ReAct("tidy", tools=True)
     assert len(made.sent) == 1 and files.gone == ["notes.txt"]
 
 

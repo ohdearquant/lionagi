@@ -1,19 +1,9 @@
 # Copyright (c) 2023-2025, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
-from pydantic import BaseModel, JsonValue
+from pydantic import BaseModel
 
 from lionagi.ln import Undefined, is_pydantic_model_class
-
-from .validate_boolean import validate_boolean
-
-
-def validate_boolean_field(cls, value, default=None) -> bool | None:
-    """Coerce value to bool via validate_boolean; return default on failure."""
-    try:
-        return validate_boolean(value)
-    except Exception:
-        return default
 
 
 def validate_nullable_string_field(
@@ -28,13 +18,6 @@ def validate_nullable_string_field(
             raise ValueError(f"{field_name or 'Field'} must be a string.")
         return None
 
-    return value
-
-
-def validate_nullable_jsonvalue_field(cls, value) -> JsonValue | None:
-    """Return None on empty/None input; otherwise return value unchanged."""
-    if value is None or (isinstance(value, str) and not value.strip()):
-        return None
     return value
 
 

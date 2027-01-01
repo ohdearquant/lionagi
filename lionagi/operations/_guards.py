@@ -26,6 +26,7 @@ _REMOVED = {
         "a count in the request changes it at every call, so the provider's cache never applies"
     ),
     "verbose_analysis": "it is verbose=",
+    "instruct": "give what is in it as instruction=, guidance= and context=",
     "middle": "call a function of your own that takes the Branch",
     **dict.fromkeys(
         (

@@ -359,7 +359,8 @@ and a `dict` already do, so a reader had two ways to declare a field and four ba
 
 - **A field** is a `Spec`. `get_default_field` returns one, and `field_models=` takes nothing else: any other entry is a
   `TypeError`. `Step.request_operative` used to leave such an entry out without a word.
-- **A form** (`Instruct`, `Reason`, `ActionRequestModel`, `ActionResponseModel`, `FunctionSchema` and those of `ReAct`) is a
+- **A form** (`Reason`, `ActionRequestModel`, `ActionResponseModel`, `FunctionSchema` and those of `ReAct`; `Instruct` was one until
+  [ADR-0163](ADR-0163-one-spec-and-operable-and-the-operations-on-the-runtime.md) Amendment 4) is a
   `pydantic.BaseModel` with the settings `HashableModel` gave it. Its fields and its JSON schema are as before, so a model is
   asked the same. `to_dict`, `from_dict`, `to_json` and `from_json` leave with the base class.
 - **A flow's context** is a `dict`.

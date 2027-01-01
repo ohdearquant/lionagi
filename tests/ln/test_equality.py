@@ -14,7 +14,7 @@ from pydantic import BaseModel
 from lionagi.ln import BoundedLRUCache, to_list
 from lionagi.ln.types import DataClass, Meta, ModelConfig, Params, Unset
 from lionagi.operations._forms import _listed
-from lionagi.operations.fields import ActionRequestModel, ActionResponseModel, Instruct
+from lionagi.operations.fields import ActionRequestModel, ActionResponseModel
 
 
 @dataclass(slots=True, frozen=True, init=False, eq=False)
@@ -153,14 +153,6 @@ def test_a_strict_class_reads_the_same_flags():
     assert Strict(name="a").name == "a"
     with pytest.raises(ValueError, match="Missing required parameter: name"):
         Strict()
-
-
-def test_an_instruct_is_changed_only_by_what_says_something():
-    given = Instruct(instruction="work", guidance="slowly", context=[1], reason=True)
-    assert Instruct.handle(given, instruction="", guidance=None, context=[]) == given
-    assert Instruct.handle(given, guidance="fast", reason=False) == Instruct(
-        instruction="work", guidance="fast", context=[1], reason=False
-    )
 
 
 # duplicates

@@ -1,7 +1,7 @@
 # Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
-"""What an instruction is made of, the actions a text asks for, and a list of the forms."""
+"""The actions a text asks for, and a list of the forms."""
 
 import pytest
 from pydantic import BaseModel
@@ -11,7 +11,6 @@ from lionagi.operations._forms import _listed
 from lionagi.operations.fields import (
     ActionRequestModel,
     ActionResponseModel,
-    Instruct,
     Reason,
 )
 
@@ -19,37 +18,6 @@ from lionagi.operations.fields import (
 class Asked(BaseModel):
     function: str = "f"
     arguments: dict = {"n": 1}
-
-
-@pytest.mark.parametrize(
-    ("given", "over", "made"),
-    [
-        (None, {}, {}),
-        (None, {"instruction": "do", "guidance": "g", "context": "c", "reason": True}, {}),
-        ({"instruction": "old", "reason": True}, {"instruction": "new"}, {"reason": True}),
-        (Instruct(instruction="old", guidance="g"), {"instruction": "new"}, {"guidance": "g"}),
-        # None and an empty text say nothing, False does
-        ({"instruction": "kept"}, {"instruction": None}, {"instruction": "kept"}),
-        ({"instruction": "kept"}, {"instruction": ""}, {"instruction": "kept"}),
-        ({"reason": True}, {"reason": False}, {}),
-    ],
-)
-def test_what_is_given_beside_an_instruct_goes_before_what_it_says(given, over, made):
-    said = {name: value for name, value in over.items() if value not in (None, "")}
-    assert Instruct.handle(given, **over) == Instruct(**{**made, **said})
-
-
-@pytest.mark.parametrize(
-    ("given", "taken"),
-    [
-        ("sequential", "sequential"),
-        ("concurrent", "concurrent"),
-        ("batch", "concurrent"),
-        (None, "concurrent"),
-    ],
-)
-def test_a_strategy_it_does_not_know_is_taken_for_the_usual_one(given, taken):
-    assert Instruct(action_strategy=given).action_strategy == taken
 
 
 @pytest.mark.parametrize(
@@ -96,7 +64,6 @@ def test_what_asks_for_no_action_gives_none(said):
 @pytest.mark.parametrize(
     ("form", "one", "other"),
     [
-        (Instruct, {"instruction": "first"}, {"instruction": "second"}),
         (
             ActionRequestModel,
             {"function": "f", "arguments": {"n": 1}},
@@ -121,6 +88,5 @@ def test_what_the_module_offers():
     assert {*fields.__all__} == {
         "ActionRequestModel",
         "ActionResponseModel",
-        "Instruct",
         "Reason",
     }
