@@ -85,16 +85,20 @@ _TOGETHER = (
     (_SHELLS, frozenset({"code", "input", "text"})),
 )
 _KEYS = {key.replace("_", ""): key for pair in _TOGETHER for keys in pair for key in keys}
-# Each of them as a pattern may have it, with `_`, `-` or nothing between any two of its words
+# Each of them as a pattern is tried on it, with `_`, `-` or nothing between any two of its words
 _SPELLED = [
     ("".join(chain(*zip(key.split("_"), (*by, ""), strict=True))), key)
     for key in _KEYS.values()
     for by in product(("_", "-", ""), repeat=key.count("_"))
 ]
+# A sign that a pattern spells out, or a space, after what is no sign: how a group begins and how often a part repeats
+_SIGN = re.compile(
+    r"(\(\?(?:P?<\w+>|<?[=!]|[:>])?|\{\d*,?\d*\})|\\(?:\W|s)|\[[.*+?^$|(){}]+\]|[^\w\\()\[\]{}.*+?^$|-]"
+)
 _SCALARS = frozenset({"boolean", "integer", "null", "number"})
 # How many values of a schema are read, at any depth. A tool of a server has some tens.
 _MAX_VALUES = 20_000
-_A_PATTERN = 10  # how many values one of its patterns counts for, each being tried on every name
+_A_PATTERN = 20  # how many values one of its patterns counts for, each being tried on every name
 
 
 def _words(text: str) -> str:
@@ -149,11 +153,14 @@ def _may_be_text(schema: object) -> bool:
 
 
 def _matched(pattern: str) -> Iterable[str]:
+    """Which of `_KEYS` a pattern lets in. No sign tells two names apart, so one it spells out counts as `_`."""
     try:
-        known = re.compile(pattern, re.I)
+        tried = [
+            re.compile(p, re.I) for p in {pattern, _SIGN.sub(lambda sign: sign[1] or "_", pattern)}
+        ]
     except re.error:
         return _KEYS.values()
-    return {key for spelled, key in _SPELLED if known.search(spelled)}
+    return {key for spelled, key in _SPELLED if any(p.search(spelled) for p in tried)}
 
 
 def _why_not(name: str, schema: object, description: object) -> str | None:
