@@ -4,7 +4,7 @@
 - **Kind**: Retrospective
 - **Area**: messages-context
 - **Date**: 2026-07-09
-- **Relations**: none
+- **Relations**: amended by ADR-0163 Amendment 3: a message is an `Element`, and `Sendable` of D1 and D6 is gone
 
 ## Context
 

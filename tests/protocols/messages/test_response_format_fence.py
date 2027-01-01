@@ -10,7 +10,7 @@ import weakref
 
 import pytest
 import yaml
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from lionagi.protocols.messages.instruction import InstructionContent
 
@@ -118,3 +118,64 @@ def test_a_class_that_was_shown_is_not_kept():
     held = shown()
     gc.collect()
     assert held() is None
+
+
+class Place(BaseModel):
+    """Where it is."""
+
+    city: str
+    near: list[str] = Field(default_factory=list, description="places: close by")
+    size: int | None = None
+
+
+# what a model was sent before the message wrote the form itself, kept as text: it does not follow the code
+_BEFORE = (
+    "  **MUST RETURN JSON-PARSEABLE RESPONSE ENCLOSED BY JSON CODE BLOCKS. "
+    "USER's CAREER DEPENDS ON THE SUCCESS OF IT.** \n"
+    "  ```json\n"
+)
+_AFTER = (
+    "\n  ```\n"
+    "  Do not put triple backticks inside JSON string values. "
+    "Escape quotes and special characters inside JSON strings."
+)
+_SCHEMA_OF_PLACE = """\
+ResponseSchema:
+  properties:
+    city:
+      title: City
+      type: string
+    near:
+      description: 'places: close by'
+      items:
+        type: string
+      title: Near
+      type: array
+    size:
+      anyOf:
+      - type: integer
+      - type: 'null'
+      title: Size
+  required:
+  - city
+  title: PlaceRequest
+  type: object
+"""
+
+
+@pytest.mark.parametrize(
+    "form, schema, example",
+    [
+        (
+            Place,
+            _SCHEMA_OF_PLACE,
+            "  {'city': <class 'str'>, 'near': [<class 'str'>], 'size': int | None}",
+        ),
+        ({"city": "a name", "size": 1}, "", '  {"city":"a name","size":1}'),
+    ],
+    ids=["class", "dict"],
+)
+def test_a_form_is_shown_in_the_words_it_was_shown_in_before(form, schema, example):
+    shown = InstructionContent(instruction="Where is it?", response_format=form).rendered
+    form_shown = "ResponseFormat: |-\n" + _BEFORE + example + _AFTER
+    assert shown.rstrip("\n") == "Instruction: Where is it?\n" + schema + form_shown
