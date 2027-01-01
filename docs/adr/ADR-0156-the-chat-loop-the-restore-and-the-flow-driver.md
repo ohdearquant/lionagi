@@ -11,6 +11,13 @@
   `lionagi.runtime`; depends on [ADR-0149](ADR-0149-the-run.md),
   [ADR-0150](ADR-0150-the-bounds.md) and [ADR-0154](ADR-0154-the-record-the-view-and-the-notes.md)
 
+## Amendment 3 (2027-01-01): a restored run names the run it replays
+
+This changes D3, with the definition of a chain. A run named the run it went on from in `continues`, which has left the code (#6172).
+It now names it in `replays`, with how many of its entries open this run in `replayed`
+([ADR-0158](ADR-0158-branch-and-session-over-the-runtime.md) D5). A restore reads the same entries as before. The change comes from
+the maintainer's request of 2027-01-01 to remove the constraints this project had set for itself: two references for one use.
+
 ## Amendment 2 (2026-12-22): a step is told when the list a fanout reads is not one
 
 Under Amendment 1 a flow stopped at the fanout step when the field its `each` names held no list. The
@@ -97,7 +104,7 @@ Consequences.
   `entry_of`.
 - **history**: entries handed to a new run in `RunRequest.history`, replayed onto its record before
   its inputs.
-- **chain**: a run and the runs its `continues` field names, one after another.
+- **chain**: a run, the run its `replays` field names, and so on back.
 - **checkpoint**: named values and a folded view of a session at a turn, computed from what it is
   handed, with no model call.
 - **flow**: a named table of the flow file: ordered steps, the step whose output is the flow's, and a
@@ -148,11 +155,10 @@ part back as the str.
 
 ### D3: A run restores by replay of its chain, and nothing runs again
 
-The store's `history(run_id)` returns the entries of every run on the chain, oldest first, each read
-through `entry_of`. A run the store does not hold refuses the history as `not_found`; a chain that
-comes back to a run refuses it as `invalid`. A run opened with `continues` counts its history as
-already written, so it writes only its own entries, and the chain is the whole of what a later
-restore needs.
+The store's `history(run_id)` returns the whole record of a run: the entries it opened with, read from the
+run it replays, as many as `replayed` says, and so on back, then its own, each read through `entry_of`. A run the store does not hold refuses the history as `not_found`; a chain that
+comes back to a run refuses it as `invalid`. A run opened with `replays` writes only the entries after
+the ones it replays, and the chain is the whole of what a later restore needs.
 
 A history replays whole and in order: entries whose seqs are not 0, 1, 2 and on are refused before
 anything runs, since a value, a result pointer and a directive each name their entry by seq and a
@@ -242,8 +248,8 @@ goes on in its place.
   is the host's admission control.
 - A fanout's length is bounded by the flow's `items`, 64 at most (Amendment 1). As first accepted,
   this record left the length to the host.
-- Nothing bounds a chain: a run that continues another replays the whole chain. A fold point, after
-  which a continuation starts fresh, is not decided here.
+- Nothing bounds a chain: a run that restores another replays its whole record. A fold point, after
+  which a restored run starts fresh, is not decided here.
 - The moved modules' comments cite this repository's records: lion1's 0001 to 0008 by their numbers
   here (ADR-0148 to ADR-0155), 0009 and 0010 as lion1's, the decisions above by this record, and the
   run store by [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) D2.
