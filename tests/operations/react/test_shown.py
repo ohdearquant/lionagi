@@ -1,0 +1,57 @@
+"""What `verbose=True` of `ReAct` prints of a round."""
+
+import sys
+from types import SimpleNamespace
+
+import pytest
+from pydantic import BaseModel
+
+from lionagi.operations.react import _show
+
+
+class Said(BaseModel):
+    analysis: str = "two\nlines"
+    more: bool | None = None
+    held: object = None
+
+
+YAML = "```yaml\nanalysis: |-\n  two\n  lines\nmore: null\nheld: null\n```"
+JSON = '```json\n{\n  "analysis": "two\\nlines",\n  "more": null,\n  "held": null\n}\n```'
+
+
+@pytest.mark.parametrize(("written_as", "text"), [("yaml", YAML), ("json", JSON)])
+def test_a_round_is_printed_in_either_form(written_as, text, capsys):
+    _show("Round", Said(), written_as, None)
+    assert capsys.readouterr().out == f"\n### ReAct Round:\n\n{text}\n---------\n\n"
+
+
+def test_an_answer_that_is_a_text_or_holds_any_object_is_printed(capsys):
+    _show("Final Answer", '{"a": 1', "yaml", None)
+    _show("Final Answer", [Said(held=Said), 2], "json", None)
+    out = capsys.readouterr().out
+    assert '```\n{"a": 1\n```' in out and '"held": "<class ' in out
+
+
+def test_a_long_one_is_cut(capsys):
+    _show("Round", "a" * 9, "yaml", 4)
+    assert "```\naaaa...\n\n[Truncated output]\n```\n" in capsys.readouterr().out
+
+
+def test_a_terminal_has_a_panel_if_rich_is_installed(monkeypatch, capsys):
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True, raising=False)
+    _show("Round", Said(), "yaml", None)
+    out = capsys.readouterr().out
+    assert "\u256d" in out and "ReAct Round" in out and "```" not in out
+    monkeypatch.setitem(sys.modules, "rich.console", None)
+    _show("Round", Said(), "yaml", None)
+    assert YAML in capsys.readouterr().out
+
+
+def test_a_notebook_has_markdown(monkeypatch, capsys):
+    shown = []
+    shell = type("ZMQInteractiveShell", (), {})()
+    monkeypatch.setitem(sys.modules, "IPython", SimpleNamespace(get_ipython=lambda: shell))
+    display = SimpleNamespace(Markdown=lambda text: text, display=shown.append)
+    monkeypatch.setitem(sys.modules, "IPython.display", display)
+    _show("Round", Said(), "yaml", None)
+    assert YAML in shown[0] and not capsys.readouterr().out

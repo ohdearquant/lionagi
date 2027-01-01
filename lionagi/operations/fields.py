@@ -138,6 +138,18 @@ class Instruct(BaseModel):
         return cls.model_validate({**(instruct or {}), **given})
 
 
+# `0.8`, `80%` or `4/5`, and no part of a complex number
+_NUMBER = re.compile(r"([-+]?(?:\d*\.)?\d+(?:e[-+]?\d+)?)(?:(%)|/(\d+))?(?![-+.\w]*j)", re.I)
+
+
+def _first_number(text: str) -> float:
+    found = _NUMBER.search(text)
+    if found is None:
+        raise ValueError(f"no number in {text!r}")
+    number, percent, divisor = found.groups()
+    return float(number) / (100 if percent else int(divisor or 1))
+
+
 class Reason(BaseModel):
     model_config = _FORM
 
@@ -161,18 +173,10 @@ class Reason(BaseModel):
         if v is None:
             return None
         try:
-            from lionagi.libs.validate.to_num import to_num
-
-            score = to_num(
-                v,
-                upper_bound=1,
-                lower_bound=0,
-                num_type=float,
-                precision=3,
-            )
-            return float(score)  # a complex number is refused here
-        except Exception:
+            score = _first_number(v) if isinstance(v, str) else float(v)
+        except (TypeError, ValueError, ArithmeticError):
             return -1
+        return round(score, 3) if 0 <= score <= 1 else -1  # NaN is not between them
 
 
 class ActionRequestModel(BaseModel):
