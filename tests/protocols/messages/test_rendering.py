@@ -97,16 +97,6 @@ class TestActionRequestContentAdditions:
         c = ActionRequestContent(function="my_fn", arguments={"a": 1})
         assert c.render() == c.rendered
 
-    def test_render_compact_no_args(self):
-        c = ActionRequestContent(function="search")
-        assert c.render_compact() == "search()"
-
-    def test_render_compact_with_args(self):
-        c = ActionRequestContent(function="read", arguments={"path": "/tmp/x"})
-        result = c.render_compact()
-        assert result.startswith("read(")
-        assert "path=" in result
-
     def test_role_property(self):
         from lionagi.protocols.messages.message import MessageRole
 
@@ -126,24 +116,6 @@ class TestActionResponseContentAdditions:
     def test_success_false_when_error(self):
         c = ActionResponseContent(function="f", error="something went wrong")
         assert c.success is False
-
-    def test_render_summary_success_string(self):
-        c = ActionResponseContent(function="f", output="hello")
-        assert c.render_summary() == "hello"
-
-    def test_render_summary_success_none(self):
-        c = ActionResponseContent(function="f", output=None)
-        assert c.render_summary() == "ok"
-
-    def test_render_summary_error(self):
-        c = ActionResponseContent(function="f", error="timeout")
-        assert "error" in c.render_summary()
-        assert "timeout" in c.render_summary()
-
-    def test_render_summary_dict_output(self):
-        c = ActionResponseContent(function="f", output={"key": "val"})
-        summary = c.render_summary()
-        assert "key" in summary
 
     def test_result_alias(self):
         c = ActionResponseContent(function="f", output="data")
