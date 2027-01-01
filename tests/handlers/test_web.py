@@ -3,6 +3,7 @@ failures a provider can answer with, the page reader's refusals, where its reque
 commands driven through a real Actor. One live test per provider runs only when its variable is set."""
 
 import asyncio
+import gzip
 import importlib
 import inspect
 import ipaddress
@@ -1050,6 +1051,16 @@ def test_fetch_caps_what_it_reads_whatever_max_chars_asks(wire, public_dns, monk
     wire.answers = [httpx.Response(200, stream=page, headers={"Content-Type": "text/plain"})]
     assert fetch("https://pages.example/huge", 10_000) == "y" * 50 + "\n[cut at 50 characters]"
     assert page.read == 60  # to the first part past the cap, never the whole body
+
+
+def test_fetch_asks_for_a_page_unpacked_and_reads_none_that_is_packed(wire, public_dns):
+    packed = Counted(gzip.compress(bytes(10_000_000)))
+    sent = {"Content-Type": "text/plain", "Content-Encoding": "gzip"}
+    wire.answers = [httpx.Response(200, headers=sent, stream=packed)]
+    with pytest.raises(WebError, match="answered in an encoding not asked for"):
+        fetch("https://example.org/", 100)
+    assert packed.read == 0
+    assert wire.requests[0].headers["accept-encoding"] == "identity"
 
 
 def test_fetch_leaves_a_short_page_alone_and_reads_json_and_charsets(wire, public_dns):

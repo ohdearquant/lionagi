@@ -683,6 +683,7 @@ async def _opened(url: httpx.URL) -> AsyncIterator[httpx.Response]:
                     "Host": url.netloc.decode("ascii"),
                     "User-Agent": "lionagi-web-fetch",
                     "Accept": "text/html,text/plain;q=0.9,*/*;q=0.1",
+                    "Accept-Encoding": "identity",  # a small packed body can unpack to far more than is read
                 },
                 extensions={"sni_hostname": host},
             )
@@ -715,6 +716,8 @@ async def _page(url: str) -> tuple[str, bool]:
                 raise WebError(
                     f"web_fetch reads text pages; {at} is {kind or 'of no declared type'}"
                 )
+            if response.headers.get("content-encoding", "identity").lower() != "identity":
+                raise WebError(f"web_fetch: {at} answered in an encoding not asked for")
             body, more = await _body(response)
         try:
             text = body.decode(response.charset_encoding or "utf-8", errors="replace")
