@@ -968,11 +968,9 @@ LEFT["lionagi.testing"] = {
 LEFT["lionagi.testing.pytest_plugin"] = {}
 # ADR-0147 Amendment 3: the errors 2.0.0 does not raise
 LEFT["lionagi._errors"] = {
-    **dict.fromkeys(
-        ("CredentialMissingError", "ProviderStreamError"),
-        "catch ExecutionError of the same module, which a failed call of a model raises",
-    ),
-    "RateLimitError": "catch ExecutionError of the same module; in 2.0.0 its details have the HTTP status",
+    "CredentialMissingError": "catch ConfigurationError of the same module in 1.x; in 2.0.0 a missing key is an ExecutionError",
+    "ProviderStreamError": "catch ExecutionError of the same module, which a failed call of a model raises",
+    "RateLimitError": "nothing raises it in 1.x either; in 2.0.0 catch ExecutionError, whose details have the HTTP status",
     "ValidationError": "catch ValueError, which it is a kind of, or declare an error of your own",
     **dict.fromkeys(
         ("ExistsError", "ItemExistsError", "ObservationError", "ResourceError", "TimeoutError"),

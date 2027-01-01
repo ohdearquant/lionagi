@@ -1984,7 +1984,12 @@ TOLD = [
     (
         "lionagi._errors",
         "RateLimitError",
-        "catch ExecutionError of the same module; in 2.0.0 its details have the HTTP status",
+        "nothing raises it in 1.x either; in 2.0.0 catch ExecutionError, whose details have the HTTP status",
+    ),
+    (
+        "lionagi._errors",
+        "CredentialMissingError",
+        "catch ConfigurationError of the same module in 1.x; in 2.0.0 a missing key is an ExecutionError",
     ),
     ("lionagi._errors", "TimeoutError", "declare an error of your own"),
     ("lionagi._errors", "HookRefusedError", "lionagi 1.x keeps it"),
