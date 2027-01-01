@@ -49,6 +49,11 @@ def test_the_nested_form_of_older_records_is_read(content, nested, partner):
     assert content.from_dict(flat.to_dict()) == flat
 
 
+def test_the_output_is_read_from_the_nested_form():
+    read = ActionResponseContent.from_dict({"action_response": {"function": "f", "output": [1]}})
+    assert read == ActionResponseContent(function="f", output=[1])
+
+
 def test_a_function_is_named_by_a_text_or_a_callable():
     def search():
         pass
