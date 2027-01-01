@@ -37,17 +37,6 @@
     "DEEPSEEK_API_KEY: SecretStr | None = None",
     "LIONAGI_CHAT_PROVIDER: str = \"openai\"",
     "LIONAGI_CHAT_MODEL: str = \"gpt-4.1-mini\"",
-    "LOG_PERSIST_DIR: str | None = None",
-    "LOG_SUBFOLDER: str | None = None",
-    "LOG_CAPACITY: int = 50",
-    "LOG_EXTENSION: str = \".json\"",
-    "LOG_USE_TIMESTAMP: bool = True",
-    "LOG_HASH_DIGITS: int = 5",
-    "LOG_FILE_PREFIX: str = \"log\"",
-    "LOG_AUTO_SAVE_ON_EXIT: bool = False",
-    "LOG_CLEAR_AFTER_DUMP: bool = True",
-    "LOG_REDACT_BINARY: bool = True",
-    "LOG_REDACT_BINARY_THRESHOLD: int = 1024",
     "_instance: ClassVar[Any] = None",
     "_dotenv_files: tuple[Path, ...] = PrivateAttr(default=())"
   ]

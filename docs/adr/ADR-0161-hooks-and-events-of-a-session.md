@@ -246,8 +246,7 @@ not asked to answer.
 
 That is less than `prompt.submit` did, and a guard that moves to `on_turn` has to know where it is not asked:
 
-- `chat`, `interpret` and `parse` keep nothing on the Branch, so what they ask is no turn.
-- `ReAct(interpret=True)` has a model rewrite the instruction first. That call has the user's text, and it is made before the turn.
+- `chat` and `parse` keep nothing on the Branch, so what they ask is no turn.
 - A clone has no `on_turn`, and a flow runs operations on clones.
 
 What every request passes is a model. A function given as one is called with the messages of each request to it, on a clone too, and can
@@ -335,7 +334,8 @@ Amendment 10 says for the others, before the final release.
 - An async subscriber no longer holds up the call it hears of. A program that relied on that uses `before`, `after` or `on_turn`,
   which are awaited.
 - A mistyped kind is silent. D2 accepts that.
-- `lionagi/session` holds the exchange and `control` afterwards, and `lionagi/hooks` is gone.
+- `lionagi/session` holds the exchange and `control` afterwards, and `lionagi/hooks` is gone. (Both left later: ADR-0162 D5 and
+  Amendment 4.)
 
 ## Alternatives considered
 

@@ -20,6 +20,7 @@ from lionagi.conversation.model import iModel
 from lionagi.protocols.messages import ActionRequest, ActionResponse
 from lionagi.runtime.actor import Reply
 from lionagi.runtime.runstore import MemoryStore, SqliteStore, StoreError
+from lionagi.testing import ErrorResponse, scripted_imodel
 
 from ._programs import Gate, Kept, echo, settle
 
@@ -159,7 +160,7 @@ async def test_a_store_that_opens_no_run_stops_the_chat_before_anything_is_made(
     b = Branch(chat_model=asked.append, store=Full())
     with pytest.raises(StoreError, match="the disk is full"):
         await b.chat_and_record("Hi")
-    assert (asked, b.actor.bus.events("model."), len(b.messages), len(b.logs)) == ([], [], 0, 0)
+    assert (asked, b.actor.bus.events("model."), len(b.messages)) == ([], [], 0)
 
 
 def test_a_store_is_one():
@@ -218,7 +219,7 @@ async def test_a_chat_made_inside_a_chat_is_a_step_of_it():
         "success",
     )
     assert store.closed == [inner, outer]
-    assert len(b.logs) == 2
+    assert [len(await store.calls(run)) for run in (outer, inner)] == [1, 1]
 
 
 async def test_each_chat_made_inside_a_chat_is_a_step_of_its_own():
@@ -341,7 +342,7 @@ async def test_a_request_that_cannot_be_made_ends_its_run_and_calls_no_model():
     b = Branch(chat_model=asked.append, store=store)
     with pytest.raises(Exception, match=str(b.id)):
         await b.chat("Hi", progression=[b.id])
-    assert (asked, len(b.logs)) == ([], 0)
+    assert (asked, await store.calls(store.opened[0])) == ([], [])
     assert store.closed == store.opened
     assert await store.outcomes() == ["failed"]
     b.chat_model = echo
@@ -363,8 +364,19 @@ async def test_what_a_backend_raises_is_the_cause_of_the_error():
         await b.chat_and_record("Hi")
     assert raised.value.__cause__ is down
     assert await store.outcomes() == ["failed"]
-    (log,) = b.logs
-    assert log.content["run"] == store.opened[0]
+    (call,) = await store.calls(store.opened[0])
+    assert (call["status"], "the provider is down" in call["error"]) == ("failed", True)
+
+
+@pytest.mark.parametrize(
+    "kind, details",
+    [("rate_limit", {"status": 429}), ("bad_request", {"status": 400}), ("timeout", {})],
+)
+async def test_the_error_of_a_call_has_the_status_the_server_refused_it_with(kind, details):
+    b = Branch(chat_model=scripted_imodel([ErrorResponse(kind=kind)]))
+    with pytest.raises(ExecutionError, match="API call failed") as raised:
+        await b.chat("Hi")
+    assert raised.value.details == details
 
 
 async def test_a_reply_that_is_no_answer_fails_the_chat():
@@ -386,15 +398,14 @@ async def test_a_blank_answer_says_what_there_was_of_one():
     assert answer.metadata["reply_evidence"] == {"text_present": True, "tool_call": False}
 
 
-async def test_a_log_holds_what_the_call_took_and_nothing_that_was_sent():
-    store = Kept()
-    b = Branch(chat_model=lambda view: Reply("ok", prompt_tokens=7, cost=0.5), store=store)
-    await b.chat("a long private question")
-    (log,) = b.logs
-    (call,) = await store.calls(store.opened[0])
-    assert (log.content["run"], log.content["call"]) == (store.opened[0], call["id"])
-    assert (log.content["usage"], log.content["total_cost_usd"]) == ({"prompt_tokens": 7}, 0.5)
-    assert "private" not in str(log.to_dict())
+async def test_the_record_of_a_call_holds_what_it_took_and_nothing_that_was_sent():
+    b = Branch(chat_model=lambda view: Reply("ok", prompt_tokens=7, cost=0.5))
+    _, answer = await b.chat("a long private question", return_ins_res_message=True)
+    (call,) = await b.actor.store.calls(answer.metadata["run"])
+    assert (call["status"], call["tokens_in"], call["cost"]) == ("ok", 7, 0.5)
+    assert "private" not in str(call)
+    said = answer.metadata["model_response"]
+    assert (said["usage"], said["total_cost_usd"]) == ({"prompt_tokens": 7}, 0.5)
 
 
 async def test_what_a_backend_said_of_one_call_is_not_said_of_the_next():
@@ -408,10 +419,9 @@ async def test_what_a_backend_said_of_one_call_is_not_said_of_the_next():
             return "ok"
 
     b = Branch(chat_model=Counts())
-    await b.chat("First")
-    await b.chat("Second")
-    first, second = b.logs
-    assert first.content["usage"] == {"prompt_tokens": 7} and "usage" not in second.content
+    said = [(await b.chat(word, return_ins_res_message=True))[1] for word in ("First", "Second")]
+    first, second = (answer.metadata["model_response"] for answer in said)
+    assert first["usage"] == {"prompt_tokens": 7} and "usage" not in second
 
 
 async def test_the_end_of_a_call_nobody_counted_is_told_without_a_count():
@@ -501,7 +511,10 @@ async def test_a_models_name_is_told_only_when_it_is_one(model, told):
 
 async def test_a_model_given_with_a_chat_answers_that_chat_alone():
     b = Branch(chat_model=echo)
+    assert await b.chat("Hi", chat_model=lambda view: "another") == "another"
     assert await b.chat("Hi", imodel=lambda view: "another") == "another"
+    with pytest.raises(TypeError, match="both chat_model= and imodel="):
+        await b.chat("Hi", chat_model=echo, imodel=echo)
     assert await b.chat("Hi") == "re: Hi"
 
 
@@ -515,7 +528,7 @@ async def test_a_backend_takes_no_options_from_a_chat():
 async def test_the_token_count_is_not_put_into_a_request():
     b = Branch(chat_model=echo)
     assert await b.chat("Hi", include_token_usage_to_model=False) == "re: Hi"
-    with pytest.raises(TypeError, match="include_token_usage_to_model is not in lionagi 2"):
+    with pytest.raises(TypeError, match="no longer accepts 'include_token_usage_to_model'"):
         await b.chat("Hi", include_token_usage_to_model=True)
 
 
@@ -561,10 +574,11 @@ async def test_a_named_model_is_asked_over_http_with_its_options_and_the_chats(s
     assert (first["model"], first["temperature"], "seed" in first) == ("made/up", 0.5, False)
     assert (second["temperature"], second["seed"]) == (0, 3)
     assert [m["role"] for m in second["messages"]] == ["user", "assistant", "user"]
-    log = b.logs[0].content
-    assert (log["provider"], log["model"]) == ("openrouter", "made/up")
-    assert log["usage"]["completion_tokens"] == 2
-    assert KEY not in str([entry.to_dict() for entry in b.logs])
+    answer = b.messages[-1].metadata
+    assert answer["model_response"]["usage"]["completion_tokens"] == 2
+    calls = await b.actor.store.calls(answer["run"])
+    assert [call["model"] for call in calls] == ["made/up"]
+    assert KEY not in str((calls, b.to_dict()))
 
 
 async def test_a_models_limit_holds_across_the_branches_that_use_it(server):

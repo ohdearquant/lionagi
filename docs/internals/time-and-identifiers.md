@@ -3,10 +3,6 @@
 The deadline of a `CancelScope` is a time of the running event loop's clock,
 `asyncio.get_running_loop().time()`, in seconds.
 
-`lionagi.testing.helpers.assert_eventually` measures its polling timeout with a
-monotonic clock. Wall-clock adjustments do not change the timeout; its polling
-uses asyncio.
-
 `lionagi.ln.coerce_created_at` accepts datetime objects, numeric epoch seconds
 and timestamp strings. Naive datetime objects and naive ISO strings are read
 as UTC; an existing timezone offset is retained. A trailing `Z` or `z` is UTC.

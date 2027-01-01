@@ -3,6 +3,7 @@
 
 """The record of one call of a tool, which `Tools.invoke` makes, runs and gives back."""
 
+from collections.abc import Callable
 from typing import Any, Self
 
 from pydantic import (
@@ -38,6 +39,8 @@ class FunctionCalling(Element):
 
     # whether the actor has told of the call, which leaves nothing to tell of a refusal
     _told: bool = PrivateAttr(default=False)
+    # gives or raises what the call came to, once the tool has ended
+    _outcome: Callable[[], Any] | None = PrivateAttr(default=None)
 
     func_tool: Tool = Field(
         ...,
@@ -64,13 +67,18 @@ class FunctionCalling(Element):
             self.arguments = args.model_dump(exclude_unset=True)
 
         if self.func_tool.strict_func_call is True:
-            if not set(self.arguments.keys()) == self.func_tool.required_fields:
-                raise ValueError("arguments must match the function schema")
+            self._match(self.func_tool.required_fields, exactly=True)
 
         else:
-            if not self.func_tool.minimum_acceptable_fields.issubset(set(self.arguments.keys())):
-                raise ValueError("arguments must match the function schema")
+            self._match(self.func_tool.minimum_acceptable_fields)
         return self
+
+    def _match(self, needed: set[str], *, exactly: bool = False) -> None:
+        given = set(self.arguments)
+        wrong = {"missing": needed - given, "unknown": given - needed if exactly else ()}
+        said = [f"{how}: {', '.join(sorted(names))}" for how, names in wrong.items() if names]
+        if said:
+            raise ValueError(f"arguments must match the function schema; {'; '.join(said)}")
 
     @field_serializer("execution")
     def _serialize_execution(self, val: Execution) -> dict:

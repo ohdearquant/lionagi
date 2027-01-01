@@ -163,7 +163,7 @@ async def test_a_tool_that_raises_a_settings_error_of_its_own_is_told_as_any_oth
 
     branch = Branch(tools=[broken])
     (answer,) = await branch.act({"function": "broken", "arguments": {}})
-    assert answer.output is None
+    assert answer.output["error"] == "the tool's own"
     assert "the tool's own" in str(branch.messages[-1].to_dict())
 
 

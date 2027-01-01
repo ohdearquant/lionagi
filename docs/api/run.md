@@ -30,8 +30,10 @@ the limits below are not read.
 | `time_budget` | after that many seconds |
 | `cost_budget` | once its turns have cost that much, as far as the provider says what they cost |
 
-They are read between turns, and the model's `timeout` bounds each turn. A model that does not say what a call cost,
-Codex or one on your own machine, is not held by `cost_budget`: the run logs a warning the first time.
+They are read between turns, and the model's `timeout` bounds each turn. A tool still at work when the `time_budget` is
+over is cancelled, so let one that must not stop halfway handle `asyncio.CancelledError`. A tool that is not async
+ends first, and its result is kept, unless an async `after` hook is still at work on it. A model that does not say what a
+call cost, Codex or one on your own machine, is not held by `cost_budget`: the run logs a warning the first time.
 
 The model is told at each turn what is spent of them, so it can finish before one ends the run.
 
@@ -101,12 +103,11 @@ Closing the generator ends the run. From elsewhere, such as a hook or another ta
 <!-- the model answers: [{"call": "check", "arguments": {}}] -->
 ```python
 from lionagi import Branch
-from lionagi.session.control import LoopDirective
 
 
 def check() -> str:
     """Checks once."""
-    branch.control(LoopDirective.CANCEL, reason="enough")
+    branch.control("cancel", reason="enough")
     return "checked"
 
 
@@ -116,8 +117,14 @@ async for message in branch.run("Check it.", tools=True):
 assert branch.messages[-1].content.output == "checked"
 ```
 
-`CANCEL` ends the run quietly, and `BREAK` raises `LoopBreak` with the reason. The model is not asked again, and what
-was recorded stays on the Branch.
+`"cancel"` ends the run quietly, and `"break"` raises `LoopBreak` with the reason, which is in
+`lionagi.conversation`. The model is not asked again, and what was recorded stays on the Branch. A tool at work when the
+order is left is waited for. Its result is on the Branch, and the run does not give it.
+
+Cancelling the task that reads a run cancels the tool as well. The call then has a result that says it was cancelled
+before it ended and may have done a part of its work, so the next `run` with tools tells the model of it. The same holds
+for a tool that the `time_budget` cuts off, and for a call whose tool has ended while an async `after` hook has not: the
+result the hook had not passed is not kept.
 
 ## Long runs
 

@@ -69,11 +69,15 @@ async def results(store, run):
         (asks("add", a=1), [3]),
         (ActionRequest(content=asks("add", a=1, b=5)), [6]),
         ([asks("later", text="x"), asks("add", a=1)], [{"said": "x"}, 3]),
-        (asks("broken", text="way"), [None]),
-        (asks("add"), [{"error": "arguments must match the function schema"}]),
-        ([asks("nobody"), asks("add", a=2)], [{"error": "Function nobody is not registered."}, 4]),
-        (asks(None, a=1), [{"error": "the call names no function"}]),
-        ([], []),
+        pytest.param(
+            [asks("nobody"), asks("add", a=2)],
+            [{"error": "Function nobody is not registered."}, 4],
+            id="asked5-outputs5",
+        ),
+        pytest.param(
+            asks(None, a=1), [{"error": "the call names no function"}], id="asked6-outputs6"
+        ),
+        pytest.param([], [], id="asked7-outputs7"),
     ],
 )
 @pytest.mark.parametrize("strategy", ["concurrent", "sequential"])
@@ -90,8 +94,24 @@ async def test_a_call_returns_and_records_what_1x_does(asked, outputs, strategy)
             assert output["error"] in said["output"]["error"]
         else:
             assert said["output"] == output
-        if output is None:  # the failure is in the conversation, where a model reads it
-            assert "no way" in messages[-1][1]
+
+
+@pytest.mark.parametrize(
+    ("asked", "why"),
+    [
+        (
+            asks("broken", text="way"),
+            "no way",
+        ),  # 1.x returned None, as a tool that says nothing does
+        (asks("add"), "arguments must match the function schema; missing: a"),
+    ],
+)
+@pytest.mark.parametrize("strategy", ["concurrent", "sequential"])
+async def test_a_call_that_fails_says_so_in_what_is_returned_and_recorded(asked, why, strategy):
+    branch, _ = a_branch(add, broken)
+    (said,) = await branch.act(asked, strategy=strategy)
+    assert why in said.output["error"]
+    assert why in branch.messages[-1].content.output["error"]
 
 
 @pytest.mark.parametrize(

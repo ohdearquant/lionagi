@@ -6,7 +6,7 @@ import json
 from contextlib import aclosing
 
 import pytest
-from pydantic import create_model
+from pydantic import BaseModel, create_model, model_validator
 
 from lionagi._errors import ExecutionError
 from lionagi.conversation import Branch
@@ -14,7 +14,7 @@ from lionagi.conversation._operation import streamed
 from lionagi.conversation.model import iModel
 from lionagi.ln import AlcallParams
 from lionagi.operations.fields import Instruct
-from lionagi.operations.ReAct.utils import Analysis, ReActAnalysis
+from lionagi.operations.react import ReActAnalysis
 from lionagi.runtime.record import Kind
 from lionagi.runtime.runstore import StoreError
 from lionagi.runtime.spec import spec_name
@@ -124,21 +124,64 @@ async def test_the_options_of_a_request_reach_every_round(monkeypatch):
 
 
 @pytest.mark.parametrize("goes_on", [False, True])
-async def test_a_round_with_nothing_in_it_ends_the_loop_unless_it_is_to_go_on(monkeypatch, goes_on):
-    first = ReActAnalysis(analysis="a", extension_needed=True)
-    said = [first, {"analysis": None}, Analysis(answer="done")]
+async def test_an_answer_with_nothing_in_it_is_given_as_the_text_unless_it_is_to_go_on(goes_on):
+    b, how = New(says("a"), '{"name": null}').branch, {"continue_after_failed_response": goes_on}
+    got = await b.ReAct(instruction="one", response_format={"name": str}, **how)
+    assert got == ({"name": None} if goes_on else '{"name":null}')
 
-    async def operate(*_, **__):
-        return said.pop(0)
 
-    monkeypatch.setattr("lionagi.operations.operate.operate.operate", operate)
-    options = {"max_extensions": 1, "continue_after_failed_response": goes_on}
-    loop = New().branch.ReAct(instruction="one", **options)
-    if goes_on:
-        assert await loop == "done"
-    else:
-        with pytest.raises(ValueError, match="continue_after_failed_response=True"):
-            await loop
+async def test_an_answer_that_fails_in_the_program_is_the_text_of_the_last_turn():
+    class Never(BaseModel):
+        name: str
+
+        @model_validator(mode="after")
+        def _raises(self):
+            raise RuntimeError("not now")
+
+    b = New(says("a"), JSON).branch
+    assert await b.ReAct(instruction="one", response_format=Never) == JSON
+
+
+async def test_there_are_no_more_than_a_hundred_rounds_after_the_first(caplog):
+    made = New(*[says("a", more=True)] * 101, DONE)
+    assert await made.branch.ReAct(instruction="one", max_extensions=150) == "done"
+    assert made.answers == [] and "defaulting to 100" in caplog.text
+
+
+async def test_an_effort_is_said_in_every_round_after_the_first(monkeypatch):
+    asked, made = [], New(says("a", more=True), says("b"), DONE)
+
+    def backend(self, options=None, **_):
+        asked.append(dict(options or {}))
+        return made
+
+    monkeypatch.setattr(iModel, "backend", backend)
+    b = Branch(chat_model="openai/m")
+    assert await b.ReAct(instruction="one", reasoning_effort="low", guidance="Be kind.") == "done"
+    told = "Quick concise reasoning."
+    asked_last = [[m for m in sent if m["role"] == "user"][-1] for sent in made.sent]
+    assert [told in str(message) for message in asked_last] == [False, True, False]
+    assert asked == [{}, {"reasoning_effort": "low"}, {}]
+
+
+async def test_what_is_said_of_the_answer_is_for_the_answer_alone():
+    given = {"clear_messages": True, "guidance": "Be brief.", "nobody": 1}
+    made = New(says("a"), DONE, system="You count.")
+    assert await made.branch.ReAct(instruction="one", response_kwargs=given) == "done"
+    assert ["Be brief." in str(sent) for sent in made.sent] == [False, True]
+    assert held(made.branch) == ["System", "Instruction", "AssistantResponse"]
+    assert given == {"clear_messages": True, "guidance": "Be brief.", "nobody": 1}
+
+
+def test_a_round_may_leave_its_analysis_out():
+    """Its calls would be lost with it if it had to have one."""
+    assert ReActAnalysis.model_validate({"extension_needed": True}).analysis == ""
+
+
+async def test_a_reason_alone_is_a_form():
+    made = New(json.dumps({"reason": REASON}))
+    got = await made.branch.operate(instruction="one", reason=True)
+    assert list(type(got).model_fields) == ["reason"] and got.reason.title == "why"
 
 
 async def test_a_context_whose_round_was_removed_is_shown_again():
@@ -159,9 +202,12 @@ async def test_the_tools_the_model_asks_for_are_called_as_in_1x(strategy):
     answer = "\n".join([*commands(asked), out("cat", **TOM)])
 
     async def ask(branch):
-        return await branch.operate(
+        got = await branch.operate(
             instruction="one", response_format=Cat, actions=True, action_strategy=strategy
         )
+        assert got.action_responses[-1].output["error"] == "no way"
+        got.action_responses[-1].output = None  # 1.x did not say that the call had failed
+        return got
 
     got, (sent,), messages = await as_in_1x(ask, answer, tools=[add, later, broken], form=True)
     assert [r["output"] for r in got["action_responses"]] == [3, {"said": "x"}, None]
@@ -193,7 +239,6 @@ async def test_the_calls_may_be_left_to_the_program():
         ({"max_extensions": 1}, [says("a", more=True), says("b", more=True), DONE], "done"),
         ({"extension_allowed": False}, [says("a", more=True), DONE], "done"),
         ({"response_format": Cat}, [says("a"), JSON], TOM),
-        ({"interpret": True}, ["a clearer one", says("a"), DONE], "done"),
         ({"reasoning_effort": "high"}, [says("a"), DONE], "done"),
     ],
 )
@@ -347,12 +392,18 @@ async def test_a_command_line_agent_is_asked_as_any_other_model(monkeypatch):
         ("persist_dir", "x", "the Branch's store keeps the record"),
         ("snapshot_dir", "x", "the Branch's store keeps the record"),
         ("verbose_analysis", True, "it is verbose="),
-        ("include_token_usage_to_model", True, "include_token_usage_to_model is not in lionagi 2"),
+        ("include_token_usage_to_model", True, "the provider's cache never applies"),
+        ("request_model", Cat, "name the form as response_format"),
+        ("operative_model", Cat, "name the form as response_format"),
+        ("imodel", "openai/m", "it is chat_model="),
+        ("middle", len, "call a function of your own"),
+        ("interpret", True, "ask for a clearer prompt with `chat`"),
+        ("interpret_model", "openai/m", "ask for a clearer prompt with `chat`"),
     ],
 )
 async def test_an_argument_of_1x_that_is_gone_is_refused_by_name(name, value, why):
     made = New("an answer")
-    for operation in (made.branch.operate, made.branch.ReAct):
+    for operation in (made.branch.communicate, made.branch.operate, made.branch.ReAct):
         with pytest.raises(TypeError, match=name) as refused:
             await operation(instruction="one", **{name: value})
         assert why in str(refused.value)
@@ -363,7 +414,9 @@ async def test_an_argument_of_1x_that_is_gone_is_refused_by_name(name, value, wh
 
 
 async def test_react_shows_no_action_display():
-    with pytest.raises(TypeError, match="ReAct takes no verbose_action: 1.x did not use it"):
+    with pytest.raises(
+        TypeError, match="ReAct.. no longer accepts 'verbose_action': 1.x did not use it"
+    ):
         await New().branch.ReAct(instruction="one", verbose_action=True)
     b = New(says("a"), DONE).branch
     assert await b.ReAct(instruction="one", verbose_action=False) == "done"
@@ -407,10 +460,13 @@ async def test_the_rounds_are_given_as_they_come_and_the_answer_last():
 
 
 async def test_the_rounds_may_be_shown_as_they_come(capsys):
-    b = New(says("look here"), DONE).branch
+    store = Kept()
+    b = New(says("look here"), DONE, store=store).branch
     got = [r async for r in b.ReActStream(instruction="one", verbose=True)]
     assert got[0].analysis == "look here" and got[1].answer == "done"
     assert "look here" in capsys.readouterr().out
+    row, _, _ = await shape(store)
+    assert json.loads(row["output"]) == ANSWER  # the answer, and not the text printed of it
 
 
 async def test_closing_it_early_ends_the_loop_and_frees_the_branch():

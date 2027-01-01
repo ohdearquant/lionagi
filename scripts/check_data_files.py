@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-STREAM_FILE_PREFIXES = ("benchmarks/", "lionagi/testing/data/")
+STREAM_FILE_PREFIXES = ("benchmarks/",)
 MAX_JSON_BYTES = 256 * 1024
 
 

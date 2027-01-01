@@ -94,7 +94,7 @@ def pytest_runtest_makereport(item, call):
         return
     reason = _missing_optional_dep(call.excinfo.value) if call.excinfo is not None else None
     if reason is None:
-        # Some paths swallow the ImportError and only log it (e.g. DataLogger.dump),
+        # Some paths swallow the ImportError and only log it,
         # so the failure surfaces as a plain assertion. Scan captured output, but only
         # treat it as a missing-dep skip when a known optional extra is named alongside.
         captured = "\n".join(content for _, content in report.sections).lower()

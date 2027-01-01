@@ -323,6 +323,9 @@ the external input boundary.
 
 ### D4 — `lionagi.testing` is a supported typed scripting surface
 
+(**[ADR-0162](ADR-0162-the-data-classes-and-what-leaves-with-the-old-machinery.md) Amendment 4**: the mock builders, the async, validation and data helpers and
+the loaders leave 2.0.)
+
 Every name in `lionagi.testing.__all__` is part of the supported downstream surface.
 The groups are scripted infrastructure/environment helpers, response entry types,
 legacy mock builders, async/validation/data helpers, and test-data loaders

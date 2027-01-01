@@ -11,7 +11,6 @@ import pytest
 from lionagi import Branch
 from lionagi._errors import ExecutionError
 from lionagi.testing import scripted_imodel
-from lionagi.testing.helpers import AsyncTestHelpers
 
 
 def _model(delay_ms):
@@ -48,29 +47,3 @@ async def test_a_call_cancelled_in_its_delay_took_its_answer_from_the_script():
         with pytest.raises(asyncio.CancelledError):
             await task
         assert await branch.chat("Hi") == "next response"
-
-
-@pytest.mark.asyncio
-async def test_cleanup_grace_allows_child_to_finish_and_preserves_result(capsys):
-    marker = object()
-    child = None
-    finished = asyncio.Event()
-
-    async def finish_child():
-        await asyncio.sleep(0)
-        finished.set()
-
-    @AsyncTestHelpers.assert_async_context_cleanup
-    async def operation():
-        nonlocal child
-        child = asyncio.create_task(finish_child())
-        return marker
-
-    try:
-        async with asyncio.timeout(2):
-            assert await operation() is marker
-            assert finished.is_set()
-            assert capsys.readouterr().out == ""
-    finally:
-        if child is not None:
-            await child

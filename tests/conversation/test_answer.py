@@ -26,8 +26,8 @@ from pydantic import (
 )
 
 from lionagi.ln import BoundedLRUCache
-from lionagi.operations import _answer
-from lionagi.operations._answer import declared, filled, request_class, response_class
+from lionagi.operations import _forms
+from lionagi.operations._forms import declared, filled, request_class, response_class
 from lionagi.operations.schema import JsonStructure
 from lionagi.runtime.actor import Operable
 
@@ -227,7 +227,7 @@ def test_the_same_form_and_fields_give_the_same_class():
 def test_a_size_of_zero_makes_a_new_class_each_time(monkeypatch):
     monkeypatch.setenv("LIONAGI_OPERATIVE_MODEL_CACHE_SIZE", "0")
     name = "LIONAGI_OPERATIVE_MODEL_CACHE_SIZE"
-    monkeypatch.setattr(_answer, "_classes", BoundedLRUCache(name, 512, weak_values=True))
+    monkeypatch.setattr(_forms, "_classes", BoundedLRUCache(name, 512, weak_values=True))
     assert request_class("Report", Report) is not request_class("Report", Report)
 
 

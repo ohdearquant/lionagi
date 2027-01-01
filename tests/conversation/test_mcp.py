@@ -80,7 +80,8 @@ async def test_a_branch_calls_a_servers_tools(declare, tmp_path):
             asked("mcp__fake__shape", n=2),
             asked("mcp__fake__fail"),
         )
-    assert said == ["hihi", "read a", "doubled", None]
+    assert said[:3] == ["hihi", "read a", "doubled"]
+    assert said[3]["error"] == "nope"
     assert "nope" in shown(branch, "mcp__fake__fail")
     # under the server's own names, and a number that came as text as the number
     calls = [m["params"] for m in heard(tmp_path, method="tools/call")]
@@ -138,7 +139,7 @@ async def test_a_server_that_ended_is_started_again_by_the_next_call(declare, tm
             await outputs(branch, asked(name, **given))
             for name, given in (("mcp__fake__die", {}), ("mcp__fake__echo", {"text": "back"}))
         ]
-    assert (lost, back) == ([None], ["back"])
+    assert back == ["back"] and "exited with code 3" in lost[0]["error"]
     said = shown(branch, "mcp__fake__die")
     assert "exited with code 3" in said and "dying now" in said
     # the call that was lost with the server is not sent again

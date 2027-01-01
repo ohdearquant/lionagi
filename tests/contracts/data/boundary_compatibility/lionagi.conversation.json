@@ -8,12 +8,9 @@
     "lionagi/conversation/__init__.py": [
       "from typing import TYPE_CHECKING",
       "from lionagi.ln._lazy_init import lazy_import",
-      "__all__ = (\"Branch\", \"MCPTools\", \"Session\", \"ToolCall\", \"Turn\", \"iModel\", \"load_mcp_tools\")",
-      "_LAZY_MAP = {\n    \"Branch\": (\"branch\", None),\n    \"MCPTools\": (\"_mcp\", None),\n    \"Session\": (\"session\", None),\n    \"ToolCall\": (\"_turns\", None),\n    \"Turn\": (\"_turns\", None),\n    \"iModel\": (\"model\", None),\n    \"load_mcp_tools\": (\"_mcp\", None),\n}",
+      "__all__ = (\n    \"Branch\",\n    \"LoopBreak\",\n    \"LoopControl\",\n    \"LoopDirective\",\n    \"MCPTools\",\n    \"Session\",\n    \"ToolCall\",\n    \"Turn\",\n    \"iModel\",\n    \"load_mcp_tools\",\n)",
+      "_LAZY_MAP = {\n    \"Branch\": (\"branch\", None),\n    \"LoopBreak\": (\"_control\", None),\n    \"LoopControl\": (\"_control\", None),\n    \"LoopDirective\": (\"_control\", None),\n    \"MCPTools\": (\"_mcp\", None),\n    \"Session\": (\"session\", None),\n    \"ToolCall\": (\"_turns\", None),\n    \"Turn\": (\"_turns\", None),\n    \"iModel\": (\"model\", None),\n    \"load_mcp_tools\": (\"_mcp\", None),\n}",
       "def __getattr__(name: str) -> object:\n    return lazy_import(name, _LAZY_MAP, __name__, globals())"
-    ],
-    "lionagi/conversation/_answering.py": [
-      "__all__ = (\"Answer\", \"Calls\", \"answer_in\", \"kept_as\")"
     ],
     "lionagi/conversation/_budget.py": [
       "__all__ = (\"TokenBudget\", \"context_window\", \"token_budget\")"
@@ -22,7 +19,7 @@
       "__all__ = (\"FunctionCalling\",)"
     ],
     "lionagi/conversation/_chat.py": [
-      "__all__ = (\n    \"Admission\",\n    \"BeforeModelFn\",\n    \"Held\",\n    \"Watched\",\n    \"actor_of\",\n    \"admitted\",\n    \"answer_of\",\n    \"backend_of\",\n    \"chat\",\n    \"entered\",\n    \"failed\",\n    \"held\",\n    \"inside\",\n    \"joined\",\n    \"lent\",\n    \"log\",\n    \"opening\",\n    \"store_of\",\n    \"working\",\n)"
+      "__all__ = (\n    \"Admission\",\n    \"BeforeModelFn\",\n    \"Held\",\n    \"Watched\",\n    \"actor_of\",\n    \"admitted\",\n    \"answer_of\",\n    \"backend_of\",\n    \"chat\",\n    \"entered\",\n    \"failed\",\n    \"held\",\n    \"inside\",\n    \"joined\",\n    \"lent\",\n    \"opening\",\n    \"store_of\",\n    \"working\",\n)"
     ],
     "lionagi/conversation/_clone.py": [
       "__all__ = (\"cloned\",)"
@@ -30,8 +27,8 @@
     "lionagi/conversation/_compile.py": [
       "__all__ = (\"Compiled\", \"Turn\", \"compile_chat\")"
     ],
-    "lionagi/conversation/_flow.py": [
-      "__all__ = (\"Flow\", \"streamed\")"
+    "lionagi/conversation/_control.py": [
+      "__all__ = (\"LoopBreak\", \"LoopControl\", \"LoopDirective\")"
     ],
     "lionagi/conversation/_mcp.py": [
       "__all__ = (\"MCPTools\", \"load_mcp_tools\")"
@@ -47,9 +44,6 @@
     ],
     "lionagi/conversation/_operation.py": [
       "__all__ = (\"Feed\", \"given\", \"named_operation\", \"operation\", \"streamed\")"
-    ],
-    "lionagi/conversation/_run.py": [
-      "__all__ = (\"run\",)"
     ],
     "lionagi/conversation/_saved.py": [
       "__all__ = (\"made\", \"stored\")"
@@ -74,12 +68,6 @@
     ]
   },
   "public_definitions": {
-    "lionagi/conversation/_answering.py": [
-      "Answer",
-      "Calls",
-      "answer_in",
-      "kept_as"
-    ],
     "lionagi/conversation/_budget.py": [
       "TokenBudget",
       "context_window",
@@ -105,7 +93,6 @@
       "inside",
       "joined",
       "lent",
-      "log",
       "opening",
       "over_tokens",
       "store_of",
@@ -119,9 +106,10 @@
       "Turn",
       "compile_chat"
     ],
-    "lionagi/conversation/_flow.py": [
-      "Flow",
-      "streamed"
+    "lionagi/conversation/_control.py": [
+      "LoopBreak",
+      "LoopControl",
+      "LoopDirective"
     ],
     "lionagi/conversation/_mcp.py": [
       "MCPTools",
@@ -144,10 +132,6 @@
       "named_operation",
       "operation",
       "streamed"
-    ],
-    "lionagi/conversation/_run.py": [
-      "ToolError",
-      "run"
     ],
     "lionagi/conversation/_saved.py": [
       "made",

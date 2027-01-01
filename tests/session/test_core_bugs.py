@@ -106,7 +106,7 @@ class TestBranchStateRegressions:
         s = Session()
         b = s.new_branch()
         b.msgs.add(_instruction_of(instruction="hello"))
-        snap = b.to_dict(include_log_config=True)
+        snap = b.to_dict()
         before = copy.deepcopy(snap)
 
         Branch.from_dict(snap)
@@ -114,26 +114,18 @@ class TestBranchStateRegressions:
         assert snap == before  # reusable for a retry / second restoration
         assert "messages" in snap and "chat_model" in snap
 
-    async def test_asplit_clones_under_message_lock(self, monkeypatch):
-        """asplit must clone via aclone (holds the message snapshot lock), not
-        the bare sync clone path that can race a concurrent message removal."""
-        from lionagi import Branch
+    async def test_asplit_waits_for_who_changes_the_branches(self):
+        import asyncio
 
         s = Session()
         b = s.new_branch()
         b.msgs.add(_instruction_of(instruction="hi"))
 
-        aclone_calls = 0
-        real_aclone = Branch.aclone
-
-        async def spy_aclone(self, sender=None):
-            nonlocal aclone_calls
-            aclone_calls += 1
-            return await real_aclone(self, sender)
-
-        monkeypatch.setattr(Branch, "aclone", spy_aclone)
-
-        clone = await s.asplit(b.id)
-        assert aclone_calls == 1
+        async with s._lock:
+            asked = asyncio.create_task(s.asplit(b.id))
+            for _ in range(20):
+                await asyncio.sleep(0)
+            assert not asked.done()
+        clone = await asked
         assert clone.id != b.id
         assert len(clone.messages) == len(b.messages)

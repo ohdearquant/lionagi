@@ -159,7 +159,7 @@ async def test_strict_mode_missing_argument():
     # Missing 'b'
     with pytest.raises(ValueError) as exc_info:
         FunctionCalling(func_tool=tool, arguments={"a": 5})
-    assert "must match the function schema" in str(exc_info.value)
+    assert "must match the function schema; missing: b" in str(exc_info.value)
 
 
 @pytest.mark.asyncio
@@ -168,7 +168,7 @@ async def test_strict_mode_extra_argument():
     # Extra 'c'
     with pytest.raises(ValueError) as exc_info:
         FunctionCalling(func_tool=tool, arguments={"a": 5, "b": "ok", "c": 99})
-    assert "must match the function schema" in str(exc_info.value)
+    assert "must match the function schema; unknown: c" in str(exc_info.value)
 
 
 ##################################################
@@ -203,4 +203,4 @@ async def test_non_strict_mode_missing_required_argument():
     # 'a' is required, so if we omit it, we fail.
     with pytest.raises(ValueError) as exc_info:
         FunctionCalling(func_tool=tool, arguments={})
-    assert "must match the function schema" in str(exc_info.value)
+    assert "must match the function schema; missing: a" in str(exc_info.value)

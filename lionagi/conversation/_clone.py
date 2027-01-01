@@ -12,7 +12,7 @@ __all__ = ("cloned",)
 
 
 def cloned(branch: Branch, sender: Any = None) -> Branch:
-    """A Branch with a copy of the messages, the same tools, models and hooks, and no run, log or name of the other.
+    """A Branch with a copy of the messages, the same tools, models and hooks, and no run or name of the other.
 
     The copies have ids of their own, so what names a message by its id, in the messages or in the metadata,
     is written again to name the copy.

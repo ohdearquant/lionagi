@@ -27,7 +27,6 @@ from itertools import takewhile
 from typing import TYPE_CHECKING, Any
 
 from lionagi._errors import ExecutionError, InputTokenCapError, RequestRefusedError
-from lionagi.protocols.generic import Log
 from lionagi.protocols.messages import (
     AssistantResponse,
     AssistantResponseContent,
@@ -76,7 +75,6 @@ __all__ = (
     "inside",
     "joined",
     "lent",
-    "log",
     "opening",
     "store_of",
     "working",
@@ -271,7 +269,6 @@ class Watched:
         self.run: Run | None = None
         self._branch, self._model = branch, model
         self.admission: Admission | None = None
-        self.called = False
         self.error: Exception | None = None
         self.latency_ms: float | None = None
         self.envelope: dict[str, Any] = {}
@@ -317,7 +314,6 @@ class Watched:
             raise RequestRefusedError(said)
 
     async def _call(self, messages: list[Message]) -> Any:
-        self.called = True
         started = time.monotonic()
         before = len(self._reported())
         try:
@@ -418,18 +414,9 @@ async def opening(
     )
 
 
-def failed(
-    branch: Branch,
-    model: Any,
-    run: Run | None,
-    backend: Watched,
-    notices: Notices,
-    error: BaseException,
-) -> bool:
+def failed(backend: Watched, notices: Notices, error: BaseException) -> bool:
     """Tells of what ended a run, and says whether the model's call failed rather than something of ours."""
     refused = error is backend.error or isinstance(error, ReplyError)
-    if backend.called:
-        log(branch, model, run, backend)
     notices.after(
         "failed" if refused else "error",
         error=error,
@@ -449,9 +436,12 @@ def over_tokens(run: Run | None, error: BaseException) -> dict[str, Any] | None:
 
 
 def call_failed(error: BaseException, over: dict[str, Any] | None) -> ExecutionError:
-    """What a program is raised for a model's call that failed. `over` is what `over_tokens` says of the error."""
+    """What a program is raised for a model's call that failed. `over` is what `over_tokens` says of the error.
+    `details["status"]` is the HTTP status a server refused it with."""
     kind = ExecutionError if over is None else InputTokenCapError
-    return kind(f"API call failed: {error}", details=over)
+    status = getattr(error, "status", None)
+    details = {"status": status} if over is None and isinstance(status, int) else over
+    return kind(f"API call failed: {error}", details=details)
 
 
 async def chat(
@@ -502,7 +492,7 @@ async def chat(
             )
         except BaseException as error:
             ran = opened[0] if opened else None
-            if failed(branch, model, ran, backend, notices, error):
+            if failed(backend, notices, error):
                 raise call_failed(error, over_tokens(ran, error)) from error
             raise
         finally:
@@ -511,7 +501,6 @@ async def chat(
         if isinstance(run.outcome, Stopped):
             return None
         notices.after("completed", latency_ms=backend.latency_ms, tokens=backend.tokens)
-        log(branch, model, run, backend)
         branch._earlier.appendleft(held(run))
         answer = answer_of(branch, run.id, backend, run.output)
         if record:
@@ -618,14 +607,6 @@ def held(run: Run) -> Held:
     """The conversation it began with, and of a chat the answer too."""
     said = takewhile(lambda e: e.kind is not Kind.SYSTEM, run.record.entries)
     return Held(run.id, tuple((e.kind, e.content, e.meta.get("messages")) for e in said))
-
-
-def log(branch: Branch, model: Any, run: Run, backend: Watched) -> None:
-    """One log per model call: what the backend reported of it and the ids that lead to what was sent."""
-    names = {"provider": getattr(model, "provider", None), "model": getattr(model, "model", None)}
-    branch._log_manager.log(
-        Log(content={**names, **backend.envelope, "run": run.id, "call": run.last_call})
-    )
 
 
 def answer_of(branch: Branch, run: str, backend: Watched, text: str) -> AssistantResponse:

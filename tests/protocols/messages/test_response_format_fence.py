@@ -10,7 +10,7 @@ import pytest
 import yaml
 from pydantic import BaseModel
 
-from lionagi.operations.schema.json_structure import JsonStructure
+from lionagi.operations.schema import JsonStructure
 from lionagi.protocols.messages.instruction import InstructionContent
 
 

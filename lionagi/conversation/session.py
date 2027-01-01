@@ -31,8 +31,7 @@ from .branch import Branch, run_store
 if TYPE_CHECKING:
     from pandas import DataFrame
 
-    from lionagi.operations.flow import FlowEvent
-    from lionagi.operations.node import Operation
+    from lionagi.operations.node import FlowEvent, Operation
     from lionagi.protocols.action.lion_tool import LionTool
     from lionagi.protocols.action.tool import FuncTool
     from lionagi.protocols.flow_requests import SpawnRequest
@@ -252,7 +251,7 @@ class Session(Element):
         return default
 
     def remove_branch(self, branch: ID.Ref) -> None:
-        """Lets a Branch go, with its messages, its logs, its memory and the store its runs are in, and without
+        """Lets a Branch go, with its messages, its memory and the store its runs are in, and without
         the Session's hooks. It may join another Session."""
         uid = ID.get_id(branch)
         if uid not in self._branches:
@@ -277,9 +276,7 @@ class Session(Element):
     async def asplit(self, branch: ID.Ref) -> Branch:
         """`split`, while no other task changes the Branches or the messages."""
         async with self._lock:
-            clone = await self.get_branch(branch).aclone(sender=self.id)
-            self.include_branches(clone)
-            return clone
+            return self.split(branch)
 
     def change_default_branch(self, branch: ID.Ref) -> None:
         self.default_branch = self.get_branch(branch)
@@ -352,7 +349,7 @@ class Session(Element):
         The flow is a run in `store` and each operation a step of it. What a clone says is told to no
         `on_turn`; its runs are in the store. The flow stops when the store raises a `StoreError`.
         """
-        from ._flow import Flow
+        from lionagi.operations.flow import Flow
 
         return await Flow(
             self,
@@ -379,7 +376,7 @@ class Session(Element):
     ) -> AsyncGenerator[FlowEvent, None]:
         """A reactive `flow`, as an event for each operation when it is over. The flow does not wait for the
         program that reads them. Closing this before the end cancels it."""
-        from ._flow import Flow, streamed
+        from lionagi.operations.flow import Flow, streamed
 
         return streamed(
             lambda heard: Flow(

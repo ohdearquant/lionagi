@@ -3,7 +3,7 @@
 
 """lionagi 2.0 has no ``Pile`` and no ``Progression`` (ADR-0162, Amendment 2).
 
-A graph keeps its nodes and edges in dicts by id, a logger keeps a tuple, and a
+A graph keeps its nodes and edges in dicts by id, and a
 conversation keeps tuples; the two classes stay in lionagi 1.x.
 """
 

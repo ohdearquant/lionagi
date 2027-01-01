@@ -60,7 +60,9 @@ async def test_communicate_asks_and_returns_what_1x_does(asked, answers, returne
 
 async def test_an_answer_that_never_has_the_form_is_an_error_and_stays():
     made = New(*[PROSE] * 5)
-    with pytest.raises(ValueError, match="^Failed to parse model response into .*no answer"):
+    with pytest.raises(
+        ValueError, match="^Failed to parse model response into .*no answer.*Received"
+    ):
         await made.branch.communicate("one", response_format=Cat, num_parse_retries=1)
     assert len(made.sent) == 3  # as in 1.x: the answer, and two to repair it
     assert kept(made.branch)[1:] == [("AssistantResponse", PROSE)] * 3
@@ -73,15 +75,6 @@ async def test_the_messages_may_be_cleared_first():
 
     _, sent, messages = await as_in_1x(ask, "first", "second", system="You count.")
     assert "first" not in str(sent[1]) and len(messages) == 3
-
-
-@pytest.mark.parametrize("name", ["request_model", "operative_model", "imodel"])
-async def test_an_argument_1x_removed_is_refused_as_1x_does(name):
-    async def ask(branch):
-        return await branch.communicate("one", **{name: Cat})
-
-    got, sent, messages = await as_in_1x(ask, "an answer")
-    assert name in got and "Error" in got and sent == messages == []
 
 
 @pytest.mark.parametrize(
@@ -102,15 +95,6 @@ async def test_parse_asks_and_returns_what_1x_does(text, answers, how, returned)
     assert got == returned and messages == [] and bool(sent) == bool(answers)
 
 
-async def test_interpret_asks_and_returns_what_1x_does():
-    async def ask(branch):
-        return await branch.interpret("do it", domain="law", style="plain", sample_writing="So.")
-
-    got, sent, messages = await as_in_1x(ask, "a clearer one", system="You count.")
-    assert got == "a clearer one" and len(messages) == 1
-    assert "Domain hint: law. Desired style: plain. Sample writing: So." in str(sent[0])
-
-
 async def test_the_options_of_an_operation_reach_the_request(monkeypatch):
     asked = []
 
@@ -120,10 +104,9 @@ async def test_the_options_of_an_operation_reach_the_request(monkeypatch):
 
     monkeypatch.setattr(iModel, "backend", backend)
     b = Branch(chat_model="openai/m")
-    await b.interpret("do it")
-    await b.interpret("do it", temperature=0.7)
+    await b.chat("one", temperature=0.7)
     await b.communicate("one", seed=3)
-    assert asked == [{"temperature": 0.1}, {"temperature": 0.7}, {"seed": 3}]
+    assert asked == [{"temperature": 0.7}, {"seed": 3}]
 
 
 async def test_an_instruction_keeps_what_it_holds():
@@ -160,9 +143,8 @@ async def test_an_instruction_asked_twice_at_once_is_changed_when_its_turn_comes
 
 
 async def test_an_operation_may_be_given_its_model():
-    b, other = Branch(chat_model=echo), New(PROSE, "clearer")
+    b, other = Branch(chat_model=echo), New(PROSE)
     assert await b.communicate("one", chat_model=other) == PROSE
-    assert await b.interpret("do it", interpret_model=other) == "clearer"
     repairs = New(JSON)
     got = await b.communicate("one", response_format=Cat, parse_model=repairs)
     assert dumped(got) == TOM
@@ -175,19 +157,16 @@ async def test_an_operation_may_be_given_its_model():
         ("chat", "imodel"),
         ("communicate", "chat_model"),
         ("communicate", "parse_model"),
-        ("interpret", "interpret_model"),
         ("operate", "chat_model"),
         ("operate", "parse_model"),
-        ("ReAct", "interpret_model"),
         ("ReAct", "analysis_model"),
     ],
 )
 async def test_a_model_given_by_name_is_found_before_anything_is_asked(name, argument):
     made = New()
-    asked = {"text" if name == "interpret" else "instruction": "one"}
     for given in ("nobody/x", {"provider": "nobody", "model": "x"}):
         with pytest.raises(CatalogError, match="nobody"):
-            await getattr(made.branch, name)(**asked, **{argument: given})
+            await getattr(made.branch, name)(instruction="one", **{argument: given})
     assert made.sent == [] and len(made.branch.messages) == 0
 
 
@@ -396,7 +375,6 @@ async def test_what_is_not_recorded_is_not_told():
     told = []
     b = Branch(chat_model=echo, on_turn=told.append)
     await b.chat("one")
-    await b.interpret("two")
     await b.parse(JSON, response_format=Cat)
     assert told == []
     # nor is the callback a clone's, or saved

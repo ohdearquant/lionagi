@@ -55,7 +55,6 @@ _LAZY_MAP: dict[str, tuple[str, str | None]] = {
     # ._utils
     "coerce_created_at": ("_utils", "coerce_created_at"),
     "copy": ("_utils", "copy"),
-    "create_path": ("_utils", "create_path"),
     "import_module": ("_utils", "import_module"),
     "is_import_installed": ("_utils", "is_import_installed"),
     "is_pydantic_model_class": ("_utils", "is_pydantic_model_class"),
@@ -98,7 +97,6 @@ __all__ = (
     "to_list",
     "coerce_created_at",
     "copy",
-    "create_path",
     "import_module",
     "is_import_installed",
     "is_pydantic_model_class",

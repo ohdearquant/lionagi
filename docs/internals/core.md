@@ -9,7 +9,7 @@ path. Inline comments stay short; the full contract lives here.
 **`node.py`** and **`builder.py`** (ADR-0164) — an `Operation` says itself what it waits for, in `depends_on`, and a `Builder`
 is a list of them. What a flow needs is in fields, and `metadata` is the program's own.
 
-**`lionagi/conversation/_flow.py`** (ADR-0164) — the one implementation behind `Session.flow` and `Session.flow_stream`. Every
+**`flow.py`** (ADR-0164) — the one implementation behind `Session.flow` and `Session.flow_stream`. Every
 operation is a task of its own. It waits for those it depends on, decides whether it runs, takes the turn of its Branch and
 then a place among `max_concurrent`, and runs as a step of the flow's record.
 
@@ -34,7 +34,7 @@ traces back to. One that `when` skipped has no response.
 The reasons in `dropped_spawns` are `builder_error`, `null_child`, `duplicate`, `max_spawn_exceeded`, `inherit_context`,
 `depends_on` and `branch`.
 
-**`_answer.py`** — the class an answer is read into: `request_class` is what a
+**`_forms.py`** — the class an answer is read into: `request_class` is what a
 model is asked for, `response_class` adds what is filled in afterwards. The same
 form with the same added fields gives the same class, so never mutate one. The
 key holds the classes themselves, so two of one name and shape stay apart, and an
@@ -117,14 +117,9 @@ declare the same tool name (ADR-0088 D6) — a hard error, not a miss.
 
 ### Collections are Python's own types
 
-A DataLogger keeps its
-logs in a dict by id and gives them as a tuple, and a Branch and a Session give
-tuples (ADR-0162, Amendment 2). A loop over a dict that is changed meanwhile
-raises the dict's own `RuntimeError`, so no item is passed over without a
-word. The DataLogger guards every change of its pending logs with a threading
-lock, and `alog` waits on a `Lock` of `lionagi.ln.concurrency`, which stays with
-no event loop. `DataLogger.logs` takes no lock and relies on the GIL, so a
-free-threaded build of Python is not supported there.
+A Branch and a Session give tuples (ADR-0162, Amendment 2). A loop over a dict
+that is changed meanwhile raises the dict's own `RuntimeError`, so no item is
+passed over without a word.
 
 ### Message render-cache safety
 
@@ -138,6 +133,12 @@ cached. An untracked-mutable object can mutate without bumping the tracked
 revision (that's the whole reason the render cache must bypass for it), so a
 cached *unsafe* verdict has no revision to reliably invalidate on; recomputing
 it every call is the only way to keep it honest.
+
+The chat compiler keeps the turn it makes of a stored message in the same cache,
+so a long conversation renders each message once and not once per call. The id of
+the message is part of the key, because a shallow copy shares the cache. A
+message the compile changes, such as an instruction that takes the results before
+it, is a copy and its turn is made anew.
 
 The chat compiler keeps one YAML sequence entry on each action response. The
 merged instruction and the separate prompt-cache result block use the same
@@ -158,16 +159,6 @@ nested-but-safe input cannot raise `RecursionError`, and it fails safe
 (returns `True` without raising) for a self-referential (cyclic) container or
 once traversal exceeds a bounded depth, since neither can be proven safe to
 cache.
-
-### DataLogger row serialization
-
-`DataLogger.dump`/`adump` write JSONL and CSV without a pandas dependency, via
-`_serialize_records` in `generic/log.py`. JSONL is one compact JSON object
-per line, newline-terminated. CSV writes a header of every key seen across all
-rows, in first-appearance order; rows missing a key render that cell empty.
-Row values come from `to_dict(mode="json")`, lionagi's canonical JSON encoding
-(ISO datetimes, shortest round-trippable floats), which is value-equal and
-round-trippable via `Element.from_dict`.
 
 ### Plugin-shadow diagnostics of a Branch's tools
 

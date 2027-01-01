@@ -9,7 +9,6 @@ import pytest
 
 from lionagi.operations.node import Operation
 from lionagi.protocols.generic.element import ID, Element
-from lionagi.protocols.generic.log import Log
 from lionagi.protocols.ids import canonical_id, to_uuid
 
 
@@ -80,12 +79,6 @@ class TestCanonicalIdUtility:
         assert isinstance(result, UUID)
         assert result.version == 4
 
-    def test_log_canonical_id(self):
-        log = Log(content={"test": "data"})
-        result = canonical_id(log)
-        assert isinstance(result, UUID)
-        assert result.version == 4
-
     def test_raw_uuid_canonical_id(self):
         original_uuid = uuid4()
         result = canonical_id(original_uuid)
@@ -117,7 +110,7 @@ class TestCanonicalIdUtility:
         assert str(result) == str(mock.id)
 
     def test_roundtrip_consistency(self):
-        elements = [Element(), Operation(operation="chat"), Log(content={"test": "value"})]
+        elements = [Element(), Operation(operation="chat")]
 
         for element in elements:
             canonical = canonical_id(element)

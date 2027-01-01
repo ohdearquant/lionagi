@@ -5,7 +5,7 @@
 - **Implementation-status**: partial: steps 2 and 3 of D8 are done. `Messages` replaces `MessageManager` and the tools of a
   Branch stand alone without `ActionManager` (D3); `FunctionCalling` is a record and `Event` leaves (D3, D4); the messages
   between Branches leave (D5); `Pile` and `Progression` leave (D2, Amendment 2); what Python 3.11 has is used from
-  Python (Amendment 3)
+  Python (Amendment 3); the logs of a Branch leave (Amendment 4)
 - **Area**: core-data-model
 - **Date**: 2026-12-27
 - **Relations**: amends [ADR-0145](ADR-0145-lionagi-2-0-0-compatibility.md) D1 and
@@ -68,7 +68,7 @@ and so does one that nothing in lionagi calls now that `Pile` is gone.
   `maybe_await` and the two exception groups are `asyncio`'s, Python's, or one line.
 - `asyncio.TaskGroup` does not take the place of `TaskGroup`. On Python 3.11 and 3.12 a failure in it leaves its host counted as
   cancelled, and a timeout around it no longer knows its own cancellation. It also goes on when one of its tasks is cancelled by
-  itself. `asyncio.Lock` and `asyncio.Semaphore` stay with the first event loop that waited on them, and a `DataLogger` outlives one.
+  itself. `asyncio.Lock` and `asyncio.Semaphore` stay with the first event loop that waited on them, and a `Session` outlives one.
 - `compute_hash`, `hash_file`, `HashAlgorithm` and `MAX_HASH_INPUT_BYTES` leave for `hashlib`, whose `file_digest` is new in 3.11.
   The hashes recorded for trusted plugins stay the same.
 - `async_synchronized`, `union_members`, `is_union_type`, and the filters of `lionagi.ln.types` with `Spec.q`, leave.
@@ -81,6 +81,37 @@ Required checks, besides D6's:
 - A plugin trusted before the change is trusted after it.
 - A flow that is cancelled, paused, or stopped by its deadline ends as before. (ADR-0159 Amendment 13: a flow has no deadline
   of its own.)
+
+## Amendment 4 (2026-12-31): the logs leave, and what was left beside them
+
+This changes the row of `lionagi.protocols.generic` in D2, by D1's rule. The store of a Branch (ADR-0157) records each call of
+a model: the model, its input tokens, cost, time, and its error. The answer holds what the provider said of the reply, its usage
+among it. A `Log` held both a second time, in memory, for the last 50 calls.
+The maintainer decided on 2026-12-31 that the record of runs takes its place.
+
+- `Log`, `DataLogger` and `DataLoggerConfig` leave, with `lionagi/protocols/generic/log.py`. So do `logs`, `dump_logs` and
+  `adump_logs` of a Branch, its arguments `logs` and `log_config`, `async with branch`, which only wrote the logs, `include_logs`
+  and `include_log_config` of `to_dict`, and the settings that begin with `LOG_`. An argument that left is refused by its name.
+- What takes their place: `store.runs()` and `store.calls(run)` of the two stores of the package, `metadata["model_response"]` of an
+  answer, and the messages for the tool calls. A store of the program's own need not have `runs` or `calls`: they are for reading.
+- A Branch that 1.x saved loads, and the logs saved with it are left out. This replaces "and logs" in the second required check
+  below. A `Log` or a `DataLogger` saved by itself is not read.
+- `create_path` leaves, with the check of its paths. Only `dump_logs` called it.
+- `use_lion_system_message` and the prompt it added leave. The maintainer found no effect that is worth its length. A Branch
+  has the system message that the program gives, and no other.
+- `lionagi.session` leaves. `LoopControl`, `LoopDirective` and `LoopBreak`, the last names in it, are in
+  `lionagi.conversation`, and `Branch.control` also takes a directive by its word.
+- `lionagi.testing` keeps what scripts a model: `TestBranch`, `scripted_imodel`, the script and its entries, the environment
+  functions, and three fixtures. The helpers, the loader and the sample data leave: they test nothing of lionagi's, and Python
+  or pytest has an equal for each. This changes the groups that
+  [ADR-0052](ADR-0052-supported-validation-and-testing-surfaces.md) D4 lists.
+
+Required checks:
+
+- Each name has a row in the guide, and 1.x warns of it before the final 2.0.0.
+- A Branch saved by 1.x with logs loads, keeps its messages in order, and writes no logs.
+- For a model that answers and for one that fails, `store.calls(run)` gives one row each, with the status, and the error of the second.
+- Each argument that left is refused by its name.
 
 ## Context
 
@@ -140,7 +171,7 @@ A helper stays when lionagi calls it. Everything else leaves.
 
 ### D2: the classes that stay, and the collections
 
-**Answered: form A, by Amendment 2.** [ADR-0164](ADR-0164-a-flow-without-a-graph-class.md) D4 proposes that the row of
+**Answered: form A, by Amendment 2.** The logs leave (Amendment 4). [ADR-0164](ADR-0164-a-flow-without-a-graph-class.md) D4 proposes that the row of
 `lionagi.protocols.graph` leaves.
 
 These stay at the path the migration guide gives. A second move would cost each program another edit and give it nothing.
@@ -148,7 +179,7 @@ These stay at the path the migration guide gives. A second move would cost each 
 | Path | Names |
 | --- | --- |
 | `lionagi.protocols.messages` | `Message`, `RoledMessage`, `System`, `Instruction`, `AssistantResponse`, `ActionRequest`, `ActionResponse`, `MessageContent` and the contents of each, `MessageRole`, `SenderRecipient`, `MESSAGE_FIELDS`, `validate_image_url` |
-| `lionagi.protocols.generic` | `Element`, `ID`, `Log`, `DataLogger`, `DataLoggerConfig`, `EventStatus`, `Execution` |
+| `lionagi.protocols.generic` | `Element`, `ID`, `EventStatus`, `Execution`; `Log`, `DataLogger` and `DataLoggerConfig` leave (Amendment 4) |
 | `lionagi.protocols.graph` | `Node`, `Edge`, `EdgeCondition`, `Graph` |
 | `lionagi.protocols.action` | `Tool`, `LionTool`, `MCPSecurityConfig`, `ActionGovernanceDeniedError` |
 | `lionagi.protocols` | `ContextProvider`, `ContextProviderRegistry`, `ProviderReport`, `MemoryStore`, `InMemoryStore`, `MemoryItem`, `MemoryQuery`, `SpawnRequest`, `EscalationRequest` |

@@ -2,59 +2,82 @@
   "package_exports": {
     "lionagi/operations/__init__.py": [
       "from .builder import Builder",
-      "from .flow import FlowEvent",
-      "from .node import BranchOperations, Operation",
+      "from .node import BranchOperations, FlowEvent, Operation",
       "__all__ = (\"BranchOperations\", \"Builder\", \"FlowEvent\", \"Operation\")"
     ],
-    "lionagi/operations/_answer.py": [
-      "__all__ = (\n    \"MayReason\",\n    \"acted_class\",\n    \"declared\",\n    \"filled\",\n    \"form_class\",\n    \"keyed_class\",\n    \"request_class\",\n    \"response_class\",\n)"
+    "lionagi/operations/_answering.py": [
+      "__all__ = (\"Answer\", \"Calls\", \"answer_in\", \"kept_as\")"
     ],
     "lionagi/operations/_asking.py": [
-      "__all__ = (\"ask\", \"form_of\", \"parse_error\", \"reader\", \"turns_of\", \"unparsed\")"
+      "__all__ = (\"Request\", \"ask\", \"form_of\", \"parsed\", \"reader\", \"request_of\", \"turn\", \"unparsed\")"
+    ],
+    "lionagi/operations/_forms.py": [
+      "__all__ = (\n    \"MayReason\",\n    \"acted_class\",\n    \"declared\",\n    \"filled\",\n    \"form_class\",\n    \"keyed_class\",\n    \"request_class\",\n    \"response_class\",\n)"
+    ],
+    "lionagi/operations/_guards.py": [
+      "__all__ = (\"refuse_operable\", \"refuse_removed\", \"refuse_schema\")"
     ],
     "lionagi/operations/_matching.py": [
-      "__all__ = (\"read_fields\",)"
+      "__all__ = (\"in_form\", \"matching\", \"read_fields\")"
     ],
     "lionagi/operations/_unrecorded.py": [
       "__all__ = (\"unrecorded\", \"unrecorded_in\")"
     ],
+    "lionagi/operations/act.py": [
+      "__all__ = (\"act\",)"
+    ],
     "lionagi/operations/builder.py": [
       "__all__ = (\"Builder\",)"
+    ],
+    "lionagi/operations/communicate.py": [
+      "__all__ = (\"communicate\",)"
     ],
     "lionagi/operations/fields.py": [
       "__all__ = (\n    \"ActionRequestModel\",\n    \"ActionResponseModel\",\n    \"Instruct\",\n    \"Reason\",\n)"
     ],
     "lionagi/operations/flow.py": [
-      "__all__ = (\"FlowEvent\",)"
+      "__all__ = (\"Flow\", \"FlowEvent\", \"streamed\")"
     ],
     "lionagi/operations/node.py": [
-      "__all__ = (\"BranchOperations\", \"Operation\")"
+      "__all__ = (\"BranchOperations\", \"FlowEvent\", \"Operation\")"
     ],
-    "lionagi/operations/parse/__init__.py": [
-      "from ..types import (\n    ExtractionError,\n    ParseError,\n    ParseFailureKind,\n    SchemaRejectedError,\n    UnparsedResponse,\n)",
-      "__all__ = (\n    \"ExtractionError\",\n    \"ParseError\",\n    \"ParseFailureKind\",\n    \"SchemaRejectedError\",\n    \"UnparsedResponse\",\n)"
+    "lionagi/operations/operate.py": [
+      "__all__ = (\"operate\",)"
     ],
-    "lionagi/operations/schema/__init__.py": [
-      "from .json_structure import JsonStructure",
+    "lionagi/operations/parse.py": [
+      "__all__ = (\n    \"ExtractionError\",\n    \"ParseError\",\n    \"SchemaRejectedError\",\n    \"UnparsedResponse\",\n    \"parse\",\n)"
+    ],
+    "lionagi/operations/react.py": [
+      "__all__ = (\"Analysis\", \"ReAct\", \"ReActAnalysis\", \"ReActStream\")"
+    ],
+    "lionagi/operations/run.py": [
+      "__all__ = (\"run\",)"
+    ],
+    "lionagi/operations/schema.py": [
       "__all__ = (\"JsonStructure\",)"
     ],
-    "lionagi/operations/schema/json_structure.py": [
-      "__all__ = (\"JsonStructure\",)"
+    "lionagi/operations/types.py": [
+      "__all__ = (\n    \"ExtractionError\",\n    \"HandleValidation\",\n    \"ParseError\",\n    \"ParseFailureKind\",\n    \"SchemaRejectedError\",\n    \"UnparsedResponse\",\n)"
     ]
   },
   "public_definitions": {
-    "lionagi/operations/ReAct/ReAct.py": [
-      "ReAct",
-      "ReActStream",
-      "ReAct_v1",
-      "handle_field_models",
-      "prepare_react_kw"
+    "lionagi/operations/_answering.py": [
+      "Answer",
+      "Calls",
+      "answer_in",
+      "kept_as"
     ],
-    "lionagi/operations/ReAct/utils.py": [
-      "Analysis",
-      "ReActAnalysis"
+    "lionagi/operations/_asking.py": [
+      "Request",
+      "ask",
+      "form_of",
+      "parsed",
+      "reader",
+      "request_of",
+      "turn",
+      "unparsed"
     ],
-    "lionagi/operations/_answer.py": [
+    "lionagi/operations/_forms.py": [
       "MayReason",
       "acted_class",
       "declared",
@@ -64,40 +87,28 @@
       "request_class",
       "response_class"
     ],
-    "lionagi/operations/_asking.py": [
-      "ask",
-      "form_of",
-      "parse_error",
-      "reader",
-      "turns_of",
-      "unparsed"
-    ],
-    "lionagi/operations/_defaults.py": [
-      "get_default_action_call",
-      "get_default_parse_call",
-      "make_parse_param"
-    ],
     "lionagi/operations/_guards.py": [
       "refuse_operable",
-      "reject_removed_kwargs"
+      "refuse_removed",
+      "refuse_schema"
     ],
     "lionagi/operations/_matching.py": [
+      "in_form",
+      "matching",
       "read_fields"
     ],
     "lionagi/operations/_unrecorded.py": [
       "unrecorded",
       "unrecorded_in"
     ],
-    "lionagi/operations/act/act.py": [
-      "act",
-      "prepare_act_kw"
+    "lionagi/operations/act.py": [
+      "act"
     ],
     "lionagi/operations/builder.py": [
       "Builder"
     ],
-    "lionagi/operations/communicate/communicate.py": [
-      "communicate",
-      "prepare_communicate_kw"
+    "lionagi/operations/communicate.py": [
+      "communicate"
     ],
     "lionagi/operations/fields.py": [
       "ActionRequestModel",
@@ -106,35 +117,36 @@
       "Reason"
     ],
     "lionagi/operations/flow.py": [
-      "FlowEvent"
-    ],
-    "lionagi/operations/interpret/interpret.py": [
-      "interpret",
-      "prepare_interpret_kw"
+      "Flow",
+      "streamed"
     ],
     "lionagi/operations/node.py": [
+      "FlowEvent",
       "Operation"
     ],
-    "lionagi/operations/operate/operate.py": [
-      "operate",
-      "prepare_operate_kw"
+    "lionagi/operations/operate.py": [
+      "operate"
     ],
-    "lionagi/operations/parse/parse.py": [
-      "parse",
-      "prepare_parse_kws"
+    "lionagi/operations/parse.py": [
+      "parse"
     ],
-    "lionagi/operations/schema/json_structure.py": [
+    "lionagi/operations/react.py": [
+      "Analysis",
+      "ReAct",
+      "ReActAnalysis",
+      "ReActStream",
+      "intermediate_fields"
+    ],
+    "lionagi/operations/run.py": [
+      "ToolError",
+      "run"
+    ],
+    "lionagi/operations/schema.py": [
       "JsonStructure"
     ],
     "lionagi/operations/types.py": [
-      "ActionParam",
-      "ChatParam",
       "ExtractionError",
-      "InterpretParam",
-      "Middle",
-      "MorphParam",
       "ParseError",
-      "ParseParam",
       "SchemaRejectedError",
       "UnparsedResponse"
     ]

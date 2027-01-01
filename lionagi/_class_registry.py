@@ -12,7 +12,6 @@ from lionagi.ln._utils import load_type_from_string
 # See docs/internals/support-libs.md#_class_registry-_builtin_modules
 _BUILTIN_MODULES = (
     "lionagi.protocols.generic.element",
-    "lionagi.protocols.generic.log",
     "lionagi.protocols.messages.action_request",
     "lionagi.protocols.messages.action_response",
     "lionagi.protocols.messages.assistant_response",

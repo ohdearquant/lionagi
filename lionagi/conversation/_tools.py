@@ -89,11 +89,6 @@ class Tools:
         self.registry[name] = command.tool
         self._commands[name] = command
 
-    def register_tools(self, tools: Any, update: bool = False) -> None:
-        """Adds each in order. One that is refused stops the rest; those before it stay."""
-        for tool in tools if isinstance(tools, list) else [tools]:
-            self.register_tool(tool, update=update)
-
     def command(self, tool: Tool) -> _Command:
         command = self._commands.get(tool.function)
         if command is None or command.tool is not tool:  # a plugin's, made for this call
@@ -201,7 +196,7 @@ class Tools:
         start = time.monotonic()
         error: Any = None
         try:
-            execution.response = await self._call(calling)
+            execution.response = await self._ended(calling)
             execution.status = EventStatus.COMPLETED
         except Exception as e:
             execution.status = EventStatus.FAILED
@@ -271,6 +266,18 @@ class Tools:
         bus.emit("command.requested", **call, args=args)
         bus.emit("command.settled", **call, ok=False, reason=reason, execution="not executed")
 
+    async def _ended(self, calling: FunctionCalling) -> Any:
+        """As `_call`, also when it is cancelled once the tool has ended: what the tool came to is not lost, and the
+        cancel is raised at the next wait."""
+        try:
+            return await self._call(calling)
+        except asyncio.CancelledError as e:
+            if calling._outcome is None or (task := asyncio.current_task()) is None:
+                raise
+            task.uncancel()  # the one that came, and no second
+            task.cancel(*e.args)
+            return calling._outcome()
+
     async def _call(self, calling: FunctionCalling) -> Any:
         """What the tool returned. What it raised, or why it was not run, is raised as 1.x raises it."""
         from ._operation import operation
@@ -313,20 +320,25 @@ class Tools:
             alias=tool.function.lstrip("_") or "call",
             handler=Handler(command.spec, act, command.requires),
         )
+
+        def outcome() -> Any:
+            if _untouched(run, result):  # the tool's own object or exception: the run holds a copy
+                if raised:
+                    raise raised[0]
+                if returned:
+                    return returned[0]
+            if result.ok:
+                return captured(result.value)
+            if result.reason == "invalid":
+                raise RevalidationDeniedError(result.error)
+            if result.reason in ("refused", "privilege"):
+                raise ActionGovernanceDeniedError(result.error)
+            raise RuntimeError(result.error)
+
+        calling._outcome = outcome
         # a call that acted on the world is a row before anything else is done
         await actor.store.flush(run)
-        if _untouched(run, result):  # the tool's own object or exception: the run holds a copy
-            if raised:
-                raise raised[0]
-            if returned:
-                return returned[0]
-        if result.ok:
-            return captured(result.value)
-        if result.reason == "invalid":
-            raise RevalidationDeniedError(result.error)
-        if result.reason in ("refused", "privilege"):
-            raise ActionGovernanceDeniedError(result.error)
-        raise RuntimeError(result.error)
+        return outcome()
 
 
 def _why(error: Any) -> str:

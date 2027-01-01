@@ -236,7 +236,11 @@ def test_native_calls_become_the_answers_text_then_each_call_as_its_command():
 @pytest.mark.parametrize(
     "name",
     [
-        "rm",  # no tool of the profile
+        "unread_arguments",  # what a call that cannot be read is written under
+        "page-fetch",  # no name the parser reads
+        "class",  # nor this, which Python keeps for itself
+        "fs.import",
+        "ech\uff4f",  # Python reads it as echo
         "fs.read",  # an offered command by its own name, where it was offered as fs__read
     ],
 )
@@ -245,6 +249,12 @@ def test_a_native_call_naming_no_offered_tool_is_one_the_runtime_refuses_with_th
     p = parse(native_calls_text("", calls, {"fs__read": "fs.read", "echo": "echo"}))
     (la,) = p.lacts
     assert la.name == "unoffered_tool" and la.args == {"name": name, "arguments": '{"path": "/"}'}
+
+
+def test_a_native_call_of_a_name_the_model_made_up_is_written_under_that_name():
+    calls = [{"id": "c1", "function": {"name": "rm", "arguments": '{"path": "/"}'}}]
+    (la,) = parse(native_calls_text("", calls, {"fs__read": "fs.read"})).lacts
+    assert (la.name, la.args) == ("rm", {"path": "/"})
 
 
 @pytest.mark.parametrize(

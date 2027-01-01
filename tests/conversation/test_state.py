@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from lionagi.conversation import LoopDirective
 from lionagi.conversation._budget import TokenBudget, context_window
 from lionagi.conversation._messages import _instruction_of
 from lionagi.conversation.branch import Branch
@@ -16,7 +17,6 @@ from lionagi.protocols.generic import Element
 from lionagi.protocols.memory import InMemoryStore
 from lionagi.protocols.messages import AssistantResponse
 from lionagi.runtime.record import IMAGE_TOKENS
-from lionagi.session.control import LoopDirective
 
 from ._programs import IMAGE, New, of_1x
 
@@ -40,15 +40,20 @@ class Search(LionTool):
 def test_every_name_of_the_1x_branch_is_here_or_known_to_be_missing():
     new = {name for name in dir(Branch) if not name.startswith("_")} - set(dir(Element))
     assert {*of_1x("said_by_1x")["Branch"]} - new == {
+        "aclone",
         "acts",
+        "adump_logs",
         "attach_hook_bus",
         "authorize",
         "capabilities",
         "connect",
         "drain_signals",
+        "dump_logs",
         "emit",
         "emit_and_log",
         "grant_capabilities",
+        "interpret",
+        "logs",
         "on_message_added",
         "revoke_capabilities",
     }
@@ -96,13 +101,13 @@ def test_a_directive_is_read_once_and_the_last_one_stands():
 # how much of the model's window is taken
 
 
-def test_a_budget_counts_what_1x_counts():
+def test_a_budget_counts_the_messages():
     branch = New(system="Be brief.").branch
     branch.msgs.add(_instruction_of(instruction="one two three", sender="user", recipient="user"))
     branch.msgs.add(
         AssistantResponse(content={"assistant_response": "four"}, sender="user", recipient="user")
     )
-    assert (branch.token_budget.used, branch.token_budget.limit) == (68, 128_000)
+    assert (branch.token_budget.used, branch.token_budget.limit) == (66, 128_000)
 
 
 def test_a_budget_leaves_out_what_the_view_hides():
@@ -161,7 +166,7 @@ def test_a_ceiling_given_is_the_window():
     assert context_window(lambda view: "") == 128_000
 
 
-# the messages as a table, the logs as files
+# the messages as a table
 
 
 def test_the_messages_as_a_table():
@@ -173,39 +178,16 @@ def test_the_messages_as_a_table():
     assert len(branch.to_df(progression=[said.id])) == 1
 
 
-async def test_the_logs_are_written(tmp_path):
-    branch = New("an answer", "another").branch
-    await branch.chat("one")
-    branch.dump_logs(clear=False, persist_path=tmp_path / "a.json")
-    branch.dump_logs(clear=False, persist_path=str(tmp_path / "c.json"))
-    await branch.adump_logs(clear=False, persist_path=str(tmp_path / "d.json"))
-    await branch.adump_logs(persist_path=tmp_path / "b.json")
-    assert len(branch.logs) == 0
-    written = {(tmp_path / f"{name}.json").read_text() for name in "abcd"}
-    assert len(written) == 1 and written != {""}
-
-
-async def test_logs_are_written_at_the_end_of_a_with(tmp_path):
-    config = {"persist_dir": str(tmp_path), "auto_save_on_exit": False}
-    async with New("an answer", log_config=config).branch as branch:
-        await branch.chat("one")
-    assert len(branch.logs) == 0 and any(p.is_file() for p in tmp_path.rglob("*"))
-    async with New("an answer").branch as branch:
-        await branch.chat("one")
-    assert len(branch.logs) == 1
-
-
 # the models by name
 
 
 async def test_the_models_of_a_branch():
     chat, other = iModel(model="openai/m"), iModel(model="openai/n")
     branch = Branch(chat_model=chat)
-    assert branch.mdls.registry == {"chat": chat, "parse": chat}
+    assert branch.chat_model is branch.parse_model is chat
     branch.mdls.register_imodel("judge", other)
     branch.parse_model = other
-    assert branch.mdls.registry == {"chat": chat, "parse": other, "judge": other}
-    await branch.mdls.shutdown()
+    assert branch.mdls._held == {"chat": chat, "parse": other, "judge": other}
     assert json.dumps(branch.mdls.described())
     with pytest.raises(TypeError, match="a model is an iModel"):
         branch.mdls.register_imodel("judge", 3)

@@ -113,7 +113,7 @@ async def test_operation_invoke_chat(monkeypatch: pytest.MonkeyPatch):
 
     clock = iter((100.0, 100.25, 100.25))
     monkeypatch.setattr(
-        "lionagi.conversation._flow.time", SimpleNamespace(monotonic=lambda: next(clock))
+        "lionagi.operations.flow.time", SimpleNamespace(monotonic=lambda: next(clock))
     )
     await session.flow([op])
 
@@ -179,7 +179,6 @@ async def test_operation_invoke_all_operations(monkeypatch: pytest.MonkeyPatch):
         ("ReAct", {"react": "result"}),
         ("select", "selected_option"),
         ("translate", "translated_text"),
-        ("interpret", {"interpretation": "complete"}),
         ("act", {"action": "taken"}),
     ]
     session = Session()

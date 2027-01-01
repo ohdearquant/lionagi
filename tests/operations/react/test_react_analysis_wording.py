@@ -14,7 +14,7 @@ import json
 
 import pytest
 
-from lionagi.operations.ReAct.utils import ReActAnalysis
+from lionagi.operations.react import ReActAnalysis
 from lionagi.testing import TestBranch
 
 from ._tool_trace import said

@@ -14,24 +14,14 @@ import asyncio
 import pytest
 
 from lionagi import Branch, Session
-from lionagi.operations.act.act import _get_default_call_params, act
+from lionagi.operations.act import act
 from lionagi.operations.fields import ActionResponseModel
-from lionagi.operations.types import ActionParam
 from lionagi.protocols.messages import ActionRequest, ActionResponse
 
 # Every test that reaches ActionManager.match_tool reaches the plugin registry,
 # which scans `.lionagi` from the git root, the cwd and its parents, and $HOME.
 # Point HOME and cwd at a scratch dir so that scan never reads the real tree.
 pytestmark = pytest.mark.usefixtures("plugin_home")
-
-
-def _action_param(strategy: str = "concurrent", *, suppress_errors: bool = True) -> ActionParam:
-    return ActionParam(
-        action_call_params=_get_default_call_params(),
-        tools=None,
-        strategy=strategy,
-        suppress_errors=suppress_errors,
-    )
 
 
 def _response_outputs(messages) -> list:
@@ -65,7 +55,7 @@ async def test_sequential_strategy_runs_requests_one_at_a_time_in_request_order(
         {"function": "tool_two", "arguments": {}},
     ]
 
-    results = await act(branch, requests, _action_param("sequential"))
+    results = await act(branch, requests, strategy="sequential")
 
     assert events == ["one:start", "one:end", "two:start", "two:end"]
     assert [r.output for r in results] == ["one", "two"]
@@ -78,7 +68,7 @@ async def test_sequential_strategy_runs_requests_one_at_a_time_in_request_order(
 @pytest.mark.asyncio
 async def test_concurrent_suppressed_failure_leaves_other_requests_running():
     """With suppress_errors=True a failing request degrades to a response with
-    output None; its siblings still run and the list keeps request order."""
+    an error as output; its siblings still run and the list keeps request order."""
     branch = Branch()
     ran: list[str] = []
 
@@ -101,9 +91,10 @@ async def test_concurrent_suppressed_failure_leaves_other_requests_running():
         {"function": "ok_two", "arguments": {}},
     ]
 
-    results = await act(branch, requests, _action_param("concurrent", suppress_errors=True))
+    results = await act(branch, requests, strategy="concurrent", suppress_errors=True)
 
-    assert [r.output for r in results] == ["ok_one", None, "ok_two"]
+    assert [results[0].output, results[2].output] == ["ok_one", "ok_two"]
+    assert results[1].output["error"]
     assert sorted(ran) == ["boom", "ok_one", "ok_two"]
 
 
@@ -132,9 +123,10 @@ async def test_sequential_suppressed_failure_leaves_later_requests_running():
         {"function": "ok_two", "arguments": {}},
     ]
 
-    results = await act(branch, requests, _action_param("sequential", suppress_errors=True))
+    results = await act(branch, requests, strategy="sequential", suppress_errors=True)
 
-    assert [r.output for r in results] == ["ok_one", None, "ok_two"]
+    assert [results[0].output, results[2].output] == ["ok_one", "ok_two"]
+    assert results[1].output["error"]
     assert ran == ["ok_one", "boom", "ok_two"]
 
 
@@ -160,7 +152,7 @@ async def test_sequential_unsuppressed_failure_stops_before_later_requests():
     ]
 
     with pytest.raises(RuntimeError, match="tool exploded"):
-        await act(branch, requests, _action_param("sequential", suppress_errors=False))
+        await act(branch, requests, strategy="sequential", suppress_errors=False)
 
     assert ran == ["boom"]
 
@@ -193,7 +185,7 @@ async def test_a_refusal_is_a_response_and_does_not_stop_the_batch(strategy):
         {"function": "mul", "arguments": {"a": 3, "b": 4}},
     ]
 
-    results = await act(branch, requests, _action_param(strategy))
+    results = await act(branch, requests, strategy=strategy)
 
     assert isinstance(results[0], ActionResponseModel)
     assert results[0].output["error"] == "refused: no sums"
@@ -230,7 +222,7 @@ async def test_cancelling_concurrent_batch_cancels_the_in_flight_tool():
         {"function": "instant", "arguments": {}},
     ]
 
-    task = asyncio.create_task(act(branch, requests, _action_param("concurrent")))
+    task = asyncio.create_task(act(branch, requests, strategy="concurrent"))
     await asyncio.wait_for(started.wait(), timeout=5.0)
     task.cancel()
 
@@ -266,7 +258,7 @@ async def test_cancelling_sequential_batch_cancels_the_in_flight_tool():
         {"function": "later", "arguments": {}},
     ]
 
-    task = asyncio.create_task(act(branch, requests, _action_param("sequential")))
+    task = asyncio.create_task(act(branch, requests, strategy="sequential"))
     await asyncio.wait_for(started.wait(), timeout=5.0)
     task.cancel()
 
@@ -295,7 +287,7 @@ async def test_batch_writes_one_request_and_one_response_per_action():
         {"function": "add", "arguments": {"a": 2, "b": 20}},
     ]
 
-    await act(branch, requests, _action_param("sequential"))
+    await act(branch, requests, strategy="sequential")
 
     action_requests = [m for m in branch.messages if isinstance(m, ActionRequest)]
     action_responses = [m for m in branch.messages if isinstance(m, ActionResponse)]

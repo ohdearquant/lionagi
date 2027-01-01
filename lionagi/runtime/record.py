@@ -183,30 +183,30 @@ class Record:
     ) -> Entry:
         """The entry, as it lands. A directive it carries is in `meta` here: the view reads none
         written into an entry's `meta` later."""
-        if alias is not None and alias.startswith(
-            "_"
-        ):  # the record's namespace, present and future names
-            raise ValueError(
-                f"alias {alias!r} starts with _, which the record keeps for its own names"
-            )
-        if alias is not None and alias in self._aliases:
-            raise ValueError(
-                f"alias {alias!r} already names {self.by_seq(self._aliases[alias]).name}"
-            )
-        if (
-            alias is not None and self.get(alias) is not None
-        ):  # not an alias, so a runtime name in use
-            raise ValueError(f"alias {alias!r} is the name of an entry on the record")
         entry = Entry(
             seq=len(self._entries), kind=kind, content=content, alias=alias, turn=turn, meta=meta
         )
+        self.keep(entry)
+        return entry
+
+    def keep(self, entry: Entry) -> None:
+        """Appends an entry somebody made for this record, as it is: its `seq` is the record's next."""
+        if (alias := entry.alias) is not None:
+            if alias.startswith("_"):  # the record's namespace, present and future names
+                raise ValueError(
+                    f"alias {alias!r} starts with _, which the record keeps for its own names"
+                )
+            if alias in self._aliases:
+                raise ValueError(
+                    f"alias {alias!r} already names {self.by_seq(self._aliases[alias]).name}"
+                )
+            if self.get(alias) is not None:  # not an alias, so a runtime name in use
+                raise ValueError(f"alias {alias!r} is the name of an entry on the record")
+            self._aliases[alias] = entry.seq
         self._entries.append(entry)
         self._whole.append(ViewEntry(entry))
-        if "directive" in meta or "consumed" in meta:
+        if "directive" in entry.meta or "consumed" in entry.meta:
             self._carriers.append(entry)
-        if alias is not None:
-            self._aliases[alias] = entry.seq
-        return entry
 
     def by_seq(self, seq: int) -> Entry:
         return self._entries[seq]

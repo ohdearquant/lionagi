@@ -125,8 +125,7 @@ jobs:
         venv = os.path.join(os.environ["GITHUB_WORKSPACE"], ".venv")
         for module in (
             "lionagi",
-            "lionagi.operations.flow",
-            "lionagi.session",
+            "lionagi.operations",
             "lionagi.runtime",
             "lionagi.backends",
             "lionagi.handlers",

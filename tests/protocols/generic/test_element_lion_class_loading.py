@@ -343,7 +343,7 @@ def test_a_name_under_an_allowed_prefix_is_not_looked_for_anywhere_else(outside_
         get_class(f"{_OUTSIDE}.moved_zz.{name}")
 
 
-@pytest.mark.parametrize("short", ["Path", "BaseModel", "UUID"])
+@pytest.mark.parametrize("short", ["BaseModel", "UUID"])
 def test_a_name_does_not_resolve_to_a_type_a_built_in_module_imports(short):
     import importlib
 
