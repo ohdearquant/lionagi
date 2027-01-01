@@ -1,5 +1,7 @@
 """Tests for the reason module."""
 
+import pytest
+
 from lionagi.operations.fields import Reason
 
 
@@ -99,3 +101,22 @@ class TestReason:
         assert model.title is None
         assert model.content is None
         assert model.confidence_score == 0.75
+
+
+@pytest.mark.parametrize(
+    "said, score",
+    [
+        ("just 0.8", 0.8),
+        ("information: 75%", 0.75),
+        ("0.12345", 0.123),
+        (None, None),
+        ("NaN", -1),
+        (float("nan"), -1),
+        ("1+2j", -1),
+        (1 + 2j, -1),
+        ("8 of 10", -1),
+        ("high", -1),
+    ],
+)
+def test_the_confidence_of_a_reason_is_a_number_from_0_to_1_or_minus_1(said, score):
+    assert Reason(confidence_score=said).confidence_score == score

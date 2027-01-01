@@ -169,13 +169,14 @@ class Reason(HashableModel):
         try:
             from lionagi.libs.validate.to_num import to_num
 
-            return to_num(
+            score = to_num(
                 v,
                 upper_bound=1,
                 lower_bound=0,
                 num_type=float,
                 precision=3,
             )
+            return float(score)  # a complex number is refused here
         except Exception:
             return -1
 
