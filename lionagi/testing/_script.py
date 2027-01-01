@@ -43,7 +43,7 @@ def _build_entry(data: dict[str, Any]) -> ResponseEntry:
 
 
 class ScriptModel(BaseModel):
-    """Parsed test script — load via ``from_yaml``, ``from_json``, ``from_responses``, or ``coerce``."""
+    """Parsed test script — load via ``from_json``, ``from_responses``, or ``coerce``."""
 
     model_config = {"extra": "forbid"}
 
@@ -83,10 +83,7 @@ class ScriptModel(BaseModel):
         if isinstance(source, cls):
             return source.model_copy(deep=True)
         if isinstance(source, str | Path):
-            p = Path(source)
-            if p.suffix in {".yaml", ".yml"}:
-                return cls.from_yaml(p)
-            return cls.from_json(p)
+            return cls.from_json(source)
         if isinstance(source, list):
             return cls.from_responses(source)
         if isinstance(source, dict):
@@ -95,20 +92,6 @@ class ScriptModel(BaseModel):
             f"cannot coerce {type(source).__name__} to ScriptModel; "
             "pass a path, dict, list, or ScriptModel instance"
         )
-
-    @classmethod
-    def from_yaml(cls, path: str | Path) -> ScriptModel:
-        """Load a YAML script. It needs PyYAML, which lionagi does not install."""
-        try:
-            import yaml
-        except ModuleNotFoundError as exc:
-            raise ImportError(
-                "a YAML script needs PyYAML: 'pip install pyyaml', or write the script as JSON"
-            ) from exc
-
-        with open(path, encoding="utf-8") as f:
-            data = yaml.safe_load(f)
-        return cls.model_validate(data or {})
 
     @classmethod
     def from_json(cls, path: str | Path) -> ScriptModel:

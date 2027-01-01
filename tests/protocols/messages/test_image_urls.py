@@ -29,6 +29,23 @@ def _sent(url: str, detail: str = "auto") -> list[dict]:
         ("http://169.254.169.254/latest/meta-data/", "SSRF"),
         ("http://127.0.0.1:8080/image.png", "SSRF"),
         ("http://192.168.1.1/image.png", "SSRF"),
+        ("http://127.0.0.1./image.png", "SSRF"),
+        ("http://127.1/image.png", "SSRF"),
+        ("http://2130706433/image.png", "SSRF"),
+        ("http://0x7f.0.0.1/image.png", "SSRF"),
+        ("http://[::1]/image.png", "SSRF"),
+        ("http://[::ffff:10.0.0.1]/image.png", "SSRF"),
+        ("http://LOCALHOST:8000/image.png", "SSRF"),
+        ("http://app.localhost/image.png", "SSRF"),
+        ("http://１２７.0.0.1/image.png", "SSRF"),
+        ("http://127。0。0。1/image.png", "SSRF"),
+        ("http://ｌｏｃａｌｈｏｓｔ/image.png", "SSRF"),
+        ("http://local\u00adhost/image.png", "SSRF"),
+        ("http://%31%32%37.0.0.1/image.png", "SSRF"),
+        ("http://%6cocalhost/image.png", "SSRF"),
+        ("http://[fe80::1%25eth0]/image.png", "SSRF"),
+        ("http://a..example.com/image.png", "Malformed"),
+        ("http://:80/image.png", "missing domain"),
     ],
 )
 def test_an_image_that_is_refused(url, why):
@@ -52,13 +69,19 @@ def test_a_data_url_is_not_taken_where_a_web_address_is_asked():
     [
         ("https://example.com/photo.jpg", None),
         ("http://example.com/photo.png", None),
+        ("https://münchen.de/photo.png", None),
+        ("https://my_bucket.example.com/photo.png", None),
+        ("https://8.8.8.8/photo.png", None),
+        ("https://[2606:4700::1111]/photo.png", None),
         ("data:image/png;base64,iVBORw0KGgo=", None),
         ("iVBORw0KGgo=", "data:image/jpeg;base64,iVBORw0KGgo="),
     ],
 )
 def test_an_image_that_is_sent(monkeypatch, url, sent):
-    # no name is looked up here
-    monkeypatch.setattr("lionagi.protocols.messages.validators.is_ssrf_safe", lambda host: True)
+    def looked_up(*args, **kwargs):
+        raise AssertionError("a name was looked up")
+
+    monkeypatch.setattr("socket.getaddrinfo", looked_up)
     assert _sent(url, "low") == [
         {"type": "text", "text": "Instruction: look"},
         {"type": "image_url", "image_url": {"url": sent or url, "detail": "low"}},
