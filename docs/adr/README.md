@@ -28,17 +28,6 @@ accumulate. Decisions inside one ADR are separable: where only some decision cla
 shipped or one clause is blocked on an external dependency, the status line says so
 per-clause and `Implementation-status` names what landed and what remains.
 
-## Architecture-quality figures (κ and τ)
-
-Several ADRs report two figures in their Consequences sections. κ is a coupling density:
-directed dependencies divided by n × (n − 1) over the components that ADR's own design diagram
-names, where a component is a named box and an edge is a direct dependency drawn in that
-diagram. τ is an estimated fraction of components testable in isolation through their declared
-seams. Both are the author's structural reading of the recorded design: arithmetically
-consistent within each ADR, not independently re-derived from source, and not comparable
-across ADRs whose component maps differ in granularity. Read them as review aids for the
-specific component map shown, not as corpus-wide measurements.
-
 ## Numbering
 
 Numbers are allocated in per-area blocks so areas can be authored independently without
@@ -78,15 +67,7 @@ its area block.
 
 - [ADR-0001](ADR-0001-element-identity-and-polymorphic-serialization-envelope.md) — Element
   identity and polymorphic serialization envelope
-- [ADR-0002](ADR-0002-uuid-keyed-ordered-collection-model.md) — UUID-keyed ordered collection
-  model
-- [ADR-0003](ADR-0003-in-process-event-execution-lifecycle.md) — In-process Event execution
-  lifecycle
-- [ADR-0004](ADR-0004-directed-graph-structural-invariants.md) — Directed graph structural
-  invariants
 - 0005 — unused (intentional gap)
-- [ADR-0129](ADR-0129-ordering-multiplicity-and-holder-coordination.md) — Ordering multiplicity and
-  holder-side coordination for collections (sequential number; see Numbering)
 - [ADR-0162](ADR-0162-the-data-classes-and-what-leaves-with-the-old-machinery.md) — The data classes that
   stay, and the old machinery that leaves (sequential number)
 - [ADR-0166](ADR-0166-what-class-a-saved-element-may-become.md) — What class a saved element may become
@@ -96,15 +77,9 @@ its area block.
 
 - [ADR-0006](ADR-0006-conversational-message-envelope-and-ordered-history.md) — Conversational
   message envelope and ordered history
-- [ADR-0007](ADR-0007-canonical-turn-request-compilation-boundary.md) — Canonical turn-request
-  compilation boundary
 - [ADR-0008](ADR-0008-pre-turn-context-provider-execution-and-attribution.md) — Pre-turn context-
   provider execution and attribution
 - 0009-0010 — unused (intentional gaps)
-- [ADR-0127](ADR-0127-prompt-cache-placement-for-prefix-caching-providers.md) — Prompt-cache
-  placement for prefix-caching providers (sequential number; see Numbering)
-- [ADR-0130](ADR-0130-per-request-input-ceiling-and-context-management-past-it.md) — Per-request
-  input ceiling and context management past it (sequential number; see Numbering)
 - [ADR-0153](ADR-0153-the-notification.md) — The notification (sequential number; migrated from
   lion1, ADR-0147 Amendment 1 A7)
 - [ADR-0154](ADR-0154-the-record-the-view-and-the-notes.md) — The record, the view and the notes
@@ -114,35 +89,20 @@ its area block.
 
 - [ADR-0011](ADR-0011-function-tool-descriptor-and-branch-registry.md) — Function tool descriptor
   and Branch registry
-- [ADR-0012](ADR-0012-branch-action-execution-and-event-lifecycle.md) — Branch action execution
-  and event lifecycle
 - 0014-0015 — unused (intentional gaps)
 - [ADR-0112](ADR-0112-mcp-tool-registration-naming-and-collisions.md) — MCP tool registration
   naming and collision behavior (sequential number; see Numbering)
-- [ADR-0121](ADR-0121-authoritative-action-execution-and-native-agent-harness.md) — Authoritative
-  action execution and native agent harness (sequential number; see Numbering). Superseded by
-  ADR-0165
 - [ADR-0152](ADR-0152-command-handling-the-bus-and-hooks.md) — Command handling, the bus and
   hooks (sequential number; migrated from lion1, ADR-0147 Amendment 1 A7)
 
 ### session-branch (0016-0020)
 
-- [ADR-0016](ADR-0016-branch-conversation-aggregate-and-attachment-boundary.md) — Branch
-  conversation aggregate and attachment boundary
-- [ADR-0017](ADR-0017-session-membership-and-coordination-boundary.md) — Session membership and
-  coordination boundary
-- [ADR-0018](ADR-0018-turn-scoped-branch-execution-state.md) — Turn-scoped Branch execution state
 - 0019-0020 — unused (intentional gaps)
 - [ADR-0158](ADR-0158-branch-and-session-over-the-runtime.md) — Branch and Session over the runtime
   (sequential number; see Numbering)
 
 ### operations (0021-0026)
 
-- [ADR-0021](ADR-0021-branch-operation-facade-and-turn-adapters.md) — Branch operation facade and
-  turn-adapter contract
-- [ADR-0022](ADR-0022-composed-branch-operation-pipeline.md) — Composed branch operation pipeline
-- [ADR-0023](ADR-0023-dependency-aware-operation-graph-execution-kernel.md) — Dependency-aware
-  operation-graph execution kernel
 - 0025-0026 — unused (intentional gaps)
 - [ADR-0159](ADR-0159-the-operations-and-a-flow-over-the-runtime.md) — The operations and a flow
   over the runtime (sequential number; see Numbering)
@@ -153,21 +113,12 @@ its area block.
 
 ### service-providers (0027-0032)
 
-- [ADR-0029](ADR-0029-unified-request-admission-deadline-and-resilience-policy.md) — Unified
-  request admission, deadline, and resilience policy
 - 0031-0032 — unused (intentional gaps)
-- [ADR-0140](ADR-0140-provider-discovery-contract.md) — Provider discovery and composition
-  through the 1.x transition (sequential number; see Numbering)
-- [ADR-0142](ADR-0142-child-agent-credential-isolation.md) — Child-agent credential isolation
-  from the OS keychain and credential helpers (sequential number; see Numbering)
 - [ADR-0157](ADR-0157-backends-and-integrations-on-the-runtime.md) — Backends and integrations on
   the runtime (sequential number; see Numbering)
 
 ### orchestration (0033-0040)
 
-- [ADR-0033](ADR-0033-operation-graph-orchestration-boundary.md) — Operation-graph orchestration
-  boundary
-- [ADR-0038](ADR-0038-escalation-tier-routing.md) — Escalation tier routing
 - 0039-0040 — unused (intentional gaps)
 - [ADR-0149](ADR-0149-the-run.md) — The run (sequential number; migrated from lion1, ADR-0147
   Amendment 1 A7)
@@ -180,19 +131,13 @@ its area block.
 
 ### agent-roles (0041-0046)
 
-- [ADR-0044](ADR-0044-agent-prompt-directives-and-executable-permissions.md) — Agent prompt
-  directives and executable permissions
 - 0045-0046 — unused (intentional gaps)
 - [ADR-0148](ADR-0148-the-actor-and-its-privileges.md) — The actor and its privileges (sequential
   number; migrated from lion1, ADR-0147 Amendment 1 A7)
 
 ### hooks (0047-0049)
 
-- [ADR-0047](ADR-0047-hook-mechanism-scopes-and-canonical-ownership.md) — Hook mechanism scopes
-  and canonical ownership
 - 0049 — unused (intentional gap)
-- [ADR-0120](ADR-0120-interception-observation-and-durable-delivery-planes.md) — Interception,
-  observation, and durable delivery planes (sequential number; see Numbering)
 - [ADR-0161](ADR-0161-hooks-and-events-of-a-session.md) — Hooks and events of a Session (sequential
   number)
 
@@ -212,16 +157,9 @@ its area block.
 
 ### governance (0086-0089)
 
-- [ADR-0086](ADR-0086-local-tool-controls-and-session-authorization.md) — Local tool controls and
-  session authorization observation
-- [ADR-0087](ADR-0087-evidence-backed-governed-execution.md) — Evidence-backed governed execution
 - 0088-0089 — unused (0088 allocated to a substrates record from this gap; see below)
 - [ADR-0122](ADR-0122-feature-boundaries-and-optional-runtime-profiles.md) — Feature boundaries and
   optional runtime profiles (sequential number; see Numbering)
-- [ADR-0125](ADR-0125-bringing-the-lion1-runtime-into-lionagi.md) — Bringing the lion1 runtime into
-  lionagi: order, the internal actor, and consolidation (sequential number; see Numbering)
-- [ADR-0136](ADR-0136-moving-non-core-packages-into-lionhub.md) — Moving the packages built on the
-  core into lionhub, and removing their old import paths in 2.0 (sequential number; see Numbering)
 - [ADR-0145](ADR-0145-lionagi-2-0-0-compatibility.md) LionAGI 2.0.0 compatibility and migration
   (sequential number, see Numbering)
 - [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) lionagi 2 is built on the lion1 kernel,
@@ -233,8 +171,6 @@ its area block.
 
 - [ADR-0092](ADR-0092-minimal-branch-and-session-memory-store.md) — Minimal Branch and session
   memory store
-- [ADR-0093](ADR-0093-external-memory-adapter-fidelity-contract.md) — External memory adapter
-  fidelity contract
 - [ADR-0088](ADR-0088-plugin-system.md) — Plugin system (directory-bundle manifest with
   lazy activation; number from the adjacent free gap — the substrates block is exhausted)
 
@@ -242,8 +178,10 @@ its area block.
 
 Their numbers stay taken. Each is at
 [`docs/adr` of that branch](https://github.com/ohdearquant/lionagi/tree/release/1.x/docs/adr):
-0013, 0024, 0027, 0028, 0030, 0034, 0035, 0036, 0037, 0041, 0042, 0043, 0048, 0051, 0055, 0056,
+0002, 0003, 0004, 0007, 0012, 0013, 0016, 0017, 0018, 0021, 0022, 0023, 0024, 0027, 0028, 0029,
+0030, 0033, 0034, 0035, 0036, 0037, 0038, 0041, 0042, 0043, 0044, 0047, 0048, 0051, 0055, 0056,
 0057, 0058, 0059, 0060, 0062, 0063, 0064, 0065, 0066, 0068, 0069, 0070, 0071, 0072, 0073, 0076,
-0077, 0078, 0079, 0080, 0081, 0082, 0083, 0090, 0091, 0094, 0095, 0104, 0105, 0106, 0107, 0108,
-0109, 0110, 0111, 0113, 0114, 0115, 0116, 0117, 0118, 0123, 0124, 0126, 0128, 0131, 0132, 0133,
-0134, 0135, 0137, 0138, 0139, 0141, 0143, 0144.
+0077, 0078, 0079, 0080, 0081, 0082, 0083, 0086, 0087, 0090, 0091, 0093, 0094, 0095, 0104, 0105,
+0106, 0107, 0108, 0109, 0110, 0111, 0113, 0114, 0115, 0116, 0117, 0118, 0120, 0121, 0123, 0124,
+0125, 0126, 0127, 0128, 0129, 0130, 0131, 0132, 0133, 0134, 0135, 0136, 0137, 0138, 0139, 0140,
+0141, 0142, 0143, 0144.

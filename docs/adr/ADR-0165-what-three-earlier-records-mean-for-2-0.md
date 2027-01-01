@@ -6,8 +6,8 @@
 - **Area**: governance
 - **Date**: 2026-12-31
 - **Relations**: ends the open parts of [ADR-0119](ADR-0119-deterministic-declaration-and-configuration-substrate.md) (D6, D7) and
-  [ADR-0120](ADR-0120-interception-observation-and-durable-delivery-planes.md) (D2 to D9); supersedes
-  [ADR-0121](ADR-0121-authoritative-action-execution-and-native-agent-harness.md), whose place on the 2.0 line
+  [ADR-0120](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0120-interception-observation-and-durable-delivery-planes.md) (D2 to D9); supersedes
+  [ADR-0121](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0121-authoritative-action-execution-and-native-agent-harness.md), whose place on the 2.0 line
   [ADR-0148](ADR-0148-the-actor-and-its-privileges.md), [ADR-0152](ADR-0152-command-handling-the-bus-and-hooks.md),
   [ADR-0157](ADR-0157-backends-and-integrations-on-the-runtime.md) and [ADR-0161](ADR-0161-hooks-and-events-of-a-session.md) have
 
@@ -38,8 +38,8 @@ Each has an epic: #3252, #3258 and #3257. Since then 2.0 was built on another ru
 Out of scope:
 
 - Which classes a saved element may name when it is loaded. That is #6069 and gets a record of its own before 2.0.0.
-- [ADR-0044](ADR-0044-agent-prompt-directives-and-executable-permissions.md) and
-  [ADR-0087](ADR-0087-evidence-backed-governed-execution.md), both proposed and not started. A permission policy that is written as data, and
+- [ADR-0044](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0044-agent-prompt-directives-and-executable-permissions.md) and
+  [ADR-0087](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0087-evidence-backed-governed-execution.md), both proposed and not started. A permission policy that is written as data, and
   evidence that a third party can check, are features 2.0 may still get. Where they name the executor of ADR-0121, read the actor (D4).
 - [ADR-0122](ADR-0122-feature-boundaries-and-optional-runtime-profiles.md), whose Amendment 1 says what of it holds in 2.0.
 
@@ -159,8 +159,8 @@ An issue is closed when this record is on `main`, with a line that names the dec
 ## Consequences
 
 - The list of what 2.0 owes gets shorter by three designs, and what remains of them has a name: #6069, ADR-0044 and ADR-0087.
-- A reader of the three records finds at their top what holds. The records stay on `main`: other records point to their sections, and the
-  reasons in them hold beyond the code they were written for.
+- A reader of the three records finds at their top what holds. ADR-0119 stays on `main`, where its code is. **Amended 2027-01-01:** ADR-0120
+  and ADR-0121 are on `release/1.x`, as every record is whose code is only there, and so are ADR-0044 and ADR-0087. A link to one leads there.
 - Given up: the owner of a registered item, a version of a registry, a digest of a declaration, and one contract for programs that run
   their own tools. A program that needs the last keeps to 1.x, or runs that agent as a function it hands to a Branch as a tool.
 - Given up too: a report by each command-line worker of the MCP servers it really reached, and the refusal of a worker before its first model
@@ -181,7 +181,8 @@ An issue is closed when this record is on `main`, with a line that names the dec
   a format of bytes that no one reads is still one that has to be kept.
 - **Keep ADR-0121 open as the plan for 2.1.** Its typed decisions tell a delay from a refusal, which the six reasons do not. It lost because
   its first three phases replace code that 2.0 no longer has. A delay can become a seventh reason when a program needs it.
-- **Move the three records to `release/1.x`.** The index does that for records whose code is only there. It lost because ADR-0119 has code and
-  tests on `main`, and because the records of 2.0 cite the other two for their reasons.
+- **Move the three records to `release/1.x`.** The index does that for records whose code is only there. It lost for ADR-0119, which has code
+  and tests on `main`. **Amended 2027-01-01:** the other two are moved. Kept here, they were read as designs of 2.0, which is P1 again, and a
+  record that cites one can link to it on that branch.
 - **Close the issues and write no record.** That leaves P1 and P3: the records would go on asking for the work, and the rule on tool calls
   would have no place on `main`.

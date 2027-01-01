@@ -9,7 +9,7 @@
 - **Relations**: amends [ADR-0159](ADR-0159-the-operations-and-a-flow-over-the-runtime.md) D1, D2, D3, D10 and Amendment 11,
   [ADR-0119](ADR-0119-deterministic-declaration-and-configuration-substrate.md) D5,
   [ADR-0162](ADR-0162-the-data-classes-and-what-leaves-with-the-old-machinery.md) D6 (the names `lionagi` exports) and
-  [ADR-0022](ADR-0022-composed-branch-operation-pipeline.md) D2; keeps
+  [ADR-0022](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0022-composed-branch-operation-pipeline.md) D2; keeps
   [ADR-0148](ADR-0148-the-actor-and-its-privileges.md) C1 and C2 as they are
 
 ## Context

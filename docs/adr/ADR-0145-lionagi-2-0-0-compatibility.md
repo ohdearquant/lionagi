@@ -8,10 +8,10 @@
   report, the D4 changes for 2.0.0 and every removal remain.
 - **Area**: governance
 - **Date**: 2026-12-13
-- **Relations**: extends [ADR-0125](ADR-0125-bringing-the-lion1-runtime-into-lionagi.md) D4, narrows its D5 installation guarantee,
+- **Relations**: extends [ADR-0125](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0125-bringing-the-lion1-runtime-into-lionagi.md) D4, narrows its D5 installation guarantee,
   amends [ADR-0123](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0123-canonical-run-identity-and-execution-projections.md) scope, D1, D6 and D9 for chat, and ends the adapter deferral in
-  [ADR-0093](ADR-0093-external-memory-adapter-fidelity-contract.md) D5. Applies [ADR-0122](ADR-0122-feature-boundaries-and-optional-runtime-profiles.md) D7, [ADR-0136](ADR-0136-moving-non-core-packages-into-lionhub.md) D1, D4, D5 and H3, [ADR-0138](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0138-studio-backend-attachment-daemon-ownership-and-extraction.md) F7,
-  [ADR-0139](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0139-cli-package-location-and-console-script-ownership.md) Amendment 7 and [ADR-0140](ADR-0140-provider-discovery-contract.md) D1, D2 and D7.
+  [ADR-0093](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0093-external-memory-adapter-fidelity-contract.md) D5. Applies [ADR-0122](ADR-0122-feature-boundaries-and-optional-runtime-profiles.md) D7, [ADR-0136](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0136-moving-non-core-packages-into-lionhub.md) D1, D4, D5 and H3, [ADR-0138](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0138-studio-backend-attachment-daemon-ownership-and-extraction.md) F7,
+  [ADR-0139](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0139-cli-package-location-and-console-script-ownership.md) Amendment 7 and [ADR-0140](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0140-provider-discovery-contract.md) D1, D2 and D7.
 
 Serves the plan to move lionagi 2.0 to the lion1 architecture.
 
