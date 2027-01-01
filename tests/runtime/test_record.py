@@ -23,7 +23,10 @@ def make(*kinds: Kind) -> Record:
 def direct(
     r: Record, op: str, *refs: str, text: str = "", seqs=None, kind: Kind = Kind.RESULT
 ) -> Entry:
-    """Append the entry that carries a directive, dated at its own sequence."""
+    """Append the entry that carries a directive, dated at its own sequence, its targets those of the
+    names unless they are given."""
+    if seqs is None:
+        seqs = tuple(r.get(ref).seq for ref in refs)
     d = Directive(op, refs, text=text, at=r.seq, seqs=seqs)
     return r.append(kind, f"{op} ok", directive=d)
 
@@ -213,7 +216,7 @@ def test_directives_are_read_off_result_and_system_entries_in_record_order():
 
 def test_a_directive_is_frozen():
     d = Directive("hide", ("f",), at=3)
-    assert (d.text, d.seqs) == ("", None)
+    assert (d.text, d.seqs) == ("", ())
     with pytest.raises(dataclasses.FrozenInstanceError):
         d.op = "show"
 
@@ -278,13 +281,6 @@ def test_an_entry_shown_out_of_a_summary_and_hidden_again_is_a_placeholder():
 
 def test_a_directive_reaches_only_entries_before_itself():
     r = make(Kind.RESULT)
-    direct(r, "hide", "_r0", "_r1", "_r2")
-    r.append(Kind.RESULT, "after")
-    assert shape(fold(r)) == ["_r0 hidden", "_r1", "_r2"]
-
-
-def test_a_pinned_directive_reaches_only_entries_before_itself():
-    r = make(Kind.RESULT)
     direct(r, "hide", seqs=(0, 1, 2))
     r.append(Kind.RESULT, "after")
     assert shape(fold(r)) == ["_r0 hidden", "_r1", "_r2"]
@@ -327,20 +323,6 @@ def test_pinned_seqs_are_what_the_fold_reads_never_the_names():
     r = make(Kind.RESULT, Kind.RESULT)
     direct(r, "hide", "_r1", seqs=(0,))
     assert shape(fold(r)) == ["_r0 hidden", "_r1", "_r2"]
-
-
-def test_an_empty_pin_reaches_nothing_even_when_the_names_resolve():
-    r = make(Kind.RESULT, Kind.RESULT)
-    direct(r, "hide", "_r0", "_r1", seqs=())
-    direct(r, "summarize", "_r0", text="nothing", seqs=())
-    assert shape(fold(r)) == ["_r0", "_r1", "_r2", "_r3"]
-
-
-def test_a_name_that_resolves_to_nothing_is_skipped():
-    r = make(Kind.INPUT, Kind.TEXT)
-    direct(r, "hide", "ghost", "_r99", "_m0", "_m1")
-    direct(r, "summarize", "ghost", "_r99", text="nothing")
-    assert shape(fold(r)) == ["_in0", "_m1 hidden", "_r2", "_r3"]
 
 
 def test_an_unknown_op_is_refused_when_made_and_a_row_carrying_one_reads_back_without_it():
@@ -404,11 +386,8 @@ def test_showing_the_first_entry_of_a_summarized_span_keeps_the_rest_of_the_span
     ],
     ids=["superscript-digit", "past-the-int-digit-limit"],
 )
-def test_a_name_whose_digits_int_refuses_resolves_to_nothing_and_cannot_crash_the_fold(name):
-    r = make(Kind.INPUT, Kind.RESULT)
-    direct(r, "hide", name)
-    assert r.get(name) is None
-    assert shape(fold(r)) == ["_in0", "_r1", "_r2"]
+def test_a_name_whose_digits_int_refuses_resolves_to_nothing(name):
+    assert make(Kind.INPUT, Kind.RESULT).get(name) is None
 
 
 def test_a_pinned_seq_that_names_no_entry_is_skipped_and_cannot_crash_the_fold():
@@ -442,58 +421,41 @@ OPS = ("hide", "show", "summarize")
 
 @st.composite
 def plans(draw):
-    """A record's blueprint, one (kind, alias, directive) per entry, and every name that resolves.
-
-    A directive rides a RESULT or SYSTEM entry, dated at that entry's sequence, and either names its
-    targets (runtime names, aliases, and names that resolve to nothing) or pins their sequences.
-    """
+    """A record's blueprint, one (kind, directive) per entry. A directive rides a RESULT or SYSTEM
+    entry, dated at that entry's sequence."""
     kinds = draw(st.lists(st.sampled_from(list(Kind)), max_size=12))
-    aliased = draw(st.lists(st.booleans(), min_size=len(kinds), max_size=len(kinds)))
-    names = {}
-    for i, k in enumerate(kinds):
-        names[f"{PREFIX[k]}{i}"] = i
-        if aliased[i]:
-            names[f"a{i}"] = i
-    wrong_kind = [
-        f"{PREFIX[Kind.RESULT if k is Kind.TEXT else Kind.TEXT]}{i}" for i, k in enumerate(kinds)
-    ]
-    pool = sorted(names) + wrong_kind + ["ghost", f"_r{len(kinds)}"]
     plan = []
     for i, k in enumerate(kinds):
         d = None
         if k in (Kind.RESULT, Kind.SYSTEM) and draw(st.booleans()):
-            refs = tuple(draw(st.lists(st.sampled_from(pool), max_size=4)))
-            seqs = None
-            if draw(st.booleans()):
-                seqs = tuple(draw(st.lists(st.integers(0, len(kinds) - 1), max_size=4)))
-            d = Directive(draw(st.sampled_from(OPS)), refs, text=f"summary {i}", at=i, seqs=seqs)
-        plan.append((k, f"a{i}" if aliased[i] else None, d))
-    return plan, names
+            seqs = tuple(draw(st.lists(st.integers(0, len(kinds) - 1), max_size=4)))
+            d = Directive(draw(st.sampled_from(OPS)), (), text=f"summary {i}", at=i, seqs=seqs)
+        plan.append((k, d))
+    return plan
 
 
 def build(plan) -> Record:
     r = Record("generated")
-    for i, (kind, alias, d) in enumerate(plan):
+    for i, (kind, d) in enumerate(plan):
         meta = {} if d is None else {"directive": d}
-        r.append(kind, f"value {i}", alias=alias, **meta)
+        r.append(kind, f"value {i}", **meta)
     return r
 
 
-def effects(plan, names, protect_input):
+def effects(plan, protect_input):
     """Each directive with the targets the fold should give it, in record order."""
     out = []
-    for at, (_, _, d) in enumerate(plan):
+    for at, (_, d) in enumerate(plan):
         if d is None:
             continue
-        raw = d.seqs if d.seqs is not None else [names[ref] for ref in d.refs if ref in names]
-        targets = [s for s in raw if s < at and not (protect_input and plan[s][0] is Kind.INPUT)]
+        targets = [s for s in d.seqs if s < at and not (protect_input and plan[s][0] is Kind.INPUT)]
         out.append((d, targets))
     return out
 
 
-def states(plan, names, protect_input):
+def states(plan, protect_input):
     """Per entry, (hidden, under a summary), read off the directives after the last show that reached it."""
-    fx = effects(plan, names, protect_input)
+    fx = effects(plan, protect_input)
     out = []
     for s in range(len(plan)):
         shows = [i for i, (d, t) in enumerate(fx) if d.op == "show" and s in t]
@@ -504,11 +466,11 @@ def states(plan, names, protect_input):
     return out
 
 
-def standing_summaries(plan, names, protect_input):
+def standing_summaries(plan, protect_input):
     """Summary texts by where their span begins, in the order they were made (ADR-0154/C3): a summary
     keeps the names it replaced that no later show brought back, stands in front of the first of
     them, and is gone once a show has brought back every one."""
-    fx = effects(plan, names, protect_input)
+    fx = effects(plan, protect_input)
     out = {}
     for i, (d, t) in enumerate(fx):
         if d.op != "summarize":
@@ -526,8 +488,7 @@ def rendered(view, seq):
 
 
 @given(plans(), st.booleans())
-def test_fold_never_raises_and_never_changes_the_record(generated, protect_input):
-    plan, _ = generated
+def test_fold_never_raises_and_never_changes_the_record(plan, protect_input):
     r = build(plan)
     before = r.entries
     view = fold(r, protect_input=protect_input)
@@ -539,8 +500,7 @@ def test_fold_never_raises_and_never_changes_the_record(generated, protect_input
 
 
 @given(plans())
-def test_with_input_protected_no_input_entry_is_hidden_or_summarized(generated):
-    plan, _ = generated
+def test_with_input_protected_no_input_entry_is_hidden_or_summarized(plan):
     r = build(plan)
     view = fold(r)
     for e in r.of_kind(Kind.INPUT):
@@ -548,8 +508,7 @@ def test_with_input_protected_no_input_entry_is_hidden_or_summarized(generated):
 
 
 @given(plans(), st.booleans())
-def test_the_view_keeps_record_order(generated, protect_input):
-    plan, _ = generated
+def test_the_view_keeps_record_order(plan, protect_input):
     view = fold(build(plan), protect_input=protect_input)
     seqs = [v.entry.seq for v in view]
     assert seqs == sorted(seqs)
@@ -563,40 +522,36 @@ def test_the_view_keeps_record_order(generated, protect_input):
 
 
 @given(plans(), st.booleans())
-def test_a_directive_never_affects_its_own_entry_or_any_later_one(generated, protect_input):
-    plan, _ = generated
+def test_a_directive_never_affects_its_own_entry_or_any_later_one(plan, protect_input):
     view = fold(build(plan), protect_input=protect_input)
-    for at, (_, _, d) in enumerate(plan):
+    for at, (_, d) in enumerate(plan):
         if d is None:
             continue
-        without = [(k, a, None if i == at else x) for i, (k, a, x) in enumerate(plan)]
+        without = [(k, None if i == at else x) for i, (k, x) in enumerate(plan)]
         other = fold(build(without), protect_input=protect_input)
         for s in range(at, len(plan)):
             assert rendered(view, s) == rendered(other, s)
 
 
 @given(plans(), st.booleans())
-def test_every_entry_appears_as_itself_exactly_once_unless_hidden(generated, protect_input):
-    plan, names = generated
+def test_every_entry_appears_as_itself_exactly_once_unless_hidden(plan, protect_input):
     view = fold(build(plan), protect_input=protect_input)
-    for s, (hidden, _) in enumerate(states(plan, names, protect_input)):
+    for s, (hidden, _) in enumerate(states(plan, protect_input)):
         assert rendered(view, s).count((None, False)) == (0 if hidden else 1)
 
 
 @given(plans(), st.booleans())
-def test_a_hidden_entry_not_under_a_summary_appears_once_as_a_placeholder(generated, protect_input):
-    plan, names = generated
+def test_a_hidden_entry_not_under_a_summary_appears_once_as_a_placeholder(plan, protect_input):
     view = fold(build(plan), protect_input=protect_input)
-    for s, (hidden, under) in enumerate(states(plan, names, protect_input)):
+    for s, (hidden, under) in enumerate(states(plan, protect_input)):
         assert rendered(view, s).count((None, True)) == (1 if hidden and not under else 0)
 
 
 @given(plans(), st.booleans())
-def test_a_summarized_span_puts_its_summary_in_front_of_its_first_entry(generated, protect_input):
-    plan, names = generated
+def test_a_summarized_span_puts_its_summary_in_front_of_its_first_entry(plan, protect_input):
     view = fold(build(plan), protect_input=protect_input)
     got = {}
     for v in view:
         if v.summary is not None:
             got.setdefault(v.entry.seq, []).append(v.summary)
-    assert got == standing_summaries(plan, names, protect_input)
+    assert got == standing_summaries(plan, protect_input)

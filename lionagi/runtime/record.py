@@ -145,13 +145,10 @@ class Directive:
     op: Op
     refs: tuple[str, ...]
     text: str = ""
-    at: int = (
-        0  # the seq of the entry that carried it: a command's RESULT, or a fold event's SYSTEM
-    )
-    seqs: tuple[int, ...] | None = (
-        None  # the targets, resolved once when the directive was made; None,
-    )
-    # from a log row written before pins existed, makes the fold resolve `refs` by name
+    # the seq of the entry that carried it: a command's RESULT, or a fold event's SYSTEM
+    at: int = 0
+    # the targets, looked up once when the directive was made: the fold reads these and never `refs`
+    seqs: tuple[int, ...] = ()
 
     def __post_init__(self) -> None:
         if self.op not in _OPS:
@@ -286,9 +283,8 @@ def fold(
     back, `summarize` removes and puts its text in front of where the span began. A hidden entry
     keeps a placeholder (`hidden=True`) so the model knows what it can reopen; one under a summary
     does not, the summary names it. A directive reaches only entries earlier than its date; INPUT is
-    never hidden unless `protect_input` is False;
-    a name that resolves to nothing is ignored, a directive cannot crash the fold. The runtime's own
-    fold event (the view past its budget, ADR-0154/C2) is a `hide` directive on the notification
+    never hidden unless `protect_input` is False. A target that is no entry of the record is skipped. The
+    runtime's own fold event (the view past its budget, ADR-0154/C2) is a `hide` directive on the notification
     that announces it, so it happens once and replays like any other.
     """
     found = directives(record, consumed)
@@ -299,11 +295,8 @@ def fold(
     spans: list[tuple[str, set[int]]] = []  # each summary's text and the entries it still replaces
 
     for d in found:
-        seqs = d.seqs
-        if seqs is None:
-            seqs = [e.seq for ref in d.refs if (e := record.get(ref)) is not None]
         # earlier than its date and on the record: a row read back from a log may pin a seq past both
-        targets = [s for s in seqs if 0 <= s < min(d.at, len(entries))]
+        targets = [s for s in d.seqs if 0 <= s < min(d.at, len(entries))]
         if protect_input:
             targets = [s for s in targets if entries[s].kind is not Kind.INPUT]
         if d.op == "hide":

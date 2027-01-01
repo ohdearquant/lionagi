@@ -84,7 +84,7 @@ its area block.
 - 0009-0010 — unused (intentional gaps)
 - [ADR-0153](ADR-0153-the-notification.md) — The notification (sequential number; migrated from
   lion1, ADR-0147 Amendment 1 A7)
-- [ADR-0154](ADR-0154-the-record-the-view-and-the-notes.md) — The record, the view and the notes
+- [ADR-0154](ADR-0154-the-record-the-view-and-the-notes.md) — The record and the view
   (sequential number; migrated from lion1, ADR-0147 Amendment 1 A7)
 
 ### actions-tools (0011-0015)
