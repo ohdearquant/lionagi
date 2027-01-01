@@ -63,7 +63,9 @@ def _imported(source, package):
             above = package.split(".")[: 1 - node.level or None] if node.level else []
             module = ".".join([*above, *filter(None, [node.module])])
             names = [f"{module}.{alias.name}" for alias in node.names]
-        elif isinstance(node, ast.Call) and ast.unparse(node.func).endswith("import_module"):
+        elif isinstance(node, ast.Call) and ast.unparse(node.func).endswith(
+            ("import_module", "__import__")
+        ):
             given = [*node.args, *(k.value for k in node.keywords)]
             names = [a.value for a in given if isinstance(a, ast.Constant)]
         for name in names:
@@ -91,6 +93,7 @@ class A:
             from .. import settings
         importlib.import_module("lionagi.testing")
         import_module(name="lionagi.libs")
+        __import__("lionagi.config")
 import json, lionagi
 """
     assert _imported(source, "lionagi.conversation") == {
@@ -102,6 +105,7 @@ import json, lionagi
         ("settings", False),
         ("testing", False),
         ("libs", False),
+        ("config", False),
         ("__init__", True),
     }
     assert _imported("from ...ln import x", "lionagi.runtime.flow") == {("ln", True)}
@@ -147,7 +151,7 @@ import lionagi
 took = time.perf_counter() - began
 others = {n.split(".")[0] for n in sys.modules} - set(sys.stdlib_module_names)
 seen = {"lionagi": parts()}
-for name in ("runtime", "backends", "handlers"):
+for name in ("runtime", "backends", "handlers", "protocols", "conversation"):
     part = importlib.import_module(f"lionagi.{name}")
     for module in pkgutil.walk_packages(part.__path__, f"lionagi.{name}."):
         importlib.import_module(module.name)
@@ -158,7 +162,7 @@ print(json.dumps({"took": took, "others": sorted(others), "seen": seen}))
 
 @pytest.fixture(scope="module")
 def fresh():
-    """What a new process has loaded after `import lionagi`, and then after each of three parts as a whole."""
+    """What a new process has loaded after `import lionagi`, and then after each of five parts as a whole."""
     done = subprocess.run(
         [sys.executable, "-c", PROGRAM], capture_output=True, text=True, timeout=60
     )
@@ -176,6 +180,13 @@ def test_the_runtime_the_backends_and_the_handlers_load_nothing_else_of_lionagi(
     assert seen["runtime"] == ["ln", "runtime", "version"]
     assert seen["backends"] == ["backends", *seen["runtime"]]
     assert seen["handlers"] == ["backends", "handlers", *seen["runtime"]]
+
+
+def test_what_goes_against_the_order_is_not_loaded(fresh):
+    """However the import is written: the table above reads the code, and this runs it."""
+    for part, other in LATER:
+        assert part in fresh["seen"][part]
+        assert other not in fresh["seen"][part]
 
 
 @pytest.mark.performance

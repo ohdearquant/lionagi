@@ -702,8 +702,9 @@ runtime (ADR-0158). A report that is always the same and never fails is read by 
   `conversation`, then `operations`, and `testing` on top.
 - **Three go against it**: `conversation` to `operations`, because `Branch.operate` and its like are methods whose work is in `operations`;
   `conversation` to `testing`, for the scripted model of a test; and `protocols` to `conversation`, for one annotation. Each is inside a function or read by
-  a type checker alone, and the test fails when one of them runs as its module is loaded.
-- **What it can not see** is a module whose name the program puts together. `lionagi/ln/_lazy_init.py` does that for names of the package that asks.
+  a type checker alone. A test loads every module of `protocols` and then of `conversation` in a new process, and fails when the other part was loaded with it.
+- **What it can not see** is a module whose name the program puts together. Three files do that: `lionagi/ln/_lazy_init.py` for names of the package that
+  asks, and `lionagi/_class_registry.py` and `lionagi/ln/_utils.py` for a class whose path stands in stored data.
 - **Loading.** `import lionagi` loads `ln` and the version and no package but `typing_extensions`, and the runtime, the backends and the handlers load nothing
   else of lionagi. A new process shows both.
 
