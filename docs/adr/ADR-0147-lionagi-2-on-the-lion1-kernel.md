@@ -78,6 +78,8 @@ is checked against the same specs, given to the same handler and written to the 
 
 A command-line agent, such as Claude Code or Codex, is a way to reach a model and no second orchestrator. It is started with its built-in tools off,
 because they act outside the record and outside what a handler is allowed. The tools it gets are lionagi's, over MCP.
+A program that cannot run so is not offered, and each backend's test checks the arguments its program is started with
+([ADR-0157](ADR-0157-backends-and-integrations-on-the-runtime.md) D6).
 
 The tools lionagi ships are off until the program turns each on by name. Then they act with the authority of the process. lionagi has no sandbox.
 
@@ -126,6 +128,7 @@ constraints this project had set for itself. What takes their place is the proje
 - **D6, the order of the work, has left.** Its steps are done but for the release. So have the parts of Amendment 1 that said how files and records were
   to be moved.
 - **Two rules for the tests of the runtime have left**: that they cover every branch of its code, which no check has asked since the job for it went, and
-  that a run of the whole suite tells apart which module left a socket or a file open. Only a run of the runtime's tests alone fails on what was left open.
+  that a run of the whole suite tells apart which module left a socket or a file open. In a run of the whole suite a runtime test no longer fails on an error that
+  Python could not raise, such as a file left open, even when the runtime caused it. A run of `tests/runtime` alone does.
 - **The list of 1.x records that were to be carried over has left D5.** ADR-0157 says what became of each.
 - **Appendix A has left.** It named, for sixteen concerns, what lionagi does and what a host may do. What matters of it is in D2, D3, D5 and D8.
