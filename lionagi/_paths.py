@@ -13,7 +13,6 @@ from lionagi._errors import ConfigurationError
 __all__ = (
     "LIONAGI_HOME",
     "LionagiHomeRelativeError",
-    "RUNS_ROOT",
     "ensure_lionagi_dir",
     "find_lionagi_dirs",
     "is_account_lionagi_dir",
@@ -21,7 +20,6 @@ __all__ = (
 )
 
 LIONAGI_HOME: Path = Path(os.environ.get("LIONAGI_HOME", Path.home() / ".lionagi")).expanduser()
-RUNS_ROOT: Path = LIONAGI_HOME / "runs"
 
 
 class LionagiHomeRelativeError(ConfigurationError):

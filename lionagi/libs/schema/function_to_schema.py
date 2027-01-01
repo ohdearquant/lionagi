@@ -6,8 +6,8 @@ import json
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic.errors import PydanticInvalidForJsonSchema
 from pydantic.json_schema import GenerateJsonSchema
-from pydantic_core import PydanticOmit
 
 from lionagi.libs.schema.extract_docstring import extract_docstring
 from lionagi.libs.validate.common_field_validators import validate_model_to_type
@@ -74,9 +74,7 @@ class _Said(GenerateJsonSchema):
     def generate_inner(self, schema: Any) -> dict[str, Any]:
         try:
             return super().generate_inner(schema)
-        except PydanticOmit:  # pydantic's own sign to leave out a member of a union
-            raise
-        except Exception:
+        except (PydanticInvalidForJsonSchema, ValueError):
             return {}
 
     def default_schema(self, schema: Any) -> dict[str, Any]:
@@ -84,7 +82,7 @@ class _Said(GenerateJsonSchema):
             told = super().default_schema(schema)
             json.dumps(told.get("default"), allow_nan=False)
             return told
-        except Exception:
+        except Exception:  # the default is the caller's own, and its `repr` may raise anything
             return self.generate_inner(schema["schema"])
 
     def emit_warning(self, kind: Any, detail: str) -> None:

@@ -1,3 +1,8 @@
+"""The tools of a Branch: registered, matched and described by name, and the record a call of one leaves. What a call
+returns and puts on its run is in `tests/conversation/test_tools.py`."""
+
+import asyncio
+
 import pytest
 
 from lionagi import Branch
@@ -7,329 +12,141 @@ from lionagi.protocols.action.tool import Tool
 from lionagi.protocols.generic.event import EventStatus
 from lionagi.protocols.messages.action_request import ActionRequest
 
+pytestmark = pytest.mark.usefixtures("plugin_home")
 
-def _tools(*tools):
-    """The tools of a new Branch, holding these."""
+
+def add(a: int = 1) -> int:
+    return a + 1
+
+
+async def say(text: str = "hi") -> str:
+    await asyncio.sleep(0)
+    return f"said {text}"
+
+
+def fails() -> None:
+    raise RuntimeError("it always does")
+
+
+def other(a: int) -> str:
+    return f"another {a}"
+
+
+other.__name__ = "add"
+
+
+@pytest.fixture
+def tools():
     made = Branch()._action_manager
-    for tool in tools:
-        made.register_tool(tool)
+    made.register_tool(add)
+    made.register_tool(Tool(func_callable=say))
     return made
 
 
-# Helper functions for testing
-async def helper_func(x: int = 0, y: str = "default") -> str:
-    return f"{x}-{y}"
-
-
-def another_helper_func(x: int = 0) -> int:
-    return x + 1
-
-
-@pytest.fixture
-def action_manager():
-    return _tools()
-
-
-@pytest.fixture
-def populated_manager():
-    return _tools(helper_func, another_helper_func)
-
-
-def test_action_manager_init():
-    manager = _tools()
-    assert isinstance(manager.registry, dict)
-    assert len(manager.registry) == 0
-
-    # Test with pre-registered tools
-    tool = Tool(func_callable=helper_func)
-    manager = _tools()
-    manager.register_tool(tool)
-    assert len(manager.registry) == 1
-    assert "helper_func" in manager.registry
-
-
-def test_tool_registration(action_manager):
-    # Test registering a callable
-    action_manager.register_tool(helper_func)
-    assert helper_func.__name__ in action_manager.registry
-
-    # Test registering a Tool object
-    tool = Tool(func_callable=another_helper_func)
-    action_manager.register_tool(tool)
-    assert tool.function in action_manager.registry
-
-    # Test duplicate registration
-    with pytest.raises(ValueError):
-        action_manager.register_tool(helper_func)
-
-    # Test update existing tool
-    action_manager.register_tool(helper_func, update=True)
-    assert helper_func.__name__ in action_manager.registry
-
-
-def test_tool_registration_validation(action_manager):
-    # Test invalid tool type
-    with pytest.raises(TypeError):
-        action_manager.register_tool("not_a_tool")
-
-
-def test_contains_check(populated_manager):
-    # Test with function name
-    assert "helper_func" in populated_manager
-
-    # Test with callable
-    assert helper_func in populated_manager
-
-    # Test with Tool object
-    tool = populated_manager.registry["helper_func"]
-    assert tool in populated_manager
-
-    # Test non-existent tool
-    assert "non_existent" not in populated_manager
-
-
-@pytest.mark.asyncio
-async def test_match_tool_action_request(populated_manager):
-    # Test with ActionRequest
-    request = ActionRequest(content={"function": "helper_func", "arguments": {"x": 1}})
-    result = populated_manager.match_tool(request)
-    assert isinstance(result, FunctionCalling)
-    assert result.function == "helper_func"
-
-    # Test with ActionRequestModel
-    model = ActionRequestModel(function="helper_func", arguments={"x": 1})
-    result = populated_manager.match_tool(model)
-    assert isinstance(result, FunctionCalling)
-    assert result.function == "helper_func"
-
-    # Test invalid function name
-    with pytest.raises(ValueError):
-        populated_manager.match_tool(
-            ActionRequest(content={"function": "invalid_func", "arguments": {}})
-        )
-
-
-@pytest.mark.asyncio
-async def test_invoke(populated_manager):
-    # Test with ActionRequest
-    request = ActionRequest(content={"function": "helper_func", "arguments": {"x": 3, "y": "test"}})
-    result = await populated_manager.invoke(request)
-    assert result.response == "3-test"
-
-
-def test_schema_list(populated_manager):
-    schemas = populated_manager.schema_list
-    assert isinstance(schemas, list)
-    assert len(schemas) == 2
-    assert all("function" in schema for schema in schemas)
-
-
-def test_get_tool_schema(populated_manager):
-    # Test with boolean=True (all tools)
-    result = populated_manager.get_tool_schema(True)
-    assert "tools" in result
-    assert len(result["tools"]) == 2
-
-    # Test with boolean=False (no tools)
-    result = populated_manager.get_tool_schema(False)
-    assert "tools" not in result
-
-    # Test with specific tool
-    result = populated_manager.get_tool_schema("helper_func")
-    assert "tools" in result
-    assert isinstance(result["tools"], dict)
-    assert result["tools"]["function"]["name"] == "helper_func"
-
-    # Test with list of tools
-    result = populated_manager.get_tool_schema(["helper_func", "another_helper_func"])
-    assert "tools" in result
-    assert isinstance(result["tools"], list)
-    assert len(result["tools"]) == 2
-
-    # Test with invalid tool
-    with pytest.raises(ValueError):
-        populated_manager.get_tool_schema("invalid_func")
-
-    # Test with invalid type
-    with pytest.raises(TypeError):
-        populated_manager.get_tool_schema(123)
-
-
-def test_get_tool_schema_with_kwargs(populated_manager):
-    result = populated_manager.get_tool_schema(True)
-    assert "tools" in result
-
-
-##########################
-# Additional Test Helpers
-##########################
-
-
-def duplicate_name_func1(x: int) -> int:
-    return x + 10
-
-
-def duplicate_name_func1(x: int, y: int) -> int:  # noqa: F811
-    return x + y
-
-
-async def failing_func():
-    raise RuntimeError("This function always fails")
-
-
-###############################
-# Additional Test Scenarios
-###############################
-
-
-def test_register_duplicate_name_different_functions():
-    manager = _tools()
-    manager.register_tool(duplicate_name_func1)  # This references the second definition
-
-    # The name that ends up registered is the last one in Python scope
-    assert "duplicate_name_func1" in manager.registry
-    tool = manager.registry["duplicate_name_func1"]
-    assert isinstance(tool, Tool)
-    # The second definition is effectively what's stored
-    assert tool.func_callable(5, 10) == 15  # uses x + y
-
-
-def test_register_tool_update_with_different_callable():
-    def func_original(x: int) -> str:
-        return f"Original {x}"
-
-    def func_updated(x: int) -> str:
-        return f"Updated {x}"
-
-    manager = _tools()
-    manager.register_tool(func_original)
-    assert "func_original" in manager.registry
-    original_tool = manager.registry["func_original"]
-
-    # Attempt to register a new callable with the same name at Python level
-    # The function object is different, but has the same `__name__`.
-    func_updated.__name__ = "func_original"
-
-    # Without update=True, this should fail
-    with pytest.raises(ValueError) as exc_info:
-        manager.register_tool(func_updated)
-    assert "already registered" in str(exc_info.value)
-
-    # With update=True, it should replace the existing one
-    manager.register_tool(func_updated, update=True)
-    updated_tool = manager.registry["func_original"]
-    assert updated_tool is not original_tool
-    assert updated_tool.func_callable("Test") == "Updated Test"
-
-
-@pytest.mark.asyncio
-async def test_invoke_with_missing_arguments(populated_manager):
-    # another_helper_func(x: int=0) -> int
-    # 'x' has a default, so missing 'x' should be okay => x=0
-    request = ActionRequest(content={"function": "another_helper_func", "arguments": {}})
-    result = await populated_manager.invoke(request)
-    # The default x=0 -> returns 1
-    assert result.response == 1
-
-    # helper_func(x: int=0, y: str="default") -> str
-    # This also has all defaults, so missing is also okay => "0-default"
-    request = ActionRequest(content={"function": "helper_func", "arguments": {}})
-    result = await populated_manager.invoke(request)
-    assert result.response == "0-default"
-
-
-@pytest.mark.asyncio
-async def test_invoke_failure_scenario(action_manager):
-    # Register a function that always fails
-    action_manager.register_tool(failing_func)
-
-    request = ActionRequest(content={"function": "failing_func", "arguments": {}})
-    result = await action_manager.invoke(request)
-
-    assert isinstance(result, FunctionCalling)
-    assert result.status == EventStatus.FAILED
-    assert "This function always fails" in str(result.execution.error)
-
-
-def test_get_tool_schema_with_auto_register():
-    manager = _tools()
-
-    def unregistered_tool(x: int) -> int:
-        return x * 2
-
-    # Attempt to retrieve schema for an unregistered tool, but auto_register=True
-    schema_result = manager.get_tool_schema(unregistered_tool, auto_register=True)
-    assert "tools" in schema_result
-    schema = schema_result["tools"]
-    assert schema["function"]["name"] == "unregistered_tool"
-    # Confirm it's now in the registry
-    assert "unregistered_tool" in manager.registry
-
-
-def test_get_tool_schema_without_auto_register():
-    manager = _tools()
-
-    def unregistered_tool(x: int) -> int:
-        return x * 2
-
-    with pytest.raises(ValueError) as exc_info:
-        manager.get_tool_schema(unregistered_tool, auto_register=False)
-    assert "is not registered" in str(exc_info.value)
-    # Confirm it's still not in the registry
-    assert "unregistered_tool" not in manager.registry
-
-
-def test_get_tool_schema_partial_list(populated_manager):
-    def brand_new_tool():
-        return "I'm not in the registry yet"
-
-    # The manager does not have brand_new_tool
-    tools = ["helper_func", brand_new_tool, "another_helper_func"]
-
-    # By default, auto_register=True, so brand_new_tool would get registered automatically.
-    # Let's check that it doesn't raise an error in that case.
-    schema_result = populated_manager.get_tool_schema(tools, auto_register=True)
-    assert isinstance(schema_result["tools"], list)
-    assert len(schema_result["tools"]) == 3
-    # Confirm brand_new_tool got auto-registered
-    assert "brand_new_tool" in populated_manager.registry
-    populated_manager.registry.pop("brand_new_tool")
-    assert "brand_new_tool" not in populated_manager.registry
-
-    # Now if auto_register=False, it will raise ValueError at brand_new_tool
-    with pytest.raises(ValueError) as exc_info:
-        populated_manager.get_tool_schema(tools, auto_register=False)
-    assert "Tool brand_new_tool is not registered" in str(exc_info.value)
-
-
-# Coverage gap: line 86 — duplicate Tool registration → name = tool.function
-
-
-class TestRegisterToolDuplicateToolObject:
-    def test_duplicate_tool_object_raises_with_function_name(self):
-        manager = _tools()
-
-        def my_func(x: int) -> int:
-            return x
-
-        tool = Tool(func_callable=my_func)
-        manager.register_tool(tool)
-
-        # Second registration with same function name raises ValueError
-        # __contains__ checks tool.function in registry → True
-        # → enters if block → isinstance(tool, Tool) → name = tool.function (line 86)
-        with pytest.raises(ValueError, match="my_func"):
-            manager.register_tool(tool, update=False)
-
-    def test_duplicate_callable_tool_registered_as_name(self):
-        manager = _tools()
-
-        def another_fn(y: str) -> str:
-            return y
-
-        # Register by callable
-        manager.register_tool(another_fn)
-
-        # Second callable registration with update=False → ValueError via __name__
-        with pytest.raises(ValueError, match="another_fn"):
-            manager.register_tool(another_fn, update=False)
+def test_a_tool_is_kept_by_its_name(tools):
+    assert Branch()._action_manager.registry == {}
+    assert list(tools.registry) == ["add", "say"]
+    assert all(isinstance(tool, Tool) for tool in tools.registry.values())
+    assert "add" in tools and add in tools and tools.registry["say"] in tools
+    assert "nobody" not in tools and fails not in tools and 5 not in tools
+
+
+@pytest.mark.parametrize("again", [add, other, Tool(func_callable=add)])
+def test_a_name_that_is_taken_is_given_away_only_by_an_update(tools, again):
+    first = tools.registry["add"]
+    with pytest.raises(ValueError, match="Tool add is already registered"):
+        tools.register_tool(again)
+    assert tools.registry["add"] is first
+    tools.register_tool(again, update=True)
+    assert tools.registry["add"] is not first
+    assert tools.registry["add"].func_callable is (
+        again.func_callable if isinstance(again, Tool) else again
+    )
+
+
+@pytest.mark.parametrize("given", ["add", 123, [add]])
+def test_what_is_no_tool_is_not_registered(tools, given):
+    with pytest.raises(TypeError, match="a tool is a function"):
+        tools.register_tool(given)
+
+
+@pytest.mark.parametrize(
+    "kind", [dict, ActionRequestModel, lambda **asked: ActionRequest(content=asked)]
+)
+def test_a_request_of_any_kind_is_matched_with_its_tool(tools, kind):
+    call = tools.match_tool(kind(function="add", arguments={"a": 5}))
+    assert isinstance(call, FunctionCalling) and call.func_tool is tools.registry["add"]
+    assert (call.function, call.arguments) == ("add", {"a": 5})
+    with pytest.raises(ValueError, match="Function nobody is not registered"):
+        tools.match_tool(kind(function="nobody", arguments={}))
+
+
+def test_what_is_no_request_is_refused(tools):
+    with pytest.raises(TypeError, match="Unsupported type"):
+        tools.match_tool("add")
+
+
+def test_the_schemas_of_all_tools_of_none_and_of_those_named(tools):
+    of_add, of_say = (tool.tool_schema for tool in tools.registry.values())
+    assert tools.schema_list == [of_add, of_say]
+    assert tools.get_tool_schema(True) == {"tools": [of_add, of_say]}
+    assert tools.get_tool_schema(False) == []
+    for one in ("add", add, tools.registry["add"], ["add"], of_add):
+        assert tools.get_tool_schema(one) == {"tools": of_add}
+    assert tools.get_tool_schema(["say", add]) == {"tools": [of_say, of_add]}
+    with pytest.raises(ValueError, match="Tool nobody is not registered"):
+        tools.get_tool_schema("nobody")
+    with pytest.raises(TypeError, match="Unsupported type"):
+        tools.get_tool_schema(123)
+
+
+@pytest.mark.parametrize("asked", [fails, ["add", fails]])
+def test_a_function_that_is_named_is_registered_unless_that_is_turned_off(tools, asked):
+    with pytest.raises(ValueError, match="Tool fails is not registered"):
+        tools.get_tool_schema(asked, auto_register=False)
+    assert "fails" not in tools
+    shown = tools.get_tool_schema(asked)["tools"]
+    assert (shown[-1] if isinstance(shown, list) else shown)["function"]["name"] == "fails"
+    assert "fails" in tools
+
+
+@pytest.mark.parametrize(
+    ("name", "arguments", "response"),
+    [
+        ("add", {"a": 3}, 4),
+        ("add", {}, 2),
+        ("say", {"text": "x"}, "said x"),
+        ("say", {}, "said hi"),
+    ],
+)
+async def test_the_record_of_a_call_has_what_it_gave(tools, name, arguments, response):
+    call = await tools.invoke({"function": name, "arguments": arguments})
+    assert call.status is EventStatus.COMPLETED and call.response == response
+    assert call.execution.error is None
+    assert isinstance(call.execution.duration, float) and call.execution.duration >= 0
+
+
+async def test_the_record_of_a_call_that_failed_says_why(tools):
+    tools.register_tool(fails)
+    call = await tools.invoke({"function": "fails", "arguments": {}})
+    assert call.status is EventStatus.FAILED and "it always does" in str(call.execution.error)
+    assert isinstance(call.execution.duration, float)
+
+
+async def test_the_record_of_a_cancelled_call_says_so(tools):
+    started = asyncio.Event()
+
+    async def waits():
+        started.set()
+        await asyncio.Event().wait()
+
+    tools.register_tool(waits)
+    call = tools.match_tool({"function": "waits", "arguments": {}})
+    task = asyncio.create_task(tools.invoke(call))
+    await started.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert call.status is EventStatus.CANCELLED
+    assert isinstance(call.execution.error, asyncio.CancelledError)
+    assert isinstance(call.execution.duration, float)
