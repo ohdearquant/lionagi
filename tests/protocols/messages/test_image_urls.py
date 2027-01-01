@@ -1,0 +1,65 @@
+# Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
+# SPDX-License-Identifier: Apache-2.0
+
+"""Which images an instruction sends, and which it refuses."""
+
+import pytest
+
+from lionagi.protocols.messages.instruction import InstructionContent
+from lionagi.protocols.messages.validators import validate_image_url
+
+
+def _sent(url: str, detail: str = "auto") -> list[dict]:
+    return InstructionContent(instruction="look", images=[url], image_detail=detail).rendered
+
+
+@pytest.mark.parametrize(
+    ("url", "why"),
+    [
+        ("file:///etc/passwd", "must use http"),
+        ("javascript:alert(1)", "must use http"),
+        ("https://example.com/image\x00.png", "null byte"),
+        ("https://example.com/image%00.png", "null byte"),
+        ("http:///image.png", "missing domain"),
+        ("http://[image.png", "Malformed"),
+        ("data:text/html,<script>alert(1)</script>", "data:image"),
+        ("data:image/svg+xml,<svg><script>alert(1)</script></svg>", "data:image"),
+        ("data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=", "data:image"),  # it can hold a script
+        ("data:image/png;base64,", "data:image"),
+        ("http://169.254.169.254/latest/meta-data/", "SSRF"),
+        ("http://127.0.0.1:8080/image.png", "SSRF"),
+        ("http://192.168.1.1/image.png", "SSRF"),
+    ],
+)
+def test_an_image_that_is_refused(url, why):
+    with pytest.raises(ValueError, match=why):
+        _sent(url)
+
+
+@pytest.mark.parametrize("url", ["", None, 5])
+def test_a_url_is_a_text(url):
+    with pytest.raises(ValueError, match="non-empty string"):
+        validate_image_url(url)
+
+
+def test_a_data_url_is_not_taken_where_a_web_address_is_asked():
+    with pytest.raises(ValueError, match="must use http"):
+        validate_image_url("data:image/png;base64,abc123")
+
+
+@pytest.mark.parametrize(
+    ("url", "sent"),
+    [
+        ("https://example.com/photo.jpg", None),
+        ("http://example.com/photo.png", None),
+        ("data:image/png;base64,iVBORw0KGgo=", None),
+        ("iVBORw0KGgo=", "data:image/jpeg;base64,iVBORw0KGgo="),
+    ],
+)
+def test_an_image_that_is_sent(monkeypatch, url, sent):
+    # no name is looked up here
+    monkeypatch.setattr("lionagi.protocols.messages.validators.is_ssrf_safe", lambda host: True)
+    assert _sent(url, "low") == [
+        {"type": "text", "text": "Instruction: look"},
+        {"type": "image_url", "image_url": {"url": sent or url, "detail": "low"}},
+    ]
