@@ -20,7 +20,7 @@ from lionagi.runtime.actor import Handler
 from lionagi.runtime.record import Kind
 from lionagi.runtime.runstore import StoreError
 
-from ._programs import Kept, New, as_in_1x, command, echo, held, settle
+from ._programs import Kept, New, came_of, command, echo, held, settle
 
 
 def add(a: int, b: int = 2) -> int:
@@ -126,7 +126,7 @@ async def test_what_a_tool_raises_is_raised_when_that_is_asked_for(asked):
         branch.register_tools([add, later, broken])
         return plain(await branch.act(asked, strategy="sequential", suppress_errors=False))
 
-    got, _, messages = await as_in_1x(ask)
+    got, _, messages = await came_of(ask)
     assert got.startswith(("LookupError: no ", "ValueError: Function nobody"))
 
 

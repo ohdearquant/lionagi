@@ -1,5 +1,5 @@
 """The operations of a Branch: what each asks and returns, the run it is, and what a program hears of it
-(ADR-0159). What is asked and returned is what lionagi 1.x asks and returns."""
+(ADR-0159)."""
 
 import asyncio
 import json
@@ -17,7 +17,7 @@ from lionagi.protocols.messages import ActionRequest, ActionResponse
 from lionagi.runtime.actor import Reply
 from lionagi.runtime.runstore import StoreError
 
-from ._programs import IMAGE, Gate, Kept, New, as_in_1x, dumped, echo, kept, out, settle
+from ._programs import IMAGE, Gate, Kept, New, came_of, dumped, echo, kept, out, settle
 
 
 class Cat(BaseModel):
@@ -44,12 +44,12 @@ JSON, PROSE, WRONG = '{"name": "Tom", "age": 3}', "Tom is three.", '{"name": "To
         ({"request_fields": {"name": None}}, [JSON], {"name": "Tom"}),
     ],
 )
-async def test_communicate_asks_and_returns_what_1x_does(asked, answers, returned):
+async def test_communicate_asks_and_returns_the_answer(asked, answers, returned):
     async def ask(branch):
         return await branch.communicate("one", **asked)
 
     form = "response_format" in asked and "skip_validation" not in asked
-    got, sent, messages = await as_in_1x(ask, *answers, system="You count.", form=form)
+    got, sent, messages = await came_of(ask, *answers, system="You count.")
     assert got == returned and len(sent) == len(answers)
     kinds = [kind for kind, _ in messages]
     assert kinds == ["System", "Instruction", *["AssistantResponse"] * len(answers)]
@@ -64,7 +64,7 @@ async def test_an_answer_that_never_has_the_form_is_an_error_and_stays():
         ValueError, match="^Failed to parse model response into .*no answer.*Received"
     ):
         await made.branch.communicate("one", response_format=Cat, num_parse_retries=1)
-    assert len(made.sent) == 3  # as in 1.x: the answer, and two to repair it
+    assert len(made.sent) == 3  # the answer, and two to repair it
     assert kept(made.branch)[1:] == [("AssistantResponse", PROSE)] * 3
 
 
@@ -73,7 +73,7 @@ async def test_the_messages_may_be_cleared_first():
         await branch.communicate("one")
         return await branch.communicate("two", clear_messages=True)
 
-    _, sent, messages = await as_in_1x(ask, "first", "second", system="You count.")
+    _, sent, messages = await came_of(ask, "first", "second", system="You count.")
     assert "first" not in str(sent[1]) and len(messages) == 3
 
 
@@ -87,11 +87,11 @@ async def test_the_messages_may_be_cleared_first():
         (PROSE, [PROSE] * 5, {"handle_validation": "return_none"}, None),
     ],
 )
-async def test_parse_asks_and_returns_what_1x_does(text, answers, how, returned):
+async def test_parse_asks_only_when_the_text_has_no_answer(text, answers, how, returned):
     async def ask(branch):
         return await branch.parse(text, response_format=Cat, max_retries=1, **how)
 
-    got, sent, messages = await as_in_1x(ask, *answers, form=bool(answers))
+    got, sent, messages = await came_of(ask, *answers)
     assert got == returned and messages == [] and bool(sent) == bool(answers)
 
 
@@ -114,7 +114,7 @@ async def test_an_instruction_keeps_what_it_holds():
         holds = {"guidance": "Be brief.", "images": [IMAGE], "image_detail": "low"}
         return await b.communicate(_instruction_of(instruction="what is it?", **holds))
 
-    _, ((message,),), _ = await as_in_1x(ask, "a cat")
+    _, ((message,),), _ = await came_of(ask, "a cat")
     text, image = message["content"]
     assert "Be brief." in text["text"] and image["image_url"] == {"url": IMAGE, "detail": "low"}
 
@@ -124,7 +124,7 @@ async def test_the_detail_of_an_image_is_the_providers_to_choose_unless_it_is_gi
         await b.communicate("what is it?", images=[IMAGE])
         return b.messages[0].content.image_detail
 
-    got, _, _ = await as_in_1x(ask, "a cat")
+    got, _, _ = await came_of(ask, "a cat")
     assert got == "auto"
 
 

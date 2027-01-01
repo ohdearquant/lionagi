@@ -11,11 +11,10 @@ from lionagi._errors import NotFoundError
 from lionagi.conversation._messages import _instruction_of
 from lionagi.conversation.branch import Branch
 from lionagi.conversation.session import Session
-from lionagi.protocols.generic.element import Element
 from lionagi.protocols.memory import InMemoryStore
 from lionagi.protocols.messages import RoledMessage
 
-from ._programs import New, of_1x, user
+from ._programs import New, user
 
 # written by lionagi 1.5.0: a Session of two Branches, the second of them put first
 SAVED = json.loads((Path(__file__).parent / "data" / "session_saved_by_1x.json").read_text())
@@ -27,25 +26,6 @@ def names(branches):
 
 def say(branch, text):
     return branch.msgs.add(_instruction_of(instruction=text, sender="user", recipient=branch.id))
-
-
-def test_every_name_of_the_1x_session_is_here_or_known_to_be_missing():
-    new = {name for name in {*dir(Session), *Session.model_fields} if not name.startswith("_")}
-    new -= {*dir(Element), *Element.model_fields}
-    old = {*of_1x("said_by_1x")["Session"]}
-    added = {"store", "before", "after", "befores", "afters", "on", "bus"}
-    added |= {"before_model", "model_befores"}
-    gone = {"observer", "observe", "route", "emit", "gate", "clear_gate", "authorize", "hooks"}
-    gone |= {
-        "exchange",
-        "send",
-        "receive",
-        "pop_message",
-        "collect",
-        "sync",
-        "register_participant",
-    }
-    assert (old - new, new - old) == (gone, added)
 
 
 def test_an_operation_is_registered_once_by_its_name():

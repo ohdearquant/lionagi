@@ -42,14 +42,14 @@ async def test_a_chat_is_one_run_of_the_branchs_actor():
     (run,) = store.opened
     assert store.closed == [run]
     row = await store.result(run)
-    asked = "Guidance: You count.\nInstruction: Hi"
+    asked = "Instruction: Hi"
     assert (row["outcome"], json.loads(row["output"]), row["error"]) == (
         "success",
-        f"re: {asked}",
+        "re: Hi",
         None,
     )
     assert answer.metadata["run"] == run
-    assert (await store.history(run))[0].content == asked
+    assert [e.content for e in await store.history(run)][:2] == ["You count.", asked]
 
 
 async def test_a_runs_entries_name_the_messages_they_were_compiled_from():
@@ -60,11 +60,11 @@ async def test_a_runs_entries_name_the_messages_they_were_compiled_from():
     system, first, answer = b.messages
     named = [e.meta.get("messages") for e in await store.history(store.opened[1])]
     # the answer is the first run's own entry, and the message that holds it names that run
-    assert named[:3] == [(str(system.id), str(first.id)), None, (str(asked.id),)]
+    assert named[:4] == [(str(system.id),), (str(first.id),), None, (str(asked.id),)]
     assert answer.metadata["run"] == store.opened[0]
 
 
-async def test_a_runs_entry_names_the_results_shown_with_its_instruction():
+async def test_a_result_is_an_entry_of_the_run_after_it():
     store = Kept()
     b = Branch(chat_model=echo, store=store)
     await b.chat_and_record("look")
@@ -73,7 +73,7 @@ async def test_a_runs_entry_names_the_results_shown_with_its_instruction():
     await b.chat_and_record("and now")
     await b.chat("last")
     named = [e.meta.get("messages") for e in await store.history(store.opened[2])]
-    assert named[2] == (str(came.id), str(b.messages[-2].id))
+    assert named[2:4] == [(str(came.id),), (str(b.messages[-2].id),)]
 
 
 async def test_a_conversation_is_kept_once_however_many_chats_it_has():
@@ -199,13 +199,17 @@ async def test_calls_on_two_branches_do_not_wait_for_each_other():
     assert await calls == ["re: one", "re: two"]
 
 
+def repeats(view):
+    return " ".join(m.content for m in view)
+
+
 async def test_a_chat_made_inside_a_chat_is_a_step_of_it():
     class Asks:
         async def provide(self, branch, instruction):
             return None if "inner" in str(instruction.rendered) else await branch.chat("inner")
 
     store = Kept()
-    b = Branch(chat_model=echo, store=store, system="s")
+    b = Branch(chat_model=repeats, store=store, system="s")
     b.providers.register(Asks())
     assert "inner" in await asyncio.wait_for(b.chat("outer"), 5)
     outer, inner = store.opened
@@ -243,7 +247,7 @@ async def test_a_chat_on_another_branch_is_no_step_of_the_one_it_is_made_inside(
         async def provide(self, branch, instruction):
             return await other.chat("inner")
 
-    b = Branch(chat_model=echo, store=store, system="s")
+    b = Branch(chat_model=repeats, store=store, system="s")
     b.providers.register(Asks())
     assert "re: inner" in await asyncio.wait_for(b.chat("outer"), 5)
     outer, inner = store.opened
@@ -562,7 +566,7 @@ async def test_a_named_model_is_asked_over_http_with_its_options_and_the_chats(s
     first, second = server.bodies
     assert (first["model"], first["temperature"], "seed" in first) == ("made/up", 0.5, False)
     assert (second["temperature"], second["seed"]) == (0, 3)
-    assert [m["role"] for m in second["messages"]] == ["user", "assistant", "user"]
+    assert [m["role"] for m in second["messages"]] == ["system", "user", "assistant", "user"]
     answer = b.messages[-1].metadata
     assert answer["model_response"]["usage"]["completion_tokens"] == 2
     calls = await b.actor.store.calls(answer["run"])

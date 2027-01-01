@@ -186,18 +186,21 @@ def pages(view):
     return [n for n in range(1, 41) if any(f"page {n}: word word" in str(c) for c in view)]
 
 
-async def test_after_a_long_run_the_next_one_goes_on_with_the_same_branch():
+@pytest.mark.parametrize(("system", "oldest"), [(None, "earlier1"), ("Be brief.", "earlier2")])
+async def test_after_a_long_run_the_next_one_goes_on_with_the_same_branch(system, oldest):
     reads = [f"<lact c{n}>look(n={n})</lact>" for n in range(1, 41)]
-    model = Model(*reads, "Read.", '<lact x1>context.show(refs=["earlier1"])</lact>', "The first.")
+    model = Model(*reads, "Read.", f'<lact x1>context.show(refs=["{oldest}"])</lact>', "The first.")
     model.max_input_tokens = 20_000  # the 40 pages are some 50,000
-    branch = Branch(chat_model=model, tools=[Handler(Look, looked, effect="read")])
+    tools = [Handler(Look, looked, effect="read")]
+    branch = Branch(chat_model=model, tools=tools, system=system)
     await everything(branch.run("Read them all.", tools=True))
     messages = await everything(branch.run("What was the first?", tools=True))
     assert messages[-1].response == "The first."
     first, second = model.shown[-2:]
     # the oldest are out, each still named with its call, and the newest are shown
     assert 1 not in pages(first) and pages(first)[-1] == 40
-    assert "earlier1 look(n=1) ~" in str(first)
+    assert f"{oldest} look(n=1) ~" in str(first)
+    assert system is None or (first[0].startswith(system) and system not in str(first[1:]))
     assert sum(map(len, map(str, first))) // 4 < 20_000
     assert 1 in pages(second)
     # a chat has no command to bring one back, and is shown them all as before
@@ -230,11 +233,9 @@ async def test_a_run_is_shown_an_earlier_result_by_itself_under_its_call():
     assert (
         results[1].startswith("[_r4 earlier4 look(n=2)] error: ") and "no such page" in results[1]
     )
-    assert results[2].startswith('[_r5 earlier5 find(q="é\\né') and results[2].endswith("…)] 7")
-    assert len(results[2]) < 120
-    asked = [c for c in view if c.startswith("[_in")]
-    assert view.index("[_in0] Be brief.") < view.index(results[0])
-    assert "Be brief." not in "".join(asked[1:]) and "page" not in "".join(asked)
+    assert results[2] == '[_r5 earlier5 find(q="' + r"é\n" * 90 + '")] 7'
+    assert view[0].startswith("Be brief.\n\n") and "Be brief." not in "".join(view[1:])
+    assert "page" not in "".join(c for c in view if c.startswith("[_in"))
     assert asked_for == [1, 2, 7]  # a call may point at one, as at a result of the run
 
 

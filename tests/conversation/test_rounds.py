@@ -17,7 +17,7 @@ from lionagi.operations.react import ReActAnalysis
 from lionagi.runtime.runstore import StoreError
 from lionagi.runtime.spec import spec_name
 
-from ._programs import Gate, Kept, New, as_in_1x, command, dumped, held, kept, out, settle
+from ._programs import Gate, Kept, New, came_of, command, dumped, held, kept, out, settle
 from .test_operations import JSON, PROSE, TOM, Cat
 from .test_tools import add, broken, later, results
 
@@ -64,14 +64,11 @@ REASON = {"title": "why", "content": "because"}
         ({"response_format": Cat, "handle_validation": "return_none"}, [PROSE] * 5, None),
     ],
 )
-async def test_operate_asks_and_returns_what_1x_does(asked, answers, holds):
+async def test_operate_asks_and_returns_the_answer(asked, answers, holds):
     async def ask(branch):
         return await branch.operate(instruction="one", **asked)
 
-    form = (
-        bool(asked.keys() & {"response_format", "field_models"}) and "skip_validation" not in asked
-    )
-    got, sent, messages = await as_in_1x(ask, *answers, system="You count.", form=form)
+    got, sent, messages = await came_of(ask, *answers, system="You count.")
     if isinstance(holds, dict):
         assert holds.items() <= got.items()
     else:
@@ -90,7 +87,7 @@ async def test_react_may_be_given_no_instruction():
     async def ask(branch):
         return await branch.ReAct(guidance="Be brief.")
 
-    got, sent, _ = await as_in_1x(ask, says("a"), DONE, form=True)
+    got, sent, _ = await came_of(ask, says("a"), DONE)
     assert got == "done" and len(sent) == 2
 
 
@@ -177,12 +174,12 @@ async def test_a_context_whose_round_was_removed_is_shown_again():
         given = {"context": {"menu": "soup"}}
         return await branch.ReAct(instruction="one", between_rounds=clear, **given)
 
-    _, sent, _ = await as_in_1x(ask, says("a", more=True), says("b"), DONE, form=True)
+    _, sent, _ = await came_of(ask, says("a", more=True), says("b"), DONE)
     assert [str(request).count("soup") for request in sent] == [1, 1, 1]
 
 
 @pytest.mark.parametrize("strategy", ["concurrent", "sequential"])
-async def test_the_tools_the_model_asks_for_are_called_as_in_1x(strategy):
+async def test_the_tools_the_model_asks_for_are_called(strategy):
     asked = [calls("add", a=1), calls("later", text="x"), calls("broken", text="way")]
     answer = "\n".join([*commands(asked), out("cat", **TOM)])
 
@@ -191,11 +188,10 @@ async def test_the_tools_the_model_asks_for_are_called_as_in_1x(strategy):
             instruction="one", response_format=Cat, actions=True, action_strategy=strategy
         )
         assert got.action_responses[-1].output["error"] == "no way"
-        got.action_responses[-1].output = None  # 1.x did not say that the call had failed
         return got
 
-    got, (sent,), messages = await as_in_1x(ask, answer, tools=[add, later, broken], form=True)
-    assert [r["output"] for r in got["action_responses"]] == [3, {"said": "x"}, None]
+    got, (sent,), messages = await came_of(ask, answer, tools=[add, later, broken])
+    assert [r["output"] for r in got["action_responses"][:2]] == [3, {"said": "x"}]
     assert "Says it after the others" in str(sent)
     assert (
         sorted(kind for kind, _ in messages[2:]) == ["ActionRequest"] * 3 + ["ActionResponse"] * 3
@@ -234,11 +230,11 @@ async def test_a_call_left_to_the_program_is_checked_before_it_is_given():
         ({"reasoning_effort": "high"}, [says("a"), DONE], "done"),
     ],
 )
-async def test_react_asks_and_returns_what_1x_does(how, answers, holds):
+async def test_react_asks_and_returns_the_answer(how, answers, holds):
     async def ask(branch):
         return await branch.ReAct(instruction="one", **how)
 
-    got, sent, _ = await as_in_1x(ask, *answers, tools=[add], system="You count.", form=True)
+    got, sent, _ = await came_of(ask, *answers, tools=[add], system="You count.")
     assert got == holds and len(sent) == len(answers)
     if "context" in how:
         assert [str(request).count("soup") for request in sent] == [1, 1, 1]
@@ -261,7 +257,7 @@ async def test_react_gives_every_round_and_asks_the_program_between_them(stream)
         return [dumped(got), rounds]
 
     answers = [says("a", more=True), says("b", more=True), says("c"), DONE]
-    (said, rounds), sent, _ = await as_in_1x(ask, *answers, form=True)
+    (said, rounds), sent, _ = await came_of(ask, *answers)
     assert [r["analysis"] for r in said[:-1]] == ["a", "b", "c"] and said[-1] == ANSWER
     assert rounds == [(True, 1), (True, 2)]
     assert "and the other half" in str(sent[1])
@@ -276,7 +272,7 @@ async def test_a_round_that_takes_too_long_in_a_tool_is_a_timeout():
         limit = AlcallParams(retry_timeout=0.05)
         return await branch.operate(instruction="one", actions=True, call_params=limit)
 
-    got, _, _ = await as_in_1x(ask, command("c", "stall"), tools=[stall], form=True)
+    got, _, _ = await came_of(ask, command("c", "stall"), tools=[stall])
     assert got == "TimeoutError: Function call timed out after 0.05s"
 
 
@@ -333,12 +329,16 @@ async def test_react_offers_each_round_what_it_was_given():
 
 
 async def shape(store):
-    """The first run, its steps, and the tools called on it or on a step."""
+    """The first run, its steps, and the tools called on it or on a step; a result shown again names its call."""
     first = store.opened[0]
     row = await store.result(first)
     steps = await store.steps(first)
     tools = [e for run in (first, *(s["run_id"] for s in steps)) for e in await results(store, run)]
-    return row, [(s["name"], s["outcome"]) for s in steps], [e.content.spec for e in tools]
+    return (
+        row,
+        [(s["name"], s["outcome"]) for s in steps],
+        [e.content.spec for e in tools if "(" not in e.content.spec],
+    )
 
 
 async def alone(store):
@@ -537,7 +537,7 @@ async def test_the_program_may_call_the_branch_between_two_rounds(way, timed):
         return got
 
     answers = [says("a", more=True), "I am well", says("b"), DONE]
-    got, sent, _ = await as_in_1x(ask, *answers, form=True)
+    got, sent, _ = await came_of(ask, *answers)
     assert got[1] == "I am well" and got[3] == ANSWER and "I am well" in str(sent[2])
 
     store = Kept()

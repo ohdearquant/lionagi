@@ -1,5 +1,4 @@
-"""What a program written for lionagi 1.x sees of a Branch (ADR-0158 D2). Each test runs once with the 1.x class
-and once with the new one, and says what both send."""
+"""What a program sees of a Branch, and what its model is sent (ADR-0158 D2)."""
 
 import asyncio
 
@@ -23,8 +22,8 @@ async def test_a_recorded_chat_is_the_beginning_of_the_next():
     p = New("one", "two", system="You count.")
     assert await p.branch.chat_and_record("First") == "one"
     assert await p.branch.chat("Second") == "two"
-    first = user("Guidance: You count.\nInstruction: First")
-    assert p.sent == [[first], [first, assistant("one"), user("Instruction: Second")]]
+    first = [{"role": "system", "content": "You count."}, user("Instruction: First")]
+    assert p.sent == [first, [*first, assistant("one"), user("Instruction: Second")]]
     assert held(p.branch) == ["System", "Instruction", "AssistantResponse"]
 
 
@@ -50,6 +49,7 @@ async def test_a_message_edited_or_removed_is_so_in_the_next_request():
     await p.branch.chat("Third")
     assert p.sent[2] == [
         user("Instruction: Changed"),
+        user("Instruction: Second"),
         assistant("two"),
         user("Instruction: Third"),
     ]
@@ -150,27 +150,23 @@ class Notes:
         return self.text
 
 
-async def test_a_context_providers_block_is_shown_with_the_system_message():
-    p = New("ok", "ok", system="You count.")
+async def test_a_context_providers_block_is_shown_before_the_instruction_and_not_kept():
+    p = New("ok", "ok")
+    assert p.branch.last_context_report is None
     p.branch.providers.register(Notes("The door is open."), name="door")
     await p.branch.chat_and_record("Hi")
-    shown = "Guidance: |-\n  You count.\n\n  The door is {}.\nInstruction: Hi"
-    assert p.sent == [[user(shown.format("open"))]]
+    assert p.sent == [[user("The door is open."), user("Instruction: Hi")]]
     assert p.branch.last_context_report.blocks == ["The door is open."]
     assert [f["provider_name"] for f in p.branch.last_context_report.fired] == ["door"]
     # it is asked again for each chat, and nothing of it is in the messages
     p.branch.providers._entries[0].provider.text = "The door is shut."
     await p.branch.chat("And now?")
-    assert p.sent[1][0] == user(shown.format("shut"))
-
-
-async def test_context_providers_are_not_asked_without_a_system_message():
-    p = New("ok")
-    assert p.branch.last_context_report is None
-    p.branch.providers.register(Notes("The door is open."), name="door")
-    await p.branch.chat("Hi")
-    assert p.sent == [[user("Instruction: Hi")]]
-    assert p.branch.last_context_report.skipped == ["door"]
+    assert p.sent[1] == [
+        user("Instruction: Hi"),
+        assistant("ok"),
+        user("The door is shut."),
+        user("Instruction: And now?"),
+    ]
 
 
 async def test_a_request_that_cannot_be_made_is_told_to_have_ended():

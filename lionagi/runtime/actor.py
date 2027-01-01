@@ -65,6 +65,7 @@ from .record import (
     ViewEntry,
     directives,
     fold,
+    is_head,
     parts_of,
     parts_text,
 )
@@ -1594,10 +1595,11 @@ class Actor:
                     f"history entry {i} holds seq {e.seq}: a history replays whole and in order"
                     " from seq 0, so a missing or reordered entry is refused"
                 )
-            if language == "plain" and e.kind not in (Kind.INPUT, Kind.TEXT):
+            if is_head(e) and i:
+                raise ValueError(f"history entry {i} is a head, which is the first entry or none")
+            if language == "plain" and e.kind is Kind.SYSTEM and not is_head(e):
                 raise ValueError(
-                    f"history entry {i} is a {e.kind.name}: a plain chat replays what was asked and "
-                    "answered, INPUT and TEXT"
+                    f"history entry {i} is a notice of a run that acted, which a plain chat does not replay"
                 )
         if given.replays is None and given.replayed:
             raise ValueError(f"{given.replayed} entries are replayed from a run that is not named")
@@ -2234,6 +2236,8 @@ class Actor:
             # as a directive, so it happens once and the view is append-only again until the next one,
             # and a session-keeping backend starts its session over from the folded view on it.
             latest = r.latest(Kind.SYSTEM)
+            if latest is not None and is_head(latest):
+                latest = None
             newest_input = r.latest(Kind.INPUT)
             since = 0 if latest is None else latest.seq
             back = {
@@ -2411,9 +2415,9 @@ class Actor:
         self, run: Run, subset: Operable, view: list[ViewEntry] | None = None
     ) -> list[Message]:
         if run.profile.language == "plain":
-            head = run.profile.system
+            head = _system(run)
             shown = _messages(run, self._fold(run) if view is None else view)
-            return [Message("system", head, run=run.id), *shown] if head.strip() else shown
+            return [Message("system", head, run=run.id), *shown] if head else shown
         if run.guidance is None:
             outputs = tuple(spec_name(s) for s in run.request.emits)
             brief = run.request.read is not None and run.profile.language == "core" and outputs
@@ -2424,7 +2428,7 @@ class Actor:
             else:
                 language = lndl.guidance if run.profile.language == "core" else program_guidance
                 told = language(outputs, commands=subset)
-            parts = [run.profile.system.strip(), told]
+            parts = [_system(run).strip(), told]
             if subset or not brief:
                 parts.append("COMMANDS\n" + subset.guidance())
             if run.request.emits:
@@ -3254,10 +3258,19 @@ def _shown(view: list[ViewEntry]) -> set[int]:
     }
 
 
+def _system(run: Run) -> str:
+    """The system text of the profile, then that of the conversation; one that stands alone is as it was written."""
+    texts = [run.profile.system]
+    texts += [e.content for e in run.record.entries[:1] if is_head(e)]
+    texts = [text for text in texts if text.strip()]
+    return texts[0] if len(texts) == 1 else "\n\n".join(text.strip() for text in texts)
+
+
 def _messages(run: Run, view: list[ViewEntry]) -> list[Message]:
-    """The view as messages; a run of hidden results is one placeholder line."""
+    """The view as messages, after the system message, which has the head of the conversation; a run of hidden
+    results is one placeholder line."""
     messages: list[Message] = []
-    i = 0
+    i = 1 if view and is_head(view[0].entry) and view[0].summary is None else 0
     while i < len(view):
         if view[i].hidden:
             j = i
@@ -3283,7 +3296,11 @@ def _placeholder(run: Run, entries: list[Entry]) -> Message:
         part = run.parts.get(e.seq)
         if part is None:
             size = _tokens([_whole(run, e)])
-            what = f"{e.alias} {e.content.spec}" if e.kind is Kind.RESULT else e.kind.name.lower()
+            what = e.kind.name.lower()
+            if e.kind is Kind.RESULT:
+                # that of an earlier run has its call's arguments with the name, of any length
+                of = e.content.spec
+                what = f"{e.alias} {of if len(of) <= 80 else of[:79] + '…'}"
             part = run.parts[e.seq] = f"{e.name} {what} ~{size} tokens"
         run.rendered.pop(e.seq, None)  # its text is not kept while it is out of view
         parts.append(part)
@@ -3318,7 +3335,8 @@ def _message(run: Run, e: Entry) -> Message:
     # the command that landed; a failed one left the view as it was. A session-keeping backend reads
     # what a directive changed off the view itself, never off this mark (lion1 ADR-0009/C4)
     spec = res.spec if res.ok else None
-    text = f"[{e.name} {e.alias} {res.spec}] {body}"
+    label = "" if run.profile.language == "plain" else f"{e.name} {e.alias} "
+    text = f"[{label}{res.spec}] {body}"
     return Message("user", text, name=e.name, spec=spec, run=run.id)
 
 

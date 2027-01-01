@@ -14,12 +14,11 @@ from lionagi.conversation.branch import Branch
 from lionagi.conversation.model import iModel
 from lionagi.protocols.action.lion_tool import LionTool
 from lionagi.protocols.action.tool import Tool
-from lionagi.protocols.generic import Element
 from lionagi.protocols.memory import InMemoryStore
 from lionagi.protocols.messages import AssistantResponse
 from lionagi.runtime.record import IMAGE_TOKENS
 
-from ._programs import IMAGE, New, of_1x
+from ._programs import IMAGE, New
 
 
 def read_file(path: str) -> str:
@@ -36,28 +35,6 @@ class Search(LionTool):
             return text
 
         return Tool(func_callable=search)
-
-
-def test_every_name_of_the_1x_branch_is_here_or_known_to_be_missing():
-    new = {name for name in dir(Branch) if not name.startswith("_")} - set(dir(Element))
-    assert {*of_1x("said_by_1x")["Branch"]} - new == {
-        "aclone",
-        "acts",
-        "adump_logs",
-        "attach_hook_bus",
-        "authorize",
-        "capabilities",
-        "connect",
-        "drain_signals",
-        "dump_logs",
-        "emit",
-        "emit_and_log",
-        "grant_capabilities",
-        "interpret",
-        "logs",
-        "on_message_added",
-        "revoke_capabilities",
-    }
 
 
 # tools and memory

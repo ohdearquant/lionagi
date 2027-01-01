@@ -18,7 +18,7 @@ from lionagi.runtime import (
     Stopped,
     Success,
 )
-from lionagi.runtime.actor import Continue, ReplyError
+from lionagi.runtime.actor import Continue, ReplyError, Result
 from lionagi.runtime.chat import chat
 from tests.runtime.stores import store as fresh_store
 
@@ -70,6 +70,32 @@ def test_the_profiles_system_text_is_the_head_as_written_and_blank_text_is_none(
     assert seen == [[("system", system), ("user", "q")]]
     _, _, seen = talk("4", profile=Profile("p", language="plain", system=" \n"), inputs=("q",))
     assert seen == [[("user", "q")]]
+
+
+HEAD = Entry(0, Kind.SYSTEM, "You count.", meta={"head": True})
+
+
+@pytest.mark.parametrize(
+    ("own", "sent"), [("", "You count."), (" In French.\n", "In French.\n\nYou count.")]
+)
+def test_the_system_text_of_a_conversation_follows_the_profiles_in_the_head(own, sent):
+    profile = Profile("p", language="plain", system=own)
+    history = (HEAD, Entry(1, Kind.INPUT, "one"), Entry(2, Kind.TEXT, "1"))
+    _, run, seen = talk("2", profile=profile, history=history, inputs=("two",))
+    assert seen == [[("system", sent), ("user", "one"), ("assistant", "1"), ("user", "two")]]
+    assert run.record.entries[0] == HEAD
+
+
+def test_a_head_that_is_not_the_first_entry_is_refused():
+    history = (Entry(0, Kind.INPUT, "q"), Entry(1, Kind.SYSTEM, "s", meta={"head": True}))
+    with pytest.raises(ValueError, match="history entry 1 is a head, which is the first entry"):
+        talk("a", history=history, inputs=("q",))
+
+
+def test_a_replayed_result_is_sent_under_its_call():
+    came = Entry(1, Kind.RESULT, Result("add(a=1)", True, 3), alias="earlier1")
+    _, _, seen = talk("3", history=(Entry(0, Kind.INPUT, "q"), came), inputs=("so?",))
+    assert seen == [[("user", "q"), ("user", "[add(a=1)] 3"), ("user", "so?")]]
 
 
 def test_a_replayed_conversation_is_sent_as_it_was_written():
@@ -126,7 +152,7 @@ def test_a_request_that_names_an_output_is_refused_before_the_run_opens(named):
 
 def test_a_history_that_holds_more_than_questions_and_answers_is_refused():
     history = (Entry(0, Kind.INPUT, "q"), Entry(1, Kind.SYSTEM, "<system turn=1>"))
-    with pytest.raises(ValueError, match="history entry 1 is a SYSTEM: a plain chat replays"):
+    with pytest.raises(ValueError, match="history entry 1 is a notice of a run that acted"):
         talk("a", history=history, inputs=("q",))
 
 
