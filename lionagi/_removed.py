@@ -58,6 +58,7 @@ _MODEL_HOOKS = (
     "register the function with session.before_model, or hear model.answered with session.on, "
     "which 2.0.0 has"
 )
+_MESSAGE_FIELDS = "use MESSAGE_FIELDS of lionagi.protocols.messages, a list of the same names"
 _COLLECTION = "keep the items in a dict by id, or in a list or a tuple"
 _IDS = "keep the ids in a list"
 _EXCHANGE = (
@@ -448,7 +449,10 @@ LEFT: dict[str, dict[str, str]] = {
         "prog": _IDS,
         "to_list_type": "make the list of the items yourself",
     },
-    "lionagi.protocols.messages": {"MessageManager": _MESSAGES},
+    "lionagi.protocols.messages": {
+        "MessageField": _MESSAGE_FIELDS,
+        "MessageManager": _MESSAGES,
+    },
     "lionagi.models": {
         "FieldModel": _FIELD,
         "HashableModel": "use pydantic.BaseModel",
@@ -483,11 +487,11 @@ LEFT: dict[str, dict[str, str]] = {
             "SenderRecipient",
             "System",
         ),
+        "MessageField": _MESSAGE_FIELDS,
         "MessageManager": _MESSAGES,
         **_from(
             "lionagi.protocols.messages.base",
             "MESSAGE_FIELDS",
-            "MessageField",
             "MessageRole",
             "validate_sender_recipient",
         ),
@@ -576,7 +580,8 @@ _CHECK = "write a function that takes the value and returns True or False"
 _WRITTEN = "leave it out; in 2.0.0 Branch(store=...) writes each call of a model as it is made"
 _NODE = "declare a subclass of Node with the fields you want, and set them"
 
-# What to use instead of each method and property that leaves a class which stays (ADR-0161, ADR-0162).
+_RENDERED = "read rendered, or make a text of your own from its fields"
+# What to use instead of each method and property that leaves a class which stays (ADR-0006, ADR-0161, ADR-0162).
 METHODS: dict[str, str] = {
     "Session.hooks": _HOOKS,
     "Session.observer": _OBSERVER,
@@ -601,6 +606,11 @@ METHODS: dict[str, str] = {
     "Branch.mdls.registry": "read Branch.chat_model and Branch.parse_model",
     "Branch.mdls.shutdown": "leave it out; in 2.0.0 there is nothing to shut down",
     "Branch.on_message_added": "give the Branch a function with on_turn=, which 2.0.0 has",
+    "Message.is_broadcast": "ask whether its recipient is None",
+    "Message.is_direct": "ask whether its recipient is not None",
+    "Message.image_content": "take the parts of type image_url from its rendered, when that is a list",
+    "ActionRequestContent.render_compact": _RENDERED,
+    "ActionResponseContent.render_summary": _RENDERED,
     "Node.touch": _NODE,
     "Node.soft_delete": _NODE,
     "Node.restore": _NODE,

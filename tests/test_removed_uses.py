@@ -58,7 +58,10 @@ from lionagi.protocols.graph.edge import Edge
 from lionagi.protocols.graph.graph import Graph
 from lionagi.protocols.graph.node import Node
 from lionagi.protocols.graph.node_factory import NodeConfig
+from lionagi.protocols.messages.action_request import ActionRequestContent
+from lionagi.protocols.messages.action_response import ActionResponseContent
 from lionagi.protocols.messages.instruction import InstructionContent
+from lionagi.protocols.messages.message import Message
 from lionagi.service.connections import (
     Endpoint,
     EndpointConfig,
@@ -1914,6 +1917,14 @@ TOLD = [
     ("lionagi.protocols.generic.log", "redact_binary_content", "lionagi 1.x keeps it"),
     ("lionagi.protocols.types", "Log", _LOGS),
     *(
+        (
+            module,
+            "MessageField",
+            "use MESSAGE_FIELDS of lionagi.protocols.messages, a list of the same names",
+        )
+        for module in ("lionagi.protocols.messages.base", "lionagi.protocols.types")
+    ),
+    *(
         (module, name, _PATH)
         for module, name in (
             ("lionagi.ln", "create_path"),
@@ -2366,6 +2377,7 @@ async def releasing_for_another():
     limiter.release_on_behalf_of("one")
 
 
+RENDERED = "read rendered, or make a text of your own from its fields"
 METHODS_THAT_LEAVE = {
     "Session.hooks": (lambda s, b: s.hooks, REGISTER),
     "Session.observer": (lambda s, b: s.observer, STORE),
@@ -2413,6 +2425,26 @@ METHODS_THAT_LEAVE = {
     "Branch.mdls.shutdown": (
         lambda s, b: b.mdls.shutdown(),
         "leave it out; in 2.0.0 there is nothing to shut down",
+    ),
+    "Message.is_broadcast": (
+        lambda s, b: Message(recipient=None).is_broadcast,
+        "ask whether its recipient is None",
+    ),
+    "Message.is_direct": (
+        lambda s, b: Message().is_direct,
+        "ask whether its recipient is not None",
+    ),
+    "Message.image_content": (
+        lambda s, b: Message().image_content,
+        "take the parts of type image_url from its rendered, when that is a list",
+    ),
+    "ActionRequestContent.render_compact": (
+        lambda s, b: ActionRequestContent(function="look").render_compact(),
+        RENDERED,
+    ),
+    "ActionResponseContent.render_summary": (
+        lambda s, b: ActionResponseContent(output=1).render_summary(),
+        RENDERED,
     ),
     "Node.touch": (lambda s, b: Node(content=1).touch(), FIELDS),
     "Node.soft_delete": (lambda s, b: Kept(content=1).soft_delete(), FIELDS),

@@ -8,6 +8,7 @@ from typing import Any, ClassVar
 from pydantic import Field, PrivateAttr, field_serializer, field_validator
 
 from lionagi import ln
+from lionagi._removed import warn_method
 from lionagi.ln.types import DataClass, ModelConfig
 
 from .._concepts import Sendable
@@ -309,11 +310,13 @@ class Message(Node, Sendable):
     @property
     def is_broadcast(self) -> bool:
         """True if no specific recipient (broadcast to all)."""
+        warn_method("Message.is_broadcast")
         return self.recipient is None
 
     @property
     def is_direct(self) -> bool:
         """True if has specific recipient (point-to-point)."""
+        warn_method("Message.is_direct")
         return self.recipient is not None
 
     @property
@@ -408,6 +411,7 @@ class Message(Node, Sendable):
     @property
     def image_content(self) -> list[dict[str, Any]] | None:
         """Extract structured image data from the message content."""
+        warn_method("Message.image_content")
         msg_ = self.chat_msg
         if isinstance(msg_, dict) and isinstance(msg_["content"], list):
             return [i for i in msg_["content"] if i["type"] == "image_url"]
