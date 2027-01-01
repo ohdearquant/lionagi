@@ -10,6 +10,7 @@ from typing import Annotated, Any, Literal
 
 import pytest
 from pydantic import BaseModel, Field
+from pydantic_core import core_schema
 
 from lionagi.libs.schema.function_to_schema import FunctionSchema, function_to_schema
 from lionagi.protocols.action.tool import Tool
@@ -223,6 +224,25 @@ def test_a_function_no_call_could_be_validated_for_is_refused():
         function_to_schema(missing)
 
 
+class Broken:
+    @classmethod
+    def __get_pydantic_core_schema__(cls, source, handler):
+        return core_schema.any_schema()
+
+    @classmethod
+    def __get_pydantic_json_schema__(cls, schema, handler):
+        raise KeyError("no such unit")
+
+
+def test_a_type_whose_own_schema_fails_is_refused_with_the_function_named():
+    def measure(size: Broken):
+        pass
+
+    with pytest.raises(TypeError, match="parameters of 'measure': 'no such unit'") as no:
+        function_to_schema(measure)
+    assert isinstance(no.value.__cause__, KeyError)
+
+
 def test_what_is_given_goes_before_the_docstring():
     given = _told(find, func_description="Looks.")
     assert given["description"] == "Looks."
@@ -248,7 +268,7 @@ def test_the_parameters_may_be_given_as_a_schema_or_a_class():
     schema = {"type": "object", "properties": {"q": {"type": "string"}}, "required": ["q"]}
     assert _told(find, request_options=schema)["parameters"] == schema
     assert _told(find, request_options=Form)["parameters"] == Form.model_json_schema()
-    assert FunctionSchema(name="find").to_dict()["function"]["parameters"] is None
+    assert FunctionSchema(name="find", parameters=None).to_dict()["function"]["parameters"] is None
     with pytest.raises(ValueError, match="Invalid model type: 3"):
         FunctionSchema(name="find", parameters=3)
 

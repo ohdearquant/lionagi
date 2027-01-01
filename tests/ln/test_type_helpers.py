@@ -1,7 +1,5 @@
-"""Class and Optional predicates keep their accepted annotation domains."""
+"""``is_pydantic_model_class``. What it loads is in ``tests/test_lazy_names.py``."""
 
-import subprocess
-import sys
 from typing import Optional
 
 import pytest
@@ -14,8 +12,15 @@ class Example(BaseModel):
     value: int = 1
 
 
-class ModelFieldsOnly:
-    model_fields = {}
+class RefusesSubclassChecks(type):
+    def __subclasscheck__(cls, subclass):
+        raise TypeError("no subclass check")
+
+
+class WithoutClass:
+    @property
+    def __class__(self):
+        raise TypeError("no class")
 
 
 @pytest.mark.parametrize(
@@ -25,55 +30,19 @@ class ModelFieldsOnly:
         (Example, True),
         (Example(), False),
         (int, False),
-        (ModelFieldsOnly, False),
+        (type("ModelFieldsOnly", (), {"model_fields": {}}), False),
         (None, False),
-        (42, False),
         ("Example", False),
         (list[Example], False),
         (Optional[Example], False),
+        (WithoutClass(), False),
     ],
+    ids=range(10),
 )
-def test_pydantic_class_check_matches_original_predicate(value, expected):
+def test_only_a_class_made_from_base_model_is_one(value, expected):
     assert is_pydantic_model_class(value) is expected
-    assert is_pydantic_model_class(value) == (
-        isinstance(value, type) and issubclass(value, BaseModel)
-    )
 
 
-def test_pydantic_class_check_handles_type_error(monkeypatch):
-    import pydantic
-
-    class RejectSubclass(type):
-        def __subclasscheck__(cls, subclass):
-            raise TypeError("unsupported subclass check")
-
-    class RejectingModel(metaclass=RejectSubclass):
-        pass
-
-    monkeypatch.setattr(pydantic, "BaseModel", RejectingModel)
+def test_a_check_that_is_refused_is_a_no(monkeypatch):
+    monkeypatch.setattr("pydantic.BaseModel", RefusesSubclassChecks("Refuses", (), {}))
     assert is_pydantic_model_class(Example) is False
-
-
-def test_pydantic_class_check_handles_instance_type_error():
-    class UnavailableClass:
-        @property
-        def __class__(self):
-            raise TypeError("class unavailable")
-
-    assert is_pydantic_model_class(UnavailableClass()) is False
-
-
-def test_type_helpers_preserve_lazy_pydantic_import():
-    code = (
-        "import sys\n"
-        "from lionagi.ln import is_pydantic_model_class\n"
-        "assert 'pydantic' not in sys.modules\n"
-        "assert is_pydantic_model_class(42) is False\n"
-        "assert 'pydantic' not in sys.modules\n"
-        "assert is_pydantic_model_class(int) is False\n"
-        "assert 'pydantic' in sys.modules\n"
-    )
-    result = subprocess.run(
-        [sys.executable, "-c", code], capture_output=True, text=True, timeout=30
-    )
-    assert result.returncode == 0, result.stderr

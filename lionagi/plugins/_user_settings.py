@@ -18,7 +18,6 @@ from pathlib import Path
 from typing import Any
 
 from lionagi import ln
-from lionagi._paths import ensure_lionagi_dir
 from lionagi.settings import SettingsError, user_settings_path
 
 if sys.platform == "win32":
@@ -136,7 +135,7 @@ def locked_user_settings():
     the lock is held is unsafe.
     """
     path = user_settings_path()
-    ensure_lionagi_dir(path.parent)
+    path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
     with os.fdopen(fd, "r+b") as fp:
         _lock_file(fp, exclusive=True)

@@ -11,7 +11,6 @@ import sys
 from pathlib import Path
 
 from lionagi._errors import ConfigurationError
-from lionagi._paths import LionagiHomeRelativeError
 
 __all__ = (
     "LionagiHomeNotAbsoluteError",
@@ -47,22 +46,17 @@ class SettingsLocationError(SettingsError):
         )
 
 
-class LionagiHomeNotAbsoluteError(LionagiHomeRelativeError, SettingsLocationError):
+class LionagiHomeNotAbsoluteError(SettingsLocationError):
     """``LIONAGI_HOME`` is a relative path, so the settings file would follow the working directory.
 
     A relative value resolves against the directory of whichever process reads it, and from a
     project checkout that makes a file inside the project the user's settings, which hold the
-    plugin trust records. It is a :class:`SettingsLocationError`, so every reader that refuses
-    rather than run on no settings refuses here too, and a
-    :class:`~lionagi._paths.LionagiHomeRelativeError`, so one handler catches a relative home
-    whichever state refused it.
+    plugin trust records.
     """
 
     def __init__(self, value: str) -> None:
         self.value = value
-        self.home = Path(value).expanduser()
-        self.what = "the user settings file"
-        self.path = self.home / "settings.toml"
+        self.path = Path(value).expanduser() / "settings.toml"
         self.home_path = Path.home() / ".lionagi" / "settings.toml"
         ConfigurationError.__init__(
             self,
