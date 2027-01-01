@@ -22,7 +22,7 @@ from .actor import (
 from .bus import Bus, Event
 from .lndl import Lact, LNDLError, Lvar, Out, Pointer, Program, parse
 from .record import Directive, Entry, Image, Kind, Record, fold
-from .runstore import MemoryStore, RunStore, SqliteStore, StoreError
+from .runstore import InMemoryRunStore, RunStore, SqliteStore, StoreError
 from .spec import Operable, Spec, render_guidance, spec_name
 
 __all__ = (
@@ -35,7 +35,7 @@ __all__ = (
     "Entry",
     "Event",
     "Exhausted",
-    "MemoryStore",
+    "InMemoryRunStore",
     "RunStore",
     "SqliteStore",
     "StoreError",

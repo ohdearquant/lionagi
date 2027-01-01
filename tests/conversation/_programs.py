@@ -8,7 +8,7 @@ from pathlib import Path
 from pydantic import BaseModel
 
 from lionagi.conversation.branch import Branch
-from lionagi.runtime.runstore import MemoryStore
+from lionagi.runtime.runstore import InMemoryRunStore
 
 
 class New:
@@ -29,7 +29,7 @@ class New:
         return answer
 
 
-class Kept(MemoryStore):
+class Kept(InMemoryRunStore):
     """A store that says which runs were opened and closed, in order."""
 
     def __init__(self):

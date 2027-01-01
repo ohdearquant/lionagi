@@ -7,23 +7,14 @@ from typing import Any, ClassVar
 
 __all__ = (
     "LionError",
-    "ValidationError",
     "NotFoundError",
-    "ExistsError",
-    "ObservationError",
-    "ResourceError",
-    "RateLimitError",
     "OperationError",
     "ExecutionError",
-    "ProviderStreamError",
     "RequestRefusedError",
     "ConfigurationError",
-    "CredentialMissingError",
-    "TimeoutError",
     "EmptyOutgoingContentError",
     "InputTokenCapError",
     "ItemNotFoundError",
-    "ItemExistsError",
 )
 
 
@@ -62,33 +53,6 @@ class LionError(Exception):
         """Get the cause of this error, if any."""
         return self.__cause__ if hasattr(self, "__cause__") else None
 
-    @classmethod
-    def from_value(
-        cls,
-        value: Any,
-        *,
-        expected: str | None = None,
-        message: str | None = None,
-        cause: Exception | None = None,
-        **extra: Any,
-    ):
-        """Create a ValidationError from a value with optional expected type and message."""
-        details = {
-            "value": value,
-            "type": type(value).__name__,
-            **({"expected": expected} if expected else {}),
-            **extra,
-        }
-        return cls(message=message, details=details, cause=cause)
-
-
-class ValidationError(LionError, ValueError):
-    """Exception raised when validation fails."""
-
-    default_message = "Validation failed"
-    default_status_code = 422
-    __slots__ = ()
-
 
 class NotFoundError(LionError):
     """Exception raised when an item is not found."""
@@ -98,55 +62,12 @@ class NotFoundError(LionError):
     __slots__ = ()
 
 
-class ExistsError(LionError):
-    """Exception raised when an item already exists."""
-
-    default_message = "Item already exists"
-    default_status_code = 409
-    __slots__ = ()
-
-
-class ObservationError(LionError):
-    """Exception raised when an observation fails."""
-
-    default_message = "Observation failed"
-    default_status_code = 500
-    __slots__ = ()
-
-
-class ResourceError(LionError):
-    """Exception raised when resource access fails."""
-
-    default_message = "Resource error"
-    default_status_code = 429
-    __slots__ = ()
-
-
-class RateLimitError(LionError):
-    __slots__ = ("retry_after",)
-    default_message = "Rate limit exceeded"
-    default_status_code = 429
-
-    def __init__(self, retry_after: float, **kw):
-        super().__init__(**kw)
-        object.__setattr__(self, "retry_after", retry_after)
-
-
 class OperationError(LionError, ValueError):
     pass
 
 
 class ExecutionError(LionError, RuntimeError):
     pass
-
-
-class ProviderStreamError(ExecutionError):
-    """A provider accepted a streamed call and then reported, inside the stream, that the
-    call failed (an ``error`` event, ``response.failed``, a chunk carrying an error)."""
-
-    default_message = "The provider reported a failed call inside its stream"
-    default_status_code = 502
-    __slots__ = ()
 
 
 class RequestRefusedError(ExecutionError):
@@ -163,25 +84,6 @@ class ConfigurationError(LionError, ValueError):
 
     default_message = "Invalid configuration"
     default_status_code = 500
-    __slots__ = ()
-
-
-class CredentialMissingError(ConfigurationError):
-    """A declared credential variable has no configured value at dispatch."""
-
-    reason: ClassVar[str] = "credential_missing"
-
-    def __init__(self, variable_name: str):
-        super().__init__(
-            f"Credential variable '{variable_name}' is not set.", details={"reason": self.reason}
-        )
-
-
-class TimeoutError(LionError):  # noqa: A001 — intentional shadowing of builtin
-    """Exception raised when an operation times out."""
-
-    default_message = "Operation timed out"
-    default_status_code = 408
     __slots__ = ()
 
 
@@ -204,4 +106,3 @@ class InputTokenCapError(ExecutionError):
 
 
 ItemNotFoundError = NotFoundError
-ItemExistsError = ExistsError

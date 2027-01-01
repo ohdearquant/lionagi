@@ -16,7 +16,7 @@ from pydantic import BaseModel
 
 from lionagi.handlers import BUILTIN, LocalTree, builtin
 from lionagi.handlers.code import Edit, numbered, reend, replace_once
-from lionagi.runtime import Actor, Kind, MemoryStore, Message, Profile, RunRequest
+from lionagi.runtime import Actor, InMemoryRunStore, Kind, Message, Profile, RunRequest
 from lionagi.runtime.actor import DEFAULT_HANDLERS, Handler
 
 c = importlib.import_module("lionagi.handlers.code")
@@ -245,7 +245,7 @@ def test_read_lines_shows_a_bare_carriage_return_as_text(tmp_path, store):
 
 
 def _edit(root: Path):
-    actor = Actor("e", store=MemoryStore())
+    actor = Actor("e", store=InMemoryRunStore())
     builtin(actor, root, enable=["edit"])
     return actor.handlers["edit"].fn
 

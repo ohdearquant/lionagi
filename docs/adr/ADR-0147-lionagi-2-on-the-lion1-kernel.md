@@ -15,11 +15,31 @@
   and its D2 mapping and converter become the compatibility part of this plan, and its D5 to D7 are
   decided here.
 
+## Amendment 3 (2026-12-31): the names that said something else
+
+In D2 the run store that keeps its rows in memory was `lionagi.runtime.MemoryStore`. `lionagi.MemoryStore` is another thing: the protocol of
+what a Branch remembers, given as `memory=` (ADR-0092). One name for both sent a reader of `Branch(store=...)` to the wrong one. The run store is
+`InMemoryRunStore`, beside `SqliteStore` and the protocol `RunStore`. What it does is the same.
+
+No release on PyPI has had the first name, so nothing is kept under it and 1.x warns of nothing. A program that runs on `main` changes its import.
+
+`Message` is in both as well and stays: the runtime's is what a backend is called with, and no argument takes one where the other is meant.
+
+`lionagi._errors` has the errors that 2.0 raises and no others. These leave: `RateLimitError`, `ProviderStreamError`, `CredentialMissingError`,
+`ValidationError`, `TimeoutError`, `ResourceError`, `ObservationError`, `ExistsError` with its other name `ItemExistsError`, and
+`LionError.from_value`. Nothing in 2.0 raised one, so a program that caught it caught nothing and was not told. A failed call of a model is an
+`ExecutionError`, and its `details["status"]` is the HTTP status when a server refused it. The guide says so, and a release of 1.x warns of each
+name before the final 2.0.0 (ADR-0145 D3).
+
+- **Violated when**: a store of runs has the name of something else in `lionagi`, or `lionagi._errors` has an error that nothing in the
+  package raises or stands on.
+- **Tests**: `tests/runtime/test_runstore.py`, `tests/test_errors.py`.
+
 ## Amendment 2 (2026-12-31): the stores of the package list their runs
 
 A store answers by id, and a program that opens a file of earlier runs has no id to ask for. D2 is added to as follows.
 
-- `MemoryStore` and `SqliteStore` have `runs(*, actor=None, since=None, before=None, limit=50)`. It gives the rows `result` gives, of runs and
+- `InMemoryRunStore` and `SqliteStore` have `runs(*, actor=None, since=None, before=None, limit=50)`. It gives the rows `result` gives, of runs and
   flows alike, the one that reached the store last first. `since` is a `datetime`, compared with the time a run started, which a row has to the
   millisecond: a run of the same millisecond is given, so a caller who took the time and then began a run finds it. `before` is the id of
   a run and gives those the store had before it, so the last id of a page asks for the next, and a run opened meanwhile moves no page. In the
