@@ -5,11 +5,32 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 
 from lionagi.ln import _utils
+
+
+def test_a_datetime_keeps_its_zone_and_one_without_is_utc():
+    naive = datetime(2025, 1, 1, 12)
+    aware = naive.replace(tzinfo=timezone(timedelta(hours=5)))
+    assert _utils.coerce_created_at(aware) is aware
+    assert _utils.coerce_created_at(naive) == naive.replace(tzinfo=UTC)
+
+
+@pytest.mark.parametrize("value", [1704067200.5, "1704067200.5"])
+def test_a_number_is_seconds_since_the_epoch(value):
+    assert _utils.coerce_created_at(value) == datetime(2024, 1, 1, 0, 0, 0, 500000, tzinfo=UTC)
+    assert _utils.coerce_created_at(1704067200) == datetime(2024, 1, 1, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    ("value", "told"), [("not-a-date", "neither timestamp nor ISO"), ([1, 2], "got list")]
+)
+def test_what_is_no_date_is_refused(value, told):
+    with pytest.raises(ValueError, match=told):
+        _utils.coerce_created_at(value)
 
 
 @pytest.mark.parametrize("value", [True, False])

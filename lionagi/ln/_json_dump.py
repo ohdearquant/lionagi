@@ -31,11 +31,9 @@ __all__ = [
 # Types written without asking default(). With passthrough_datetime set, only UUID is.
 _NATIVE = (dt.datetime, dt.date, dt.time, UUID)
 _SERIALIZATION_METHODS = ("model_dump", "to_dict", "dict")
-# Same methods, different priority: the projection prefers an owner's own
-# to_dict, which is the more specific rendering (an Element's carries the
-# lion_class that generic deserialization needs and model_dump drops).
-# Derived rather than restated so the two cannot disagree on membership.
-_PROJECTION_METHODS = ("to_dict", *(m for m in _SERIALIZATION_METHODS if m != "to_dict"))
+# A value inside a `Params` or a `DataClass` is asked in this order: what an Element writes of itself names its class,
+# which `model_dump` leaves out.
+_PROJECTION_METHODS = ("to_dict", "model_dump", "dict")
 
 # helpers
 
@@ -62,25 +60,6 @@ def _safe_exception_payload(ex: Exception) -> dict[str, str]:
     return {"type": ex.__class__.__name__, "message": str(ex)}
 
 
-def _default_serializers(
-    deterministic_sets: bool,
-    decimal_as_float: bool,
-    enum_as_name: bool,
-    passthrough_datetime: bool,
-) -> dict[type, Callable[[Any], Any]]:
-    ser: dict[type, Callable[[Any], Any]] = {
-        Path: str,
-        decimal.Decimal: (float if decimal_as_float else str),
-        set: (_stable_sorted_iterable if deterministic_sets else list),
-        frozenset: (_stable_sorted_iterable if deterministic_sets else list),
-    }
-    if enum_as_name:
-        ser[Enum] = lambda e: e.name
-    if passthrough_datetime:
-        ser[dt.datetime] = lambda o: o.isoformat()
-    return ser
-
-
 # default() factory
 
 
@@ -97,49 +76,30 @@ def get_json_default(
     fallback_clip: int = 2048,
 ) -> Callable[[Any], Any]:
     """Build the ``default=`` of ``json_dumps``: what a path, a Decimal, a set or a model is written as."""
-    ser = _default_serializers(
-        deterministic_sets=deterministic_sets,
-        decimal_as_float=decimal_as_float,
-        enum_as_name=enum_as_name,
-        passthrough_datetime=passthrough_datetime,
-    )
-    if additional:
-        ser.update(additional)
-
-    base_order: list[type] = [Path, decimal.Decimal, set, frozenset]
-    if enum_as_name:
-        base_order.insert(0, Enum)
+    in_order = _stable_sorted_iterable if deterministic_sets else list
+    ser: dict[type, Callable[[Any], Any]] = {}
     if passthrough_datetime:
-        base_order.insert(0, dt.datetime)
-
-    if order:
-        order_ = (
-            (base_order + [t for t in order if t not in base_order])
-            if extend_default
-            else list(order)
-        )
-    else:
-        order_ = base_order.copy()
-
+        ser[dt.datetime] = lambda o: o.isoformat()
+    if enum_as_name:
+        ser[Enum] = lambda e: e.name
+    ser |= {
+        Path: str,
+        decimal.Decimal: float if decimal_as_float else str,
+        set: in_order,
+        frozenset: in_order,
+    }
+    types = [*ser, *(order or ())] if extend_default or not order else list(order)
     if not passthrough_datetime:
-        # default() is never asked about these.
-        order_ = [t for t in order_ if t not in _NATIVE]
-
-    order_tuple = tuple(order_)
+        types = [t for t in types if t not in _NATIVE]  # default() is never asked about these
+    ser.update(additional or {})
     cache: dict[type, Callable[[Any], Any]] = {}
 
     def default(obj: Any) -> Any:
         typ = obj.__class__
         func = cache.get(typ)
         if func is None:
-            for typ_cls in order_tuple:
-                if issubclass(typ, typ_cls):
-                    f = ser.get(typ_cls)
-                    if f:
-                        cache[typ] = f
-                        func = f
-                        break
-            else:
+            func = next((ser[t] for t in types if t in ser and issubclass(typ, t)), None)
+            if func is None:
                 # Duck-typed support for common data holders
                 for m in _SERIALIZATION_METHODS:
                     md = getattr(obj, m, None)
@@ -151,6 +111,7 @@ def get_json_default(
                         return _safe_exception_payload(obj)
                     return _clip(repr(obj), fallback_clip)
                 raise TypeError(f"Type is not JSON serializable: {typ.__name__}")
+            cache[typ] = func
         return func(obj)
 
     return default
@@ -173,180 +134,6 @@ def _cached_default(
         safe_fallback=safe_fallback,
         fallback_clip=fallback_clip,
     )
-
-
-def _inspect_accepts_keyword(method: Callable[..., Any], name: str) -> bool:
-    try:
-        parameters = inspect.signature(method).parameters.values()
-    except (TypeError, ValueError):
-        return False
-    return any(
-        parameter.kind is inspect.Parameter.VAR_KEYWORD
-        or (
-            parameter.name == name
-            and parameter.kind
-            in (
-                inspect.Parameter.POSITIONAL_OR_KEYWORD,
-                inspect.Parameter.KEYWORD_ONLY,
-            )
-        )
-        for parameter in parameters
-    )
-
-
-@lru_cache(maxsize=256)
-def _cached_accepts_keyword(method: Callable[..., Any], name: str) -> bool:
-    return _inspect_accepts_keyword(method, name)
-
-
-def _accepts_keyword(method: Callable[..., Any], name: str) -> bool:
-    """Return whether a callable explicitly or generically accepts *name*."""
-    target = getattr(method, "__func__", method)
-    try:
-        hash(target)
-    except TypeError:
-        return _inspect_accepts_keyword(method, name)
-    return _cached_accepts_keyword(target, name)
-
-
-def _overrides_substrate_to_dict(obj: Any, substrate_types: tuple[type[Any], ...]) -> bool:
-    """Whether *obj*'s type replaced the to_dict it inherited from its substrate base."""
-    for base in substrate_types:
-        base_method = getattr(base, "to_dict", None)
-        if base_method is not None and isinstance(obj, base):
-            return getattr(type(obj), "to_dict", None) is not base_method
-    return False
-
-
-def _json_projection_default(obj: Any) -> Any:
-    """Finish non-native leaves after the projection traversal."""
-    if dataclasses.is_dataclass(obj) and not isinstance(obj, type):
-        return {
-            field_info.name: getattr(obj, field_info.name) for field_info in dataclasses.fields(obj)
-        }
-
-    fallback = _cached_default(False, False, False, False, False, 2048)
-    return fallback(obj)
-
-
-def _project_json_value(
-    obj: Any,
-    substrate_types: tuple[type[Any], ...],
-    active: set[int],
-    path: str,
-) -> Any:
-    """Invoke each owner adapter once before the leaves are written."""
-    if isinstance(obj, float) and not math.isfinite(obj):
-        _raise_non_finite(path)
-    if isinstance(obj, Enum):
-        return _project_json_value(obj.value, substrate_types, active, path)
-
-    if isinstance(obj, Mapping):
-        identity = _enter_json_projection(obj, active)
-        try:
-            return {
-                key: _project_json_value(
-                    value,
-                    substrate_types,
-                    active,
-                    f"{path}.{key}",
-                )
-                for key, value in obj.items()
-            }
-        finally:
-            active.remove(identity)
-    if isinstance(obj, list | tuple | set | frozenset):
-        identity = _enter_json_projection(obj, active)
-        try:
-            return [
-                _project_json_value(
-                    value,
-                    substrate_types,
-                    active,
-                    f"{path}[{index}]",
-                )
-                for index, value in enumerate(obj)
-            ]
-        finally:
-            active.remove(identity)
-
-    if isinstance(obj, substrate_types):
-        identity = _enter_json_projection(obj, active)
-        try:
-            projection_owner: Any = obj
-            to_dict = projection_owner.to_dict
-            # A subclass that renders per mode only gets that rendering if the
-            # mode reaches it, so pass it. Inherited implementations are skipped
-            # deliberately: their json mode is a value projection this walk
-            # repeats anyway, and asking for it would round-trip every nested
-            # owner through the serializer instead of once at the root.
-            projected = (
-                to_dict(mode="json")
-                if _overrides_substrate_to_dict(obj, substrate_types)
-                and _accepts_keyword(to_dict, "mode")
-                else to_dict()
-            )
-            return _project_json_value(
-                projected,
-                substrate_types,
-                active,
-                path,
-            )
-        finally:
-            active.remove(identity)
-
-    if dataclasses.is_dataclass(obj) and not isinstance(obj, type):
-        identity = _enter_json_projection(obj, active)
-        try:
-            return {
-                field_info.name: _project_json_value(
-                    getattr(obj, field_info.name),
-                    substrate_types,
-                    active,
-                    f"{path}.{field_info.name}",
-                )
-                for field_info in dataclasses.fields(obj)
-            }
-        finally:
-            active.remove(identity)
-
-    for method_name in _PROJECTION_METHODS:
-        method = getattr(obj, method_name, None)
-        if not callable(method):
-            continue
-        identity = _enter_json_projection(obj, active)
-        try:
-            value = (
-                method(mode="json")
-                if method_name != "dict" and _accepts_keyword(method, "mode")
-                else method()
-            )
-            return _project_json_value(value, substrate_types, active, path)
-        finally:
-            active.remove(identity)
-    return obj
-
-
-def _enter_json_projection(obj: Any, active: set[int]) -> int:
-    identity = id(obj)
-    if identity in active:
-        raise TypeError("Circular reference in JSON projection")
-    active.add(identity)
-    return identity
-
-
-def _to_json_value(obj: Any) -> Any:
-    """Return a JSON-compatible value: written as JSON and read back by ``json_loads``."""
-    from .types import DataClass, Params
-
-    projected = _project_json_value(
-        obj,
-        (Params, DataClass),
-        set(),
-        "$",
-    )
-    output = _dumpb(projected, _Plain(_json_projection_default, passthrough_dataclass=True))
-    return json_loads(output)
 
 
 # writing
@@ -401,7 +188,6 @@ class _Plain:
         "exponent",
         "naive_utc",
         "non_str_keys",
-        "passthrough_dataclass",
         "passthrough_datetime",
         "utc_z",
     )
@@ -413,7 +199,6 @@ class _Plain:
         naive_utc: bool = False,
         utc_z: bool = False,
         passthrough_datetime: bool = False,
-        passthrough_dataclass: bool = False,
         non_str_keys: bool = False,
         check_non_finite: bool = False,
         enum_as_name: bool = False,
@@ -422,7 +207,6 @@ class _Plain:
         self.naive_utc = naive_utc
         self.utc_z = utc_z
         self.passthrough_datetime = passthrough_datetime
-        self.passthrough_dataclass = passthrough_dataclass
         self.non_str_keys = non_str_keys
         self.check_non_finite = check_non_finite
         self.enum_as_name = enum_as_name
@@ -453,7 +237,11 @@ class _Plain:
             return self._list(obj, depth)
         if isinstance(obj, dict):
             return self._dict(obj, depth)
-        if not self.passthrough_dataclass and hasattr(cls, "__dataclass_fields__"):
+        return self._other(obj, depth, asked)
+
+    def _other(self, obj: Any, depth: int, asked: int) -> Any:
+        cls = type(obj)
+        if hasattr(cls, "__dataclass_fields__"):
             return self._dict(
                 {
                     f.name: getattr(obj, f.name)
@@ -590,6 +378,68 @@ def _dumpb(obj: Any, plain: _Plain, *, pretty: bool = False, sort_keys: bool = F
         return text.encode("utf-8")
     except UnicodeEncodeError:
         raise TypeError("str is not valid UTF-8: surrogates not allowed") from None
+
+
+# `to_dict(mode="json")` of a `Params` or a `DataClass`
+
+
+def _takes_mode(function: Callable[..., Any]) -> bool:
+    try:
+        parameters = inspect.signature(function).parameters
+    except (TypeError, ValueError):
+        return False
+    return any(
+        p.kind is p.VAR_KEYWORD
+        or (p.name == "mode" and p.kind in (p.POSITIONAL_OR_KEYWORD, p.KEYWORD_ONLY))
+        for p in parameters.values()
+    )
+
+
+# any other callable may have no hash, so only a function is remembered
+_function_takes_mode = lru_cache(maxsize=256)(_takes_mode)
+
+
+class _Projected(_Plain):
+    """`_Plain` for a value whose parts write themselves where they can. What they raise is raised as it is."""
+
+    __slots__ = ()
+
+    def _other(self, obj: Any, depth: int, asked: int) -> Any:
+        if isinstance(obj, tuple | set | frozenset):
+            return self._list(obj, depth)
+        if isinstance(obj, Mapping):
+            return self._dict(obj, depth)
+        if isinstance(obj, float) and not math.isfinite(obj):
+            raise _NonFiniteError
+        if asked >= _MAX_DEPTH:
+            raise TypeError("Recursion limit reached")
+        return self.value(self._own(obj), depth, asked + 1)
+
+    def _own(self, obj: Any) -> Any:
+        from .types.base import _Declared
+
+        if dataclasses.is_dataclass(obj) and not isinstance(obj, _Declared | type):
+            return {f.name: getattr(obj, f.name) for f in dataclasses.fields(obj)}
+        for name in _PROJECTION_METHODS:
+            method = getattr(obj, name, None)
+            if not callable(method):
+                continue
+            function = getattr(method, "__func__", method)
+            # the to_dict of `_Declared` itself would only do for a part what is done here for the whole
+            if name == "dict" or function is _Declared.to_dict:
+                return method()
+            takes_mode = _function_takes_mode if inspect.isfunction(function) else _takes_mode
+            return method(mode="json") if takes_mode(function) else method()
+        return self.default(obj)
+
+
+def _to_json_value(obj: Any) -> Any:
+    """Return a JSON-compatible value: written as JSON and read back by ``json_loads``."""
+    default = _cached_default(False, False, False, False, False, 2048)
+    try:
+        return json_loads(_dumpb(obj, _Projected(default, check_non_finite=True)))
+    except RecursionError:
+        raise TypeError("Recursion limit reached") from None
 
 
 # dump helpers
