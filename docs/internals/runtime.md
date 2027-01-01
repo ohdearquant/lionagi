@@ -33,12 +33,11 @@ miss rather than depending on an earlier call having evicted the old entry.
 the cached `record.manifest` — a stale cached manifest object always
 re-derives the same "trusted" hash regardless of what's actually on disk,
 since the manifest hash is computed by re-serializing the parsed object, not
-by re-reading the file. `_target_resolution_map` builds target ->
-(module_path, attr) from the manifest's own typed capability lists using the
-same `parse_tool_target` split the hashing path (`discovery
-._collect_declared_paths`) uses — two independently written splitting
-expressions could disagree on where a path ends and a callable begins; one
-shared parser can't. Nothing in this module runs at `import lionagi` time.
+by re-reading the file. A target that the manifest declares is split by
+`parse_tool_target`, as the hashing path (`discovery._collect_declared_paths`)
+splits it — two independently written splitting expressions could disagree on
+where a path ends and a callable begins; one shared parser can't. Nothing in
+this module runs at `import lionagi` time.
 
 ## lionagi/protocols/action/mcp_config.py
 
