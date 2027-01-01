@@ -125,7 +125,9 @@ class Scripted(ChatCompletions):
             raise ChatCompletionsError(str(e)) from None
         if isinstance(entry, ErrorResponse):
             time.sleep(min(entry.delay_ms / 1000, timeout))
-            raise ChatCompletionsError(_ERRORS[entry.kind] + entry.message)
+            said = _ERRORS[entry.kind]
+            status = int(said[5:8]) if said.startswith("HTTP ") else None
+            raise ChatCompletionsError(said + entry.message, status=status)
         call.response = {
             "id": f"chatcmpl-scripted-{uuid4().hex[:12]}",
             "object": "chat.completion",

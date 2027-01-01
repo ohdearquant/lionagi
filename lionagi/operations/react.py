@@ -18,7 +18,7 @@ from lionagi.libs.validate.common_field_validators import validate_model_to_type
 from lionagi.protocols.messages._context import _react_context
 
 from ._forms import MayReason
-from ._guards import refuse_operable, refuse_removed
+from ._guards import refuse_operable, refuse_removed, refuse_schema
 from ._unrecorded import unrecorded
 from .fields import _FORM, Instruct
 from .operate import operate
@@ -180,6 +180,7 @@ async def ReActStream(  # noqa: N802
     final_format = response_format or of_answer.get("response_format") or Analysis
     refuse_operable(response_format)  # now, and not when the rounds are over
     refuse_operable(final_format)
+    refuse_schema(final_format)
     task = instruct.model_dump() if isinstance(instruct, Instruct) else dict(instruct or {})
     loose = {"instruction": instruction, "guidance": guidance, "context": context}
     task |= {name: value for name, value in loose.items() if value is not None}

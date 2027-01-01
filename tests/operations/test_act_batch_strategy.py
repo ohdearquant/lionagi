@@ -68,7 +68,7 @@ async def test_sequential_strategy_runs_requests_one_at_a_time_in_request_order(
 @pytest.mark.asyncio
 async def test_concurrent_suppressed_failure_leaves_other_requests_running():
     """With suppress_errors=True a failing request degrades to a response with
-    output None; its siblings still run and the list keeps request order."""
+    an error as output; its siblings still run and the list keeps request order."""
     branch = Branch()
     ran: list[str] = []
 
@@ -93,7 +93,8 @@ async def test_concurrent_suppressed_failure_leaves_other_requests_running():
 
     results = await act(branch, requests, strategy="concurrent", suppress_errors=True)
 
-    assert [r.output for r in results] == ["ok_one", None, "ok_two"]
+    assert [results[0].output, results[2].output] == ["ok_one", "ok_two"]
+    assert results[1].output["error"]
     assert sorted(ran) == ["boom", "ok_one", "ok_two"]
 
 
@@ -124,7 +125,8 @@ async def test_sequential_suppressed_failure_leaves_later_requests_running():
 
     results = await act(branch, requests, strategy="sequential", suppress_errors=True)
 
-    assert [r.output for r in results] == ["ok_one", None, "ok_two"]
+    assert [results[0].output, results[2].output] == ["ok_one", "ok_two"]
+    assert results[1].output["error"]
     assert ran == ["ok_one", "boom", "ok_two"]
 
 

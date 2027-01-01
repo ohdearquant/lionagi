@@ -20,6 +20,7 @@ from lionagi.conversation.model import iModel
 from lionagi.protocols.messages import ActionRequest, ActionResponse
 from lionagi.runtime.actor import Reply
 from lionagi.runtime.runstore import MemoryStore, SqliteStore, StoreError
+from lionagi.testing import ErrorResponse, scripted_imodel
 
 from ._programs import Gate, Kept, echo, settle
 
@@ -367,6 +368,17 @@ async def test_what_a_backend_raises_is_the_cause_of_the_error():
     assert (call["status"], "the provider is down" in call["error"]) == ("failed", True)
 
 
+@pytest.mark.parametrize(
+    "kind, details",
+    [("rate_limit", {"status": 429}), ("bad_request", {"status": 400}), ("timeout", {})],
+)
+async def test_the_error_of_a_call_has_the_status_the_server_refused_it_with(kind, details):
+    b = Branch(chat_model=scripted_imodel([ErrorResponse(kind=kind)]))
+    with pytest.raises(ExecutionError, match="API call failed") as raised:
+        await b.chat("Hi")
+    assert raised.value.details == details
+
+
 async def test_a_reply_that_is_no_answer_fails_the_chat():
     store = Kept()
     b = Branch(chat_model=lambda view: Reply("", refused="it asked for a tool"), store=store)
@@ -499,7 +511,10 @@ async def test_a_models_name_is_told_only_when_it_is_one(model, told):
 
 async def test_a_model_given_with_a_chat_answers_that_chat_alone():
     b = Branch(chat_model=echo)
+    assert await b.chat("Hi", chat_model=lambda view: "another") == "another"
     assert await b.chat("Hi", imodel=lambda view: "another") == "another"
+    with pytest.raises(TypeError, match="both chat_model= and imodel="):
+        await b.chat("Hi", chat_model=echo, imodel=echo)
     assert await b.chat("Hi") == "re: Hi"
 
 

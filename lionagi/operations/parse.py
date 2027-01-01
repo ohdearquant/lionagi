@@ -5,10 +5,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Literal
 
-from lionagi.ln.fuzzy import FuzzyMatchKeysParams
-
 from ._asking import parsed, unparsed
-from ._guards import refuse_operable
+from ._guards import refuse_operable, refuse_schema
+from ._matching import matching
 from .types import (
     ExtractionError,
     HandleValidation,
@@ -37,8 +36,8 @@ async def parse(
     handle_validation: HandleValidation = "return_value",
     max_retries: int = 3,
     request_type: type[BaseModel] | None = None,
-    similarity_algo: str = "jaro_winkler",
-    similarity_threshold: float = 0.85,
+    similarity_algo: str | None = None,
+    similarity_threshold: float | None = None,
     fuzzy_match: bool = True,
     handle_unmatched: Literal["ignore", "raise", "remove", "fill", "force"] = "force",
     fill_value: Any = None,
@@ -50,11 +49,12 @@ async def parse(
     text as an `UnparsedResponse` with the last reason, and pydantic's error if there was one."""
     refuse_operable(response_format)  # before the `or`: an empty one is false
     wanted = response_format or request_type
+    refuse_schema(wanted)
     value, why, unfit = await parsed(
         branch,
         text,
         wanted,
-        FuzzyMatchKeysParams(
+        matching(
             similarity_algo=similarity_algo,
             similarity_threshold=similarity_threshold,
             handle_unmatched=handle_unmatched,

@@ -126,7 +126,29 @@ machine's own sign-in.
 
 A provider's refusal for its rate is waited out as the provider asks, and tried again. `concurrency_limit` bounds how
 many requests of a model are under way at once, over every Branch that uses it. `timeout` is the seconds one request
-may take, 600 when left out.
+may take, 600 when left out. It is not for a function: put `asyncio.wait_for` around what it waits for.
+
+## When a call fails
+
+The operation raises an `ExecutionError`. What the provider or your function raised is its `__cause__`. When a server
+refused the request, `details` has the HTTP status:
+
+```python
+from lionagi import Branch
+from lionagi._errors import ExecutionError
+from lionagi.testing import ErrorResponse, scripted_imodel
+
+branch = Branch(chat_model=scripted_imodel([ErrorResponse(kind="rate_limit")]))
+try:
+    await branch.chat("Hello?")
+except ExecutionError as error:
+    assert error.details["status"] == 429
+else:
+    raise AssertionError("the call was to fail")
+```
+
+A call whose input is over the model's `max_input_tokens` is not sent, and raises `InputTokenCapError`, which is an
+`ExecutionError` too.
 
 ## Reference
 

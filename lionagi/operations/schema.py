@@ -12,13 +12,13 @@ from lionagi.ln import json_dumps
 from lionagi.ln.fuzzy import FuzzyMatchKeysParams
 
 from ._forms import request_class, response_class
-from ._matching import in_form
+from ._matching import in_form, matching
 
 logger = logging.getLogger(__name__)
 
 __all__ = ("JsonStructure",)
 
-_DEFAULT_FUZZY = FuzzyMatchKeysParams(
+_DEFAULT_FUZZY = matching(
     handle_unmatched="force",
     fill_value=None,
     strict=False,

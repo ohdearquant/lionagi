@@ -130,6 +130,9 @@ result = await session.flow(builder.get_graph())
 assert result["operation_results"][step] == "the text of report.txt"
 ```
 
+It is called with the arguments you gave, and `**_` takes what the flow adds: `context`, a dict with the result of each
+operation before it under `"<id>_result"`, and `instruction` when it is tried again.
+
 ## An operation that asks for more
 
 With `reactive=True`, and always in `flow_stream`, an operation adds others by returning a `SpawnRequest` for each, alone, in a
@@ -159,7 +162,8 @@ An added operation follows the one that asked for it and is given its result, un
 `node_builder` is a function that makes the operation from the request and the one that asked.
 
 An operation that returns an `EscalationRequest` is tried again, with the reason in its instruction. What depends on it
-waits for the last try and is given that result. With `urgency="fyi"` it is only told as an event. A flow adds at most `max_spawn`
+waits for the last try and is given that result. In `operation_results` each try is under an id of its own: the first
+under the id of the operation, and the later ones under ids that are in `spawned_ids`. With `urgency="fyi"` it is only told as an event. A flow adds at most `max_spawn`
 operations, 50 unless you say otherwise, tries included.
 
 The result has four keys more: `spawned_operations`, how many were added, `spawned_ids`, `escalated_operations`, and

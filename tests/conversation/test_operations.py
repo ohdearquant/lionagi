@@ -60,7 +60,9 @@ async def test_communicate_asks_and_returns_what_1x_does(asked, answers, returne
 
 async def test_an_answer_that_never_has_the_form_is_an_error_and_stays():
     made = New(*[PROSE] * 5)
-    with pytest.raises(ValueError, match="^Failed to parse model response into .*no answer"):
+    with pytest.raises(
+        ValueError, match="^Failed to parse model response into .*no answer.*Received"
+    ):
         await made.branch.communicate("one", response_format=Cat, num_parse_retries=1)
     assert len(made.sent) == 3  # as in 1.x: the answer, and two to repair it
     assert kept(made.branch)[1:] == [("AssistantResponse", PROSE)] * 3

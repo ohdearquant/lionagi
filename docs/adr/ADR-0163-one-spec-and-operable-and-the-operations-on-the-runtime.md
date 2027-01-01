@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Kind**: Aspirational
-- **Implementation-status**: implemented; the branch `release/1.x` warns of the names in D7, and not yet of those in Amendment 1
+- **Implementation-status**: implemented; the branch `release/1.x` warns of the names in D7 and in Amendment 1
 - **Area**: operations
 - **Date**: 2026-12-30
 - **Relations**: amends [ADR-0159](ADR-0159-the-operations-and-a-flow-over-the-runtime.md) D1, D2, D3, D10 and Amendment 11,
@@ -380,3 +380,52 @@ Python refuses what they do not declare. One given with a value that asks for no
 where `operate` and `communicate` refused some of those. `ReAct`, `communicate`, `chat` and `run` refuse some that they
 passed to the provider until now. Any other keyword that a method does not declare is an option of its requests, also one with the name of
 an argument of another operation. `ReAct` and `ReActStream` take `action_strategy=`, which only `ReAct_v1` had.
+
+## Amendment 2 (2026-12-31): a key of an answer is a field's by its words, not by its likeness
+
+**What was there.** The JSON of an answer was matched to the fields of its form by likeness (Jaro-Winkler, 0.85), as in 1.x. Two names that say
+the opposite are often more alike than a name and a misspelling of it. Of 26 pairs tried, these gave the field the value of the other key, without
+an error: `is_valid` and `is_invalid`, `allowed` and `disallowed`, `can_ship` and `cannot_ship`, `min_price` and `max_price`, `total_input` and
+`total_output`. The threshold cannot separate them from `reponse`, which scores 0.89 against `response`.
+
+**D9. By default a key is a field's when the two differ in case and separators only.** `minPrice`, `Min Price` and `min-price` are `min_price`. A
+separator is a space, an underscore or a hyphen: any other mark makes another key. A key that is not a field's gives no field its value.
+
+- An answer does not fit when a required field is missing. It does not fit either when it holds a key that is no field's and is like a field it leaves
+  out (0.85): `can_shp` beside a `can_ship` that has a default, or in a dict form, whose missing keys would be None. The model is told both names and
+  asked again (D5). So a misspelled key costs a turn, where the value of it was lost or a wrong one taken without a word.
+- A key that is like no field left out is ignored, and a class with `extra="allow"` keeps it, as pydantic has it. The keys inside a field's value are
+  the business of its own type.
+- `request_fields` of `communicate` is read by the same rule. That call is not repeated, so a key that fits no field is left out of what it returns.
+
+A program that wants likeness says so: `similarity_threshold=` or `similarity_algo=` of `Branch.parse`, or the same in the `fuzzy_match_kwargs` of
+`communicate`. `operate` and `ReAct` take no such argument, as in 1.x, so they have no way back to likeness: a program that needs it there takes
+the text with `skip_validation=True` and gives it to `parse`. `fuzzy_match_keys` and `FuzzyMatchKeysParams` of `lionagi.ln` are as they were.
+
+When the last answer still holds such a key, it is treated as any other that does not fit: `handle_validation` of `operate` and `parse` decides, and
+`ReAct` gives its text. Where that is an error it is an `ExtractionError`, and `SchemaRejectedError` is for what pydantic refused. Both are a
+`ParseError`, which is the one to catch. `communicate` raises a `ValueError`, as it did.
+
+- **Violated when**: an operation called without these arguments gives a field the value of a key with other words, or takes an answer that holds a
+  key like a field it leaves out.
+- **Tests**: `tests/operations/test_keys_of_an_answer.py`.
+
+**D10. A JSON schema is refused as `response_format`** by `operate`, `communicate`, `parse` and `ReAct`, before a model is asked. A dict names the
+keys of the answer, so a schema asked for an answer with the keys `type` and `properties`, and gave back a None for each.
+
+A dict is taken for a schema when one of these holds. Any other dict names keys, also one with a key called `type`.
+
+- It has `$schema`, `$ref` or `$defs`, or a list under `allOf`, `anyOf` or `oneOf`.
+- Its `type` is `object` or `array`, and it has another word of a schema for these, such as `required` or `items`, whose value is not a text.
+  A list of types that has one of the two, such as `["object", "null"]`, counts as it.
+- It has no `type`, a dict under `properties` and a list under `required`.
+- Its `type` is `json_schema` and it has a `json_schema`, or a dict under `schema`.
+- Its `type` is `object`, `array` or `json_object`, and it has nothing else.
+
+With `skip_validation=True` nobody reads the keys, so a schema is shown to the model as it is.
+
+- **Violated when**: one of these takes such a dict and asks a model, or refuses another dict as a schema.
+- **Tests**: `tests/operations/test_keys_of_an_answer.py`.
+
+**Rejected**: a higher threshold, since no value separates the pairs above; reading a JSON schema into a class, which is a feature of its own and can
+be added without breaking this.

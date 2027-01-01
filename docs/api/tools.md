@@ -26,7 +26,11 @@ assert said[-1].response == "9.2 euros."
 ```
 
 `tools` of an operation names which tools it offers. A call of any other is refused, and the refusal is what the
-model gets as the result. An error a tool raises is given to the model as the result as well.
+model gets as the result. An error a tool raises is given to the model as the result as well, and both are logged as a
+warning on the logger `lionagi.operations.act`.
+
+A `run` also offers three commands of its own, `context.hide`, `context.show` and `context.summarize`, with which the
+model puts old results out of its view and brings them back. They touch nothing of your program.
 
 An async tool lets other work go on while it waits. A tool that is not async and works for long holds up the whole
 program: hand its work to a thread.

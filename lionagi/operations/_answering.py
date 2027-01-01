@@ -18,7 +18,7 @@ from lionagi.runtime import lndl
 from lionagi.runtime.actor import Exhausted, Prepared, Run, Stopped, Success
 from lionagi.runtime.spec import spec_name
 
-from .act import _act, _refused
+from .act import _act, _cut_off, _refused
 from .fields import ActionRequestModel, ActionResponseModel
 from .run import ToolError, _Acting, _offered
 
@@ -282,7 +282,7 @@ class _Answering(_Acting):
         if self._error is not None:
             raise ToolError("the run ended before this call was made")
         try:
-            answer, response = await self._make(tool, asked)
+            answer, response = await self._make(place, tool, asked)
         except Exception as e:
             self._error = self._error or e
             self._run.interrupt()
@@ -297,7 +297,7 @@ class _Answering(_Acting):
         return call.result
 
     async def _make(
-        self, tool: Tool, asked: ActionRequestModel
+        self, place: int, tool: Tool, asked: ActionRequestModel
     ) -> tuple[ActionResponse | None, ActionResponseModel | None]:
         """One call under the program's `call_params`. The message is None for one that they gave another result."""
         branch, how, stopped = self._branch, self._how, []
@@ -308,12 +308,21 @@ class _Answering(_Acting):
             recipient=tool.id,
         )
 
+        begun = False
+
         async def one(_: Any) -> Any:
+            nonlocal begun
+            begun = True
             return await _act(branch, message, how.suppress_errors, how.verbose, stopped=stopped)
 
         await self._turn_to_start()
         async with self._places:
-            found = await how.params([0], one, max_concurrent=None, throttle_period=None)
+            try:
+                found = await how.params([0], one, max_concurrent=None, throttle_period=None)
+            except asyncio.CancelledError:
+                if begun:
+                    self._calls.append((place, called(_cut_off(branch, message))))
+                raise
         if stopped:
             raise stopped[0]
         uid = message.content.action_response_id

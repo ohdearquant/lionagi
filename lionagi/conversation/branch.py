@@ -451,6 +451,17 @@ class Branch(Element):
         branch._sync_view_with_pile()  # the stored view may name a message that is not stored
         return branch
 
+    @classmethod
+    def from_json(
+        cls,
+        json_str: str | bytes,
+        *,
+        chat_model: Model | None = None,
+        parse_model: Model | None = None,
+    ) -> Branch:
+        """`from_dict` of the text `to_json` wrote."""
+        return cls.from_dict(json_loads(json_str), chat_model=chat_model, parse_model=parse_model)
+
     @field_serializer("user")
     def _write_user(self, user: Any) -> str | None:
         return str(user) if user else None
@@ -489,6 +500,8 @@ class Branch(Element):
         image_detail: Literal["low", "high", "auto"] | None = ...,
         plain_content: str | None = ...,
         return_ins_res_message: Literal[False] = ...,
+        *,
+        chat_model: Model | None = ...,
         **kwargs: Any,
     ) -> str: ...
 
@@ -510,6 +523,7 @@ class Branch(Element):
         plain_content: str | None = ...,
         *,
         return_ins_res_message: Literal[True],
+        chat_model: Model | None = ...,
         **kwargs: Any,
     ) -> tuple[Instruction, AssistantResponse]: ...
 
@@ -530,6 +544,8 @@ class Branch(Element):
         image_detail: Literal["low", "high", "auto"] | None = ...,
         plain_content: str | None = ...,
         return_ins_res_message: bool = ...,
+        *,
+        chat_model: Model | None = ...,
         **kwargs: Any,
     ) -> str | tuple[Instruction, AssistantResponse]: ...
 
@@ -549,12 +565,15 @@ class Branch(Element):
         image_detail: Literal["low", "high", "auto"] | None = None,
         plain_content: str | None = None,
         return_ins_res_message: bool = False,
+        *,
+        chat_model: Model | None = None,
         **kwargs: Any,
     ) -> str | tuple[Instruction, AssistantResponse]:
         """Asks the model `instruction` after the conversation so far, and returns its answer.
 
         Nothing is added to the Branch; `chat_and_record` adds both. `progression` shows the model another
-        choice of the messages. Any other keyword is an option of the request, over the model's own.
+        choice of the messages. `imodel` is another name of `chat_model`. Any other keyword is an option of the
+        request, over the model's own.
 
         `plain_content` is sent as it is, in place of everything else the instruction holds. The system message
         is shown inside the first instruction of a conversation, so one that has `plain_content` is sent without
@@ -566,6 +585,12 @@ class Branch(Element):
 
         refuse_operable(response_format)
         refuse_removed("chat", kwargs)
+        if chat_model is None:
+            chat_model = imodel
+        elif imodel is not None:
+            raise TypeError(
+                "chat() was given both chat_model= and imodel=, which name the same thing"
+            )
         record = kwargs.pop("_record", False)
         async with admitted(self):
             asked = _instruction_of(
@@ -585,7 +610,7 @@ class Branch(Element):
                 self,
                 asked,
                 progression=progression,
-                model=named(imodel, made=True),
+                model=named(chat_model, made=True),
                 options=kwargs,
                 record=record,
             )
@@ -644,8 +669,8 @@ class Branch(Element):
     ) -> BaseModel | dict[str, Any] | str | None:
         """Asks the model and records what is said: the answer's text, or what it holds in the form of
         `response_format` or `request_fields`. A model whose answer does not have the form is told what is
-        wrong with it and answers again, `num_parse_retries` + 1 times at most. No tool is offered. Any other
-        keyword is an option of the request."""
+        wrong with it and answers again, `num_parse_retries` + 1 times at most, and then a ValueError says what the
+        last one was. No tool is offered. Any other keyword is an option of the request."""
         given = _arguments(locals())
         from lionagi.operations.communicate import communicate
 
@@ -660,8 +685,8 @@ class Branch(Element):
         handle_validation: Literal["raise", "return_value", "return_none"] = "return_value",
         max_retries: int = 3,
         request_type: type[BaseModel] | None = None,
-        similarity_algo: str = "jaro_winkler",
-        similarity_threshold: float = 0.85,
+        similarity_algo: str | None = None,
+        similarity_threshold: float | None = None,
         fuzzy_match: bool = True,
         handle_unmatched: Literal["ignore", "raise", "remove", "fill", "force"] = "force",
         fill_value: Any = None,
@@ -671,7 +696,8 @@ class Branch(Element):
     ) -> BaseModel | dict[str, Any] | str | None:
         """What `text` holds in the form of `response_format`. The model is asked only for a
         text that does not have the form as it is, and up to `max_retries` times again. No message is
-        added."""
+        added. A key of the text is a field's when the two differ in case and separators only; with a
+        `similarity_threshold` from 0 to 1, or a `similarity_algo`, one that is like the field's is too."""
         given = _arguments(locals())
         from lionagi.operations.parse import parse
 
