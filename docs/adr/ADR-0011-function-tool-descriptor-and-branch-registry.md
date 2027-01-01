@@ -27,13 +27,15 @@ name, and of a default nothing. A model that followed it had to make up a value 
   annotation that does not resolve, or with a parameter whose name no field of a pydantic model can have (`model_config`, or one that
   starts with an underscore), raises `TypeError` when its `Tool` is made, which is before it is registered. With `tool_schema` or
   `request_options` given, nothing is read from the signature, as before.
+- With `strict=True`, what the providers that hold a model to a schema want is told: every field is required, at every level, no
+  default is told, and `additionalProperties` is false. A field a call could leave out is then given with a value.
 - A pydantic class given as the function is told by its own schema.
 - `strict_func_call` refuses an argument the schema does not name and asks for each required one. It no longer asks for an optional
   one. A schema without `required` requires nothing.
 - This closes row 1 of the delta table. It replaces "Raw schema types", "Raw required set" and "Strict local check" of D2, and what
   D2 and the Notes say of payloads that hold the old form: what 1.x tells a model is on `release/1.x` and does not change there.
 - **Violated when**: a call that fits the schema of a function is refused for its arguments, other than by a validator of the
-  function's own types; or a parameter that a call may leave out is told as required.
+  function's own types; or a parameter that a call may leave out is told as required without `strict=True`.
 - **Tests**: `tests/libs/schema/test_function_to_schema.py`, `tests/protocols/action/test_optional_parameters.py`.
 
 `libs` imports `handlers` for this, which is a new entry in its row of ADR-0122 D9. `handlers` imports `runtime` alone, so the order

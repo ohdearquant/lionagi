@@ -49,7 +49,40 @@ def test_a_function_gives_its_name_its_description_and_its_parameters():
     assert function_to_schema(find) == {"type": "function", "function": schema}
     made = function_to_schema(find, return_obj=True)
     assert isinstance(made, FunctionSchema) and made.model_dump() == schema
-    assert _told(find, strict=True) == {**schema, "strict": True}
+
+
+def test_a_strict_schema_asks_for_every_field():
+    class Place(BaseModel):
+        shelf: str
+        row: int = 1
+
+    def put(title: str, at: Place, count: int = 3, tag: str | None = None):
+        pass
+
+    put.__annotations__["at"] = Place
+    given = _told(put, strict=True)
+    assert given["strict"] is True
+    assert given["parameters"] == {
+        "type": "object",
+        "properties": {
+            "title": {"type": "string"},
+            "at": {"$ref": "#/$defs/Place"},
+            "count": {"type": "integer"},
+            "tag": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        },
+        "required": ["title", "at", "count", "tag"],
+        "additionalProperties": False,
+        "$defs": {
+            "Place": {
+                "title": "Place",
+                "type": "object",
+                "properties": {"shelf": {"type": "string"}, "row": {"type": "integer"}},
+                "required": ["shelf", "row"],
+                "additionalProperties": False,
+            }
+        },
+    }
+    assert _told(put)["parameters"]["required"] == ["title", "at"]
 
 
 def test_a_function_that_says_nothing_has_a_schema():

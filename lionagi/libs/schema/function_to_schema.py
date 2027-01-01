@@ -76,8 +76,10 @@ class _Said(GenerateJsonSchema):
         pass
 
 
-def _parameters(f_: Any, said: dict[str, str]) -> dict[str, Any]:
-    """The JSON schema of what a call of the function is validated against, with what is *said* of each parameter."""
+def _parameters(f_: Any, said: dict[str, str], strict: bool | None) -> dict[str, Any]:
+    """The JSON schema of what a call of the function is validated against, with what is *said* of each parameter.
+
+    A *strict* one asks for every field, as the providers that hold a model to a schema want it."""
     from lionagi.handlers import function_handler
 
     spec = function_handler(f_, name="arguments").spec
@@ -85,6 +87,12 @@ def _parameters(f_: Any, said: dict[str, str]) -> dict[str, Any]:
     for name, one in schema["properties"].items():
         if text := said.get(name):
             one["description"] = text
+    if strict:
+        for form in (schema, *schema.get("$defs", {}).values()):
+            if "properties" in form:
+                form |= {"required": [*form["properties"]], "additionalProperties": False}
+                for one in form["properties"].values():
+                    one.pop("default", None)
     return {
         "required": [],
         **{k: v for k, v in schema.items() if k not in ("title", "description")},
@@ -112,7 +120,7 @@ def function_to_schema(
 
     if not request_options and inspect.isclass(f_) and issubclass(f_, BaseModel):
         request_options = f_
-    parameters = request_options or _parameters(f_, parametert_description)
+    parameters = request_options or _parameters(f_, parametert_description, strict)
 
     params = {
         "name": func_name,
