@@ -8,8 +8,9 @@
 
 ## Amendment 1 (2027-01-01): the blocks are a message right before the instruction
 
-The maintainer's decision of 2027-01-01, which ADR-0158 Amendment 4 records for the whole request. The blocks were written into the system
-text, at the head of the first instruction. Two things followed from that place:
+ADR-0158 Amendment 4 decides what the whole request looks like, and this is its part for the blocks. It comes from the maintainer's request
+of 2027-01-01 to remove the constraints this project had set for itself, one of which was to send what 1.x sends. The place chosen here is
+the project's own choice. The blocks were written into the system text, at the head of the first instruction. Two things followed from that:
 
 - A block that changed from one call to the next changed the request from its beginning on, so a provider's prompt cache read none of the
   conversation again.
