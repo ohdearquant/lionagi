@@ -153,7 +153,7 @@ does not find it either. Where there is no such entry, nothing is left out.
 
 Keys are read from the environment and from dotenv files. The conftest empties the list of dotenv
 files of the suite's settings, so a key in a developer's `.env` is no key of the suite's.
-`tests/test_home_dotenv.py` writes a `.env` of its own and removes it afterwards.
+`tests/test_config.py` writes a `.env` of its own and removes it afterwards.
 
 `tests/test_suite_setup.py` starts a second pytest with homes of a caller and checks that they are
 neither used nor written to.

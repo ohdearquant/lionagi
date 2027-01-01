@@ -51,7 +51,7 @@ class LionError(Exception):
 
     def get_cause(self) -> Exception | None:
         """Get the cause of this error, if any."""
-        return self.__cause__ if hasattr(self, "__cause__") else None
+        return self.__cause__
 
 
 class NotFoundError(LionError):
