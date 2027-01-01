@@ -5,15 +5,19 @@
 
 from __future__ import annotations
 
+import json
 import logging
+import re
+import sys
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 from pydantic import BaseModel, Field, create_model, field_validator
+from pydantic_core import to_jsonable_python
 
 from lionagi._errors import ExecutionError
 from lionagi.conversation._models import named
-from lionagi.libs.schema.as_readable import as_readable
+from lionagi.libs.schema.minimal_yaml import minimal_yaml
 from lionagi.libs.validate.common_field_validators import validate_model_to_type
 from lionagi.protocols.messages._context import _react_context
 
@@ -35,6 +39,11 @@ __all__ = ("Analysis", "ReAct", "ReActAnalysis", "ReActStream")
 logger = logging.getLogger(__name__)
 
 _MOST_ROUNDS = 100
+# what a terminal obeys instead of showing it, what turns the order of a text around, and half a character, which
+# cannot be printed; a line break and a tab are text
+_CONTROL = re.compile(
+    r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069\ud800-\udfff]|\r(?!\n)"
+)
 _EFFORT = {
     "low": "Quick concise reasoning.\n",
     "medium": "Reasonably balanced reasoning.\n",
@@ -140,6 +149,52 @@ class Analysis(BaseModel):
         return value.strip()
 
 
+def _show(title: str, said: Any, written_as: str, most: int | None) -> None:
+    """Prints what a round said: as Markdown in a notebook, in a panel where a person reads a terminal and `rich`
+    is installed, and else as it is."""
+    try:
+        data = to_jsonable_python(said, fallback=str)
+    except Exception:  # a tool may have given something that holds itself, and the round goes on
+        try:
+            data = repr(said)
+        except Exception as error:
+            data = f"<{type(said).__name__}, not shown: {type(error).__name__}>"
+    if isinstance(data, str):
+        written_as, text = "", data
+    elif written_as == "yaml":
+        text = minimal_yaml(data, drop_empties=False).strip()
+    else:
+        text = json.dumps(data, indent=2, ensure_ascii=False)
+    text = _CONTROL.sub(lambda found: repr(found[0])[1:-1], text)
+    if most is not None and len(text) > most:
+        text = f"{text[:most]}...\n\n[Truncated output]"
+    fence = max(["``", *re.findall("`{3,}", text)], key=len) + "`"  # no line of the text ends it
+    text = f"\n### ReAct {title}:\n\n{fence}{written_as}\n{text}\n{fence}\n---------\n"
+
+    shell = getattr(sys.modules.get("IPython"), "get_ipython", lambda: None)()
+    if type(shell).__name__ == "ZMQInteractiveShell":
+        from IPython.display import Markdown, display
+
+        display(Markdown(text))
+        return
+    if getattr(sys.stdout, "isatty", bool)():
+        try:
+            from rich.console import Console
+            from rich.markdown import Markdown
+            from rich.padding import Padding
+            from rich.panel import Panel
+        except ImportError:
+            pass
+        else:
+            console = Console()
+            width = min(console.width - 4, 140)
+            shown = Markdown(text, code_theme="github-dark")
+            panel = Panel(shown, border_style="bright_blue", width=width, expand=False)
+            console.print(Padding(panel, (0, 0, 0, 4)))
+            return
+    print(text)
+
+
 async def ReAct(  # noqa: N802
     branch: Branch, *, return_analysis: bool = False, **given: Any
 ) -> Any:
@@ -220,10 +275,7 @@ async def ReActStream(  # noqa: N802
 
     def heard(title: str, said: Any) -> Any:
         if verbose:
-            text = as_readable(
-                said, md=True, format_curly=display_as == "yaml", max_chars=verbose_length
-            )
-            as_readable(f"\n### ReAct {title}:\n\n{text}\n---------\n", md=True, display_str=True)
+            _show(title, said, display_as, verbose_length)
         return said
 
     every = {
