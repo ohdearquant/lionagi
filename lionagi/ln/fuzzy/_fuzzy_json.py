@@ -9,9 +9,9 @@ from .._json_load import JSONDecodeError, json_loads
 MAX_JSON_INPUT_SIZE = 10 * 1024 * 1024  # 10 MB
 
 # A text in either kind of quotes, a word outside of them, or a mark. Space between them is skipped. A quote
-# that is never closed is a mark of its own.
+# that is never closed is a mark of its own. `*+` gives nothing back, so a long text takes no memory for a way back.
 _TOKEN = re.compile(
-    r""" "[^"\\]*(?:\\.[^"\\]*)*" | '[^'\\]*(?:\\.[^'\\]*)*' | [^\s"'{}\[\],:]+ | ["'{}\[\],:] """,
+    r""" "[^"\\]*+(?:\\.[^"\\]*+)*+" | '[^'\\]*+(?:\\.[^'\\]*+)*+' | [^\s"'{}\[\],:]+ | ["'{}\[\],:] """,
     re.DOTALL | re.VERBOSE,
 )
 # What may not stand in a JSON text as it is: a backslash with what follows it, a quote, a control character.
@@ -93,7 +93,7 @@ def _repaired(text: str) -> str:
     for found in _TOKEN.finditer(text):  # one by one: the first quote that is not closed ends it
         part = found[0]
         if part == ":" and word is not None and out[-2:-1] in (["{"], [","]):
-            out[-1] = json.dumps(word)
+            out[-1] = json.dumps(word)  # a word between `{` or `,` and `:` is a key
         word = None
         if part in _CLOSES:
             missing.append(_CLOSES[part])
