@@ -10,8 +10,9 @@ import pytest
 
 from lionagi.conversation import Branch, Session
 from lionagi.ln.concurrency import CancelScope
+from lionagi.operations.fields import Instruct
 from lionagi.operations.node import Operation
-from lionagi.protocols.flow_requests import SpawnRequest
+from lionagi.protocols.flow_requests import EscalationRequest, SpawnRequest
 from lionagi.runtime.runstore import SqliteStore, StoreError
 
 from ._programs import Gate, Kept, echo, settle
@@ -153,6 +154,39 @@ async def test_the_result_of_an_operation_that_failed_is_given_to_none():
     work = graph(one=asks("one"), two=asks("two"), three=asks("three", "one", "two"))
     await session.flow(work)
     assert (await store.told())[-1] == ("three", ["two"], "success")
+
+
+@pytest.mark.parametrize("kind", ["operate", "ReAct"])
+@pytest.mark.parametrize("made", [dict, Instruct])
+@pytest.mark.parametrize("own", [None, {"own": "its own"}, "its own"])
+async def test_an_instruct_is_given_the_results_beside_its_own_context(kind, made, own):
+    asked = []
+
+    async def model(messages):
+        asked.append(" ".join(str(m.content) for m in messages))
+        return "first said" if len(asked) == 1 else "done"
+
+    session, _ = a_session(model)
+    instruct = made(instruction="two", guidance="be brief", context=own)
+    more = {"extension_allowed": False} if kind == "ReAct" else {}
+    work = graph(one=asks("one"), two=calls(kind, "one", instruct=instruct, **more))
+    await session.flow(work, context={"shared": "by the flow"})
+    for part in ("two", "be brief", "first said", "by the flow", *(["its own"] if own else [])):
+        assert part in asked[1], part
+
+
+async def test_another_try_of_an_instruct_says_why_and_what_was_asked():
+    given = []
+
+    async def asks_again(instruct, instruction=None, context=None):
+        given.append(instruction)
+        return EscalationRequest(reason="too hard") if instruction is None else "done"
+
+    session, _ = a_session()
+    session.register_operation("asks_again", asks_again)
+    work = graph(one=calls("asks_again", instruct={"instruction": "one"}))
+    await session.flow(work, reactive=True)
+    assert given == [None, "[escalation] too hard\nOriginal: one"]
 
 
 # --- where an operation runs -----------------------------------------------------------------------

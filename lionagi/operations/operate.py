@@ -72,7 +72,10 @@ async def operate(
         refuse_schema(response_format)
     if instruct is not None:
         given = Instruct(**instruct) if isinstance(instruct, dict) else instruct
-        instruction, guidance, context = given.instruction, given.guidance, given.context
+        # what is given beside it wins, as in `ReAct`
+        instruction = given.instruction if instruction is None else instruction
+        guidance = given.guidance if guidance is None else guidance
+        context = given.context if context is None else context
         reason, actions = reason or bool(given.reason), actions or bool(given.actions)
     model = named(chat_model, made=True) or branch.chat_model
     parser = named(parse_model, made=True) or model

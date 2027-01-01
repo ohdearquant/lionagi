@@ -100,6 +100,16 @@ async def test_the_run_says_what_was_asked_in_one_object(instruct):
     assert (await store.history(store.opened[0]))[0].content == "one"
 
 
+@pytest.mark.parametrize("name", ["instruction", "guidance", "context"])
+async def test_what_is_given_beside_an_instruct_wins(name):
+    own = {"instruction": "own task", "guidance": "own guide", "context": "own facts"}
+    made = New("an answer")
+    await made.branch.operate(instruct=own, **{name: "said beside"})
+    shown = str(made.sent[0])
+    assert "said beside" in shown and own.pop(name) not in shown
+    assert all(text in shown for text in own.values())
+
+
 async def test_react_may_be_given_no_instruction():
     async def ask(branch):
         return await branch.ReAct(guidance="Be brief.", include_token_usage_to_model=False)

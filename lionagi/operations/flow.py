@@ -563,7 +563,7 @@ class Flow:
                 self._escalated[operation.id] = None
             return None
         asked = {f"{operation.id}_result": _plain(operation.response)}
-        original = arguments.get("instruction", "")
+        original = _given(arguments, "instruction") or ""
         again = Operation(
             operation=operation.operation,
             parameters={
@@ -736,11 +736,19 @@ def _plain(value: Any) -> Any:
     return value if isinstance(value, _PLAIN) else to_dict(value, recursive=True)
 
 
+def _given(arguments: Mapping[str, Any], name: str) -> Any:
+    """An argument, or what the `instruct` among the arguments says for it."""
+    value, instruct = arguments.get(name), arguments.get("instruct")
+    if value is not None or instruct is None:
+        return value
+    return instruct.get(name) if isinstance(instruct, Mapping) else getattr(instruct, name, None)
+
+
 def _with(arguments: Mapping[str, Any], more: Mapping[str, Any]) -> dict[str, Any]:
     """The `context` of the arguments with more in it. One that is no dict is kept as `original_context`."""
-    if "context" not in arguments:
+    context = _given(arguments, "context")
+    if context is None:
         return dict(more)
-    context = arguments["context"]
     return {**(context if isinstance(context, dict) else {"original_context": context}), **more}
 
 
