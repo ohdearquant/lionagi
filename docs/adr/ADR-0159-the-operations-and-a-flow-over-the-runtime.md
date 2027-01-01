@@ -55,8 +55,7 @@ Branch. A clone, and a Branch read from a saved form, have none.
 
 **The two timeouts of D8's third row** are refused on every operation and on a model, not only on `run`.
 
-**Four more rows for D8**, on the terms of the others: 1.6.0, the next 1.x release, warns of each before
-2.0.0 is out.
+**Four more rows for D8**, on the terms of the others. 1.6.0 warns of each.
 
 | Removed in 2.0.0 | Use instead | 1.6.0 warns |
 |---|---|---|
@@ -450,21 +449,19 @@ before the model was asked: 40 pages of 5,000 characters, read by a model that m
 **What it does now.** The opening of a `Branch.run` with `tools=` holds each earlier result as an entry of its own, where it
 came in the conversation:
 
-- The entry is a RESULT of the run's record. It shows the call it is of, each argument cut at 80 characters, since the words
-  the model called in are not kept in the conversation. Its name is `earlier` and its place on the record. A call
-  that failed is shown with its error.
+- The entry is a RESULT of the run's record. It shows the call it is of with its arguments, since the words the model called in are
+  not kept in the conversation. Its name is `earlier` and its place on the record. A call that failed is shown with its error. Once
+  the result is out of view, the line that names it shows the call cut at 80 characters.
 - The view treats it as a result of the run. An opening over the view's budget has its oldest results out before the first
   turn, `context.show` brings one back, and a call may point at one.
 - The store keeps the row once, however many runs begin with it (ADR-0158 D5).
-- The system message is at the head of the first instruction, as in every request. When a result comes before that one, it is a
-  turn of its own before the result, so no tool's words are read ahead of it.
+- The system text is the system message, as in every request (**Amendment 18**), so no tool's words are read ahead of it.
 - A call that the model gives the name of an earlier result is refused, as one is that takes the name of any other entry.
 - This holds whatever the size of the conversation. One form for a short one and another for a long one would change what a
   model reads at a size nobody chose.
 
-`run` with `tools=` calls no tool of the Branch in 1.x, so no program loses the text it sent. Every other call sends what it
-sent: a `chat`, a `run` without tools, and `operate`, `communicate`, `parse`, `interpret` and `ReAct` with or without tools.
-They have no command to bring a result back, and are refused as before when the conversation is over what the model may hold.
+Since **Amendment 18** every other call sends each earlier result as a message of its own too. They have no command to bring a result
+back, and are refused when the conversation is over what the model may hold.
 
 **A cut result says that it is cut (ADR-0130 Amendment 3).** `iModel(tool_result_max_chars=N)` cuts a longer result in its
 middle. The line put there told the model to read the rest with `context(action="read_result", ...)`, a tool of the hub, which
@@ -476,7 +473,7 @@ With it leaves what only the hub's folding used: the positions of a cut in the o
 `context_restored_results`, `context_read_results`, `context_fold_calls`). A Branch that 1.x saved with such data loads, and
 shows the copies as they are. The view a Branch has in `current_progression` stays.
 
-**Records this changes.** ADR-0158 D2 and D3 hold for every call but these two. ADR-0130 describes 1.x.
+**Records this changes.** ADR-0130, which describes 1.x.
 
 ## Amendment 16 (2026-12-31): a call that was cut off has a result
 
@@ -559,6 +556,25 @@ tool: an object of JSON Schema takes more keys than it names unless it says othe
 **Rejected**: to take a tool with a shell's name when its schema is closed, since naming it says the same in one word; to refuse
 only by name, since a server calls its tool what it likes.
 
+## Amendment 18 (2027-01-01): an operation sends the conversation as 2.0 does
+
+The maintainer's decision of 2027-01-01, which [ADR-0158](ADR-0158-branch-and-session-over-the-runtime.md) Amendment 4 records for a
+`chat` and a `run`. D3 held an operation to the requests of 1.x. Two records have ended that, and this one still said it:
+
+- [ADR-0163](ADR-0163-one-spec-and-operable-and-the-operations-on-the-runtime.md) D5 and D6, measured and built, decide how
+  `operate`, `communicate`, `parse` and `ReAct` ask. `interpret` and `middle=` have left.
+- ADR-0158 Amendment 4 decides how the conversation before the question is sent. The system text is the system message, and each message
+  of the Branch is one of the request. This holds for the operations as well.
+
+D3, the sentence of D4 on a tool's description, D10 items 1 and 2, the Consequences and Amendment 15 are changed in place. What
+ADR-0163 asked of D10 item 1 for `chat` has no subject left. Three more places are brought up to what other records decided:
+
+- D4 named the gate of the Session and `tool.pre`. [ADR-0161](ADR-0161-hooks-and-events-of-a-session.md) D1 put `before` and `after` in
+  their place.
+- D4 did not say when the two messages of a call are added. They are added together as the call ends, so those of several calls made at once stand
+  in pairs. `Branch.run` is the exception: its reader is given the request before the call is made.
+- D9 and Amendment 1 had the removal wait for the warnings of 1.x. It waits for none (ADR-0158 Amendment 3).
+
 ## Context
 
 ADR-0158 puts `Branch.chat` and `Session` on the runtime. It leaves nine names of `Branch` (`act`,
@@ -634,21 +650,12 @@ async with actor.work(profile, request) as run:  # the row is written, the run i
   messages are recorded. **Amended by Amendment 1:** one that gives items one at a time holds it until the
   last, and a call made on the Branch while the program handles an item is part of the operation.
 
-### D3: an operation sends what it sends in 1.x
+### D3: an operation sends the conversation, and asks as ADR-0163 says
 
-[ADR-0163](ADR-0163-one-spec-and-operable-and-the-operations-on-the-runtime.md) D5 and D6 propose to end this for `operate`, `communicate`,
-`parse` and `ReAct`. Until it is accepted and its measurement is in, this section holds.
-
-`operate`, `communicate`, `parse`, `interpret`, `ReAct` and `ReActStream` build the instruction, the
-schemas, the guidance and the tool descriptions as today, and a model answers in the JSON form it is
-asked for today. Each model turn runs under a plain profile (ADR-0158 D2). The new compile learns the
-one rule it lacks (P2): context a `ReAct` was given is shown in the round it was given for. With a
-command-line agent as the model, an operation asks for one plain turn like any other. `operate` keeps
-`middle=`, a function given the Branch and the instruction that takes the turn in the operation's place.
-
-P3 shows that an acting run costs less. Moving `operate` to it changes the prompt of every program that
-uses it and the form of the answer, and would need a measurement of how well models do under each. It is
-a change to propose by itself. A caller who wants an acting run in 2.0.0 asks for one (D5).
+(**Changed by Amendment 18.**) The conversation an operation shows its model is the one a `chat` shows (ADR-0158 D2 and D3). How `operate`,
+`communicate`, `parse` and `ReAct` offer tools, ask for a form and ask again is
+[ADR-0163](ADR-0163-one-spec-and-operable-and-the-operations-on-the-runtime.md) D5 and D6. Context that is the same in several rounds of a
+`ReAct` is shown once, in the first instruction that has it.
 
 One thing is not carried. 1.x tells Anthropic's prompt cache that the last request of an operation has
 no successor, and so skips writing a cache entry for it. In 2.0.0 every request is marked alike. The
@@ -663,11 +670,10 @@ Branch keeps it and gives it to the actor with each call; **by Amendment 4:** a 
 runs what a model asked for, calls it through `Actor.call`, so the arguments are validated, the
 privileges checked and the actor's hooks heard, and the result is on the operation's run.
 
-What a 1.x program sees around the call is kept, in this order: the Session's gate and `authorize`, the
-`TOOL_PRE` point, the call, `TOOL_POST` or `TOOL_ERROR`, and the two messages, request and response, on
-the Branch. A refusal and a failure are results the model reads, as today, and `suppress_errors` keeps
-its meaning. The description of a tool in a prompt stays the text 1.x writes, so D3 holds. A name the
-Branch does not hold is looked up among the enabled plugins, as today.
+Around the call stand the hooks `before` and `after` ([ADR-0161](ADR-0161-hooks-and-events-of-a-session.md) D1), and once it has ended
+its two messages, request and response, are on the Branch, one right after the other (**Amendment 18**). A refusal and a failure are
+results the model reads, and `suppress_errors` keeps its meaning. A tool is described to a model as a command of the run (ADR-0163 D5).
+A name the Branch does not hold is looked up among the enabled plugins.
 
 What a model may call is what it was offered. An operation and a run fix that set, by name, before the
 model is asked: the tools selected with `tools=`, or all the Branch has when the caller selects none by
@@ -751,7 +757,7 @@ runs in an operation's scope, so what it asks a model is on its run.
 
 ### D8: what a 1.x program loses
 
-These rows stand beside those of ADR-0158 D9, on the same terms. **Amendment 1** adds four rows,
+These rows stand beside those of ADR-0158 D9. **Amendment 1** adds four rows,
 **Amendment 4** four, **Amendment 5** three, **Amendment 7** one and **Amendment 8** two.
 
 | Removed in 2.0.0 | Use instead |
@@ -771,8 +777,8 @@ These rows stand beside those of ADR-0158 D9, on the same terms. **Amendment 1**
 
 ### D9: the change that ends 1.x on the main line
 
-One change removes the 1.x implementation from the main line, after the 1.x release that carries every
-warning is out and the 1.x release branch holds everything the main line still has. It takes away:
+One change removes the 1.x implementation from the main line, once the 1.x release branch holds everything the main line
+still has. It waits for no warning of 1.x (ADR-0158 Amendment 3). It takes away:
 
 - the 1.x model layer of D1, and the compatibility names beside it;
 - the hub (`lionhub`), Studio and the editor extension, with their tests, workflows and documentation
@@ -802,10 +808,9 @@ under at the new classes.
 
 ### D10: what shows that a program still works
 
-1. **The requests are equal.** The cases of P2, and random ones over response formats, tools, reasons,
-   repairs and rounds, send the same requests on both classes. When the 1.x class is removed, a recorded
-   set takes its place.
-2. **One suite, two classes.** The 1.x tests of the operations and of flows run against both classes. A
+1. **The requests are those of 2.0** (**Amendment 18**). A test reads what reaches the backend: the system message, the messages
+   before the question in their order, and the question.
+2. **One suite, two classes**, until the change of D9. The 1.x tests of the operations and of flows run against both classes. A
    test that must differ names its row in D8 or in ADR-0158 D9.
 3. **What is recorded**: one row for one operation, a step for each model turn, a RESULT for each tool
    call, and the right ending when a turn fails, a tool raises, a caller cancels or an iterator is closed
@@ -826,10 +831,9 @@ published is a beta.
 
 ## Consequences
 
-- A program that uses the operations sends the same prompts in 2.0 as in 1.x, and has a record of each
-  operation, which 1.x does not keep.
+- A program that uses the operations writes the same calls in 2.0 as in 1.x. Its model is sent another request, and the program has a
+  record of each operation, which 1.x does not keep.
 - About 7,400 lines and their tests carry over with one changed seam instead of being written again.
-- An operation's prompt keeps its 1.x length. The runtime's shorter form is there for a caller who asks.
 - A flow can be read as a tree: the flow, its operations, their model turns.
 - 2.0.0 has no command-line program. A user of `li` or Studio stays on 1.x, and the release notes say so
   first.
@@ -839,7 +843,7 @@ published is a beta.
 
 - **Make every operation an acting run of the runtime.** It is one mechanism and shorter prompts (P3). It
   changes what every existing program sends and how a model must answer, with no measurement that models
-  do as well, and D8 lists no such loss.
+  do as well, and D8 lists no such loss. ADR-0163 measured it since, and decided it.
 - **Write the operations again in the new package.** The copy would have to be tested against the old one
   line by line to promise the same behavior, and P2 shows the old one already works.
 - **Replace the graph executor with the runtime's flow driver.** ADR-0156 D5's driver runs a file of
