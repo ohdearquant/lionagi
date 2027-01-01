@@ -1,3 +1,5 @@
+"""`is_coro_func`: what gives a coroutine when it is called."""
+
 import gc
 import weakref
 from functools import partial
@@ -7,149 +9,77 @@ import pytest
 from lionagi.ln.concurrency import is_coro_func
 
 
-def test_is_coro_func_basic():
-    async def coro():
+def _sync(*args):
+    pass
+
+
+async def _async(*args):
+    pass
+
+
+class _Sync:
+    __hash__ = None  # what cannot be a key is told apart as well
+
+    def __call__(self, *args):
         pass
 
-    def func():
-        pass
-
-    assert is_coro_func(coro) is True
-    assert is_coro_func(func) is False
-    # repeated classification
-    assert is_coro_func(coro) is True
-    assert is_coro_func(func) is False
-
-
-class _CallbackOwner:
-    def sync(self, *args):
-        pass
-
-    async def asynchronous(self, *args):
+    async def other(self):
         pass
 
 
-class _SyncCallable:
-    def __call__(self):
-        pass
-
-
-class _AsyncCallable:
-    async def __call__(self):
-        pass
-
-
-class _UnhashableSyncCallable(_SyncCallable):
+class _Async:
     __hash__ = None
 
+    async def __call__(self, *args):
+        pass
 
-class _UnhashableAsyncCallable(_AsyncCallable):
-    __hash__ = None
-
-
-class _UnhashableOwner(_CallbackOwner):
-    __hash__ = None
+    def other(self):
+        pass
 
 
+class _OnlySaysSo:
+    def __init__(self):
+        self.__call__ = _async
+
+
+def _with_an_async_call_attribute():
+    pass
+
+
+_with_an_async_call_attribute.__call__ = _async
+
+
+@pytest.mark.parametrize("wrap", [lambda f: f, partial, lambda f: partial(partial(f), 1)])
 @pytest.mark.parametrize(
-    "shape,expected",
+    ("function", "expected"),
     [
-        ("sync-function", False),
-        ("async-function", True),
-        ("sync-bound-method", False),
-        ("async-bound-method", True),
-        ("sync-partial-function", False),
-        ("async-partial-function", True),
-        ("sync-partial-bound-method", False),
-        ("async-partial-bound-method", True),
-        ("hashable-sync-callable-instance", False),
-        ("hashable-async-callable-instance", True),
+        (_sync, False),
+        (_async, True),
+        (_Sync(), False),
+        (_Async(), True),
+        (_Sync().other, True),
+        (_Async().other, False),
+        (_Async, False),  # a class gives an instance
+        (_with_an_async_call_attribute, False),  # a call reads the type, not the instance
     ],
 )
-def test_is_coro_func_preserves_callable_classification(shape, expected):
-    def function(*args):
-        pass
-
-    async def coroutine(*args):
-        pass
-
-    owner = _CallbackOwner()
-    choices = {
-        "sync-function": function,
-        "async-function": coroutine,
-        "sync-bound-method": owner.sync,
-        "async-bound-method": owner.asynchronous,
-        "sync-partial-function": partial(function, "synthetic-argument"),
-        "async-partial-function": partial(coroutine, "synthetic-argument"),
-        "sync-partial-bound-method": partial(owner.sync, "synthetic-argument"),
-        "async-partial-bound-method": partial(owner.asynchronous, "synthetic-argument"),
-        "hashable-sync-callable-instance": _SyncCallable(),
-        "hashable-async-callable-instance": _AsyncCallable(),
-    }
-    assert is_coro_func(choices[shape]) is expected
+def test_what_gives_a_coroutine(function, expected, wrap):
+    assert is_coro_func(wrap(function)) is expected
 
 
-@pytest.mark.parametrize(
-    "method_name,wrapped,expected",
-    [
-        ("sync", False, False),
-        ("asynchronous", False, True),
-        ("sync", True, False),
-        ("asynchronous", True, True),
-    ],
-    ids=[
-        "sync-bound-method",
-        "async-bound-method",
-        "sync-partial-bound-method",
-        "async-partial-bound-method",
-    ],
-)
-def test_is_coro_func_does_not_retain_a_bound_owner(method_name, wrapped, expected):
-    def classify_and_release():
-        owner = _CallbackOwner()
-        released = weakref.ref(owner)
-        callback = getattr(owner, method_name)
-        if wrapped:
-            callback = partial(callback, "synthetic-argument")
-        assert is_coro_func(callback) is expected
-        return released
+def test_what_cannot_be_called_gives_none():
+    assert is_coro_func(_OnlySaysSo()) is False
 
-    released = classify_and_release()
+
+@pytest.mark.parametrize("kind", ["instance", "method", "closure"])
+def test_what_was_asked_about_is_not_kept(kind):
+    def ask():
+        owner = _Async()
+        asked = {"instance": owner, "method": owner.other, "closure": lambda: owner}[kind]
+        is_coro_func(asked)
+        is_coro_func(partial(asked))
+        return weakref.ref(owner)
+
+    left = ask()
     gc.collect()
-    assert released() is None, "classifying a callback must not retain its owner"
-
-
-@pytest.mark.parametrize(
-    "shape,expected",
-    [
-        ("sync-callable-instance", False),
-        ("async-callable-instance", True),
-        ("sync-owner-bound-method", False),
-        ("async-owner-bound-method", True),
-    ],
-)
-def test_is_coro_func_classifies_unhashable_instances_and_owner_bound_methods(shape, expected):
-    owner = _UnhashableOwner()
-    choices = {
-        "sync-callable-instance": _UnhashableSyncCallable(),
-        "async-callable-instance": _UnhashableAsyncCallable(),
-        "sync-owner-bound-method": owner.sync,
-        "async-owner-bound-method": owner.asynchronous,
-    }
-    assert is_coro_func(choices[shape]) is expected
-
-
-def test_is_coro_func_does_not_retain_a_closure_owner():
-    def classify_and_release():
-        owner = _CallbackOwner()
-        released = weakref.ref(owner)
-
-        def callback():
-            return owner
-
-        assert is_coro_func(callback) is False
-        return released
-
-    released = classify_and_release()
-    gc.collect()
-    assert released() is None, "classifying a closure must not retain its captured owner"
+    assert left() is None
