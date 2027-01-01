@@ -76,7 +76,8 @@ class StreamChunkSpec(BaseModel):
 
 
 class StreamResponse(_BaseResponse):
-    """A reply in parts. The model answers with the text of its ``text`` chunks, joined."""
+    """A reply in parts. The model answers with the text of its ``text`` chunks, joined, and ``Branch.run``
+    with ``parts=True`` gives each of them as it comes."""
 
     type: Literal["stream"] = "stream"
     chunks: list[StreamChunkSpec]

@@ -25,6 +25,8 @@ _DSML_TAG = re.compile(
     r"""<｜DSML｜\s*invoke\s+name\s*=\s*["']?(lvar|lact)\s+([^"'>]+?)["']?\s*>"""
 )
 _DSML_NOISE = re.compile(r"</?｜DSML｜[^>]*>")
+# where such markup may begin in a text that is still coming
+_MARKED = re.compile(r"</?(?:｜|\Z)")
 
 
 _DSML_INVOKE = re.compile(

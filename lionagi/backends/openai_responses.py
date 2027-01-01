@@ -12,11 +12,12 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import ClassVar
 
 from lionagi.runtime.actor import Message
 from lionagi.runtime.record import Image
 
-from ._transport import _extra
+from ._transport import _extra, _Stream
 from .credentials import CredentialProvider, Environment
 from .openrouter import ChatCompletions, _post, _refuse_set, _roled
 
@@ -35,6 +36,8 @@ class OpenAIResponses(ChatCompletions):
     """One model behind OpenAI's Responses endpoint. `reasoning` is the protocol's own table, such as
     `{"effort": "low"}`. The protocol has no stop sequences, so `stop` is refused; the key is read for
     OpenAI's own address, so `url` is not a setting."""
+
+    _streamed: ClassVar[dict] = {"stream": True}
 
     credentials: CredentialProvider | None = Environment("OPENAI_API_KEY")
     url: str = URL
@@ -75,8 +78,35 @@ class OpenAIResponses(ChatCompletions):
         key: str | None,
         messages: list[Message],
         heard: Callable[[dict], None],
+        say: Callable[[str], None] | None = None,
     ) -> dict:
-        return await _post(payload, key, self.timeout, URL, False, read=_completion)
+        stream = None if say is None else _Events(say)
+        return await _post(payload, key, self.timeout, URL, False, read=_completion, stream=stream)
+
+
+class _Events(_Stream):
+    """The events of a response. The last one holds the whole of it."""
+
+    def __init__(self, say: Callable[[str], None]) -> None:
+        super().__init__(say)
+        self._whole: dict = {}
+        self._item: object = None  # the output item whose text is coming
+
+    def add(self, event: dict) -> str:
+        kind = event["type"]
+        if kind in ("response.completed", "response.incomplete", "response.failed"):
+            self._whole, self.ended = event["response"], True
+        elif kind == "error":
+            error = event.get("error") or {k: event.get(k) for k in ("code", "message")}
+            self._whole, self.ended = {"error": error}, True
+        elif kind == "response.output_text.delta" and event["delta"]:
+            before, self._item = self._item, (event.get("output_index"),)
+            # each message is a line of its own, as `_completion` reads them
+            return ("\n" if before not in (None, self._item) else "") + event["delta"]
+        return ""
+
+    def whole(self) -> dict:
+        return self._whole
 
 
 def _part(part: str | Image) -> dict:

@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import hmac
 import ipaddress
+import json
 import os
 import urllib.parse
 from collections.abc import Callable
@@ -33,7 +34,7 @@ from lionagi.runtime.record import Image
 
 from . import _transport
 from ._call import BackendError, HTTPBackend, Said
-from ._transport import _extra, _retry_after
+from ._transport import _extra, _retry_after, _Stream
 from .credentials import CredentialProvider, Environment, Key
 
 __all__ = (
@@ -85,6 +86,8 @@ OpenRouterError = ChatCompletionsError
 @dataclass(kw_only=True)
 class ChatCompletions(HTTPBackend):
     _error: ClassVar[type[BackendError]] = ChatCompletionsError
+    # a stream counts its tokens only when it is asked to
+    _streamed: ClassVar[dict] = {"stream": True, "stream_options": {"include_usage": True}}
 
     provider: dict | None = None  # OpenRouter provider routing, e.g. {"order": ["DeepSeek"]}
     reasoning: dict | None = None  # OpenRouter reasoning control, e.g. {"enabled": False}
@@ -162,10 +165,12 @@ class ChatCompletions(HTTPBackend):
         key: str | None,
         messages: list[Message],
         heard: Callable[[dict], None],
+        say: Callable[[str], None] | None = None,
     ) -> dict:
         """One request: its answer as a chat completion. A backend for another protocol sends its own
         request here and has the answer read into this shape."""
-        return await _post(payload, key, self.timeout, self.url, self.routing)
+        stream = None if say is None else _Chunks(say)
+        return await _post(payload, key, self.timeout, self.url, self.routing, stream=stream)
 
     def _said(self, data: dict) -> Said:
         choice = (data.get("choices") or [{}])[0]
@@ -192,6 +197,64 @@ class ChatCompletions(HTTPBackend):
 
 
 OpenRouter = ChatCompletions  # the backend at its defaults: OpenRouter's endpoint, routing on
+
+
+class _Chunks(_Stream):
+    """The chunks of a chat completion."""
+
+    def __init__(self, say: Callable[[str], None]) -> None:
+        super().__init__(say)
+        self._body: dict = {}
+        self._choice: dict = {}
+        self._message: dict = {}
+        self._texts: dict[str, list[str]] = {}  # the message's fields that come in pieces
+        self._calls: list[dict] = []
+        self._at: dict[object, dict] = {}  # the call being written at each index
+
+    def add(self, event: dict) -> str:
+        self._body |= {k: v for k, v in event.items() if k != "choices" and v is not None}
+        said = ""
+        for choice in event.get("choices") or []:
+            if choice.get("index"):
+                continue  # another sample of the answer, which is not read whole either
+            told = {k: v for k, v in choice.items() if k not in ("delta", "message")}
+            self._choice |= {k: v for k, v in told.items() if v is not None}
+            delta = choice.get("delta") or {}
+            said += delta.get("content") or ""
+            for k, v in delta.items():
+                if k == "tool_calls":
+                    self._call(v or [])
+                elif isinstance(v, str) and k != "role":
+                    self._texts.setdefault(k, []).append(v)
+                elif v is not None:
+                    self._message[k] = v
+        self.ended = self.ended or bool(
+            self._choice.get("finish_reason") or self._body.get("error")
+        )
+        return said
+
+    def _call(self, pieces: list[dict]) -> None:
+        for piece in pieces:
+            at, ident, function = piece.get("index"), piece.get("id"), piece.get("function") or {}
+            call = self._at.get(at)
+            # some servers write every call at one index, each with an id of its own
+            if call is None or (ident and call["id"] and ident != call["id"]):
+                call = {"id": None, "type": "function", "function": {"name": "", "arguments": ""}}
+                self._at[at] = call
+                self._calls.append(call)
+            call["id"] = ident or call["id"]
+            call["function"]["name"] = function.get("name") or call["function"]["name"]
+            written = function.get("arguments") or ""
+            call["function"]["arguments"] += (
+                written if isinstance(written, str) else json.dumps(written)
+            )
+
+    def whole(self) -> dict:
+        message = {**self._message, **{k: "".join(v) for k, v in self._texts.items()}}
+        if self._calls:
+            message["tool_calls"] = self._calls
+        body = {**self._body, "choices": [{**self._choice, "message": message}]}
+        return body | ({"object": "chat.completion"} if "object" in body else {})
 
 
 def _endpoint(url: object) -> None:
@@ -308,11 +371,12 @@ async def _post(
     *,
     header: str | None = None,
     read: Callable[[object], dict | None] | None = None,
+    stream: _Stream | None = None,
 ) -> dict:
     """One request. An answer in a shape `__call__` cannot read is a failed attempt. With no key, no
     Authorization header is sent. `header` names the header the key rides alone, where it is not
     `Authorization` as a bearer token; `read` turns another protocol's answer into a chat completion, or
-    gives None for one it cannot read."""
+    gives None for one it cannot read; `stream` puts one that comes as a stream together first."""
     _endpoint(url)
     headers = {"Content-Type": "application/json"}
     if key and header:
@@ -327,7 +391,7 @@ async def _post(
         data = data if read is None else read(data)
         return data if _readable(data) else None
 
-    answer = await _transport._post(url, headers, payload, key, timeout, completion)
+    answer = await _transport._post(url, headers, payload, key, timeout, completion, stream=stream)
     if answer.data is None:
         raise OpenRouterError(
             answer.error, retry_after=_retry_after(answer.headers), status=answer.status

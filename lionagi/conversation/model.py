@@ -61,7 +61,7 @@ _TIME = "a call has one time limit, the `timeout` of the model"
 _REMOVED = {
     "hook_registry": _HOOKS,
     "exit_hook": _HOOKS,
-    "streaming_process_func": "a reply is read whole",
+    "streaming_process_func": "`Branch.run(..., parts=True)` gives an answer as it is written",
     "queue_capacity": _LIMITS,
     "capacity_refresh_time": _LIMITS,
     "interval": _LIMITS,

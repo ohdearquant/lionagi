@@ -21,6 +21,7 @@ assert c.iModel.__module__ == "lionagi.conversation.model"
     ran = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)
     assert ran.returncode == 0, ran.stderr
     names = (
+        "AnswerPart",
         "Branch",
         "LoopBreak",
         "LoopControl",

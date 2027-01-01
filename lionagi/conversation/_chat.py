@@ -10,6 +10,7 @@ from __future__ import annotations
 import inspect
 import threading
 import time
+from asyncio import CancelledError
 from collections import deque
 from collections.abc import (
     AsyncIterator,
@@ -44,6 +45,7 @@ from lionagi.runtime.actor import (
     RunRequest,
     Stopped,
 )
+from lionagi.runtime.parts import AnswerPart
 from lionagi.runtime.record import Entry, Kind, is_head
 from lionagi.runtime.runstore import InMemoryRunStore, StoreError
 
@@ -275,6 +277,8 @@ class Watched:
         self._branch, self._model = branch, model
         self.admission: Admission | None = None
         self.error: Exception | None = None
+        # who is given an answer as it is written
+        self.on_part: Callable[[AnswerPart], None] | None = None
         self.latency_ms: float | None = None
         self.envelope: dict[str, Any] = {}
         self.reply: Any = None
@@ -322,7 +326,10 @@ class Watched:
         started = time.monotonic()
         before = len(self._reported())
         try:
-            reply = self.backend(messages)
+            if self.on_part is not None and self.streams:
+                reply = self.backend(messages, on_part=self.on_part)
+            else:
+                reply = self.backend(messages)
             if inspect.isawaitable(reply):
                 reply = await reply
             self.reply = reply
@@ -334,6 +341,11 @@ class Watched:
             self.latency_ms = (time.monotonic() - started) * 1000
             calls = self._reported()
             self.envelope = dict(calls[-1]) if len(calls) > before else _said(self.reply)
+
+    @property
+    def streams(self) -> bool:
+        """Whether the backend can give an answer as it is written."""
+        return getattr(self.backend, "parts", False) is True
 
     def _reported(self) -> list[dict[str, Any]]:
         calls = getattr(self.backend, "calls", None)
@@ -475,7 +487,8 @@ async def chat(
             if admission.run is None:
                 admission.run = run.id
             if feed is not None:
-                feed.admission = admission
+                feed.admission, feed.cut = admission, run.interrupt
+                backend.on_part = feed.put if feed.parts else None
             return await opening(
                 branch,
                 admission,
@@ -501,6 +514,8 @@ async def chat(
             if isinstance(model, iModel):
                 model.learned(backend.backend)
         if isinstance(run.outcome, Stopped):
+            # says nothing when the model was not asked
+            notices.after("error", error=CancelledError(), latency_ms=backend.latency_ms)
             return None
         notices.after("completed", latency_ms=backend.latency_ms, tokens=backend.tokens)
         branch._earlier.appendleft(held(run))

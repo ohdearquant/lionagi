@@ -12,11 +12,12 @@ from __future__ import annotations
 import urllib.parse
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import ClassVar
 
 from lionagi.runtime.actor import Message
 from lionagi.runtime.record import Image
 
-from ._transport import _extra
+from ._transport import _extra, _Stream
 from .anthropic import _EMPTY
 from .credentials import CredentialProvider, Environment
 from .openrouter import ChatCompletions, _post, _refuse_set
@@ -61,6 +62,8 @@ class Gemini(ChatCompletions):
     `thinkingConfig` table, such as `{"thinkingLevel": "low"}`, and an `extra` with a `generationConfig`
     adds to the one this backend writes, such as `{"generationConfig": {"topP": 0.9}}`. The key is read
     for Google's own address, so `url` is not a setting."""
+
+    _streamed: ClassVar[dict] = {}  # the address asks for a stream, and no field does
 
     credentials: CredentialProvider | None = Environment("GEMINI_API_KEY")
     url: str = URL
@@ -122,11 +125,50 @@ class Gemini(ChatCompletions):
         key: str | None,
         messages: list[Message],
         heard: Callable[[dict], None],
+        say: Callable[[str], None] | None = None,
     ) -> dict:
-        url = f"{URL}/{urllib.parse.quote(self.model, safe='')}:generateContent"
+        asked = "generateContent" if say is None else "streamGenerateContent?alt=sse"
         return await _post(
-            payload, key, self.timeout, url, False, header="x-goog-api-key", read=_completion
+            payload,
+            key,
+            self.timeout,
+            f"{URL}/{urllib.parse.quote(self.model, safe='')}:{asked}",
+            False,
+            header="x-goog-api-key",
+            read=_completion,
+            stream=None if say is None else _Pieces(say),
         )
+
+
+class _Pieces(_Stream):
+    """The pieces of an answer, each in the shape of a whole one. A count in a later one includes those before."""
+
+    def __init__(self, say: Callable[[str], None]) -> None:
+        super().__init__(say)
+        self._body: dict = {}
+        self._candidate: dict = {}
+        self._parts: list[dict] = []
+
+    def add(self, event: dict) -> str:
+        self._body |= {k: v for k, v in event.items() if k != "candidates" and v is not None}
+        said = ""
+        for candidate in (event.get("candidates") or [])[:1]:
+            self._candidate |= {k: v for k, v in candidate.items() if v is not None}
+            parts = (candidate.get("content") or {}).get("parts") or []
+            self._parts += parts
+            said = "".join(p.get("text") or "" for p in parts if not p.get("thought"))
+        blocked = (self._body.get("promptFeedback") or {}).get("blockReason")
+        over = self._candidate.get("finishReason") or self._body.get("error") or blocked
+        self.ended = self.ended or bool(over)
+        return said
+
+    def whole(self) -> dict:
+        if self._body.get("error"):  # the counts so far are not what the answer will be billed for
+            return {k: v for k, v in self._body.items() if k != "usageMetadata"}
+        if not self._candidate:
+            return self._body
+        content = {"role": "model", "parts": self._parts}
+        return {**self._body, "candidates": [{**self._candidate, "content": content}]}
 
 
 def _part(part: str | Image) -> dict:

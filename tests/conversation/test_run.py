@@ -148,8 +148,9 @@ async def test_an_acting_run_closed_before_it_begins_asks_nothing():
     program = New(store=store, tools=[add])
     branch = program.branch
     offered = _offered(branch, True)
-    acting = _Acting(branch, Feed(), offered, branch.chat_model, None, {})
-    acting.close()
+    feed = Feed()
+    acting = _Acting(branch, feed, offered, branch.chat_model, None, {})
+    feed.close()
     await acting(_instruction_of(instruction="Hello"))
     assert program.sent == [] and await store.outcomes() == ["stopped"]
 

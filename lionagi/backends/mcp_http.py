@@ -21,6 +21,7 @@ import httpx
 
 from lionagi.backends.mcp_client import _GRACE, _LIMIT, MCPConnection, MCPError
 from lionagi.backends.openrouter import _endpoint, _loopback
+from lionagi.ln import _http
 
 __all__ = ("MCPHTTPClient",)
 
@@ -350,36 +351,12 @@ class MCPHTTPClient(MCPConnection):
         yield bytes(held)
 
     async def _events(self, method: str, response: httpx.Response) -> AsyncIterator[bytes]:
-        """The data of each event of a stream. One the stream ends in the middle of is no event."""
-        rest = bytearray()
-        data: list[bytes] = []
-        held = 0
-        after_return = False
-        async for chunk in response.aiter_raw():
-            if after_return and chunk.startswith(b"\n"):
-                chunk = chunk[1:]  # the second half of a line end the last chunk was cut in
-            after_return = chunk.endswith(b"\r")
-            chunk = chunk.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
-            rest += chunk
-            if b"\n" in chunk:
-                *lines, last = bytes(rest).split(b"\n")
-                rest = bytearray(last)
-                for line in lines:
-                    if not line:
-                        if data:
-                            yield b"\n".join(data)
-                            # a burst already read does not keep other tasks from running
-                            await asyncio.sleep(0)
-                        data, held = [], 0
-                        continue
-                    field, _, value = line.partition(b":")
-                    if field == b"data":
-                        data.append(value.removeprefix(b" "))
-                        held += len(value) + 1
-                        if held > _LIMIT:  # before the event is given, should it end in this chunk
-                            break
-            if held + len(rest) > _LIMIT:
-                raise self._failed(method, f"sent a message over {_LIMIT} bytes")
+        try:
+            async with contextlib.aclosing(_http.events(response.aiter_raw(), _LIMIT)) as events:
+                async for event in events:
+                    yield event
+        except _http.EventTooLongError:
+            raise self._failed(method, f"sent a message over {_LIMIT} bytes") from None
 
 
 def _shown(values: Iterable[str]) -> tuple[re.Pattern[str], re.Pattern[str], int]:

@@ -209,7 +209,9 @@ class SessionPlan:
 Backend = Callable[[list[Message]], "Awaitable[str] | str"]
 """A chat completion backend: the view in, the model's text out, a `Reply` when it knows the prompt's
 size (lion1 ADR-0009/C1, lion1 ADR-0009/C2). One that sends a message's images says so with an attribute
-`images = True`; any other is never handed a view that holds one (ADR-0158 D7)."""
+`images = True`; any other is never handed a view that holds one (ADR-0158 D7). One that gives its answer
+as it is written says so with `parts = True`: a run that wants the parts calls it as `backend(view,
+on_part=...)`, and it calls that with each `AnswerPart` and still returns the whole (ADR-0159 Amendment 19)."""
 
 
 # --- agents and handlers -----------------------------------------------------------------------

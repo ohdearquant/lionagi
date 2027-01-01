@@ -74,7 +74,7 @@ def test_an_extra_that_is_no_request_field_is_refused(backend):
     for wrong in ([("user", 1)], "user", {1: 2}):
         with pytest.raises(TypeError, match="extra is a dict of request fields by name"):
             backend(model="m", extra=wrong)
-    with pytest.raises(ValueError, match="extra asks for a stream, and an answer is read whole"):
+    with pytest.raises(ValueError, match="extra asks for a stream: the backend does"):
         backend(model="m", extra={"stream": True})
     assert backend(model="m", extra={"stream": False}).body([ASK])["stream"] is False
 

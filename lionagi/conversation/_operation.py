@@ -92,14 +92,16 @@ class LoopBreak(Exception):  # noqa: N818
 class Feed:
     """What work in progress gives its program, one item after the other."""
 
-    __slots__ = ("_idle", "_items", "admission", "closed", "heed")
+    __slots__ = ("_idle", "_items", "admission", "closed", "cut", "heed", "parts")
 
-    def __init__(self) -> None:
+    def __init__(self, parts: bool = False) -> None:
+        self.parts = parts  # whether an answer is given as it is written too
         self.admission: Admission | None = None  # a call the program makes meanwhile is part of it
         self.closed = False
         self.heed: Callable[[], None] | None = (
             None  # reads an order to stop, and closes this for one
         )
+        self.cut: Callable[[], Any] | None = None  # ends the model's call under way
         self._items: asyncio.Queue[Any] = asyncio.Queue()
         self._idle = asyncio.Event()
 
@@ -127,6 +129,8 @@ class Feed:
     def close(self) -> None:
         self.closed = True
         self._idle.set()
+        if self.cut is not None:
+            self.cut()
 
     def end(self) -> None:
         self._items.put_nowait(_END)

@@ -764,6 +764,11 @@ def parse_out(body: str) -> Out:
 
 
 _OPEN = re.compile(r"<(lvar|lact)\s+[^>]+?\s*>|\bOUT\s*\{")
+# where one may begin in a text that is still coming: an opener, or an end that more may make one
+_BEGINS = re.compile(
+    r"<(?:\Z|l(?:\Z|v(?:\Z|a(?:\Z|r(?:\Z|\s)))|a(?:\Z|c(?:\Z|t(?:\Z|\s)))))"
+    r"|\bO(?:\Z|U(?:\Z|T\s*(?:\Z|\{)))"
+)
 
 
 _CODE_SPAN = re.compile(r"```.*?```|`[^`\n]*`", re.DOTALL)
