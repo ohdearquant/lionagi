@@ -1,278 +1,84 @@
-"""Tests for the hash_utils module."""
+# Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
+# SPDX-License-Identifier: Apache-2.0
+
+"""`hash_obj` gives equal contents one int, and tells one kind of container from another."""
+
+from typing import Any
 
 import pytest
+from pydantic import BaseModel, model_serializer
 
-from lionagi.ln import _hash as hash_utils
-
-
-class TestGenerateHashableRepresentation:
-    """Tests for _generate_hashable_representation."""
-
-    def test_primitives(self):
-        assert hash_utils._generate_hashable_representation(123) == 123
-        assert hash_utils._generate_hashable_representation("abc") == "abc"
-        assert hash_utils._generate_hashable_representation(True) is True
-        assert hash_utils._generate_hashable_representation(None) is None
-        assert hash_utils._generate_hashable_representation(12.34) == 12.34
-
-    def test_list(self):
-        rep = hash_utils._generate_hashable_representation([1, "a", True])
-        assert rep == (hash_utils._TYPE_MARKER_LIST, (1, "a", True))
-        rep_empty = hash_utils._generate_hashable_representation([])
-        assert rep_empty == (hash_utils._TYPE_MARKER_LIST, tuple())
-        rep_nested = hash_utils._generate_hashable_representation([1, [2, 3]])
-        expected_nested_list_rep = (hash_utils._TYPE_MARKER_LIST, (2, 3))
-        assert rep_nested == (
-            hash_utils._TYPE_MARKER_LIST,
-            (1, expected_nested_list_rep),
-        )
-
-    def test_tuple(self):
-        rep = hash_utils._generate_hashable_representation((1, "a", True))
-        assert rep == (hash_utils._TYPE_MARKER_TUPLE, (1, "a", True))
-        rep_empty = hash_utils._generate_hashable_representation(tuple())
-        assert rep_empty == (hash_utils._TYPE_MARKER_TUPLE, tuple())
-
-    def test_dict(self):
-        rep = hash_utils._generate_hashable_representation({"b": 2, "a": 1})
-        # Keys are stringified and sorted: ("a",1), ("b",2)
-        expected_dict_rep = (
-            hash_utils._TYPE_MARKER_DICT,
-            (("a", 1), ("b", 2)),
-        )
-        assert rep == expected_dict_rep
-        rep_empty = hash_utils._generate_hashable_representation({})
-        assert rep_empty == (hash_utils._TYPE_MARKER_DICT, tuple())
-
-    def test_set_comparable_elements(self):
-        rep = hash_utils._generate_hashable_representation({3, 1, 2})
-        assert rep == (hash_utils._TYPE_MARKER_SET, (1, 2, 3))
-
-    def test_set_uncomparable_elements_fallback_sort(self):
-        mixed_set = {1, "a"}
-        rep = hash_utils._generate_hashable_representation(mixed_set)
-        assert rep == (hash_utils._TYPE_MARKER_SET, (1, "a"))
-
-        mixed_set_2 = {"b", 2, True}
-        rep2 = hash_utils._generate_hashable_representation(mixed_set_2)
-        assert rep2 == (hash_utils._TYPE_MARKER_SET, (True, 2, "b"))
-
-    def test_frozenset_comparable_elements(self):
-        rep = hash_utils._generate_hashable_representation(frozenset({3, 1, 2}))
-        assert rep == (hash_utils._TYPE_MARKER_FROZENSET, (1, 2, 3))
-
-    def test_frozenset_uncomparable_elements_fallback_sort(self):
-        mixed_frozenset = frozenset({1, "a"})
-        rep = hash_utils._generate_hashable_representation(mixed_frozenset)
-        assert rep == (hash_utils._TYPE_MARKER_FROZENSET, (1, "a"))
-
-    class CustomObjectStr:
-        def __init__(self, value):
-            self.value = value
-
-        def __str__(self):
-            return f"CustomStr({self.value})"
-
-    class CustomObjectRepr:
-        def __init__(self, value):
-            self.value = value
-
-        def __str__(self):  # Make str fail
-            raise TypeError("str failed")
-
-        def __repr__(self):
-            return f"CustomRepr({self.value})"
-
-    def test_other_types_str_fallback(self):
-        obj = TestGenerateHashableRepresentation.CustomObjectStr("data")
-        assert hash_utils._generate_hashable_representation(obj) == "CustomStr(data)"
-
-    def test_other_types_repr_fallback(self):
-        obj = TestGenerateHashableRepresentation.CustomObjectRepr("data")
-        assert hash_utils._generate_hashable_representation(obj) == "CustomRepr(data)"
-
-    class CustomObjectBothFail:
-        """Object that fails both str() and repr()."""
-
-        def __init__(self, value):
-            self.value = value
-
-        def __str__(self):
-            raise RuntimeError("str failed")
-
-        def __repr__(self):
-            raise RuntimeError("repr failed")
-
-    def test_other_types_both_str_and_repr_fail(self):
-        obj = TestGenerateHashableRepresentation.CustomObjectBothFail("data")
-        result = hash_utils._generate_hashable_representation(obj)
-        # Should return fallback format: "<unhashable:ClassName:id>"
-        assert result.startswith("<unhashable:CustomObjectBothFail:")
-        assert result.endswith(">")
-        assert "CustomObjectBothFail" in result
-
-    def test_msgspec_struct_representation(self):
-        import msgspec
-
-        class MyStruct(msgspec.Struct):
-            x: int
-            y: str
-
-        struct_instance = MyStruct(x=1, y="test")
-        expected_inner_dict_rep = (
-            hash_utils._TYPE_MARKER_DICT,
-            (("x", 1), ("y", "test")),  # Keys sorted
-        )
-        expected_rep = (
-            hash_utils._TYPE_MARKER_MSGSPEC,
-            expected_inner_dict_rep,
-        )
-
-        assert hash_utils._generate_hashable_representation(struct_instance) == expected_rep
-
-    def test_pydantic_model_representation(self):
-        from pydantic import BaseModel
-
-        # Trigger lazy initialization by calling hash_obj once
-        hash_utils.hash_obj({})
-
-        class MyPydanticModel(BaseModel):
-            x: int
-            y: str
-
-        model_instance = MyPydanticModel(x=1, y="test")
-        expected_inner_dict_rep = (
-            hash_utils._TYPE_MARKER_DICT,
-            (("x", 1), ("y", "test")),  # Keys sorted
-        )
-        expected_rep = (
-            hash_utils._TYPE_MARKER_PYDANTIC,
-            expected_inner_dict_rep,
-        )
-
-        assert hash_utils._generate_hashable_representation(model_instance) == expected_rep
+from lionagi.ln import hash_obj
 
 
-class TestHashDict:
-    """Tests for the main hash_obj function."""
+class _Model(BaseModel):
+    name: str
+    value: int
 
-    def test_hash_primitives(self):
-        assert isinstance(hash_utils.hash_obj(123), int)
-        assert isinstance(hash_utils.hash_obj("abc"), int)
-        assert hash_utils.hash_obj(1) == hash_utils.hash_obj(1)
-        assert hash_utils.hash_obj("a") != hash_utils.hash_obj("b")
 
-    def test_hash_dict_deterministic(self):
-        d1 = {"a": 1, "b": 2}
-        d2 = {"b": 2, "a": 1}  # Same content, different order
-        d3 = {"a": 1, "c": 3}
-        assert hash_utils.hash_obj(d1) == hash_utils.hash_obj(d2)
-        assert hash_utils.hash_obj(d1) != hash_utils.hash_obj(d3)
+class _Said:
+    def __init__(self, text: str) -> None:
+        self.text = text
 
-    def test_hash_list_tuple_deterministic(self):
-        l1 = [1, {"a": 10, "b": 20}, 3]
-        l2 = [1, {"b": 20, "a": 10}, 3]  # Inner dict order changed
-        t1 = (1, {"a": 10, "b": 20}, 3)
-        t2 = (1, {"b": 20, "a": 10}, 3)
+    def __str__(self) -> str:
+        return self.text
 
-        assert hash_utils.hash_obj(l1) == hash_utils.hash_obj(l2)
-        assert hash_utils.hash_obj(t1) == hash_utils.hash_obj(t2)
-        assert hash_utils.hash_obj(l1) != hash_utils.hash_obj(
-            t1
-        )  # List and tuple should have different hashes
 
-    def test_hash_set_frozenset_deterministic(self):
-        s1 = {1, "a", (True, None)}
-        s2 = {"a", (True, None), 1}  # Different order
-        fs1 = frozenset(s1)
-        fs2 = frozenset(s2)
+@pytest.mark.parametrize(
+    ("one", "same", "other"),
+    [
+        (1, 1, 2),
+        ("a", "a", "b"),
+        (None, None, "None"),
+        ({"a": 1, "b": [2]}, {"b": [2], "a": 1}, {"a": 1, "b": [3]}),
+        ({1: "a", "1": "b"}, {"1": "b", 1: "a"}, {1: "b", "1": "a"}),
+        ({1: "a"}, {1.0: "a"}, {"1": "a"}),
+        ([1, {"a": 1, "b": 2}], [1, {"b": 2, "a": 1}], [{"a": 1, "b": 2}, 1]),
+        ([1, 2], [1, 2], (1, 2)),
+        ({1, "a", (True, None)}, {"a", (True, None), 1}, {1, "a"}),
+        ({1, 2}, {2, 1}, frozenset({1, 2})),
+        (_Model(name="a", value=1), _Model(value=1, name="a"), _Model(name="a", value=2)),
+        (_Model(name="a", value=1), _Model(name="a", value=1), {"name": "a", "value": 1}),
+        (_Said("a"), _Said("a"), _Said("b")),
+        (memoryview(bytearray(b"a")), b"a", memoryview(b"b")),
+    ],
+)
+def test_equal_contents_have_one_hash(one, same, other):
+    assert hash_obj(one) == hash_obj(same)
+    assert hash_obj(one) != hash_obj(other)
 
-        assert hash_utils.hash_obj(s1) == hash_utils.hash_obj(s2)
-        assert hash_utils.hash_obj(fs1) == hash_utils.hash_obj(fs2)
-        # Hash of set and frozenset of same elements might be different due to type markers
-        # but could be same if only elements are hashed. Let's check if they are different.
-        # The _generate_hashable_representation adds type markers, so they will be different.
-        assert hash_utils.hash_obj(s1) != hash_utils.hash_obj(fs1)
 
-    def test_hash_pydantic_model_deterministic(self):
-        from pydantic import BaseModel
+class _Linked(BaseModel):
+    to: Any = None
 
-        class Model(BaseModel):
-            name: str
-            value: int
 
-        m1 = Model(name="test", value=1)
-        m2 = Model(value=1, name="test")  # Different field order in instantiation
-        m3 = Model(name="test", value=2)
+class _Typed(BaseModel):
+    to: "list[_Typed]" = []
 
-        assert hash_utils.hash_obj(m1) == hash_utils.hash_obj(m2)
-        assert hash_utils.hash_obj(m1) != hash_utils.hash_obj(m3)
 
-    def test_hash_dict_strict_mode(self):
-        # Create a mutable object (list) inside a dict
-        data_copy_for_hash = {"a": [1, 2]}  # Ensure we hash a copy for comparison
+class _Unwritten(BaseModel):
+    @model_serializer
+    def _write(self) -> dict:
+        raise ValueError("not now")
 
-        # Hash with strict=True
-        # The variable hash_val_strict was previously assigned but not used.
-        # It's removed to satisfy ruff F841.
-        # The purpose of this test is to ensure that hash_obj with strict=True
-        # can handle mutable objects by creating a deep copy.
-        # We don't need to assert the value of the hash itself for this specific coverage.
-        hash_utils.hash_obj(data_copy_for_hash, strict=True)
 
-        # Modify the original_data AFTER the copy used for hashing would have been made by strict=True
-        # This change should not affect hash_val_strict if deepcopy worked.
-        # If strict=False, and original_data was passed, this modification *before* hashing would change the hash.
-        # The test here is that strict=True isolates the hashing process from original object mutations.
+@pytest.mark.parametrize("model", [_Linked, _Typed])
+def test_a_model_that_holds_itself_has_none(model):
+    one = model()
+    one.to = [one]
+    for value in (one, [one], {"a": one}):
+        with pytest.raises(TypeError, match="that holds itself has no hash"):
+            hash_obj(value)
 
-        # To test it properly, we need to see if the hash of the original, modified object is different.
-        original_data_mutated = {"a": [1, 2]}  # Start fresh for this
-        hash_before_mutation_strict = hash_utils.hash_obj(original_data_mutated, strict=True)
-        original_data_mutated["a"].append(3)  # Mutate it
-        hash_after_mutation_strict = hash_utils.hash_obj(original_data_mutated, strict=True)
 
-        assert hash_before_mutation_strict != hash_after_mutation_strict
+def test_another_error_of_a_model_is_its_own():
+    with pytest.raises(ValueError, match="not now"):
+        hash_obj(_Unwritten())
 
-        # And confirm that if strict was False, the hash would be based on the current state
-        original_data_mutated_nostrict = {"a": [1, 2]}
-        # hash_utils._generate_hashable_representation will process current state
-        hash_nostrict_before = hash_utils.hash_obj(original_data_mutated_nostrict, strict=False)
-        original_data_mutated_nostrict["a"].append(3)
-        hash_nostrict_after = hash_utils.hash_obj(original_data_mutated_nostrict, strict=False)
-        assert hash_nostrict_before != hash_nostrict_after
 
-        # Check that the initial strict hash is repeatable
-        data_for_repeat = {"a": [1, 2]}
-        assert hash_utils.hash_obj(data_for_repeat, strict=True) == hash_utils.hash_obj(
-            {"a": [1, 2]}, strict=True
-        )
-
-    def test_unhashable_representation_raises_typeerror(self):
-        # This requires _generate_hashable_representation to return something unhashable.
-        # The current _generate_hashable_representation is designed to always return hashable tuples/primitives.
-        # To test this, we would need to mock _generate_hashable_representation or make it return an unhashable type.
-
-        original_generator = hash_utils._generate_hashable_representation
-        try:
-            # Mock _generate_hashable_representation to return a list (which is unhashable)
-            def mock_unhashable_generator(item):
-                if item == "trigger_unhashable":
-                    return [
-                        "this",
-                        "is",
-                        "a",
-                        "list",
-                    ]  # Lists are not hashable
-                return original_generator(item)  # Fallback for other calls
-
-            hash_utils._generate_hashable_representation = mock_unhashable_generator
-
-            with pytest.raises(
-                TypeError,
-                match="The generated representation for the input data was not hashable",
-            ):
-                hash_utils.hash_obj("trigger_unhashable")
-
-        finally:
-            # Restore original function
-            hash_utils._generate_hashable_representation = original_generator
+@pytest.mark.parametrize("kind", [dict, list])
+def test_a_value_that_holds_itself_has_none(kind):
+    value = kind()
+    value.append(value) if kind is list else value.update(itself=value)
+    with pytest.raises(TypeError, match=f"a {kind.__name__} that holds itself has no hash"):
+        hash_obj(value)

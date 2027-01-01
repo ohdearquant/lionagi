@@ -11,7 +11,8 @@ from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import Any, ClassVar
 
-from ._lazy_init import LazyInit
+from pydantic import BaseModel
+
 from ._to_list import to_list
 from .concurrency import (
     Semaphore,
@@ -22,26 +23,10 @@ from .concurrency import (
 )
 from .types import ModelConfig, Params, T, Unset, not_sentinel
 
-_lazy = LazyInit()
-_MODEL_LIKE = None
-
-
 __all__ = (
     "alcall",
     "AlcallParams",
 )
-
-
-def _do_init() -> None:
-    global _MODEL_LIKE
-    from pydantic import BaseModel
-
-    try:
-        from msgspec import Struct
-
-        _MODEL_LIKE = (BaseModel, Struct)
-    except ImportError:
-        _MODEL_LIKE = (BaseModel,)
 
 
 def _validate_func(func: Any) -> Callable:
@@ -84,7 +69,7 @@ def _normalize_input(
     if isinstance(input_, list):
         return input_
 
-    if _MODEL_LIKE and isinstance(input_, _MODEL_LIKE):
+    if isinstance(input_, BaseModel):
         return [input_]
 
     try:
@@ -187,8 +172,6 @@ async def alcall(
     ``func`` runs in a worker thread that the timeout cannot interrupt: the call ends
     when the thread returns, and returns that result or error even after the timeout.
     """
-    _lazy.ensure(_do_init)
-
     func = _validate_func(func)
     input_ = _normalize_input(
         input_,

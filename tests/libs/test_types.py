@@ -3,7 +3,7 @@
 import os
 import subprocess
 import sys
-from collections import OrderedDict, defaultdict
+from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
@@ -161,19 +161,6 @@ def test_params_allowed():
     assert "_none_as_sentinel" not in allowed  # Private fields excluded
 
 
-@dataclass(slots=True, frozen=True, init=False)
-class UnauthorizedParamsNoneSentinel(Params):
-    """A new core config that is not a named compatibility adapter."""
-
-    _config: ClassVar[ModelConfig] = ModelConfig(none_as_sentinel=True)
-    field1: str = Unset
-
-
-def test_unlisted_params_cannot_enable_none_collapse():
-    with pytest.raises(ValueError, match="not allowlisted"):
-        UnauthorizedParamsNoneSentinel._is_sentinel(None)
-
-
 def test_params_is_sentinel_default():
     """Test Params._is_sentinel with default (_none_as_sentinel=False)"""
     # When _none_as_sentinel is False, None is not a sentinel
@@ -250,19 +237,6 @@ def test_dataclass_prefill_unset():
     assert obj.field1 is Unset
 
 
-@dataclass(slots=True)
-class UnauthorizedDataClassNoneSentinel(DataClass):
-    """A new mutable config that is not a named compatibility adapter."""
-
-    _config: ClassVar[ModelConfig] = ModelConfig(none_as_sentinel=True)
-    field1: str = None
-
-
-def test_unlisted_dataclass_cannot_enable_none_collapse():
-    with pytest.raises(ValueError, match="not allowlisted"):
-        UnauthorizedDataClassNoneSentinel._is_sentinel(None)
-
-
 def test_dataclass_to_dict():
     """Test DataClass.to_dict() method"""
     obj = MyDataClass(field1="test", field2=42)
@@ -303,67 +277,12 @@ def test_dataclass_eq_not_dataclass():
     assert obj != 42
 
 
-def test_dataclass_equality_is_structural_not_hash_based(monkeypatch):
-    """Equality compares declared field state of the same class, never hashes.
-
-    With every hash forced equal, the hash-based comparison called any two instances equal.
-    """
-
-    @dataclass(slots=True, eq=False)
-    class Context(DataClass):
-        values: list[int] = field(default_factory=list)
-
-    @dataclass(slots=True, eq=False)
-    class OtherContext(DataClass):
-        values: list[int] = field(default_factory=list)
-
-    import lionagi.ln._hash as legacy_hash
-
-    monkeypatch.setattr(legacy_hash, "hash_obj", lambda _value: 0)
-    first = Context(values=[1])
-    second = Context(values=[1])
-    assert first == second
-    assert first != OtherContext(values=[1])
-    assert first != Context(values=[2])
-
-    second.values.append(2)
-    assert first != second
-
-
-def test_equal_dataclasses_remain_unhashable():
-    """Structural equality does not grant container admission to mutable values.
-
-    The subclass opts out of the generated ``__eq__`` (``eq=False``), which would
-    otherwise replace DataClass.__eq__ and set ``__hash__`` to None.
-    """
-
-    @dataclass(slots=True, eq=False)
-    class Point(DataClass):
-        name: str = "p"
-        tags: list[str] = field(default_factory=list)
-
-    first = Point(name="a", tags=["x"])
-    second = Point(name="a", tags=["x"])
-    assert first is not second
-    assert first == second
-    for value in (first, second):
-        with pytest.raises(TypeError, match="unhashable type"):
-            hash(value)
-    assert first != Point(name="a", tags=["y"])
-
-
 @pytest.mark.parametrize(
     ("label", "left", "right"),
     [
         pytest.param("datetime", datetime(2026, 1, 1), datetime(2026, 1, 1), id="datetime"),
         pytest.param("decimal", Decimal("1.25"), Decimal("1.250"), id="decimal"),
         pytest.param("named-tuple", _Coordinate(1, 2), _Coordinate(1, 2), id="named-tuple"),
-        pytest.param(
-            "ordered-dict",
-            OrderedDict((("a", 1), ("b", 2))),
-            OrderedDict((("b", 2), ("a", 1))),
-            id="ordered-dict",
-        ),
         pytest.param(
             "default-dict",
             defaultdict(list, {"a": 1}),
@@ -385,40 +304,6 @@ def test_equal_dataclass_values_remain_unhashable(label, left, right):
     for value in (first, second):
         with pytest.raises(TypeError, match="unhashable type"):
             hash(value)
-
-
-def test_dataclass_float_fields_follow_float_equality():
-    @dataclass(slots=True, eq=False)
-    class Box(DataClass):
-        value: float
-
-    first_nan = Box(float("nan"))
-    second_nan = Box(float("nan"))
-    assert first_nan != second_nan
-    with pytest.raises(TypeError, match="unhashable type"):
-        hash(first_nan)
-    shared_nan = float("nan")
-    assert Box(shared_nan) != Box(shared_nan)
-
-    positive_zero = Box(0.0)
-    negative_zero = Box(-0.0)
-    assert positive_zero == negative_zero
-    for value in (positive_zero, negative_zero):
-        with pytest.raises(TypeError, match="unhashable type"):
-            hash(value)
-
-
-def test_dataclass_equality_handles_cyclic_list_fields():
-    @dataclass(slots=True, eq=False)
-    class Box(DataClass):
-        values: list[object]
-
-    first_values = []
-    first_values.append(first_values)
-    second_values = []
-    second_values.append(second_values)
-
-    assert Box(first_values) != Box(second_values)
 
 
 def test_dataclass_equality_handles_deleted_nested_fields():

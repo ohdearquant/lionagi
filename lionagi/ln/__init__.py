@@ -4,10 +4,9 @@
 from __future__ import annotations
 
 from ._cache import BoundedLRUCache
-from ._hash import hash_obj
 from ._json_dump import get_json_default, json_dumpb, json_dumps
 from ._json_load import JSONDecodeError, json_loads
-from ._lazy_init import LazyInit, lazy_import
+from ._lazy_init import lazy_import
 from ._list_call import lcall
 from ._ssrf import is_ssrf_safe
 from .fuzzy import (
@@ -35,7 +34,6 @@ from .types import (
     T,
     Undefined,
     UndefinedType,
-    UnhashableStructuralValueError,
     Unset,
     UnsetType,
     is_sentinel,
@@ -50,6 +48,8 @@ _LAZY_MAP: dict[str, tuple[str, str | None]] = {
     # ._async_call
     "AlcallParams": ("_async_call", "AlcallParams"),
     "alcall": ("_async_call", "alcall"),
+    # ._hash
+    "hash_obj": ("_hash", "hash_obj"),
     # ._to_list
     "to_list": ("_to_list", "to_list"),
     # ._utils
@@ -129,7 +129,6 @@ __all__ = (
     "SingletonType",
     "UndefinedType",
     "UnsetType",
-    "UnhashableStructuralValueError",
     "ModelConfig",
     "Enum",
     "Params",
@@ -140,6 +139,5 @@ __all__ = (
     "T",
     # is_ssrf_safe, lazy_import
     "is_ssrf_safe",
-    "LazyInit",
     "lazy_import",
 )

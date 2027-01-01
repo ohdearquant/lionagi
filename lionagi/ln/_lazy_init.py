@@ -1,37 +1,9 @@
 # Copyright (c) 2025 - 2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
-"""Thread-safe lazy initialization utility."""
+"""Names that a package imports when they are first asked for."""
 
-import threading
-from collections.abc import Callable
-
-__all__ = ("LazyInit", "lazy_import")
-
-
-class LazyInit:
-    """Thread-safe one-shot initializer using double-checked locking."""
-
-    __slots__ = ("_initialized", "_lock")
-
-    def __init__(self) -> None:
-        self._initialized = False
-        self._lock = threading.RLock()
-
-    @property
-    def initialized(self) -> bool:
-        """True after ensure() has completed."""
-        return self._initialized
-
-    def ensure(self, init_func: Callable[[], None]) -> None:
-        """Execute init_func exactly once, thread-safely (double-checked locking)."""
-        if self._initialized:
-            return
-        with self._lock:
-            if self._initialized:
-                return
-            init_func()
-            self._initialized = True
+__all__ = ("lazy_import",)
 
 
 def lazy_import(
