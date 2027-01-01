@@ -13,14 +13,15 @@ recipient that was never given is `MessageRole.UNSET`, so `is_direct` was true o
 says. `image_content`, `render_compact` and `render_summary` were for programs of 1.x that are not in 2.0.0, and the enum
 `MessageField` had the same seven names as the list `MESSAGE_FIELDS`.
 
-**D7. A message does not say how it is delivered, and its content has one text, `rendered`.**
+**D7. A message does not say how it is delivered, and its content is shown in one way, `rendered`.**
 
 - `is_direct`, `is_broadcast` and `image_content` of `Message`, `render_compact` of `ActionRequestContent`, `render_summary` of
   `ActionResponseContent` and `MessageField` are gone. This closes row 2.
 - `sender`, `recipient`, `channel`, `rendered` and `chat_msg` stay as they are, and so does what is saved. `recipient` is whom
   the message is for, as it was given. A message draws no conclusion from it about one receiver or many.
-- **Violated when**: a message has a member that says whether it goes to one receiver or to all, or a content has a second text
-  beside `rendered`.
+- `rendered` is a text. Of an instruction with images it is a list of parts: one `text`, then an `image_url` for each image.
+- **Violated when**: a message has a member that says whether it goes to one receiver or to all, or a content has a second way
+  to be shown beside `rendered`.
 - **Tests**: `tests/protocols/messages/test_message.py`, `tests/protocols/messages/test_rendering.py`, and for the seven names of
   `MESSAGE_FIELDS` `tests/ln/test_enum_adoption.py`.
 

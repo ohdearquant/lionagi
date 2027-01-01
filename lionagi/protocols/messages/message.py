@@ -210,11 +210,11 @@ class MessageContent(DataClass):
         return self._revision
 
     @property
-    def rendered(self) -> str:
-        """Render the content as a string."""
+    def rendered(self) -> str | list[dict[str, Any]]:
+        """What a model is shown of the content: a text, or a list of parts when it has images."""
         raise NotImplementedError("Subclasses must implement rendered property.")
 
-    def render(self, *_args: Any, **_kwargs: Any) -> str:
+    def render(self, *_args: Any, **_kwargs: Any) -> str | list[dict[str, Any]]:
         return self.rendered
 
     @classmethod
@@ -378,8 +378,8 @@ class Message(Element):
         return safe
 
     @property
-    def rendered(self) -> str:
-        """Render the message content as a string, delegating to content.rendered if available."""
+    def rendered(self) -> str | list[dict[str, Any]]:
+        """What a model is shown of the message: `content.rendered`, or the text of a content that has none."""
         if hasattr(self.content, "rendered"):
             return self.content.rendered
         return str(self.content) if self.content is not None else ""

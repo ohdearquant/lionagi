@@ -23,7 +23,6 @@ class TestMCPSecurityConfig:
         assert config.command_allowlist is None
         assert config.url_allowlist is None
         assert config.filter_sensitive_env is True
-        assert config.max_connections_per_server == 5
         assert len(config.env_denylist_patterns) > 0
 
     def test_custom_allowlist(self):
