@@ -6,14 +6,11 @@ turns its answer into the shape that backend reads.
 
 Every request carries the whole view and asks for no stored copy (`store` is false): the runtime keeps
 the conversation, and no later request names an earlier response.
-
-Native tool calling is not offered here: ADR-0157 D3 offers it on a backend only once it has been
-measured on the models that backend lists. A call the model makes unasked is read as the
-chat-completions backend reads one.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from lionagi.runtime.actor import Message
@@ -33,7 +30,7 @@ _KEPT = ("id", "model", "status", "incomplete_details", "service_tier", "created
 _AS_STATUS = {"server_error": 500, "rate_limit_exceeded": 429}
 
 
-@dataclass
+@dataclass(kw_only=True)
 class OpenAIResponses(ChatCompletions):
     """One model behind OpenAI's Responses endpoint. `reasoning` is the protocol's own table, such as
     `{"effort": "low"}`. The protocol has no stop sequences, so `stop` is refused; the key is read for
@@ -44,10 +41,18 @@ class OpenAIResponses(ChatCompletions):
     routing: bool = False
 
     def _check_protocol(self) -> None:
-        _refuse_set(self, ("provider", "stop", "url", "routing", "limit_field", "tools"))
+        _refuse_set(self, ("provider", "stop", "url", "routing", "limit_field"))
 
     def _check_extra(self, extra: object) -> None:
-        written = ("model", "input", "max_output_tokens", "store", "temperature", "reasoning")
+        written = (
+            "model",
+            "input",
+            "max_output_tokens",
+            "store",
+            "temperature",
+            "reasoning",
+            "tools",
+        )
         _extra(extra, written)
 
     def body(self, messages: list[Message]) -> dict:
@@ -58,9 +63,20 @@ class OpenAIResponses(ChatCompletions):
             body["temperature"] = self.temperature
         if self.reasoning is not None:
             body["reasoning"] = self.reasoning
+        if self._offered:
+            # left out, `strict` has the provider rewrite a schema so that every parameter is required
+            body["tools"] = [
+                {"type": "function", **tool, "strict": False} for tool in self._offered
+            ]
         return body | (self.extra or {})
 
-    async def _send(self, payload: bytes, key: str | None) -> dict:
+    async def _send(
+        self,
+        payload: bytes,
+        key: str | None,
+        messages: list[Message],
+        heard: Callable[[dict], None],
+    ) -> dict:
         return await _post(payload, key, self.timeout, URL, False, read=_completion)
 
 

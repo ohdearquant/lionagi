@@ -320,7 +320,7 @@ def test_tools_are_specs_each_offered_under_one_name_the_protocol_takes():
 
     model = ChatCompletions(model="m", tools=[Read])
     assert model.tools == (Read,) and model._names == {"fs__read": "fs.read"}
-    assert model._schemas == [
+    assert model.body([Message("user", "go")])["tools"] == [
         {
             "type": "function",
             "function": {"name": "fs__read", "parameters": Read.model_json_schema()},
@@ -331,7 +331,7 @@ def test_tools_are_specs_each_offered_under_one_name_the_protocol_takes():
         url: str = Field(alias="page-url")
         source: str = Field(alias="from")
 
-    (offered,) = ChatCompletions(model="m", tools=(Fetch,))._schemas
+    (offered,) = ChatCompletions(model="m", tools=(Fetch,)).body([Message("user", "go")])["tools"]
     assert list(offered["function"]["parameters"]["properties"]) == ["page-url", "from"]
     with pytest.raises(TypeError, match="tools are specs"):
         ChatCompletions(model="m", tools=(dict,))

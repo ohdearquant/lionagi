@@ -10,6 +10,7 @@ import asyncio
 import json
 import threading
 import time
+from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
@@ -92,7 +93,7 @@ class ScriptPlayer:
         return entry, call
 
 
-@dataclass
+@dataclass(kw_only=True)
 class Scripted(ChatCompletions):
     """A chat-completions model whose server is a script. It asks for no key and tries nothing again
     unless `retries` says so, when the next try takes the script's next answer."""
@@ -103,7 +104,7 @@ class Scripted(ChatCompletions):
     credentials: CredentialProvider | None = None
     url: str = _NOWHERE
     routing: bool = False
-    _player: ScriptPlayer = field(default_factory=ScriptPlayer, kw_only=True, repr=False)
+    _player: ScriptPlayer = field(default_factory=ScriptPlayer, repr=False)
 
     async def _call(self, messages: list[Message], limit: asyncio.Timeout) -> str:
         try:
@@ -117,7 +118,13 @@ class Scripted(ChatCompletions):
         finally:
             _CHOSEN.reset(token)
 
-    async def _send(self, payload: bytes, key: str | None) -> dict:
+    async def _send(
+        self,
+        payload: bytes,
+        key: str | None,
+        messages: list[Message],
+        heard: Callable[[dict], None],
+    ) -> dict:
         chosen = _CHOSEN.get()
         try:
             entry, call = chosen.pop() if chosen else self._player.take(json.loads(payload))
@@ -153,7 +160,7 @@ class Scripted(ChatCompletions):
                     "function": function,
                 }
             ]
-            if self._schemas:
+            if self.tools:
                 message = {"role": "assistant", "content": None, "tool_calls": calls}
                 return {"message": message, "finish_reason": "tool_calls"}
             # no tool was offered as the provider's own, so the call is written as the turn would write it

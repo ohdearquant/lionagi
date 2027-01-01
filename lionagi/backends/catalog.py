@@ -35,6 +35,7 @@ __all__ = (
     "Model",
     "Provider",
     "Resolved",
+    "context_window",
 )
 
 # the output limit sent where the catalog names no ceiling for the model (ADR-0137 D1): a turn is a
@@ -276,6 +277,7 @@ _OPENAI_MODELS = {
     "gpt-4o": Model(context_window=128000),
     "gpt-4-turbo": Model(context_window=128000),
     "gpt-4": Model(context_window=128000),
+    "codex-mini": Model(context_window=200000),
     "o4-mini": Model(context_window=200000),
     "o3-mini": Model(context_window=200000),
     "o3": Model(context_window=200000),
@@ -287,10 +289,46 @@ _OPENAI_MODELS = {
 
 # input tokens each Gemini model accepts, carried from lionagi 1.x's table for that provider
 _GEMINI_MODELS = {
-    "gemini-3.8-flash": Model(context_window=1048576),
+    "gemini-4": Model(context_window=1048576),
+    "gemini-3": Model(context_window=1048576),
     "gemini-2.5-flash": Model(context_window=1048576),
     "gemini-2.5-pro": Model(context_window=1048576),
     "gemini-2.0-flash": Model(context_window=1048576),
+}
+
+
+# the same for the providers that serve others' models at a chat-completions server
+_DEEPSEEK_MODELS = {
+    "deepseek-v4": Model(context_window=1000000),
+    "deepseek-chat": Model(context_window=1000000),
+    "deepseek-reasoner": Model(context_window=1000000),
+    "deepseek-coder-v2": Model(context_window=128000),
+    "deepseek-v3": Model(context_window=128000),
+    "deepseek-r1": Model(context_window=64000),
+}
+_NVIDIA_MODELS = {
+    "nemotron-ultra": Model(context_window=131072),
+    "nemotron-super": Model(context_window=131072),
+    "llama-4-scout": Model(context_window=10485760),
+    "llama-4-maverick": Model(context_window=1048576),
+}
+_PERPLEXITY_MODELS = {"sonar-pro": Model(context_window=200000)}
+_GROQ_MODELS = {
+    "mixtral-8x7b-32768": Model(context_window=32768),
+    "gemma2-9b-it": Model(context_window=8192),
+}
+
+# the command-line agents, which the catalog does not resolve: each runs its provider's models, and
+# Claude Code names some of them by a word
+_AGENTS = {
+    "codex": _OPENAI_MODELS,
+    "claude_code": {
+        **_ANTHROPIC_MODELS,
+        "fable": Model(context_window=1000000),
+        "opus": Model(context_window=1000000),
+        "sonnet": Model(context_window=1000000),
+        "haiku": Model(context_window=200000),
+    },
 }
 
 
@@ -321,16 +359,19 @@ CATALOG = Catalog(
                 "OPENAI_API_KEY",
                 limit_field="max_completion_tokens",
             ),
+            models=_OPENAI_MODELS,
         ),
         Provider(key="openai_responses", factory=OpenAIResponses, models=_OPENAI_MODELS),
         Provider(key="gemini", aliases=("gemini-api",), factory=Gemini, models=_GEMINI_MODELS),
         Provider(
             key="deepseek",
             factory=_compatible("https://api.deepseek.com/v1/chat/completions", "DEEPSEEK_API_KEY"),
+            models=_DEEPSEEK_MODELS,
         ),
         Provider(
             key="groq",
             factory=_compatible("https://api.groq.com/openai/v1/chat/completions", "GROQ_API_KEY"),
+            models=_GROQ_MODELS,
         ),
         Provider(
             key="nvidia_nim",
@@ -338,10 +379,12 @@ CATALOG = Catalog(
             factory=_compatible(
                 "https://integrate.api.nvidia.com/v1/chat/completions", "NVIDIA_NIM_API_KEY"
             ),
+            models=_NVIDIA_MODELS,
         ),
         Provider(
             key="perplexity",
             factory=_compatible("https://api.perplexity.ai/chat/completions", "PERPLEXITY_API_KEY"),
+            models=_PERPLEXITY_MODELS,
         ),
         Provider(
             key="ollama",
@@ -350,3 +393,16 @@ CATALOG = Catalog(
         ),
     )
 )
+
+
+def context_window(model: str, provider: str | None = None) -> int | None:
+    """The context window of a model by its name: the one its provider's table names, or else the one any
+    provider's does, since OpenRouter and others serve the models of many. None where no table names it."""
+    own = _AGENTS.get(provider or "") or next(
+        (p.models for p in CATALOG.providers if p.key == provider), {}
+    )
+    everyones = {name: facts for p in CATALOG.providers for name, facts in p.models.items()}
+    for table in (own, everyones):
+        if held := [name for name in table if name in model.lower()]:
+            return table[max(held, key=len)].context_window
+    return None

@@ -6,10 +6,9 @@ import json
 
 import httpx
 import pytest
-from pydantic import BaseModel
 
 from lionagi.backends import CATALOG, ChatCompletionsError, Gemini
-from lionagi.backends import openrouter as loop
+from lionagi.backends import _call as loop
 from lionagi.runtime import Message
 from tests.wire import answer_with
 
@@ -123,10 +122,6 @@ def test_a_model_name_cannot_change_the_address(served):
     assert str(sent[0].url) == HOME + "..%2Fx%3Fkey%3D1%23:generateContent"
 
 
-class Put(BaseModel):
-    name: str
-
-
 @pytest.mark.parametrize(
     "setting",
     [
@@ -134,7 +129,6 @@ class Put(BaseModel):
         {"url": "https://api.example.com/v1beta/models"},
         {"routing": True},
         {"limit_field": "max_completion_tokens"},
-        {"tools": (Put,)},
     ],
     ids=lambda s: next(iter(s)),
 )

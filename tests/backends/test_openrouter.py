@@ -4,7 +4,7 @@ import json
 import httpx
 import pytest
 
-from lionagi.backends import OpenRouter, OpenRouterError
+from lionagi.backends import OpenRouter, OpenRouterError, _call, _transport
 from lionagi.backends import openrouter as mod
 from lionagi.runtime import Actor, Exhausted, Kind, Message, Profile, RunRequest
 from lionagi.runtime.checkpoint import entry_of, entry_row
@@ -38,7 +38,7 @@ def _ok(text, finish="stop"):
 
 
 def test_an_errored_choice_is_retried_and_the_attempt_count_recorded(monkeypatch):
-    monkeypatch.setattr(mod, "asyncio", _NoSleep)
+    monkeypatch.setattr(_call, "asyncio", _NoSleep)
     monkeypatch.setattr(mod, "_post", _answers(_ok("", finish="error"), _ok("fine")))
     backend = OpenRouter(model="m", retries=2)
     text = asyncio.run(backend([Message("user", "hi")]))
@@ -57,18 +57,18 @@ def test_a_connection_that_fails_is_a_transient_request_failure(monkeypatch, rai
     answer_with(monkeypatch, fail)
     with pytest.raises(OpenRouterError, match=f"request failed: {raised.__name__}: gone") as e:
         asyncio.run(mod._post(b"{}", "sk-or-made-up", 5.0))
-    assert mod._transient(str(e.value))
+    assert _call._transient(str(e.value))
 
 
 def test_a_response_cut_mid_body_is_a_transient_request_failure(monkeypatch):
     answer_with(monkeypatch, lambda req: httpx.Response(200, stream=CutBody()))
     with pytest.raises(OpenRouterError, match="request failed: RemoteProtocolError") as e:
         asyncio.run(mod._post(b"{}", "sk-or-made-up", 5.0))
-    assert mod._transient(str(e.value))
+    assert _call._transient(str(e.value))
 
 
 def test_a_transient_http_error_is_retried_but_a_client_error_is_not(monkeypatch):
-    monkeypatch.setattr(mod, "asyncio", _NoSleep)
+    monkeypatch.setattr(_call, "asyncio", _NoSleep)
     monkeypatch.setattr(mod, "_post", _answers(OpenRouterError("HTTP 503: busy"), _ok("ok")))
     assert asyncio.run(OpenRouter(model="m", retries=1)([Message("user", "hi")])) == "ok"
     monkeypatch.setattr(mod, "_post", _answers(OpenRouterError("HTTP 400: bad"), _ok("never")))
@@ -77,7 +77,7 @@ def test_a_transient_http_error_is_retried_but_a_client_error_is_not(monkeypatch
 
 
 def test_a_native_tool_call_answer_is_the_models_turn_as_text_and_is_not_retried(monkeypatch):
-    monkeypatch.setattr(mod, "asyncio", _NoSleep)
+    monkeypatch.setattr(_call, "asyncio", _NoSleep)
     tag = 'lact r1>read_file(path="a.py")</lact>'
     calls = [{"id": "c1", "type": "function", "function": {"name": tag, "arguments": "{}"}}]
     reply = {
@@ -104,7 +104,7 @@ def test_a_native_tool_call_beside_text_refuses_the_turn_whole_and_the_model_is_
     monkeypatch, store
 ):
     # the call was dropped and the text ran: a turn read by halves
-    monkeypatch.setattr(mod, "asyncio", _NoSleep)
+    monkeypatch.setattr(_call, "asyncio", _NoSleep)
     calls = [
         {"id": "c1", "type": "function", "function": {"name": "run", "arguments": '{"cmd": "ls"}'}}
     ]
@@ -145,7 +145,7 @@ def test_a_native_tool_call_beside_text_refuses_the_turn_whole_and_the_model_is_
 
 def test_the_backend_rewrites_native_markup_and_a_swallowed_closer_before_the_parser(monkeypatch):
     # the parser knows no provider: the markup is read here, in the text and in a rebuilt native call
-    monkeypatch.setattr(mod, "asyncio", _NoSleep)
+    monkeypatch.setattr(_call, "asyncio", _NoSleep)
     wrapped = (
         "<｜DSML｜ calls>\n"
         '<｜DSML｜ invoke name="lact a9>read_file(path="t/m.py")</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n'
@@ -169,7 +169,7 @@ def test_the_backend_rewrites_native_markup_and_a_swallowed_closer_before_the_pa
 
 
 def test_a_blank_answer_keeps_the_whole_message_for_the_record(monkeypatch):
-    monkeypatch.setattr(mod, "asyncio", _NoSleep)
+    monkeypatch.setattr(_call, "asyncio", _NoSleep)
     blank = {
         "choices": [
             {
@@ -193,7 +193,7 @@ def test_a_blank_answer_keeps_the_whole_message_for_the_record(monkeypatch):
 
 
 def test_a_finished_answer_with_nothing_in_it_is_sampled_again_then_handed_over_blank(monkeypatch):
-    monkeypatch.setattr(mod, "asyncio", _NoSleep)
+    monkeypatch.setattr(_call, "asyncio", _NoSleep)
     nothing = {
         "choices": [{"message": {"content": None, "reasoning": None}, "finish_reason": "stop"}],
         "usage": {"completion_tokens": 81},
@@ -209,7 +209,7 @@ def test_a_finished_answer_with_nothing_in_it_is_sampled_again_then_handed_over_
 
 
 def test_retries_exhausted_names_the_count(monkeypatch):
-    monkeypatch.setattr(mod, "asyncio", _NoSleep)
+    monkeypatch.setattr(_call, "asyncio", _NoSleep)
     monkeypatch.setattr(mod, "_post", _answers(_ok("", "error"), _ok("", "error")))
     with pytest.raises(OpenRouterError, match="after 2 attempts"):
         asyncio.run(OpenRouter(model="m", retries=1)([Message("user", "hi")]))
@@ -247,7 +247,7 @@ def test_thinking_off_rides_in_the_body_and_reasoning_tokens_are_read_back(monke
 
 
 def test_a_sampled_again_answers_bill_is_kept_in_the_envelope(monkeypatch):
-    monkeypatch.setattr(mod, "asyncio", _NoSleep)
+    monkeypatch.setattr(_call, "asyncio", _NoSleep)
     nothing = {
         "choices": [{"message": {"content": None}, "finish_reason": "stop"}],
         "usage": {"prompt_tokens": 100, "completion_tokens": 80, "cost": 0.25},
@@ -283,7 +283,7 @@ def test_a_run_ends_once_its_calls_have_cost_its_budget(monkeypatch):
 
 
 def test_a_call_that_fails_after_a_billed_attempt_keeps_the_bill(monkeypatch):
-    monkeypatch.setattr(mod, "asyncio", _NoSleep)
+    monkeypatch.setattr(_call, "asyncio", _NoSleep)
     nothing = {
         "choices": [{"message": {"content": None}, "finish_reason": "stop"}],
         "usage": {"prompt_tokens": 100, "completion_tokens": 80, "cost": 0.25},
@@ -301,7 +301,7 @@ def test_a_call_that_fails_after_a_billed_attempt_keeps_the_bill(monkeypatch):
 def test_http200_auth_error_is_not_empty_completion_or_retry(monkeypatch):
     # a 200 whose body is the provider's error was read as an empty choice and sampled
     # again; its own code says what it is, and a 401 is not transient whatever its prose says
-    monkeypatch.setattr(mod, "asyncio", _NoSleep)
+    monkeypatch.setattr(_call, "asyncio", _NoSleep)
     posts = []
 
     async def post(payload, key, timeout, *_):
@@ -320,7 +320,7 @@ def test_http200_auth_error_is_not_empty_completion_or_retry(monkeypatch):
 
 
 def test_a_refusal_before_any_billed_attempt_lands_an_envelope_with_a_complete_zero(monkeypatch):
-    monkeypatch.setattr(mod, "asyncio", _NoSleep)
+    monkeypatch.setattr(_call, "asyncio", _NoSleep)
     monkeypatch.setattr(mod, "_post", _answers(OpenRouterError("HTTP 401: no such key")))
     backend = OpenRouter(model="m", retries=4)
     with pytest.raises(OpenRouterError):
@@ -337,7 +337,7 @@ def test_an_attempt_that_reported_no_counts_leaves_the_sum_marked_partial(monkey
     # a blank answer that reported its counts, then one that reported none: the sum is the first
     # attempt's alone and says so, where the old sum read the second as a billed zero
     counted = {**_ok("", finish="error"), "usage": {"prompt_tokens": 30, "completion_tokens": 7}}
-    monkeypatch.setattr(mod, "asyncio", _NoSleep)
+    monkeypatch.setattr(_call, "asyncio", _NoSleep)
     monkeypatch.setattr(mod, "_post", _answers(counted, _ok("fine")))
     backend = OpenRouter(model="m", retries=1)
     assert asyncio.run(backend([Message("user", "hi")])) == "fine"
@@ -361,7 +361,7 @@ def _billed_blank():
 
 @pytest.mark.parametrize("second", ["structured", "malformed"])
 def test_error_after_billed_response_retains_usage_and_error(monkeypatch, second):
-    monkeypatch.setattr(mod, "asyncio", _NoSleep)
+    monkeypatch.setattr(_call, "asyncio", _NoSleep)
     if second == "structured":
         error = {
             "error": {"code": 400, "message": "context length exceeded"},
@@ -390,7 +390,7 @@ def test_error_after_billed_response_retains_usage_and_error(monkeypatch, second
 
 
 def test_a_transient_error_body_is_retried_and_its_usage_kept(monkeypatch):
-    monkeypatch.setattr(mod, "asyncio", _NoSleep)
+    monkeypatch.setattr(_call, "asyncio", _NoSleep)
     busy = {"error": {"code": 502, "message": "upstream busy"}, "usage": {"cost": 0.01}}
     monkeypatch.setattr(mod, "_post", _answers(busy, _ok("fine")))
     backend = OpenRouter(model="m", retries=2)
@@ -402,7 +402,7 @@ def test_a_transient_error_body_is_retried_and_its_usage_kept(monkeypatch):
 
 def test_the_providers_error_reaches_the_raised_error(monkeypatch):
     # the provider's message was dropped
-    monkeypatch.setattr(mod, "asyncio", _NoSleep)
+    monkeypatch.setattr(_call, "asyncio", _NoSleep)
     refused = {"error": {"message": "No endpoints found for x/y", "code": 404}}
     monkeypatch.setattr(mod, "_post", _answers(refused))
     with pytest.raises(OpenRouterError) as e:
@@ -413,7 +413,7 @@ def test_the_providers_error_reaches_the_raised_error(monkeypatch):
 def test_the_reply_carries_the_prompt_count_of_the_attempt_that_answered(monkeypatch):
     # the actor anchors its context figure on this count (lion1 ADR-0009/C2); the envelope's bill sums every
     # attempt, and a sum of two prompts is not the size of either
-    monkeypatch.setattr(mod, "asyncio", _NoSleep)
+    monkeypatch.setattr(_call, "asyncio", _NoSleep)
     nothing = {
         "choices": [{"message": {"content": None}, "finish_reason": "stop"}],
         "usage": {"prompt_tokens": 700, "completion_tokens": 80},
@@ -446,7 +446,7 @@ def test_a_call_cancelled_in_its_backoff_keeps_the_bill_of_the_blank_answer(monk
         "choices": [{"message": {"content": ""}, "finish_reason": "stop"}],
         "usage": {"cost": 0.002},
     }
-    monkeypatch.setattr(mod, "asyncio", Blocking)
+    monkeypatch.setattr(_call, "asyncio", Blocking)
     monkeypatch.setattr(mod, "_post", _answers(blank, _ok("never")))
     backend = OpenRouter(model="m", retries=2)
 
@@ -468,7 +468,7 @@ def test_a_transport_failure_on_every_attempt_lands_one_envelope_with_its_bill_u
     def eof(req):
         raise httpx.ReadError("EOF occurred in violation of protocol")
 
-    monkeypatch.setattr(mod, "asyncio", _NoSleep)
+    monkeypatch.setattr(_call, "asyncio", _NoSleep)
     answer_with(monkeypatch, eof)
     backend = OpenRouter(model="m", retries=1)
     with pytest.raises(OpenRouterError, match="request failed: ReadError"):
@@ -489,7 +489,7 @@ def test_an_unexpected_failure_lands_an_envelope_that_names_only_its_class(monke
     else:
         post = _answers({"choices": {"not": "a list"}, "usage": {"cost": 0.004}})
         raised, bill, complete = "KeyError", 0.004, True
-    monkeypatch.setattr(mod, "asyncio", _NoSleep)
+    monkeypatch.setattr(_call, "asyncio", _NoSleep)
     monkeypatch.setattr(mod, "_post", post)
     backend = OpenRouter(model="m", retries=3)
     with pytest.raises(OpenRouterError) as e:
@@ -510,7 +510,7 @@ def test_a_call_cancelled_in_its_backoff_after_a_refusal_counts_the_request_it_s
             backing_off.set()
             await asyncio.Event().wait()
 
-    monkeypatch.setattr(mod, "asyncio", Blocking)
+    monkeypatch.setattr(_call, "asyncio", Blocking)
     monkeypatch.setattr(
         mod, "_post", _answers(OpenRouterError("HTTP 429: slow down"), _ok("never"))
     )
@@ -573,7 +573,7 @@ def test_an_echo_of_the_key_on_any_route_reaches_neither_the_error_nor_the_envel
         answer["echo"] = {f"seen {_KEY}": [_KEY]}
         return httpx.Response(200, content=json.dumps(answer).encode())
 
-    monkeypatch.setattr(mod, "asyncio", _NoSleep)
+    monkeypatch.setattr(_call, "asyncio", _NoSleep)
     answer_with(monkeypatch, urlopen)
     monkeypatch.setenv("OPENROUTER_API_KEY", _KEY)
     backend = OpenRouter(model="m", retries=0)
@@ -630,7 +630,7 @@ def test_a_5xx_whose_body_cannot_be_read_is_still_that_5xx_and_retried(monkeypat
             return httpx.Response(503, stream=CutBody(httpx.ReadTimeout("timed out")))
         return httpx.Response(200, content=json.dumps(_ok("fine")).encode())
 
-    monkeypatch.setattr(mod, "asyncio", _NoSleep)
+    monkeypatch.setattr(_call, "asyncio", _NoSleep)
     answer_with(monkeypatch, urlopen)
     backend = OpenRouter(model="m", retries=4)
     assert asyncio.run(backend([Message("user", "hi")])) == "fine"
@@ -659,7 +659,7 @@ def test_an_answer_in_a_shape_the_call_cannot_read_is_a_failed_attempt_that_land
         answer["choices"][0]["message"] = {"content": None, "tool_calls": ["run"]}
     else:
         answer["usage"]["cost"] = 10**400
-    monkeypatch.setattr(mod, "asyncio", _NoSleep)
+    monkeypatch.setattr(_call, "asyncio", _NoSleep)
     answer_with(monkeypatch, lambda req: httpx.Response(200, content=json.dumps(answer).encode()))
     backend = OpenRouter(model="m", retries=1)
     with pytest.raises(OpenRouterError, match="request failed: unreadable response body"):
@@ -690,7 +690,7 @@ def test_a_vast_cost_on_a_blank_answer_is_unread_and_the_retry_lands_one_envelop
     # again in its failure path, so no envelope landed
     blank = _ok("")
     blank["usage"]["cost"] = 10**400
-    monkeypatch.setattr(mod, "asyncio", _NoSleep)
+    monkeypatch.setattr(_call, "asyncio", _NoSleep)
     answers = iter([blank, _ok("fine")])
     answer_with(
         monkeypatch,
@@ -722,7 +722,7 @@ def test_a_call_refused_before_any_request_lands_a_known_zero_with_no_attempt(mo
         monkeypatch.setenv("OPENROUTER_API_KEY", _KEY + "\n")
         backend, said = (
             OpenRouter(model="m"),
-            f"OPENROUTER_API_KEY in the environment is not {mod._KEY_FORM}",
+            f"OPENROUTER_API_KEY in the environment is not {_transport._KEY_FORM}",
         )
     elif refused == "a body that cannot be sent":
         backend, said = (

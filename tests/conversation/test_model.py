@@ -348,18 +348,17 @@ def test_each_run_has_its_own_calls_and_what_a_run_learned_is_kept():
     made.learned(lambda messages: "")  # any backend may be a function
 
 
-def test_native_tools_offers_the_profiles_specs_and_only_where_it_can():
+@pytest.mark.parametrize("provider", ["openai", "openai_responses", "anthropic", "gemini"])
+def test_native_tools_offers_the_profiles_specs(provider):
     class Look(BaseModel):
         """Looks."""
 
         at: str
 
-    made = iModel(model="openai/m", native_tools=True)
+    made = iModel(model=f"{provider}/m", native_tools=True)
     assert "tools" not in body(made)
-    assert made.backend(specs=(Look,)).body(ASKED)["tools"][0]["type"] == "function"
-    assert "tools" not in iModel(model="openai/m").backend(specs=(Look,)).body(ASKED)
-    with pytest.raises(ValueError, match="native_tools is not offered for anthropic"):
-        iModel(model="anthropic/m", native_tools=True)
+    assert "Looks." in str(made.backend(specs=(Look,)).body(ASKED)["tools"])
+    assert "tools" not in iModel(model=f"{provider}/m").backend(specs=(Look,)).body(ASKED)
 
 
 # command-line agents

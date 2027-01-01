@@ -131,7 +131,7 @@ def test_a_budget_says_when_it_runs_out():
         ("nvidia_nim", "llama-4-scout", 10_485_760),
         ("perplexity", "sonar-pro-search", 200_000),
         ("gemini", "gemini-2.5-flash", 1_048_576),
-        ("gemini_code", "argon", 1_048_576),
+        ("claude_code", "claude-haiku-5-5", 1_000_000),  # by its name, not by the word in it
         ("groq", "gemma2-9b-it", 8_192),
         ("openrouter", "openai/gpt-4.1", 1_000_000),
         ("openrouter", "deepseek/deepseek-r1", 64_000),  # from the table of another

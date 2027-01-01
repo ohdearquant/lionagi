@@ -36,6 +36,7 @@ from lionagi.backends import (
     OpenRouterError,
     _transport,
 )
+from lionagi.backends import _call as _call_mod
 from lionagi.backends import anthropic as anthropic_mod
 from lionagi.backends import openrouter as openrouter_mod
 from lionagi.backends.catalog import DEFAULT_MAX_TOKENS, Catalog, Model
@@ -68,7 +69,10 @@ class Backend:
     ]  # a finished answer with nothing in it, billed at this prompt count
     cut: Callable[[dict], None]  # makes an answer one the provider stopped at the output limit
     limit: tuple[str, ...]  # where the request's body carries the output limit
-    native: bool = False  # whether it takes tool schemas (ADR-0157 D3)
+    # an answer with native tool calls: its text, each call's id, name and arguments, the prompt count
+    native: Callable[[str | None, list[tuple[str, str, object]], int], dict]
+    # the tools of a request's body, each as its name, its description and the schema of its parameters
+    tools: Callable[[dict], list[tuple[str, str | None, dict]]]
 
 
 def _router_answer(text: str, prompt: int | None) -> dict:
@@ -172,6 +176,70 @@ def _messages_blank(prompt: int) -> dict:
     return _messages_answer("", prompt)
 
 
+def _router_native(content, calls, prompt: int) -> dict:
+    body = _router_answer(content, prompt)
+    body["choices"][0]["message"]["tool_calls"] = [
+        {"id": ident, "type": "function", "function": {"name": name, "arguments": _written(args)}}
+        for ident, name, args in calls
+    ]
+    body["choices"][0]["finish_reason"] = "tool_calls"
+    return body
+
+
+def _router_tools(body: dict) -> list:
+    assert all(tool["type"] == "function" for tool in body["tools"])
+    told = [tool["function"] for tool in body["tools"]]
+    return [(t["name"], t.get("description"), t["parameters"]) for t in told]
+
+
+def _responses_native(content, calls, prompt: int) -> dict:
+    body = _responses_answer(content or "", prompt)
+    body["output"] += [
+        {"type": "function_call", "call_id": ident, "name": name, "arguments": _written(args)}
+        for ident, name, args in calls
+    ]
+    return body
+
+
+def _responses_tools(body: dict) -> list:
+    # not strict, said so: left out, the provider makes every parameter a required one
+    assert all(t["type"] == "function" and t["strict"] is False for t in body["tools"])
+    return [(t["name"], t.get("description"), t["parameters"]) for t in body["tools"]]
+
+
+def _gemini_native(content, calls, prompt: int) -> dict:
+    body = _gemini_answer(content or "", prompt)
+    body["candidates"][0]["content"]["parts"] += [
+        {"functionCall": {"id": ident, "name": name, "args": args}} for ident, name, args in calls
+    ]
+    return body
+
+
+def _gemini_tools(body: dict) -> list:
+    (tools,) = body["tools"]
+    told = tools["functionDeclarations"]
+    return [(t["name"], t["description"], t["parametersJsonSchema"]) for t in told]
+
+
+def _messages_native(content, calls, prompt: int) -> dict:
+    body = _messages_answer(content, prompt)
+    said = body["content"] if content else []
+    body["content"] = said + [
+        {"type": "tool_use", "id": ident, "name": name, "input": args}
+        for ident, name, args in calls
+    ]
+    body["stop_reason"] = "tool_use"
+    return body
+
+
+def _messages_tools(body: dict) -> list:
+    return [(t["name"], t.get("description"), t["input_schema"]) for t in body["tools"]]
+
+
+def _written(args: object) -> str:
+    return args if isinstance(args, str) else json.dumps(args)
+
+
 BACKENDS = (
     Backend(
         name="openrouter",
@@ -185,7 +253,8 @@ BACKENDS = (
         blank=_router_blank,
         cut=_router_cut,
         limit=("max_tokens",),
-        native=True,
+        native=_router_native,
+        tools=_router_tools,
     ),
     Backend(
         # the same backend at another server, as the catalog builds it: no routing, its own key
@@ -200,7 +269,8 @@ BACKENDS = (
         blank=_router_blank,
         cut=_router_cut,
         limit=("max_tokens",),
-        native=True,
+        native=_router_native,
+        tools=_router_tools,
     ),
     Backend(
         # its limit rides `max_completion_tokens`, the one field the request changes
@@ -215,7 +285,8 @@ BACKENDS = (
         blank=_router_blank,
         cut=_router_cut,
         limit=("max_completion_tokens",),
-        native=True,
+        native=_router_native,
+        tools=_router_tools,
     ),
     Backend(
         name="groq",
@@ -229,7 +300,8 @@ BACKENDS = (
         blank=_router_blank,
         cut=_router_cut,
         limit=("max_tokens",),
-        native=True,
+        native=_router_native,
+        tools=_router_tools,
     ),
     Backend(
         name="nvidia_nim",
@@ -243,7 +315,8 @@ BACKENDS = (
         blank=_router_blank,
         cut=_router_cut,
         limit=("max_tokens",),
-        native=True,
+        native=_router_native,
+        tools=_router_tools,
     ),
     Backend(
         name="perplexity",
@@ -257,7 +330,8 @@ BACKENDS = (
         blank=_router_blank,
         cut=_router_cut,
         limit=("max_tokens",),
-        native=True,
+        native=_router_native,
+        tools=_router_tools,
     ),
     Backend(
         # the catalog sends a server on this machine no key (the case after these rows); one behind a
@@ -277,7 +351,8 @@ BACKENDS = (
         blank=_router_blank,
         cut=_router_cut,
         limit=("max_tokens",),
-        native=True,
+        native=_router_native,
+        tools=_router_tools,
     ),
     Backend(
         # its own protocol, sent and read by its own module and called by the chat-completions one
@@ -292,6 +367,8 @@ BACKENDS = (
         blank=lambda prompt: _responses_answer("", prompt),
         cut=_responses_cut,
         limit=("max_output_tokens",),
+        native=_responses_native,
+        tools=_responses_tools,
     ),
     Backend(
         name="gemini",
@@ -305,6 +382,8 @@ BACKENDS = (
         blank=lambda prompt: _gemini_answer("", prompt),
         cut=_gemini_cut,
         limit=("generationConfig", "maxOutputTokens"),
+        native=_gemini_native,
+        tools=_gemini_tools,
     ),
     Backend(
         name="anthropic",
@@ -323,6 +402,8 @@ BACKENDS = (
         blank=_messages_blank,
         cut=_messages_cut,
         limit=("max_tokens",),
+        native=_messages_native,
+        tools=_messages_tools,
     ),
 )
 
@@ -409,7 +490,7 @@ def _serve(monkeypatch, b: Backend, *outcomes) -> tuple[Provider, _Clock]:
     provider = Provider(*outcomes)
     clock = _Clock()
     answer_with(monkeypatch, provider)
-    monkeypatch.setattr(b.module, "asyncio", clock)
+    monkeypatch.setattr(_call_mod, "asyncio", clock)
     return provider, clock
 
 
@@ -911,7 +992,7 @@ def test_a_call_cancelled_while_its_key_is_asked_for_lands_an_envelope_with_noth
     assert call["total_cost_usd"] == 0.0 and call["cost_complete"] is True
 
 
-# native tool calls (ADR-0157 D3), for every backend built for them: the chat-completions rows
+# native tool calls (ADR-0157 D3)
 
 
 class Put(BaseModel):
@@ -922,26 +1003,6 @@ class Put(BaseModel):
 
 class Drop(BaseModel):
     name: str
-
-
-NATIVE = tuple(b for b in BACKENDS if b.native)
-
-
-@pytest.fixture(params=NATIVE, ids=lambda b: b.name)
-def native(request, monkeypatch) -> Backend:
-    b: Backend = request.param
-    monkeypatch.setenv(b.env, b.key)
-    return b
-
-
-def _native_answer(content: str | None, calls: list[tuple[str, str, dict]], prompt: int) -> dict:
-    body = _router_answer(content, prompt)
-    body["choices"][0]["message"]["tool_calls"] = [
-        {"id": ident, "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}
-        for ident, name, args in calls
-    ]
-    body["choices"][0]["finish_reason"] = "tool_calls"
-    return body
 
 
 def _store_actor(ran: list[tuple[str, str]]) -> Actor:
@@ -964,7 +1025,7 @@ def _both_ways(monkeypatch, b: Backend, profile: Profile, bodies: list[dict], te
     """The same run answered by the backend in the provider's native calls, and by a bare callable in
     the LNDL text those calls stand for: each run, and the commands each ran."""
     provider, _ = _serve(monkeypatch, b, *(Ok(body) for body in bodies))
-    prompts = [body["usage"]["prompt_tokens"] for body in bodies]
+    prompts = [40, 52]  # as the tests write them into their bodies
     request = RunRequest(inputs=("go",), max_turns=len(bodies))
     native_ran: list[tuple[str, str]] = []
     model = b.make(retries=0, tools=(Put, Drop))
@@ -981,47 +1042,48 @@ def _both_ways(monkeypatch, b: Backend, profile: Profile, bodies: list[dict], te
     return provider, run, native_ran, reference, lndl_ran
 
 
-def test_a_native_call_and_its_lndl_text_write_identical_records(monkeypatch, native):
+def test_a_native_call_and_its_lndl_text_write_identical_records(monkeypatch, backend):
     bodies = [
-        _native_answer(None, [("call_1", "put", {"name": "w1"})], 40),
-        _router_answer("<lvar v>done</lvar>", 52),
+        backend.native(None, [("call_1", "put", {"name": "w1"})], 40),
+        backend.answer("<lvar v>done</lvar>", 52),
     ]
     texts = ["<lact call_1>put(name='w1')</lact>", "<lvar v>done</lvar>"]
     provider, run, ran, reference, lndl_ran = _both_ways(
-        monkeypatch, native, Profile("p"), bodies, texts
+        monkeypatch, backend, Profile("p"), bodies, texts
     )
     assert _rows(run) == _rows(reference)
     assert run.values == reference.values
     assert ran == lndl_ran == [("put", "w1")]
     # the tools went out as the specs' own schemas, and nothing else was offered
-    sent = json.loads(provider.requests[0].content)
-    assert [t["function"]["name"] for t in sent["tools"]] == ["put", "drop"]
-    assert sent["tools"][0]["function"]["parameters"] == Put.model_json_schema()
-    assert sent["tools"][0]["function"]["description"] == "Store a value under a name."
-    assert "description" not in sent["tools"][1]["function"]
+    put, drop = backend.tools(json.loads(provider.requests[0].content))
+    assert put == ("put", "Store a value under a name.", Put.model_json_schema())
+    # Gemini requires a description, so its command stands for the one the spec does not have
+    assert drop == ("drop", "drop" if backend.name == "gemini" else None, Drop.model_json_schema())
 
 
-def test_a_native_call_beside_text_writes_the_record_of_the_text_then_the_call(monkeypatch, native):
+def test_a_native_call_beside_text_writes_the_record_of_the_text_then_the_call(
+    monkeypatch, backend
+):
     calls = [("call_1", "put", {"name": "w1"}), ("call_2", "drop", {"name": "w0"})]
-    bodies = [_native_answer("Putting it, then dropping the old one.", calls, 40)]
+    bodies = [backend.native("Putting it, then dropping the old one.", calls, 40)]
     texts = [
         "Putting it, then dropping the old one.\n"
         "<lact call_1>put(name='w1')</lact>\n<lact call_2>drop(name='w0')</lact>"
     ]
-    _, run, ran, reference, lndl_ran = _both_ways(monkeypatch, native, Profile("p"), bodies, texts)
+    _, run, ran, reference, lndl_ran = _both_ways(monkeypatch, backend, Profile("p"), bodies, texts)
     assert _rows(run) == _rows(reference)
     # beside text, the calls ran: a backend built for native calling does not refuse the turn
     assert sorted(ran) == sorted(lndl_ran) == [("drop", "w0"), ("put", "w1")]
 
 
 def test_a_native_call_naming_a_spec_the_profile_does_not_offer_is_refused_as_unknown(
-    monkeypatch, native
+    monkeypatch, backend
 ):
     # the backend was built with both specs; the profile offers only `put`
     profile = Profile("p", specs=frozenset({"put"}))
-    bodies = [_native_answer(None, [("call_1", "drop", {"name": "w0"})], 40)]
+    bodies = [backend.native(None, [("call_1", "drop", {"name": "w0"})], 40)]
     texts = ["<lact call_1>drop(name='w0')</lact>"]
-    _, run, ran, reference, lndl_ran = _both_ways(monkeypatch, native, profile, bodies, texts)
+    _, run, ran, reference, lndl_ran = _both_ways(monkeypatch, backend, profile, bodies, texts)
     assert _rows(run) == _rows(reference)
     assert ran == lndl_ran == []
     assert any("unknown command 'drop'" in str(row) for row in _rows(run))
@@ -1033,14 +1095,10 @@ class Wipe(BaseModel):
     name: str = "all"
 
 
-def test_a_native_call_whose_arguments_do_not_read_runs_no_command(monkeypatch, native):
+def test_a_native_call_whose_arguments_do_not_read_runs_no_command(monkeypatch, backend):
     # every field of `wipe` has a default, so text it was handed and dropped would run it on them
-    body = _router_answer(None, 40)
-    body["choices"][0]["message"]["tool_calls"] = [
-        {"id": "call_1", "type": "function", "function": {"name": "wipe", "arguments": "{name: w1"}}
-    ]
-    body["choices"][0]["finish_reason"] = "tool_calls"
-    _serve(monkeypatch, native, Ok(body))
+    body = backend.native(None, [("call_1", "wipe", "{name: w1")], 40)
+    _serve(monkeypatch, backend, Ok(body))
     ran: list[str] = []
     actor = Actor("conformance", store=InMemoryRunStore())
 
@@ -1049,15 +1107,15 @@ def test_a_native_call_whose_arguments_do_not_read_runs_no_command(monkeypatch, 
         ran.append(req.name)
         return "wiped"
 
-    model = native.make(retries=0, tools=(Wipe,))
+    model = backend.make(retries=0, tools=(Wipe,))
     run = asyncio.run(actor.run(Profile("p"), RunRequest(inputs=("go",), max_turns=1), model))
     assert ran == []
     assert any("unknown command 'unread_arguments'" in str(row) for row in _rows(run))
 
 
-def test_a_backend_not_built_for_native_calling_offers_no_tools(monkeypatch, native):
-    provider, _ = _serve(monkeypatch, native, Ok(_router_answer("<lvar v>x</lvar>", 40)))
-    _call(native.make(retries=0))
+def test_a_backend_not_built_for_native_calling_offers_no_tools(monkeypatch, backend):
+    provider, _ = _serve(monkeypatch, backend, Ok(backend.answer("<lvar v>x</lvar>", 40)))
+    _call(backend.make(retries=0))
     assert "tools" not in json.loads(provider.requests[0].content)
 
 
@@ -1224,12 +1282,6 @@ def test_the_system_and_the_tools_are_counted_with_the_messages(field, extra):
     alone, _ = _transport._input_estimate({"messages": messages}, 1, 1.0)
     both, _ = _transport._input_estimate({"messages": messages, field: extra}, 1, 1.0)
     assert both >= alone + 2000
-
-
-@pytest.mark.parametrize("make", [OpenRouter, Anthropic], ids=["chat-completions", "messages"])
-def test_the_input_ceiling_comes_after_every_field_a_caller_could_pass_by_place(make):
-    names = [f.name for f in dataclasses.fields(make) if f.init]
-    assert names[-1] == "max_input_tokens" and names.count("max_input_tokens") == 1
 
 
 @pytest.mark.parametrize("bad", [0, -1, True, 1.5])
