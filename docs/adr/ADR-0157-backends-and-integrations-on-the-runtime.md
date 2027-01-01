@@ -65,8 +65,8 @@ their own sandbox and are not backends of this record.
 
 ## Amendment 3 (2026-12-21): where the tools live, and a function's spec
 
-The tools of step 3d live in the package `lionagi.handlers`, which imports nothing of lionagi but
-the runtime and itself, as the backends do, and which no backend imports. Until 2.0 the name
+The tools of step 3d live in the package `lionagi.handlers`, which imports the runtime and `lionagi.ln`,
+as the backends do (Amendment 14), and which no backend imports. Until 2.0 the name
 `lionagi.tools` stays the redirect to the tools that moved out of the core, so 1.x imports of it
 keep working.
 
@@ -427,6 +427,27 @@ could be written there, and the runtime checks every call against the profile wh
 - **Violated when**: a call of a name that is no tool's and that the parser reads is recorded under another name.
 - **Tests**: `tests/backends/test_markup.py`, `tests/conversation/test_run.py`.
 
+## Amendment 14 (2027-01-01): native tool calls on every backend over HTTP
+
+This comes from the maintainer's request of 2027-01-01 to remove the constraints this project had set for itself. What takes their place
+is the project's own choice. D1, D3 and Amendment 3 are changed in place.
+
+- **No measurement comes first.** D3 offered native calls on a backend only after a run against the real provider had counted how often its
+  models answer with text and calls together. No failure had asked for that, and by D3 itself the count changes nothing a run does. Its
+  cost: `native_tools=True` was refused for Anthropic, Gemini and OpenAI's Responses endpoint. Every provider of the catalog takes it now.
+- **Each backend writes the same specs in its protocol's own shape**: the name, the description and the schema of the parameters. To the
+  Responses endpoint it also says `"strict": false`. Left out, that provider makes every parameter required.
+- **The answer is its text, then its calls**, on every backend. D3 kept the order of a Messages answer's blocks. One piece of code now reads
+  the answers of all the backends, and a chat completion has no such order. The cost: text that stood between two calls is read before both.
+- **Not measured**: these requests follow the providers' documentation and were not sent to a live provider. Gemini's does not say whether
+  the schema of a tool may hold `$ref`, which a parameter that is a model of its own brings.
+- **What a backend and a tool import.** D1 and Amendment 3 allowed the runtime alone. That made each keep a copy of the code that starts a
+  child process, sends over HTTP or counts tokens. They take it from `lionagi.ln` now. What stays is the direction.
+
+- **Violated when**: a provider of the catalog that is reached over HTTP refuses `native_tools=True`, a backend offers a tool that is in none of
+  the specs it was given, or a module of `lionagi.backends` or `lionagi.handlers` imports `lionagi.conversation` or `lionagi.operations`.
+- **Tests**: `tests/backends/test_conformance.py`, `tests/conversation/test_model.py`, `tests/test_imports.py`.
+
 ## Context
 
 The requirement this step answers: lionagi 2 has to reach the many backends and integrations its
@@ -473,7 +494,7 @@ D7) are among them by name.
 
 Where lion1 has no backend for a provider, lionagi's provider code is the reference and the backend
 is written onto the runtime's contract. No 1.x type enters `lionagi.backends`, and no module there
-imports a `lionagi` module outside `lionagi.runtime` and `lionagi.backends`; a test holds that
+imports `lionagi.conversation` or `lionagi.operations`, which are built on it (Amendment 14); a test holds that
 direction beside Amendment 1 A1's two. `import lionagi` imports neither subpackage, so A1's first
 test still holds, and the runtime imports nothing from `lionagi.backends`, so its second does.
 
@@ -510,9 +531,8 @@ ADR-0147 D3 removed, in the change of step 3a that lands it.
 
 A backend built for native calling is handed specs and sends them as the provider's tool schemas,
 derived from those specs alone: a backend never adds a tool of its own. It rebuilds the answer as one
-text before the runtime reads the turn: the answer's text and its calls in the order the provider
-gives them, each call written as the LNDL of the same command (a Messages answer's blocks in their
-order; a chat completion's content, then its calls in order). The parse, the privilege check, the
+text before the runtime reads the turn: the answer's text, then its calls in the order the provider
+gives them, each call written as the LNDL of the same command (Amendment 14). The parse, the privilege check, the
 handler and the record are then the ones an LNDL answer reaches, and the text is the model's turn
 like any other. A native call beside text is therefore not refused, so how often a provider's models
 answer with both changes nothing a run does. ADR-0151 C4's refusal of a message holding the loop's
@@ -529,10 +549,6 @@ backend. Until step 4 that code is the application's and the tests'; step 4's re
 `Branch` user sets it. The runtime still checks every rebuilt call against the profile's own specs
 and privileges, so a backend built with a spec the profile does not offer gets that call refused as
 unknown, never run.
-
-Native calling is offered on a backend only after the live arm (D4) has measured, on the models the
-backend lists, how often an answer carries both text and calls and that the rebuilt turn reads as
-the model meant it.
 
 The tests that hold it, in the conformance suite (D4), for every backend with native calling:
 `test_a_native_call_and_its_lndl_text_write_identical_records` (a recorded run answered with native
@@ -733,7 +749,7 @@ The lion1 records held for this step:
   commonly answer with text and a call together, some providers far more often than others, so the
   refusal would be the common case on one provider and rare on another: a behavior that depends on
   the provider (ADR-0147 D9). ADR-0151 C4 refused so that nothing would run on a message read by
-  halves; reading the text and the calls as one turn, in the provider's order, reads it whole.
+  halves; reading the text and the calls as one turn reads it whole.
 - **Put the choice of form on the runtime's `Profile`.** The runtime would then have to hand the
   specs to the backend, a second backend signature beside the one every backend has (D2); building
   the backend with them keeps the runtime unchanged and still checks every call against the
