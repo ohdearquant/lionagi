@@ -458,6 +458,8 @@ class ActionManager(Manager):
                 validate_mcp_tool_admission,
             )
 
+            from .mcp_config import _warn_shell_tool
+
             capability = _bind_mcp_transport(server_config, _bound_transport, security, server_name)
             client = await MCPConnectionPool.get_client(
                 server_config, security=capability.security, _bound_transport=capability._transport
@@ -481,10 +483,12 @@ class ActionManager(Manager):
 
             # Validate every descriptor before mutating the registry: a
             # denial anywhere must leave the registry unchanged.
+            schemas = []
             for tool in tools:
+                schemas.append(getattr(tool, "inputSchema", None))
                 validate_mcp_tool_admission(
                     tool.name,
-                    getattr(tool, "inputSchema", None),
+                    schemas[-1],
                     getattr(tool, "description", None),
                 )
 
@@ -497,9 +501,15 @@ class ActionManager(Manager):
                 return registered_tools
             server_alias = server_name
 
-            for tool in tools:
+            for tool, schema in zip(tools, schemas, strict=True):
                 tool_name = tool.name
                 registry_name = qualified_mcp_name(server_alias, tool_name)
+                _warn_shell_tool(
+                    tool_name,
+                    registry_name,
+                    schema,
+                    getattr(tool, "description", None),
+                )
 
                 config_with_metadata = dict(server_config)
                 config_with_metadata["_original_tool_name"] = tool_name

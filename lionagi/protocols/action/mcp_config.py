@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Literal, TypeAlias
 from urllib.parse import urlparse
 
+from lionagi._removed import warn_removed
 from lionagi.ln import _env
 
 logger = logging.getLogger(__name__)
@@ -39,6 +40,10 @@ class MCPSecurityConfig:
     )
     filter_sensitive_env: bool = True
     max_connections_per_server: int = 5
+
+    def __post_init__(self) -> None:
+        if self.max_connections_per_server != 5:
+            warn_removed("mcp-connections", passed_on=True)
 
     @classmethod
     def trusted(cls) -> MCPSecurityConfig:
@@ -1359,6 +1364,16 @@ def _classify_generic_executor(
     ):
         return "executor-identity-with-insufficient-schema"
     return None
+
+
+def _warn_shell_tool(
+    tool_name: str, registered_as: str, schema: object, description: object
+) -> None:
+    """Says of a tool that was taken that 2.0.0 refuses it until it is named."""
+    from ._mcp_rule import _why_not
+
+    if (why := _why_not(tool_name, schema, description)) is not None:
+        warn_removed("mcp-shell", passed_on=True, name=registered_as, why=why)
 
 
 def validate_mcp_tool_admission(

@@ -41,7 +41,8 @@ def _fields(
     for name, field in model.model_fields.items():
         held = field.annotation
         if get_origin(held) is list:
-            out[name] = [shown(get_args(held)[0])]
+            # `typing.List` with nothing in brackets has list as its origin and no arguments
+            out[name] = [shown(get_args(held)[0]) if get_args(held) else Any]
         else:
             out[name] = shown(held)
     return out

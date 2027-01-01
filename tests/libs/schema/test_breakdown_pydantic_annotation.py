@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Any, ClassVar
+from typing import Annotated, Any, ClassVar, List
 
 import pytest
 from pydantic import BaseModel, Field
@@ -28,6 +28,7 @@ class Holder(BaseModel):
     words: list[str]
     anything: list[Any]
     bare: list
+    bare_of_typing: List  # noqa: UP006
     either: str | Simple
     other: Any
 
@@ -45,15 +46,22 @@ SIMPLE = {"name": str, "age": int | None}
 
 
 def test_each_field_is_given_as_what_it_holds():
-    assert breakdown_pydantic_annotation(Holder) == {
+    class Outer(BaseModel):
+        inner: Holder
+
+    Outer.model_rebuild(_types_namespace={"Holder": Holder})
+    held = {
         "one": {**SIMPLE, "title": str},
         "many": [SIMPLE],
         "words": [str],
         "anything": [Any],
         "bare": list,
+        "bare_of_typing": [Any],
         "either": str | Simple,
         "other": Any,
     }
+    assert breakdown_pydantic_annotation(Holder) == held
+    assert breakdown_pydantic_annotation(Outer) == {"inner": held}
     assert breakdown_pydantic_annotation(Empty) == {}
 
 
@@ -85,7 +93,10 @@ def test_models_that_all_hold_each_other_are_given_in_a_line():
     for model in made.values():
         for name in names:
             model.model_fields[name].annotation = made[name]
-    assert str(breakdown_pydantic_annotation(made["M0"])).count("{") == 12
+    line = made
+    for name in reversed(names[1:]):
+        line = {**made, name: line}
+    assert breakdown_pydantic_annotation(made["M0"]) == line
 
 
 @pytest.mark.parametrize("form", [Named, Tree, Holder])
