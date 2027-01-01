@@ -1,9 +1,4 @@
-from datetime import UTC, datetime
-
-import pytest
-
 from lionagi.ln.types import Unset
-from lionagi.protocols.generic import element as element_mod
 from lionagi.protocols.generic.event import EventStatus, Execution
 
 

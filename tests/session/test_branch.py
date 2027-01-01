@@ -22,7 +22,7 @@ async def test_a_clone_of_a_clone_maps_its_view_and_the_links_of_its_calls():
     request = source.msgs.add(
         ActionRequest(content={"function": "reader", "arguments": {"path": "a.py"}})
     )
-    original = source.msgs.add(ActionResponse.answering(request, "original"))
+    source.msgs.add(ActionResponse.answering(request, "original"))
     copy = ActionResponse(
         content={"function": "reader", "arguments": {"path": "a.py"}, "output": "clip"}
     )

@@ -3,19 +3,12 @@
 
 """Tests for custom rendering, parsing and validation."""
 
-from typing import Any
-
 import pytest
-from pydantic import BaseModel
 
 from lionagi.protocols.messages import (
-    ActionRequest,
     ActionRequestContent,
-    ActionResponse,
     ActionResponseContent,
-    AssistantResponse,
     AssistantResponseContent,
-    Instruction,
     InstructionContent,
 )
 from lionagi.protocols.messages.validators import validate_image_url

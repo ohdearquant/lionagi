@@ -3,14 +3,10 @@
 
 """Tests for Session multi-branch orchestration, branch management, and mail system."""
 
-from unittest.mock import AsyncMock
-
 import pytest
 
 from lionagi import Branch, Session, iModel
 from lionagi._errors import ItemNotFoundError
-from lionagi.operations.node import Operation
-from lionagi.protocols.generic.event import EventStatus
 from lionagi.protocols.messages import Instruction
 
 

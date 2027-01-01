@@ -4,7 +4,6 @@ from unittest.mock import patch
 import pytest
 from pydantic import BaseModel
 
-from lionagi.ln.fuzzy._fuzzy_match import FuzzyMatchKeysParams
 from lionagi.ln.fuzzy._fuzzy_validate import fuzzy_validate_mapping
 
 

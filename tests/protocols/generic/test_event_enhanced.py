@@ -5,8 +5,6 @@
 
 from __future__ import annotations
 
-import pytest
-
 from lionagi.ln.types import Unset
 from lionagi.operations.node import Operation
 from lionagi.protocols.generic.event import EventStatus, Execution

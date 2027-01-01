@@ -12,7 +12,7 @@ import pytest
 from pydantic import BaseModel
 
 from lionagi.ln import BoundedLRUCache, to_list
-from lionagi.ln.types import DataClass, Meta, ModelConfig, Params, Undefined, Unset
+from lionagi.ln.types import DataClass, Meta, ModelConfig, Params, Unset
 from lionagi.operations._forms import _listed
 from lionagi.operations.fields import ActionRequestModel, ActionResponseModel, Instruct
 

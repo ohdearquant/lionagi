@@ -1,9 +1,5 @@
 """Tests for MCP security: fail-closed transport security requiring explicit opt-in before transport construction."""
 
-import copy
-import sys
-from types import ModuleType
-
 import pytest
 
 from lionagi.protocols.action.mcp_config import (

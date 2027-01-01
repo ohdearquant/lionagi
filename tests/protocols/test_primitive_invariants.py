@@ -18,17 +18,13 @@ changes.
 
 from __future__ import annotations
 
-import asyncio
 import json
-import threading
-from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from pydantic import ValidationError as PydanticValidationError
 
-from lionagi._errors import ItemNotFoundError
 from lionagi.protocols.generic.element import Element
 
 
