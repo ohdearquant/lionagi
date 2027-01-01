@@ -63,8 +63,10 @@ _SHELL_NAMES = frozenset(
 )
 _ANY = r"(?: (?:an?|any|arbitrary|given|more|multiple|one|or|provided|several|some|specified|the|these|this|your)){0,4}"
 _OF_A_SHELL = r"(?: (?:bash|command line|linux|os|power ?shell|shell|system|terminal|unix|zsh))?"
+# "a running command" is one that runs already, and no more is said by it
+_RUNNING = r"(?<!\ba )(?<!\bany )(?<!\bthe )(?<!\bthis )(?<!\blong )running|running(?! command\b)"
 _SAYS_IT_RUNS_COMMANDS = re.compile(
-    rf"\b(?:(?:arbitrary|execut(?:es?|ing)|runs?|running(?! command\b)){_ANY}{_OF_A_SHELL} (?:commands?|shell)"
+    rf"\b(?:(?:arbitrary|execut(?:es?|ing)|runs?|{_RUNNING}){_ANY}{_OF_A_SHELL} (?:commands?|shell)"
     rf"|execut(?:es?|ing){_ANY}{_OF_A_SHELL} scripts?|spawn(?:s|ing)?{_ANY} process(?:es)?"
     r"|(?:shell command|command line) (?:executor|runner))\b"
 )
