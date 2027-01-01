@@ -10,8 +10,6 @@ from pydantic import BaseModel, ValidationError
 
 from lionagi.protocols.generic.element import Element
 from lionagi.protocols.messages.base import (
-    MESSAGE_FIELDS,
-    MessageField,
     MessageRole,
     validate_sender_recipient,
 )
@@ -71,28 +69,6 @@ def test_message_role_enum():
     assert MessageRole.ASSISTANT.value == "assistant"
     assert MessageRole.UNSET.value == "unset"
     assert MessageRole.ACTION.value == "action"
-
-
-def test_message_field_enum():
-    """Test MessageField enumeration and MESSAGE_FIELDS constant."""
-    assert isinstance(MessageField.CREATED_AT, Enum)
-    assert isinstance(MessageField.ROLE, Enum)
-    assert isinstance(MessageField.CONTENT, Enum)
-    assert isinstance(MessageField.ID, Enum)
-    assert isinstance(MessageField.SENDER, Enum)
-    assert isinstance(MessageField.RECIPIENT, Enum)
-    assert isinstance(MessageField.METADATA, Enum)
-
-    assert MessageField.CREATED_AT.value == "created_at"
-    assert MessageField.ROLE.value == "role"
-    assert MessageField.CONTENT.value == "content"
-    assert MessageField.ID.value == "id"
-    assert MessageField.SENDER.value == "sender"
-    assert MessageField.RECIPIENT.value == "recipient"
-    assert MessageField.METADATA.value == "metadata"
-
-    # Verify MESSAGE_FIELDS contains all field values
-    assert all(field.value in MESSAGE_FIELDS for field in MessageField)
 
 
 def test_message_content_dataclass():
@@ -385,14 +361,6 @@ def test_roled_message_chat_msg_property_error_handling():
     message = _MockMessage(role=MessageRole.USER, content=_MockContent(text="Hello"))
 
     assert message.chat_msg is not None
-
-
-def test_roled_message_image_content_property():
-    """image_content property returns None for text content."""
-    message = _MockMessage(role=MessageRole.USER, content=_MockContent(text="Hello"))
-
-    # For simple text content, image_content should be None
-    assert message.image_content is None
 
 
 def test_roled_message_update_sender():

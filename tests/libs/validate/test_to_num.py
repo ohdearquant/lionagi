@@ -400,6 +400,9 @@ class TestToNumProcessingErrorContext:
         ("z = -2j", -2j),
         ("x-inf", float("-inf")),
         ("x-2j", -2j),
+        ("1+2j", 1 + 2j),
+        ("3-5jobs", 3.0),
+        ("1e1+2jobs", 10.0),
     ],
 )
 def test_a_letter_inside_a_word_is_no_number(text, expected):
