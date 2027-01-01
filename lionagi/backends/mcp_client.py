@@ -18,13 +18,13 @@ import os
 import re
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterable, Mapping
-from importlib import metadata
 from typing import Any, ClassVar, Literal, Self, Union
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, create_model
 
 from lionagi.runtime import _child
 from lionagi.runtime.actor import Actor, Handler
+from lionagi.version import __version__
 
 __all__ = (
     "MCPClient",
@@ -145,7 +145,7 @@ class MCPConnection(ABC):
         hello = {
             "protocolVersion": PROTOCOL_VERSION,
             "capabilities": {},
-            "clientInfo": {"name": "lionagi", "version": _version()},
+            "clientInfo": {"name": "lionagi", "version": __version__},
         }
         answer = await self.request("initialize", hello, self.timeout)
         version = answer.get("protocolVersion") if isinstance(answer, dict) else None
@@ -503,15 +503,6 @@ def _content(content: Any) -> str:
             what = " ".join(str(v) for v in (kind, item.get("mimeType"), uri) if v)
             parts.append(f"[{what}]")
     return "\n".join(parts)
-
-
-def _version() -> str:
-    """The installed lionagi's version, read from its distribution: a backend imports nothing of
-    lionagi beyond the runtime and the backends (ADR-0157 D1)."""
-    try:
-        return metadata.version("lionagi")
-    except metadata.PackageNotFoundError:
-        return "unknown"
 
 
 # --- the tools as handlers ---------------------------------------------------------------------

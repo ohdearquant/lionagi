@@ -44,6 +44,8 @@ from lionagi.handlers.web import (
     WebSearch,
     web,
 )
+from lionagi.ln import _lookup
+from lionagi.ln._ssrf import _carried_v4
 from lionagi.runtime import Actor, InMemoryRunStore, Kind, Profile, RunRequest
 from lionagi.runtime.actor import DEFAULT_HANDLERS
 from lionagi.runtime.spec import render_guidance
@@ -107,9 +109,9 @@ def no_lookup_left_behind():
     table until it ends. Each test lets the ones it started end."""
     yield
     for thread in threading.enumerate():
-        if thread.name == "lionagi-web-resolve":
+        if thread.name == "lionagi-lookup":
             thread.join(2)
-    assert w._LOOKUPS == {}
+    assert _lookup._LOOKUPS == {}
 
 
 @pytest.fixture
@@ -1133,8 +1135,8 @@ def test_a_v6_form_that_carries_a_public_v4_address_is_judged_by_that_address(wi
     assert (
         w._fetch("http://[::ffff:0:5db8:d822]/", 100) == "ok"
     )  # IPv4-translated, the same address
-    assert w._carried_v4(w.ipaddress.IPv6Address("2001:db8::1")) is None
-    assert w._carried_v4(w.ipaddress.IPv6Address("::1")) is None
+    assert _carried_v4(ipaddress.IPv6Address("2001:db8::1")) is None
+    assert _carried_v4(ipaddress.IPv6Address("::1")) is None
 
 
 # `ipaddress`'s ranges of addresses that are not global, and the exceptions inside them, as 3.11 had
@@ -2148,7 +2150,7 @@ def test_lookups_waiting_on_the_resolver_are_shared_by_name_and_capped(dialed, m
         return PUBLIC
 
     monkeypatch.setattr(w.socket, "getaddrinfo", stalled)
-    monkeypatch.setattr(w, "_LOOKUPS_MAX", 1)
+    monkeypatch.setattr(_lookup, "_LOOKUPS_MAX", 1)
     try:
         for _ in range(2):  # the second request waits on the lookup the first one started
             with pytest.raises(WebError, match="timed out after 0.3s"):
@@ -2353,19 +2355,19 @@ def test_a_forked_child_starts_its_own_web_threads_and_lookups(monkeypatch):
         return PUBLIC
 
     monkeypatch.setattr(w.socket, "getaddrinfo", stalled)
-    monkeypatch.setattr(w, "_LOOKUPS_MAX", 1)
+    monkeypatch.setattr(_lookup, "_LOOKUPS_MAX", 1)
     asyncio.run(
         w._off_loop("idle", 5, lambda *_: None)
     )  # one web call: the pool holds an idle thread
 
     def held() -> None:
         with w._Clock(5), contextlib.suppress(TimeoutError):
-            w._resolve("held.example", 443)
+            _lookup.lookup("held.example", 443, w._left(None))
 
     locked, unlock = threading.Event(), threading.Event()
 
     def lock_held() -> None:  # by a thread the child will not have
-        with w._LOOKUPS_LOCK:
+        with _lookup._LOOKUPS_LOCK:
             locked.set()
             unlock.wait(5)
 
@@ -2375,9 +2377,9 @@ def test_a_forked_child_starts_its_own_web_threads_and_lookups(monkeypatch):
     read, write = os.pipe()
     try:
         waited = time.monotonic() + 2
-        while ("held.example", 443) not in w._LOOKUPS and time.monotonic() < waited:
+        while ("held.example", 443) not in _lookup._LOOKUPS and time.monotonic() < waited:
             time.sleep(0.01)
-        assert ("held.example", 443) in w._LOOKUPS
+        assert ("held.example", 443) in _lookup._LOOKUPS
         locker.start()
         assert locked.wait(2)
         with warnings.catch_warnings():
@@ -2391,8 +2393,8 @@ def test_a_forked_child_starts_its_own_web_threads_and_lookups(monkeypatch):
                     w._off_loop("child", 3, lambda *_: threading.current_thread().name)
                 )
                 with w._Clock(3):
-                    again = w._resolve("held.example", 443) == PUBLIC
-                    other = w._resolve("other.example", 443) == PUBLIC
+                    again = _lookup.lookup("held.example", 443, w._left(None)) == PUBLIC
+                    other = _lookup.lookup("other.example", 443, w._left(None)) == PUBLIC
                 answer = f"{name} {again} {other}"
             except BaseException as e:
                 answer = repr(e)

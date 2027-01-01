@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from lionagi.backends import _kept, claude_code, mcp_server
+from lionagi.backends import _kept, claude_code
 from lionagi.backends.claude_code import ClaudeCode, ClaudeCodeError, ClaudeCodeSession
 from lionagi.runtime import Message
 
@@ -246,7 +246,7 @@ def test_a_result_stands_for_what_it_was_made_with_and_nothing_else(tmp_path, mo
         m.setattr(claude_code, "_FIXED", (*claude_code._FIXED, "--verbose"))
         assert asks() == 1
     with monkeypatch.context() as m:
-        m.setattr(mcp_server, "_version", lambda: "another")
+        m.setattr(claude_code, "__version__", "another")
         assert asks() == 1
     assert asks() == 0
     Path(cli).touch()

@@ -10,7 +10,6 @@ import base64
 import datetime
 import email.utils
 import http.client
-import ipaddress
 import json
 import math
 import re
@@ -22,6 +21,7 @@ import urllib.parse
 import urllib.request
 from collections.abc import Collection
 
+from lionagi.ln._lookup import lookup
 from lionagi.runtime.record import IMAGE_TOKENS
 
 # what a header value takes: one line of printable ASCII, no space, and a length no key form approaches;
@@ -134,71 +134,6 @@ def _time_left(ends: float) -> float:
     return left
 
 
-class _Lookup:
-    """One lookup of a name and port, run in a thread of its own; every request that asks for that
-    name and port while it runs waits on this one."""
-
-    def __init__(self, host: str, port: int) -> None:
-        self.key = (host, port)
-        self.done = threading.Event()
-        self.infos: list | None = None
-        self.error: Exception | None = None
-
-    def run(self) -> None:
-        try:
-            self.infos = socket.getaddrinfo(*self.key, 0, socket.SOCK_STREAM)
-        except Exception as exc:  # handed to each request waiting on it, raised there
-            self.error = exc
-        finally:
-            _forget(self)
-            self.done.set()
-
-
-# the lookups running now, one per name and port: a resolver that never answers holds one thread per
-# name a request asked for, never one per request
-_LOOKUPS: dict[tuple[str, int], _Lookup] = {}
-_LOOKUPS_LOCK = threading.Lock()
-# names looked up at once; while this many wait on the resolver, a request for another name fails at once
-_LOOKUPS_MAX = 32
-
-
-def _forget(lookup: _Lookup) -> None:
-    with _LOOKUPS_LOCK:
-        if _LOOKUPS.get(lookup.key) is lookup:
-            del _LOOKUPS[lookup.key]
-
-
-def _resolve(host: str, port: int, ends: float) -> list:
-    """The addresses of *host*, looked up within what is left of the request. The lookup cannot be
-    cut short, so it runs in a thread of its own; past the time left it is left to finish there and
-    the request ends with `TimeoutError`. A request for a name and port already being looked up waits
-    on that lookup instead of starting another, and while `_LOOKUPS_MAX` lookups are running a request
-    for any other name ends with `OSError`. A host given as an address is not looked up."""
-    left = _time_left(ends)
-    try:
-        ipaddress.ip_address(host)
-    except ValueError:
-        pass
-    else:
-        return socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM)
-    with _LOOKUPS_LOCK:
-        lookup = _LOOKUPS.get((host, port))
-        if lookup is None:
-            if len(_LOOKUPS) >= _LOOKUPS_MAX:
-                raise OSError(f"{_LOOKUPS_MAX} name lookups are already waiting on the resolver")
-            lookup = _LOOKUPS[(host, port)] = _Lookup(host, port)
-            try:
-                threading.Thread(target=lookup.run, name="lionagi-resolve", daemon=True).start()
-            except BaseException:
-                del _LOOKUPS[(host, port)]
-                raise
-    if not lookup.done.wait(left):
-        raise TimeoutError("timed out")
-    if lookup.error is not None:
-        raise lookup.error
-    return lookup.infos
-
-
 def _bound_connection(address, timeout, source_address=None) -> _BoundSocket:
     """What `http.client` connects with, as a `_BoundSocket`. In a send, the host's name is looked up
     and each of its addresses tried in turn within what is left of the request, as
@@ -213,7 +148,7 @@ def _bound_connection(address, timeout, source_address=None) -> _BoundSocket:
         return bound
     host, port = address
     error: OSError | None = None
-    for family, kind, proto, _name, where in _resolve(host, port, ends):
+    for family, kind, proto, _name, where in lookup(host, port, _time_left(ends)):
         sock = None
         try:
             sock = _BoundSocket(family, kind, proto)

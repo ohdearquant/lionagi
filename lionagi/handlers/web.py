@@ -17,7 +17,6 @@ import asyncio
 import concurrent.futures
 import functools
 import http.client
-import ipaddress
 import json
 import os
 import re
@@ -36,6 +35,8 @@ from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, Field
 
+from lionagi.ln._lookup import lookup
+from lionagi.ln._ssrf import judged
 from lionagi.runtime.actor import Actor, Context, Handler
 
 from ._host import ToolHost, register
@@ -240,90 +241,18 @@ def _left(timeout: float | None) -> float | None:
     return min(timeout, left) if isinstance(timeout, (int, float)) else left
 
 
-class _Lookup:
-    """One lookup of a name and port, run in a thread of its own; every request that asks for that
-    name and port while it runs waits on this one."""
-
-    def __init__(self, host: str, port: int) -> None:
-        self.key = (host, port)
-        self.done = threading.Event()
-        self.infos: list[tuple] = []
-        self.error: Exception | None = None
-
-    def run(self) -> None:
-        try:
-            self.infos = socket.getaddrinfo(*self.key, type=socket.SOCK_STREAM)
-        except Exception as e:  # handed to each request waiting on it, raised there
-            self.error = e
-        finally:
-            _forget(self)
-            self.done.set()
-
-
-# the lookups running now, one per name and port: a resolver that never answers holds one thread per
-# name a request asked for, never one per request, and none from a pool other blocking work shares
-_LOOKUPS: dict[tuple[str, int], _Lookup] = {}
-_LOOKUPS_LOCK = threading.Lock()
-# names looked up at once; while this many wait on the resolver, a request for another name fails at once
-_LOOKUPS_MAX = 32
-
-
-def _forget(lookup: _Lookup) -> None:
-    with _LOOKUPS_LOCK:
-        if _LOOKUPS.get(lookup.key) is lookup:
-            del _LOOKUPS[lookup.key]
-
-
 def _start_afresh_after_fork() -> None:
     """A forked child has none of its parent's threads. The pool it inherited would count the
-    parent's idle threads and start none, a lookup running at the fork would hold its name and a
-    place under `_LOOKUPS_MAX` for good, and a lock held at the fork would stay held. A fork taken
-    inside a request would leave the forking thread, the child's only one, under that request's
-    clock with no timer behind it, so a connection the child opens outside a request of its own would
-    be held to the parent's deadline and watched by a clock that never shuts it. The child starts
-    with a new pool, an empty table, a new lock and no request's clock."""
-    global _LOOKUPS, _LOOKUPS_LOCK
+    parent's idle threads and start none. A fork taken inside a request would leave the forking
+    thread, the child's only one, under that request's clock with no timer behind it, so a connection
+    the child opens outside a request of its own would be held to the parent's deadline and watched by
+    a clock that never shuts it. The child starts with a new pool and no request's clock."""
     _pool.cache_clear()
-    _LOOKUPS = {}
-    _LOOKUPS_LOCK = threading.Lock()
     _current.clock = None
 
 
 if hasattr(os, "register_at_fork"):
     os.register_at_fork(after_in_child=_start_afresh_after_fork)
-
-
-def _resolve(host: str, port: int) -> list[tuple]:
-    """The addresses of `host`, looked up within what is left of the request. The lookup cannot be cut
-    short, so under a request's clock it runs in a thread of its own; past the deadline it is left to
-    finish there and the request ends with `TimeoutError`. A request for a name and port already being
-    looked up waits on that lookup instead of starting another, and while `_LOOKUPS_MAX` lookups are
-    running a request for any other name ends with `OSError`. A host given as an address, or one
-    asked for outside a request, is looked up in the calling thread."""
-    try:
-        ipaddress.ip_address(host)
-        literal = True
-    except ValueError:
-        literal = False
-    if literal or getattr(_current, "clock", None) is None:
-        return socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
-    left = _left(None)
-    with _LOOKUPS_LOCK:
-        lookup = _LOOKUPS.get((host, port))
-        if lookup is None:
-            if len(_LOOKUPS) >= _LOOKUPS_MAX:
-                raise OSError(f"{_LOOKUPS_MAX} name lookups are already waiting on the resolver")
-            lookup = _LOOKUPS[(host, port)] = _Lookup(host, port)
-            try:
-                threading.Thread(target=lookup.run, name="lionagi-web-resolve", daemon=True).start()
-            except BaseException:
-                del _LOOKUPS[(host, port)]
-                raise
-    if not lookup.done.wait(left):
-        raise TimeoutError("the request's deadline passed while its host name was looked up")
-    if lookup.error is not None:
-        raise lookup.error
-    return lookup.infos  # every waiter gets this one list; none of them changes it
 
 
 class _Timed(http.client.HTTPConnection):
@@ -365,7 +294,7 @@ def _dial(
     however much of the deadline the ones before it used. Here each try gets what is left, and none is
     made when nothing is."""
     failure: OSError | None = None
-    for info in _resolve(*address):
+    for info in lookup(*address, _left(None)):
         left = _left(
             timeout
         )  # the earlier tries, or the resolution, may have used all of it: then no dial
@@ -1032,7 +961,7 @@ def _check_url(url: str) -> None:
     loopback, link-local (cloud metadata lives there), private, shared, multicast, unspecified or
     reserved, v4 or v6, and v6 forms that carry a v4 address (mapped, compatible, translated, NAT64),
     which are judged by the address they carry; and every address in a range the supported
-    interpreters disagree on (`_DISPUTED`).
+    interpreters disagree on (`lionagi.ln._ssrf`).
 
     What it covers: the address in the request and in every redirect it follows, each resolved here.
     A fetch takes no proxy, so its socket then dials an answer checked in the same call
@@ -1057,42 +986,15 @@ def _check_url(url: str) -> None:
     _public_addresses(host, port)
 
 
-_NAT64 = ipaddress.ip_network("64:ff9b::/96")
-_TRANSLATED = ipaddress.ip_network("::ffff:0:0:0/96")
-# Where the supported interpreters' tables of global addresses disagree. Python 3.11 before 3.11.10
-# reads most of 192.0.0.0/24, the local-use translation prefix 64:ff9b:1::/48, 6to4 and 3fff::/20 as
-# global and some service ranges inside 2001::/23 as not; current releases read each the other way.
-# Every address in these ranges is refused, so a fetch gets one verdict whichever release runs it.
-_DISPUTED = tuple(
-    ipaddress.ip_network(n)
-    for n in ("192.0.0.0/24", "64:ff9b:1::/48", "2001::/23", "2002::/16", "3fff::/20")
-)
-
-
-def _carried_v4(ip: ipaddress.IPv6Address) -> ipaddress.IPv4Address | None:
-    """The IPv4 address a v6 form carries in its low 32 bits, which is where the packet may end up:
-    mapped (`::ffff:a.b.c.d`), compatible (`::a.b.c.d`), translated (`::ffff:0:a.b.c.d`) and NAT64
-    (`64:ff9b::a.b.c.d`). All but the mapped form read as public whatever they carry."""
-    if ip.ipv4_mapped is not None:
-        return ip.ipv4_mapped
-    number = int(ip)
-    # `::` and `::1` are themselves, and neither is public
-    if 1 < number < 2**32 or ip in _NAT64 or ip in _TRANSLATED:
-        return ipaddress.IPv4Address(number & 0xFFFFFFFF)
-    return None
-
-
 def _public_addresses(host: str, port: int) -> list[tuple]:
     """Every address `host` resolves to, as `getaddrinfo` gives them; one that is not public refuses all."""
     try:
-        infos = _resolve(host, port)
+        infos = lookup(host, port, _left(None))
     except (socket.gaierror, UnicodeError, ValueError) as e:
         raise WebError(f"web_fetch: cannot resolve {host!r}: {e}") from None
     for info in infos:
-        ip = ipaddress.ip_address(str(info[4][0]).split("%")[0])
-        if isinstance(ip, ipaddress.IPv6Address):
-            ip = _carried_v4(ip) or ip
-        if not ip.is_global or ip.is_multicast or any(ip in net for net in _DISPUTED):
+        ip, public = judged(str(info[4][0]))
+        if not public:
             raise WebError(f"web_fetch refuses {host!r}: it resolves to {ip}, not a public address")
     return infos
 
@@ -1176,7 +1078,7 @@ def web(
 
     Name resolution is a blocking system call that no deadline interrupts, so it runs in a thread of
     its own and a request stops waiting for it at its deadline; the lookup then finishes by itself.
-    At most `_LOOKUPS_MAX` names are looked up at once, one thread each however many requests ask.
+    At most 32 names are looked up at once, one thread each however many requests ask.
     Each call runs on one of `_CALLS_MAX` threads of the web handlers' own, and a call past that many
     waits for one. That wait counts against the call's deadline, and a call still waiting when it
     passes ends as timed out without running. A call the runtime cancels before a thread takes it

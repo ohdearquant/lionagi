@@ -89,10 +89,11 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
-from lionagi.backends import _kept, mcp_server
+from lionagi.backends import _kept
 from lionagi.backends.mcp_server import ToolServer, ToolServerError
 from lionagi.runtime import _child
 from lionagi.runtime.actor import Actor, Message, Profile, Reply, Run, RunRequest, SessionPlan
+from lionagi.version import __version__
 
 __all__ = ("MEASURED", "ClaudeCode", "ClaudeCodeError", "ClaudeCodeSession")
 
@@ -714,7 +715,7 @@ async def _accepted(
     depends = {
         "program": [program, *identity],
         "release": release,
-        "lionagi": mcp_server._version(),
+        "lionagi": __version__,
         "model": model,
         "args": [*_FIXED, "--system-prompt-file", _CHECK_SYSTEM, *_check_args("")],
         "switches": _SWITCHES,

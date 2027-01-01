@@ -1,11 +1,7 @@
 # Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
-"""Which hosts a request may go to when a model or a caller names them (CWE-918): those with public addresses only.
-
-The web tool has the same rule, in `lionagi/handlers/web.py`: a handler imports nothing of lionagi but the runtime.
-A test compares the two.
-"""
+"""Which hosts a request may go to when a model or a caller names them (CWE-918): those with public addresses only."""
 
 from __future__ import annotations
 
@@ -41,7 +37,7 @@ def _carried_v4(ip: ipaddress.IPv6Address) -> ipaddress.IPv4Address | None:
     return None
 
 
-def _judged(address: str) -> tuple[ipaddress.IPv4Address | ipaddress.IPv6Address, bool]:
+def judged(address: str) -> tuple[ipaddress.IPv4Address | ipaddress.IPv6Address, bool]:
     """The address a packet to `address` may end up at, and whether that one is public."""
     ip = ipaddress.ip_address(address.split("%")[0])
     if isinstance(ip, ipaddress.IPv6Address):
@@ -57,7 +53,7 @@ def is_ssrf_safe(hostname: str, *, allow_local: bool = False) -> bool:
         return False
     try:
         infos = socket.getaddrinfo(hostname, None, family=0, type=socket.SOCK_STREAM)
-        judged = [_judged(str(info[4][0])) for info in infos]
+        found = [judged(str(info[4][0])) for info in infos]
     except (OSError, ValueError):  # it does not resolve, or it is no name that could
         return False
-    return bool(judged) and all(ip.is_loopback if allow_local else ok for ip, ok in judged)
+    return bool(found) and all(ip.is_loopback if allow_local else ok for ip, ok in found)

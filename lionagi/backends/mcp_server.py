@@ -40,13 +40,13 @@ import secrets
 import shutil
 import sys
 import tempfile
-from importlib import metadata
 from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel
 
 from lionagi.runtime.actor import Actor
+from lionagi.version import __version__
 
 __all__ = ("BRIDGE", "PROTOCOL_VERSIONS", "ToolServer", "ToolServerError")
 
@@ -61,16 +61,6 @@ _LIMIT = 16 * 1024 * 1024  # the longest message a client may send, in bytes
 _IN_FLIGHT = 16
 _UNSAID = re.compile(r"[^A-Za-z0-9_-]")  # what a model's tool name may not hold
 _CANCELLED = "the call was cancelled before it finished; it is on the record as cancelled"
-
-
-def _version() -> str:
-    """The installed lionagi's version, read from its distribution: a backend imports nothing of
-    lionagi beyond the runtime and the backends (ADR-0157 D1). A source tree that was never
-    installed has none to report."""
-    try:
-        return metadata.version("lionagi")
-    except metadata.PackageNotFoundError:
-        return "unknown"
 
 
 class ToolServerError(Exception):
@@ -310,7 +300,7 @@ class ToolServer:
                     if asked in PROTOCOL_VERSIONS
                     else PROTOCOL_VERSIONS[0],
                     "capabilities": {"tools": {"listChanged": False}},
-                    "serverInfo": {"name": self.name, "version": _version()},
+                    "serverInfo": {"name": self.name, "version": __version__},
                 }
                 answer = _answer(ident, result)
             elif method == "ping":

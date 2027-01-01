@@ -17,6 +17,7 @@ import urllib.request
 import pytest
 
 from lionagi.backends import _transport
+from lionagi.ln import _lookup
 
 _HOST = "api.example.invalid"
 _GAP = 0.02  # one byte this often: every read is answered well inside the timeout
@@ -259,9 +260,9 @@ def stalled(monkeypatch):
     monkeypatch.setattr(socket, "getaddrinfo", stall)
     yield asked, release
     release.set()
-    for lookup in list(_transport._LOOKUPS.values()):
+    for lookup in list(_lookup._LOOKUPS.values()):
         lookup.done.wait(10.0)
-    assert not _transport._LOOKUPS
+    assert not _lookup._LOOKUPS
 
 
 def test_a_slow_name_lookup_is_cut_at_the_request_timeout(stalled, sending):
@@ -270,54 +271,6 @@ def test_a_slow_name_lookup_is_cut_at_the_request_timeout(stalled, sending):
     with pytest.raises(TimeoutError):
         _transport._bound_connection((_HOST, 443), 30.0)
     assert time.monotonic() - t0 < 1.0
-
-
-def test_requests_for_a_name_being_looked_up_wait_on_that_lookup(stalled, sending):
-    asked, release = stalled
-    for _ in range(3):
-        sending(0.1)
-        with pytest.raises(TimeoutError):
-            _transport._resolve(_HOST, 443, _transport._SENDING.ends)
-    # three requests timed out on one lookup, which is still running
-    assert asked == [(_HOST, 443)]
-    lookup = _transport._LOOKUPS[(_HOST, 443)]
-    release.set()
-    assert lookup.done.wait(5.0)
-    # once it has answered it is forgotten, and the next request looks the name up again
-    sending(5.0)
-    assert _transport._resolve(_HOST, 443, _transport._SENDING.ends) == _addresses(1)
-    assert asked == [(_HOST, 443), (_HOST, 443)]
-
-
-def test_past_the_most_lookups_at_once_another_name_fails_at_once(stalled, sending, monkeypatch):
-    asked, _release = stalled
-    monkeypatch.setattr(_transport, "_LOOKUPS_MAX", 2)
-    for host in ("a.example.invalid", "b.example.invalid"):
-        sending(0.05)
-        with pytest.raises(TimeoutError):
-            _transport._resolve(host, 443, _transport._SENDING.ends)
-    sending(5.0)
-    t0 = time.monotonic()
-    with pytest.raises(OSError, match="already waiting on the resolver") as caught:
-        _transport._resolve("c.example.invalid", 443, _transport._SENDING.ends)
-    assert not isinstance(caught.value, TimeoutError)
-    assert time.monotonic() - t0 < 1.0
-    assert [host for host, _ in asked] == ["a.example.invalid", "b.example.invalid"]
-    # a name already being looked up still waits on its lookup rather than failing
-    sending(0.05)
-    with pytest.raises(TimeoutError):
-        _transport._resolve("a.example.invalid", 443, _transport._SENDING.ends)
-
-
-def test_a_lookup_that_fails_raises_its_error_in_the_request(monkeypatch, sending):
-    def refuse(*args, **kwargs):
-        raise socket.gaierror(socket.EAI_NONAME, "no such name")
-
-    monkeypatch.setattr(socket, "getaddrinfo", refuse)
-    sending(5.0)
-    with pytest.raises(socket.gaierror):
-        _transport._resolve(_HOST, 443, _transport._SENDING.ends)
-    assert not _transport._LOOKUPS
 
 
 def test_past_the_request_time_nothing_is_looked_up_or_connected(monkeypatch):
