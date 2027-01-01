@@ -51,7 +51,7 @@ test retries.
 
 The separate `quarantine` job runs only `flaky_quarantine` tests on Python 3.12.
 It is `continue-on-error` and intentionally absent from `ci-gate`; its result is
-visible but cannot block a merge. `performance` and `publish` are not among
+visible but cannot block a merge. `performance` is not among
 `ci-gate`'s needs either. `ci-gate` is fail-closed for every job it needs: each
 hard gate must succeed, and the two path-filtered gates (`minimal-import` and
 `runtime`) may skip only when the `changes` job succeeded and reported their

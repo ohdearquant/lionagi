@@ -64,7 +64,8 @@ def _imported(source, package):
             module = ".".join([*above, *filter(None, [node.module])])
             names = [f"{module}.{alias.name}" for alias in node.names]
         elif isinstance(node, ast.Call) and ast.unparse(node.func).endswith("import_module"):
-            names = [a.value for a in node.args if isinstance(a, ast.Constant)]
+            given = [*node.args, *(k.value for k in node.keywords)]
+            names = [a.value for a in given if isinstance(a, ast.Constant)]
         for name in names:
             top, _, rest = str(name).partition(".")
             if top == "lionagi":
@@ -89,6 +90,7 @@ class A:
         with x:
             from .. import settings
         importlib.import_module("lionagi.testing")
+        import_module(name="lionagi.libs")
 import json, lionagi
 """
     assert _imported(source, "lionagi.conversation") == {
@@ -99,6 +101,7 @@ import json, lionagi
         ("operations", False),
         ("settings", False),
         ("testing", False),
+        ("libs", False),
         ("__init__", True),
     }
     assert _imported("from ...ln import x", "lionagi.runtime.flow") == {("ln", True)}
