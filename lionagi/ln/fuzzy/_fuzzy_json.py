@@ -62,7 +62,7 @@ def _repaired(text: str) -> str:
         elif part in ("}", "]"):
             if not missing or missing.pop() != part:
                 raise ValueError(f"{part!r} closes nothing")
-            if out[-1] == ",":
+            if out[-1] == "," and out[-2] not in _CLOSES:  # `{,}` stays as it is, and is refused
                 out.pop()
         elif part in ('"', "'"):
             raise ValueError("a text is not closed")

@@ -64,6 +64,8 @@ def test_a_quote_inside_a_text_is_kept():
         "{'a': 'it's'}",
         "[1 2]",
         "[1,, 2]",
+        "{,}",
+        "['a', [,]]",
         "[a: 1]",
         '{"a": word}',
         '{"a": 1} and more',
