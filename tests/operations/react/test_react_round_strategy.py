@@ -4,6 +4,7 @@
 """A round declaring 'sequential' narrows its own batch; a caller's strategy is kept."""
 
 import asyncio
+import json
 from types import MappingProxyType
 from typing import Literal
 
@@ -16,92 +17,336 @@ from lionagi.testing import TestBranch
 
 from ._tool_trace import said, tool_branch
 
-pytestmark = pytest.mark.asyncio
 
-SEQUENTIAL = {"action_strategy": "sequential"}
-CONCURRENT = {"action_strategy": "concurrent"}
+def traced_tools(trace):
+    """Two tools that record a start and an end around a suspension point."""
+
+    async def left(a: int) -> int:
+        """Record a start and an end around a suspension point."""
+        trace.append(("start", "left", a))
+        await asyncio.sleep(0)
+        trace.append(("end", "left", a))
+        return a
+
+    async def right(a: int) -> int:
+        """Record a start and an end around a suspension point."""
+        trace.append(("start", "right", a))
+        await asyncio.sleep(0)
+        trace.append(("end", "right", a))
+        return a
+
+    return [left, right]
 
 
-class Seen:
-    """A tool, and for each of its calls in order whether another was in flight beside it.
+def one_at_a_time(*calls):
+    """The trace of calls that each finish before the next one starts."""
+    return [step for name, a in calls for step in (("start", name, a), ("end", name, a))]
 
-    A call stays in flight until a second one has entered or a bounded number of suspension
-    points has passed, so calls that run one at a time end without waiting on a timer.
+
+def in_flight_tool(state):
+    """A tool that records the most calls in flight at once.
+
+    Each call stays in flight until a second call has entered or a bounded number of
+    suspension points has passed, so a one-at-a-time batch finishes with a peak of 1
+    instead of waiting on a timer.
     """
 
-    def __init__(self):
-        self.now = 0
-        self.calls = {}
-
-    @property
-    def tool(self):
-        async def hold(n: int) -> int:
-            """Stay in flight until another call has entered, or give up after a bound."""
-            self.now += 1
-            self.calls[n] = "alone"
-            for _ in range(50):
-                if self.now >= 2:
-                    self.calls[n] = "together"
-                    break
-                await asyncio.sleep(0)
+    async def hold(name: str) -> str:
+        """Stay in flight until another call has entered, or give up after a bound."""
+        state["now"] += 1
+        state["peak"] = max(state["peak"], state["now"])
+        for _ in range(50):
+            if state["now"] >= 2:
+                break
             await asyncio.sleep(0)
-            self.now -= 1
-            return n
+        await asyncio.sleep(0)
+        state["now"] -= 1
+        return name
 
-        return hold
+    return hold
 
 
-def turn(declared, *numbers):
-    return {
+def calls(*pairs):
+    return [{"function": name, "arguments": {"a": a}} for name, a in pairs]
+
+
+@pytest.mark.asyncio
+async def test_a_first_round_declaring_sequential_runs_its_calls_one_at_a_time():
+    """The round's own declaration orders its batch: each call finishes before the next starts."""
+    trace = []
+    branch = tool_branch(
+        [{"action_strategy": "sequential", "action_requests": calls(("left", 1), ("right", 2))}],
+        traced_tools(trace),
+        "done",
+    )
+
+    assert await branch.ReAct(instruction="run both", tools=True, max_extensions=0) == "done"
+    assert trace == one_at_a_time(("left", 1), ("right", 2))
+
+
+@pytest.mark.asyncio
+async def test_an_undeclared_first_round_keeps_the_concurrent_default():
+    """With no declaration the batch stays concurrent: both calls are in flight together."""
+    state = {"now": 0, "peak": 0}
+    branch = tool_branch(
+        [
+            {
+                "action_requests": [
+                    {"function": "hold", "arguments": {"name": "left"}},
+                    {"function": "hold", "arguments": {"name": "right"}},
+                ]
+            }
+        ],
+        [in_flight_tool(state)],
+        "done",
+    )
+
+    assert await branch.ReAct(instruction="run both", tools=True, max_extensions=0) == "done"
+    assert state["peak"] == 2
+
+
+@pytest.mark.asyncio
+async def test_a_second_round_declaring_sequential_orders_its_own_batch():
+    """A round declaring 'sequential' orders its own batch even when the round before declared nothing."""
+    trace = []
+    branch = tool_branch(
+        [
+            {"extension_needed": True, "action_requests": calls(("left", 1))},
+            {"action_strategy": "sequential", "action_requests": calls(("left", 3), ("right", 4))},
+        ],
+        traced_tools(trace),
+        "done",
+    )
+
+    assert await branch.ReAct(instruction="run both", tools=True, max_extensions=1) == "done"
+    assert trace == one_at_a_time(("left", 1), ("left", 3), ("right", 4))
+
+
+@pytest.mark.asyncio
+async def test_a_round_declaring_nothing_does_not_inherit_the_round_before_it():
+    """A later round that declares no strategy runs concurrently, not under the previous round's."""
+    trace = []
+    branch = tool_branch(
+        [
+            {
+                "extension_needed": True,
+                "action_strategy": "sequential",
+                "action_requests": calls(("left", 1)),
+            },
+            {"action_requests": calls(("left", 3), ("right", 4))},
+        ],
+        traced_tools(trace),
+        "done",
+    )
+
+    assert await branch.ReAct(instruction="run both", tools=True, max_extensions=1) == "done"
+    # Round 2 declares nothing, so its two calls enter together rather than one at a time.
+    assert trace[:2] == [("start", "left", 1), ("end", "left", 1)]
+    assert trace[2:4] == [("start", "left", 3), ("start", "right", 4)]
+    assert sorted(trace[4:]) == [("end", "left", 3), ("end", "right", 4)]
+
+
+@pytest.mark.asyncio
+async def test_a_callers_sequential_strategy_holds_on_every_round():
+    """It governs extension rounds as well as the first."""
+    trace = []
+    branch = TestBranch.from_text(
+        [
+            said(
+                {
+                    "analysis": "x",
+                    "extension_needed": True,
+                    "action_requests": calls(("left", 1), ("right", 2)),
+                }
+            ),
+            said(
+                {
+                    "analysis": "y",
+                    "extension_needed": False,
+                    "action_requests": calls(("left", 3), ("right", 4)),
+                }
+            ),
+            json.dumps({"answer": "done"}),
+        ],
+        tools=traced_tools(trace),
+    )
+    rounds = branch.ReActStream(
+        instruction="run", tools=True, max_extensions=1, action_strategy="sequential"
+    )
+    async for _ in rounds:
+        pass
+
+    assert trace == one_at_a_time(("left", 1), ("right", 2), ("left", 3), ("right", 4))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "declared", [{}, {"action_strategy": "concurrent"}], ids=["omitted", "concurrent"]
+)
+async def test_a_turn_cannot_loosen_a_callers_sequential_strategy(declared):
+    """A caller that asks operate for 'sequential' keeps it when the turn says otherwise."""
+    trace = []
+    turn = {
         "analysis": "Use the requested tools",
         "extension_needed": False,
-        "action_requests": [{"function": "hold", "arguments": {"n": n}} for n in numbers],
+        "action_requests": calls(("left", 1), ("right", 2)),
         **declared,
     }
+    branch = TestBranch.from_text([said(turn)], tools=traced_tools(trace))
+
+    await branch.operate(
+        instruction="run both",
+        response_format=ReActAnalysis,
+        actions=True,
+        action_strategy="sequential",
+    )
+    assert trace == one_at_a_time(("left", 1), ("right", 2))
 
 
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("asked", "rounds", "ran"),
-    [
-        ({}, [(SEQUENTIAL, 1, 2)], ["alone", "alone"]),
-        ({}, [({}, 1, 2)], ["together", "together"]),
-        ({}, [({}, 1), (SEQUENTIAL, 2, 3)], ["alone", "alone", "alone"]),
-        ({}, [(SEQUENTIAL, 1), ({}, 2, 3)], ["alone", "together", "together"]),
-        ({}, [(SEQUENTIAL, 1, 2), (CONCURRENT, 3, 4)], ["alone"] * 2 + ["together"] * 2),
-        (SEQUENTIAL, [({}, 1, 2), (CONCURRENT, 3, 4)], ["alone"] * 4),
-    ],
-    ids=[
-        "declared-on-the-first-round",
-        "declared-nowhere",
-        "declared-on-the-second-round-only",
-        "a-later-round-does-not-inherit-it",
-        "a-later-round-declares-the-other",
-        "the-caller-asked-for-it",
-    ],
+    "declared", [{}, {"action_strategy": "sequential"}], ids=["undeclared", "sequential"]
 )
-async def test_each_round_of_react_runs_its_calls_as_it_declares(asked, rounds, ran):
-    seen = Seen()
-    turns = [turn(*one) | {"extension_needed": one is not rounds[-1]} for one in rounds]
-    branch = tool_branch(turns, [seen.tool], "done")
+async def test_a_declared_sequential_turn_keeps_the_callers_call_timeout(declared):
+    """A turn the model runs one call at a time is still bounded by the caller's retry_timeout."""
+    release = asyncio.Event()
 
-    got = await branch.ReAct(instruction="run", tools=True, max_extensions=1, **asked)
-    assert got == "done"
-    assert list(seen.calls.items()) == list(enumerate(ran, 1))
+    async def stall(a: int) -> int:
+        """Wait for a release that never comes."""
+        await release.wait()
+        return a
+
+    turn = {
+        "analysis": "Use the requested tools",
+        "extension_needed": False,
+        "action_requests": calls(("stall", 1)),
+        **declared,
+    }
+    branch = TestBranch.from_text([said(turn)], tools=[stall])
+    task = asyncio.ensure_future(
+        branch.operate(
+            instruction="go",
+            response_format=ReActAnalysis,
+            actions=True,
+            call_params=AlcallParams(retry_timeout=0.05),
+        )
+    )
+    try:
+        done, _ = await asyncio.wait({task}, timeout=5)
+        assert done, "the call outlived the caller's retry_timeout"
+        with pytest.raises(TimeoutError):
+            task.result()
+    finally:
+        task.cancel()
 
 
 class SequentialByDefault(BaseModel):
+    """A response model whose own default for the field is 'sequential'."""
+
     analysis: str = ""
     extension_needed: bool = False
     action_strategy: Literal["sequential", "concurrent"] = "sequential"
 
 
-class SequentialByFactory(SequentialByDefault):
+@pytest.mark.asyncio
+async def test_a_response_models_default_is_not_a_declaration():
+    """An omitted field filled from the model's default leaves the caller's concurrent strategy."""
+    state = {"now": 0, "peak": 0}
+    turn = {
+        "analysis": "Use the requested tools",
+        "action_requests": [
+            {"function": "hold", "arguments": {"name": "left"}},
+            {"function": "hold", "arguments": {"name": "right"}},
+        ],
+    }
+    branch = TestBranch.from_text([said(turn, SequentialByDefault)], tools=[in_flight_tool(state)])
+
+    await branch.operate(instruction="run both", response_format=SequentialByDefault, actions=True)
+    assert state["peak"] == 2
+
+
+class SequentialByFactoryDefault(BaseModel):
+    """A response model whose own default for the field comes from a factory."""
+
+    analysis: str = ""
+    extension_needed: bool = False
     action_strategy: Literal["sequential", "concurrent"] = Field(
         default_factory=lambda: "sequential"
     )
 
 
-class SetByAfterValidator(SequentialByDefault):
+@pytest.mark.asyncio
+async def test_a_factory_default_is_not_a_declaration():
+    """An omitted field whose default is a factory leaves the caller's concurrent strategy."""
+    state = {"now": 0, "peak": 0}
+    turn = {
+        "analysis": "Use the requested tools",
+        "action_requests": [
+            {"function": "hold", "arguments": {"name": "left"}},
+            {"function": "hold", "arguments": {"name": "right"}},
+        ],
+    }
+    branch = TestBranch.from_text(
+        [said(turn, SequentialByFactoryDefault)], tools=[in_flight_tool(state)]
+    )
+
+    await branch.operate(
+        instruction="run both",
+        response_format=SequentialByFactoryDefault,
+        actions=True,
+    )
+    assert state["peak"] == 2
+
+
+@pytest.mark.asyncio
+async def test_a_turn_declaring_the_models_own_default_still_narrows():
+    """A response that sets the field to the model's default narrows; only an omitted field does not."""
+    trace = []
+    turn = {
+        "analysis": "Use the requested tools",
+        "extension_needed": False,
+        "action_strategy": "sequential",
+        "action_requests": calls(("left", 1), ("right", 2)),
+    }
+    branch = TestBranch.from_text([said(turn, SequentialByDefault)], tools=traced_tools(trace))
+
+    await branch.operate(
+        instruction="run both",
+        response_format=SequentialByDefault,
+        actions=True,
+    )
+    assert trace == one_at_a_time(("left", 1), ("right", 2))
+
+
+@pytest.mark.asyncio
+async def test_a_max_concurrent_kw_entry_does_not_widen_a_narrowed_batch():
+    """The caller's own max_concurrent cannot undo a narrowing the turn declares."""
+    state = {"now": 0, "peak": 0}
+    turn = {
+        "analysis": "Use the requested tools",
+        "extension_needed": False,
+        "action_strategy": "sequential",
+        "action_requests": [
+            {"function": "hold", "arguments": {"name": "left"}},
+            {"function": "hold", "arguments": {"name": "right"}},
+        ],
+    }
+    branch = TestBranch.from_text([said(turn)], tools=[in_flight_tool(state)])
+
+    await branch.operate(
+        instruction="run both",
+        response_format=ReActAnalysis,
+        actions=True,
+        call_params=AlcallParams(kw={"max_concurrent": 3}),
+    )
+    assert state["peak"] == 1
+
+
+class SequentialSetByAfterValidator(BaseModel):
+    """A response model whose after-validator sets the field when the turn leaves it out."""
+
+    analysis: str = ""
+    extension_needed: bool = False
     action_strategy: Literal["sequential", "concurrent"] = "concurrent"
 
     @model_validator(mode="after")
@@ -111,90 +356,98 @@ class SetByAfterValidator(SequentialByDefault):
         return self
 
 
-class SetByBeforeValidator(SequentialByDefault):
+class SequentialSetByBeforeValidator(BaseModel):
+    """A response model whose before-validator injects the field when the turn leaves it out."""
+
+    analysis: str = ""
+    extension_needed: bool = False
     action_strategy: Literal["sequential", "concurrent"] = "concurrent"
 
     @model_validator(mode="before")
     @classmethod
     def _narrow_when_omitted(cls, data):
-        return {**SEQUENTIAL, **data}
+        if isinstance(data, dict) and "action_strategy" not in data:
+            return {**data, "action_strategy": "sequential"}
+        return data
 
 
-class Aliased(SequentialByDefault):
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "model_cls",
+    [SequentialSetByAfterValidator, SequentialSetByBeforeValidator],
+    ids=["after-validator", "before-validator"],
+)
+async def test_a_value_a_validator_assigns_is_not_a_declaration(model_cls):
+    """The calls of a turn run before its answer is read, so only what the model wrote can order them."""
+    state = {"now": 0, "peak": 0}
+    branch = TestBranch.from_text(
+        [said(in_flight_turn({}), model_cls)], tools=[in_flight_tool(state)]
+    )
+
+    got = await branch.operate(instruction="run both", response_format=model_cls, actions=True)
+    assert state["peak"] == 2 and got.action_strategy == "sequential"
+
+
+class AliasedStrategy(BaseModel):
+    """A response model carrying its strategy field under an alias only."""
+
+    analysis: str = ""
+    extension_needed: bool = False
     action_strategy: Literal["sequential", "concurrent"] = Field(
         "concurrent", alias="actionStrategy"
     )
 
 
-class AliasedByName(Aliased):
+class AliasedStrategyByName(BaseModel):
+    """An aliased strategy field whose model also accepts the field name."""
+
     model_config = ConfigDict(populate_by_name=True)
 
-
-@pytest.mark.parametrize(
-    "form", [SequentialByDefault, SequentialByFactory, SetByAfterValidator, SetByBeforeValidator]
-)
-async def test_what_the_form_fills_in_is_not_a_declaration(form):
-    """The calls run before the answer is read, so only what the model wrote can order them."""
-    seen = Seen()
-    branch = TestBranch.from_text([said(turn({}, 1, 2), form)], tools=[seen.tool])
-
-    got = await branch.operate(instruction="run both", response_format=form, actions=True)
-    assert got.action_strategy == "sequential"
-    assert seen.calls == {1: "together", 2: "together"}
+    analysis: str = ""
+    extension_needed: bool = False
+    action_strategy: Literal["sequential", "concurrent"] = Field(
+        "concurrent", alias="actionStrategy"
+    )
 
 
-@pytest.mark.parametrize(
-    ("form", "declared", "asked"),
-    [
-        (SequentialByDefault, SEQUENTIAL, {}),
-        (Aliased, {"actionStrategy": "sequential"}, {}),
-        (AliasedByName, {"actionStrategy": "sequential"}, {}),
-        (ReActAnalysis, {}, SEQUENTIAL),
-        (ReActAnalysis, CONCURRENT, SEQUENTIAL),
-        (ReActAnalysis, SEQUENTIAL, {"call_params": AlcallParams(kw={"max_concurrent": 3})}),
-        (
-            ReActAnalysis,
-            SEQUENTIAL,
-            {"call_params": AlcallParams(kw=MappingProxyType({"max_concurrent": 3}))},
-        ),
-    ],
-    ids=[
-        "the-forms-own-default-said",
-        "under-its-alias",
-        "under-its-alias-or-name",
-        "the-caller-alone",
-        "the-turn-cannot-loosen-it",
-        "the-caller-cannot-widen-it",
-        "nor-with-a-read-only-mapping",
-    ],
-)
-async def test_one_who_says_sequential_is_enough(form, declared, asked):
-    seen = Seen()
-    branch = TestBranch.from_text([said(turn(declared, 1, 2), form)], tools=[seen.tool])
-
-    await branch.operate(instruction="run both", response_format=form, actions=True, **asked)
-    assert list(seen.calls.items()) == [(1, "alone"), (2, "alone")]
+def in_flight_turn(declared):
+    return {
+        "analysis": "Use the requested tools",
+        "extension_needed": False,
+        "action_requests": [
+            {"function": "hold", "arguments": {"name": "left"}},
+            {"function": "hold", "arguments": {"name": "right"}},
+        ],
+        **declared,
+    }
 
 
-@pytest.mark.parametrize("declared", [{}, SEQUENTIAL], ids=["undeclared", "sequential"])
-async def test_a_declared_sequential_turn_keeps_the_callers_call_timeout(declared):
-    """A turn the model runs one call at a time is still bounded by the caller's retry_timeout."""
+@pytest.mark.asyncio
+@pytest.mark.parametrize("model_cls", [AliasedStrategy, AliasedStrategyByName])
+async def test_a_strategy_under_its_alias_narrows(model_cls):
+    state = {"now": 0, "peak": 0}
+    branch = TestBranch.from_text(
+        [said(in_flight_turn({"actionStrategy": "sequential"}), model_cls)],
+        tools=[in_flight_tool(state)],
+    )
 
-    async def hold(n: int) -> int:
-        """Wait for a release that never comes."""
-        await asyncio.Event().wait()
-        return n
+    await branch.operate(instruction="run both", response_format=model_cls, actions=True)
+    assert state["peak"] == 1
 
-    branch = TestBranch.from_text([said(turn(declared, 1))], tools=[hold])
-    going = branch.operate(
-        instruction="go",
+
+@pytest.mark.asyncio
+async def test_a_max_concurrent_entry_in_a_mapping_does_not_widen_a_narrowed_batch():
+    """A max_concurrent held in a read-only mapping is dropped like one held in a dict."""
+    state = {"now": 0, "peak": 0}
+    branch = TestBranch.from_text(
+        [said(in_flight_turn({"action_strategy": "sequential"}))],
+        tools=[in_flight_tool(state)],
+    )
+
+    await branch.operate(
+        instruction="run both",
         response_format=ReActAnalysis,
         actions=True,
-        call_params=AlcallParams(retry_timeout=0.05),
+        call_params=AlcallParams(kw=MappingProxyType({"max_concurrent": 3})),
     )
-    task = asyncio.ensure_future(going)
-    done, _ = await asyncio.wait({task}, timeout=5)
-    task.cancel()
-    assert done, "the call outlived the caller's retry_timeout"
-    with pytest.raises(TimeoutError):
-        task.result()
+    assert state["peak"] == 1

@@ -15,7 +15,7 @@ from lionagi import Operation, Session
 from lionagi.operations.node import FlowEvent
 from lionagi.protocols.generic.event import EventStatus
 
-# 1. EventStatus vocabulary (ADR-0003)
+# 1. EventStatus vocabulary + transition invariants (ADR-0003)
 
 EXPECTED_EVENT_STATUS_VALUES = (
     "pending",
@@ -58,6 +58,60 @@ async def test_event_status_terminal_set_golden():
         if ev.response != "ok":
             not_run.add(status.value)
     assert not_run == EXPECTED_EVENT_STATUS_TERMINAL
+
+
+@pytest.mark.asyncio
+async def test_event_status_transition_pending_to_processing_to_completed():
+    seen = []
+
+    async def body():
+        # Observed from inside the running body: the flow must have already
+        # flipped PENDING -> PROCESSING before calling it.
+        seen.append(ev.status)
+        return "ok"
+
+    ev = Operation(operation="test")
+    assert ev.status == EventStatus.PENDING
+    await _session(body).flow([ev])
+    assert seen == [EventStatus.PROCESSING]
+    assert ev.status == EventStatus.COMPLETED
+    assert ev.response == "ok"
+
+
+@pytest.mark.asyncio
+async def test_event_status_transition_pending_to_processing_to_failed():
+    async def body():
+        raise RuntimeError("boom")
+
+    ev = Operation(operation="test")
+    await _session(body).flow([ev])
+    assert ev.status == EventStatus.FAILED
+    assert ev.execution.error is not None
+
+
+@pytest.mark.asyncio
+async def test_event_invoke_is_noop_once_non_pending():
+    """An operation that has run is not run again, whichever flow it is given to. Pinning this so
+    a refactor that drops the guard (e.g. allowing silent re-execution / re-emission of terminal
+    signals) is caught here."""
+    calls = []
+
+    async def body():
+        calls.append(1)
+        return "first"
+
+    session = _session(body)
+    ev = Operation(operation="test")
+    await session.flow([ev])
+    await session.flow([ev])
+    assert len(calls) == 1
+    assert ev.status == EventStatus.COMPLETED
+
+
+def test_event_status_setter_rejects_unknown_value():
+    ev = Operation(operation="test")
+    with pytest.raises(ValueError):
+        ev.status = "not-a-real-status"
 
 
 # 2. FlowEvent shape (lionagi/operations/flow.py)

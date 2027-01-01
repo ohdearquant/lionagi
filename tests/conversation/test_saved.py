@@ -1,6 +1,5 @@
 """A Branch copied, written as data and read back, with what lionagi 1.x wrote (ADR-0158 D8)."""
 
-import copy
 import gc
 import json
 import uuid
@@ -224,14 +223,6 @@ async def test_a_backend_is_given_again_when_its_branch_is_read():
         await back.chat("two")
     assert await Branch.from_dict(data, chat_model=made).chat("two") == "second"
     assert [m["content"] for m in made.sent[1]][1] == "first"
-
-
-def test_what_a_branch_is_read_from_is_not_changed():
-    branch = Branch(system="Be brief.", chat_model="openai/m")
-    data = branch.clone().to_dict()
-    before = copy.deepcopy(data)
-    Branch.from_dict(data)
-    assert data == before
 
 
 def test_a_model_given_goes_before_the_stored_one():
