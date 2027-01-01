@@ -249,7 +249,7 @@ def _lion_class_type(lion_class: Any, asked: type[Element]) -> type[Element]:
         # get_class's message names the class, cut short, and carries the remedy
         # and, when loading failed, the reason; the name is not repeated here.
         raise ValueError(f"metadata lion_class cannot be loaded: {exc}") from exc
-    if not (isinstance(resolved, type) and issubclass(resolved, Element)):
+    if not issubclass(resolved, Element):
         raise ValueError(f"metadata lion_class {_quoted(lion_class)} is not an Element subclass")
     if not issubclass(resolved, asked):
         raise ValueError(
