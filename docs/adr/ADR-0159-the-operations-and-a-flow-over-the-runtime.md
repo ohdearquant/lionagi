@@ -526,8 +526,16 @@ program may take it by naming it.**
 
 - Its name is that of a shell: `bash`, `exec`, `run_command` and the others of `_SHELL_NAMES`. The schema does not clear it.
 - Its description says that it runs commands or scripts, or spawns processes.
-- At any depth of its schema it takes a text of the model's own as a `command`, as a program with its arguments, or as a script
-  with the shell it is for. A choice from a list is no such text, except for the shell.
+- At any depth of its schema it takes a text of the model's own as one of these:
+  - a command: `cmd` or `command`, in the plural too, alone or with `bash`, `full`, `os`, `raw`, `shell`, `system` or `terminal` before it
+    and `line`, `string` or `text` after it, so `cmdLine`, `command_string` and `shell_command` are commands;
+  - the `args`, `argv` or `arguments` of a `binary`, `command`, `executable`, `interpreter`, `program` or `shell` that it also takes;
+  - the `script` or `stdin` of a program or a shell, or the `code`, `input` or `text` of a shell.
+- Case, `_` and `-` make no difference in a name. A choice from a list is no text of the model's own. A program counts in a pair
+  whether the model writes it or picks it from a list, and whatever is on the list: `bash` may be, and a list of the programs that run others
+  would never be complete. So a tool that gives a linter any arguments is refused as well, until it is named.
+- A schema of more than 10,000 objects, lists and patterns is not read to the end, and its tool is refused until it is named. So no
+  server holds up a load by the size of a schema.
 - `MCPSecurityConfig(command_tools=...)` takes the names of the tools that are wanted all the same, as they are registered,
   `mcp__<server>__<tool>`. The error of a refusal has the name to write. Naming a tool starts no server and reaches no address.
 - A name is that of one tool of one server: the first `__` after `mcp__` ends the server's name. A server whose own name has `__` in
@@ -535,12 +543,13 @@ program may take it by naming it.**
   error says to give the server another name. Its other tools are taken as before.
 - A refusal still refuses every server of the call. `max_connections_per_server`, which nothing read, is gone.
 
-**What was compared.** The 147 descriptors of the tests of the old rule were given to both. 110 are refused by both and 13
-taken by both. 24 are refused by the new rule alone, each named `exec` or `spawn_process` with a closed schema. The schemas were
-tried again under three names that say nothing, 477 in all: 135 refused by both, 321 taken by both, and 21 refused by the new rule
-alone, for a `command` in a part of the schema that JSON Schema does not apply. None is refused by the old rule and taken by the new.
+**What was compared.** The 156 descriptors that the tests of the old rule and of the servers use were given to both. 111 are refused by
+both and 20 taken by both. 25 are refused by the new rule alone: 24 are named `exec` or `spawn_process` with a closed schema, and one has
+more than 10,000 parts. Their 139 schemas were tried again under three names that say nothing, 417 in all: 66 refused by both, 327 taken
+by both, and 24 refused by the new rule alone. 21 of these have a `command` in a part that JSON Schema does not apply or under a pattern
+that is none, and 3 are the large one. None is refused by the old rule and taken by the new.
 
-**What it does not see.** A tool that runs commands and says so nowhere, as before. One that takes an object of any keys is such a
+**What it does not see.** A tool that runs commands and says so nowhere, or takes them under a name that is not one of these, as before. One that takes an object of any keys is such a
 tool: an object of JSON Schema takes more keys than it names unless it says otherwise, so this tells of no tool in particular. Whether a server is to be trusted is said by
 `allow_commands`, `allow_urls` and their lists.
 

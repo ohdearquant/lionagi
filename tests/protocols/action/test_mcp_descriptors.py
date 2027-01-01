@@ -32,7 +32,9 @@ def _refused(by, name="maintenance", schema=None, description=None):
         validate_mcp_tool_admission(name, schema, description)
 
 
-@pytest.mark.parametrize("name", ["bash", "exec", "run_command", "run-command", "runCommand", "SH"])
+@pytest.mark.parametrize(
+    "name", ["bash", "exec", "run_command", "run-command", "runCommand", "PowerShell", "SH"]
+)
 @pytest.mark.parametrize("schema", [None, {}, CLOSED], ids=["no schema", "empty", "closed"])
 def test_a_tool_named_for_running_commands_is_refused(name, schema):
     _refused("its name", name, schema)
@@ -67,6 +69,8 @@ def test_a_tool_that_says_it_runs_commands_is_refused(said):
         pytest.param(_object(command={"type": []}), id="of an empty list of types"),
         pytest.param(_object(program=TEXT, argv=TEXTS), id="a program and its arguments"),
         pytest.param(_object(script=TEXT, interpreter=FIXED), id="a script for a shell it names"),
+        pytest.param(_object(stdin=TEXT, program=FIXED), id="what a program reads"),
+        pytest.param(_object(code=TEXT, shell={"type": "boolean"}), id="code for a shell or not"),
         pytest.param(_object(options=COMMAND), id="in a nested object"),
         pytest.param({"anyOf": [_object(target=FIXED), COMMAND]}, id="in one branch"),
         pytest.param(
@@ -86,11 +90,75 @@ def test_a_tool_that_takes_a_command_is_refused(schema):
     _refused("what it takes", schema=schema)
 
 
-def test_a_schema_as_deep_as_json_goes_is_read():
+@pytest.mark.parametrize(
+    "written",
+    [
+        *(
+            "cmd",
+            "cmds",
+            "cmdLine",
+            "cmdline",
+            "cmd-line",
+            "cmd_string",
+            "Command",
+            "commands",
+            "commandLine",
+        ),
+        *(
+            "commandline",
+            "command_string",
+            "commandText",
+            "bash_command",
+            "fullCommand",
+            "os_command",
+            "rawCommand",
+        ),
+        *("shellCmd", "shell_command_line", "systemCommand", "terminal_command"),
+    ],
+)
+def test_a_command_is_known_however_it_is_written(written):
+    _refused("what it takes", schema=_object(**{written: TEXT}))
+    _refused("what it takes", schema={"patternProperties": {f"^{written}$": TEXT}})
+    validate_mcp_tool_admission("maintenance", _object(**{written: FIXED}), None)
+
+
+@pytest.mark.parametrize(
+    "runner", ["binary", "command", "executable", "interpreter", "program", "shell"]
+)
+@pytest.mark.parametrize("picked", [{"enum": ["bash"]}, {"const": "bash"}], ids=["a list", "one"])
+@pytest.mark.parametrize("given", ["args", "argv", "arguments"])
+def test_a_program_out_of_a_list_with_arguments_of_the_models_own_is_refused(runner, picked, given):
+    _refused("what it takes", schema=_object(**{runner: picked, given: TEXTS}))
+    validate_mcp_tool_admission("maintenance", _object(**{runner: picked, given: FIXED}), None)
+
+
+def test_the_refusal_says_what_was_taken_for_a_command():
+    _refused(r"what it takes \(cmd_line\) it runs", schema=_object(cmdLine=TEXT))
+    _refused(
+        r"what it takes \(program and args\) it runs", schema=_object(program=FIXED, args=TEXTS)
+    )
+
+
+def test_a_schema_deeper_than_python_calls_is_read():
     schema = COMMAND
-    for _ in range(20_000):
+    for _ in range(4_000):
         schema = {"allOf": [schema]}
     _refused("what it takes", schema=schema)
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        {"allOf": [{}] * 10_000},
+        {"patternProperties": {f"^x{n}$": True for n in range(10_000)}},
+    ],
+    ids=["parts", "patterns"],
+)
+def test_a_schema_too_large_to_read_is_refused_unless_it_is_named(schema):
+    with pytest.raises(PermissionError, match=r"more than 10,000 parts.*command_tools=frozenset"):
+        validate_mcp_tool_admission("maintenance", schema, None)
+    validate_mcp_tool_admission("maintenance", schema, None, allowed=["maintenance"])
+    validate_mcp_tool_admission("maintenance", {"allOf": [{}] * 9_997, "enum": [1] * 20_000}, None)
 
 
 @pytest.mark.parametrize(
@@ -102,6 +170,8 @@ def test_a_schema_as_deep_as_json_goes_is_read():
         pytest.param(_object(command={"type": ["integer", "null"]}), None, id="its number"),
         pytest.param(_object(args=TEXTS, text=TEXT, code=TEXT), None, id="no program, no shell"),
         pytest.param(_object(program=TEXT, user=TEXT), None, id="no arguments"),
+        pytest.param(_object(program=TEXT, code=TEXT), None, id="a course of a program"),
+        pytest.param(_object(binary={"type": "boolean"}, args=TEXTS), None, id="binary or not"),
         pytest.param(_object(commander=TEXT, recommand=TEXT), None, id="words like it"),
         pytest.param({"patternProperties": {"^x-": TEXT}}, None, id="another pattern"),
         pytest.param({"patternProperties": {"command": FIXED}}, None, id="a closed pattern"),

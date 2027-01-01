@@ -52,12 +52,15 @@ of three things tells it:
 
 - **Its name** is that of a shell (`_SHELL_NAMES`). Nothing in the schema clears it.
 - **Its description** says that it runs commands or scripts, or spawns processes.
-- **What it takes** is a text of the model's own under `command` or another name of it, a program with its arguments,
-  or a script with the shell it is for. A list to choose from (`enum`, `const`) is no such text, except for the shell.
+- **What it takes** is a text of the model's own as a command, or as the arguments or the script of a program it also
+  takes. `_COMMAND` has the names of a command, and `_TOGETHER` the pairs. Case, `_` and `-` tell no names apart. A list to
+  choose from (`enum`, `const`) is no text of the model's own. It does name a program, though, whatever is on it: no list
+  of interpreters is kept here, which would have to be complete.
 
 The schema is read at every depth, whatever the keyword. A part that is never applied, such as a definition nobody refers
 to, counts like any other, so a keyword that JSON Schema does not have yet hides nothing. What is refused without a need
-is taken by naming it. What is not seen is a tool that runs commands and says so nowhere: that the server is one to
+is taken by naming it. So is a tool whose schema has more than `_MAX_PARTS` objects, lists and patterns, which is not read to
+the end. What is not seen is a tool that runs commands and says so nowhere: that the server is one to
 trust is what `allow_commands` and `allow_urls` are for.
 
 ## lionagi/testing/

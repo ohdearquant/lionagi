@@ -11,6 +11,7 @@ import os
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
+from itertools import product
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -57,23 +58,35 @@ class MCPSecurityConfig:
 # A tool that runs what a model writes is a shell, whatever its server calls it. It is known by its name, by what its
 # description says, or by what it takes, and is refused unless the program names it.
 _SHELL_NAMES = frozenset(
-    "bash cmd command_exec exec exec_command execute_command powershell pwsh run_command run_process "
-    "run_shell sh shell shell_exec spawn_process terminal zsh".split()
+    "bash cmd commandexec exec execcommand executecommand powershell pwsh runcommand runprocess runshell sh shell "
+    "shellexec spawnprocess terminal zsh".split()
 )
 _SAYS_IT_RUNS_COMMANDS = re.compile(
     r"\b(?:(?:arbitrary|executes?|runs?)(?: an?)?(?: (?:os|system|shell|terminal))? (?:commands?|shell)"
     r"|executes?(?: an?)? scripts?|spawns?(?: an?)? process(?:es)?"
     r"|(?:shell command|command line) (?:executor|runner))\b"
 )
-_COMMAND = frozenset({"cmd", "command", "command_line", "shell_command"})
-_SHELLS = frozenset({"interpreter", "shell"})  # also when the model picks one from a list
-# neither of the two is a command alone
-_TOGETHER = (
-    (frozenset({"binary", "executable", "program"}), frozenset({"args", "argv"})),
-    (frozenset({"code", "input", "script", "text"}), _SHELLS),
+# a command line under the names it is given, such as `cmd`, `cmdLine` and `shell_command`
+_COMMAND = frozenset(
+    "_".join(filter(None, parts))
+    for parts in product(
+        ("", "bash", "full", "os", "raw", "shell", "system", "terminal"),
+        ("cmd", "cmds", "command", "commands"),
+        ("", "line", "string", "text"),
+    )
 )
-_TOLD_BY = _COMMAND.union(*(key for pair in _TOGETHER for key in pair))
+_SHELLS = frozenset({"interpreter", "shell"})
+_PROGRAMS = _SHELLS | {"binary", "executable", "program"}
+# The first of a pair counts also when the model picks it from a list, since the list may have `bash` in it. The
+# second is a text of the model's own. Neither is a command alone.
+_TOGETHER = (
+    (_PROGRAMS | _COMMAND, frozenset({"args", "arguments", "argv"})),
+    (_PROGRAMS, frozenset({"script", "stdin"})),
+    (_SHELLS, frozenset({"code", "input", "text"})),
+)
+_KEYS = {key.replace("_", ""): key for pair in _TOGETHER for keys in pair for key in keys}
 _SCALARS = frozenset({"boolean", "integer", "null", "number"})
+_MAX_PARTS = 10_000  # the objects, lists and patterns of a schema that are read; the tools of servers have some tens
 
 
 def _words(text: str) -> str:
@@ -81,52 +94,75 @@ def _words(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", parted.casefold()).strip()
 
 
-def _takes(schema: object) -> set[str]:
-    """Which of `_TOLD_BY` a model may give a text of its own, at any depth of the schema."""
-    found: set[str] = set()
+def _joined(name: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "", name.casefold())
+
+
+def _takes(schema: object) -> tuple[set[str], set[str]] | None:
+    """Which of `_KEYS` the schema has at any depth, and for which of them a model may write a text of its own. None
+    when it has more than `_MAX_PARTS`."""
+    named: set[str] = set()
+    written: set[str] = set()
+
+    def add(key: str, value: object) -> None:
+        if key in _SHELLS or _may_be_text(value):
+            named.add(key)
+            if not (isinstance(value, Mapping) and ("enum" in value or "const" in value)):
+                written.add(key)
+
     left = [schema]
+    parts = 0
     while left:
         part = left.pop()
+        parts += isinstance(part, list | Mapping)
         if isinstance(part, list):
             left.extend(part)
         elif isinstance(part, Mapping):
             left.extend(part.values())
-            if isinstance(named := part.get("properties"), Mapping):
-                keys = {k: _words(str(k)).replace(" ", "_") for k in named}
-                found |= {key for k, key in keys.items() if key in _SHELLS or _open(named[k])}
+            if isinstance(properties := part.get("properties"), Mapping):
+                for name, value in properties.items():
+                    if (key := _KEYS.get(_joined(str(name)))) is not None:
+                        add(key, value)
             if isinstance(patterns := part.get("patternProperties"), Mapping):
-                for pattern in (p for p, v in patterns.items() if _open(v)):
-                    found |= {key for key in _TOLD_BY if _matches(pattern, key)}
-    return found & _TOLD_BY
+                parts += len(patterns)
+                if parts > _MAX_PARTS:
+                    return None
+                for pattern, value in patterns.items():
+                    for key in (key for key in _KEYS.values() if _matches(pattern, key)):
+                        add(key, value)
+        if parts > _MAX_PARTS:
+            return None
+    return named, written
 
 
-def _open(schema: object) -> bool:
-    if not isinstance(schema, Mapping):
-        return True
-    if "enum" in schema or "const" in schema:
-        return False
-    kind = schema.get("type")
+def _may_be_text(schema: object) -> bool:
+    kind = schema.get("type") if isinstance(schema, Mapping) else None
     kinds = kind if isinstance(kind, list) else [kind]
     return not kinds or not all(isinstance(k, str) and k in _SCALARS for k in kinds)
 
 
 def _matches(pattern: str, key: str) -> bool:
     try:
-        return re.search(pattern, key) is not None
+        return any(re.search(pattern, key.replace("_", by), re.I) for by in ("_", "-", ""))
     except re.error:
         return True
 
 
-def _runs_commands(name: str, schema: object, description: object) -> str | None:
-    """What says that the tool is a shell, or None."""
-    if _words(name).replace(" ", "_") in _SHELL_NAMES:
-        return "its name"
-    if isinstance(description, str) and _SAYS_IT_RUNS_COMMANDS.search(_words(description)):
-        return "its description"
-    takes = _takes(schema)
-    if takes & _COMMAND or any(takes & one and takes & other for one, other in _TOGETHER):
-        return f"what it takes ({', '.join(sorted(takes))})"
-    return None
+def _why_not(name: str, schema: object, description: object) -> str | None:
+    """Why a tool is not taken unless it is named, or None."""
+    by = None
+    if _joined(name) in _SHELL_NAMES:
+        by = "its name"
+    elif isinstance(description, str) and _SAYS_IT_RUNS_COMMANDS.search(_words(description)):
+        by = "its description"
+    elif (takes := _takes(schema)) is None:
+        return f"its schema has more than {_MAX_PARTS:,} parts, so it was not read whether it takes a command"
+    else:
+        named, written = takes
+        pairs = [(named & one, written & other) for one, other in _TOGETHER]
+        if (told := next(filter(all, [(written & _COMMAND,), *pairs]), None)) is not None:
+            by = f"what it takes ({' and '.join(min(keys, key=lambda k: (len(k), k)) for keys in told)})"
+    return by and f"by {by} it runs any command a model writes"
 
 
 def validate_mcp_tool_admission(
@@ -145,16 +181,14 @@ def validate_mcp_tool_admission(
     alone = tool_name in (registered_as, read_as)
     if alone and registered_as in frozenset(allowed):
         return
-    if (by := _runs_commands(tool_name, input_schema, description)) is not None:
+    if (why := _why_not(tool_name, input_schema, description)) is not None:
         remedy = (
             f"To take it all the same, name it: MCPSecurityConfig(command_tools=frozenset({{{registered_as!r}}}))"
             if alone
             else f"{registered_as!r} could be a tool of another server too. To name it in command_tools, give its "
             "server a name that has no '__' and does not end with '_'"
         )
-        raise PermissionError(
-            f"MCP tool {tool_name!r} was not registered: by {by} it runs any command a model writes. {remedy}"
-        )
+        raise PermissionError(f"MCP tool {tool_name!r} was not registered: {why}. {remedy}")
 
 
 def _pass_env_names(names: object) -> frozenset[str]:

@@ -118,7 +118,7 @@ async with await load_mcp_tools(".mcp.json", mcp_security=allowed) as tools:
 The servers are closed at the end of the `async with`.
 
 A tool that runs any command the model writes is refused, and with it every server of the call: one named `bash` or `exec`,
-one whose description says so, or one that takes a `command`. To take such a tool, name it with its server:
+one whose description says so, or one that takes a `command`, or a `program` with any `args`. To take such a tool, name it with its server:
 `MCPSecurityConfig(..., command_tools=frozenset({"mcp__build__run"}))`. A server with `__` in its name, or `_` at its end, has to be
 renamed first.
 
