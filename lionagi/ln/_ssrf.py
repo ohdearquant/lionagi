@@ -1,11 +1,10 @@
 # Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
-"""Outbound HTTP host checks.
+"""Which hosts a request may go to when a model or a caller names them (CWE-918): those with public addresses only.
 
-``is_ssrf_safe`` is the SSRF guard (CWE-918): it validates caller-controlled hostnames
-before outbound HTTP. ``open_url`` opens a urllib request and sends one addressed to this
-machine's loopback interface past any configured proxy.
+The web tool has the same rule, in `lionagi/handlers/web.py`: a handler imports nothing of lionagi but the runtime.
+A test compares the two.
 """
 
 from __future__ import annotations
@@ -13,108 +12,52 @@ from __future__ import annotations
 import ipaddress
 import socket
 
-_BLOCKED_NETS: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = [
-    ipaddress.ip_network(cidr)
-    for cidr in [
-        "10.0.0.0/8",
-        "172.16.0.0/12",
-        "192.168.0.0/16",
-        "169.254.0.0/16",
-        "127.0.0.0/8",
-        "0.0.0.0/8",
-        "100.64.0.0/10",
-        "::1/128",
-        "fc00::/7",
-        "::ffff:0:0/96",
-        "fe80::/10",
-        "ff00::/8",
-    ]
-]
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")
+_TRANSLATED = ipaddress.ip_network("::ffff:0:0:0/96")
+# Where the supported interpreters' tables of global addresses disagree. Python 3.11 before 3.11.10
+# reads most of 192.0.0.0/24, the local-use translation prefix 64:ff9b:1::/48, 6to4 and 3fff::/20 as
+# global and some service ranges inside 2001::/23 as not; current releases read each the other way.
+# Every address in these ranges is refused, so a host gets one verdict whichever release runs it.
+_DISPUTED = tuple(
+    ipaddress.ip_network(n)
+    for n in ("192.0.0.0/24", "64:ff9b:1::/48", "2001::/23", "2002::/16", "3fff::/20")
+)
 
-_LOOPBACK_NETS: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = [
-    ipaddress.ip_network("127.0.0.0/8"),
-    ipaddress.ip_network("::1/128"),
-]
-
-# Only these exact hostname strings are accepted for allow_local=True — alternate
-# encodings are intentionally excluded to prevent DNS-rebinding bypass.
+# The only names `allow_local` takes. Another spelling of the same address is refused, and so is a name that
+# resolves to it, since its owner may let it resolve to something else the next time.
 _CANONICAL_LOCAL_HOSTS: frozenset[str] = frozenset({"localhost", "127.0.0.1", "::1"})
 
 
-def _unmap_ip(
-    ip: ipaddress.IPv4Address | ipaddress.IPv6Address,
-) -> ipaddress.IPv4Address | ipaddress.IPv6Address:
-    """Unmap IPv4-mapped/compatible IPv6 to IPv4 for blocked-net matching."""
-    if not isinstance(ip, ipaddress.IPv6Address):
-        return ip
-
+def _carried_v4(ip: ipaddress.IPv6Address) -> ipaddress.IPv4Address | None:
+    """The IPv4 address a v6 form carries in its low 32 bits, which is where the packet may end up:
+    mapped (`::ffff:a.b.c.d`), compatible (`::a.b.c.d`), translated (`::ffff:0:a.b.c.d`) and NAT64
+    (`64:ff9b::a.b.c.d`). All but the mapped form read as public whatever they carry."""
     if ip.ipv4_mapped is not None:
         return ip.ipv4_mapped
+    number = int(ip)
+    # `::` and `::1` are themselves, and neither is public
+    if 1 < number < 2**32 or ip in _NAT64 or ip in _TRANSLATED:
+        return ipaddress.IPv4Address(number & 0xFFFFFFFF)
+    return None
 
-    # IPv4-compatible (::a.b.c.d, RFC 4291 section 2.5.5.1): 12 zero bytes + 4 IPv4 bytes.
-    # Python's ipv4_mapped returns None for this form.
-    b = ip.packed
-    if b[:12] == b"\x00" * 12:
-        return ipaddress.IPv4Address(b[12:])
 
-    return ip
+def _judged(address: str) -> tuple[ipaddress.IPv4Address | ipaddress.IPv6Address, bool]:
+    """The address a packet to `address` may end up at, and whether that one is public."""
+    ip = ipaddress.ip_address(address.split("%")[0])
+    if isinstance(ip, ipaddress.IPv6Address):
+        ip = _carried_v4(ip) or ip
+    disputed = any(ip in net for net in _DISPUTED)
+    return ip, ip.is_global and not ip.is_multicast and not disputed
 
 
 def is_ssrf_safe(hostname: str, *, allow_local: bool = False) -> bool:
-    """True if hostname (not a full URL) is safe for outbound HTTP; resolves and rejects private/reserved ranges."""
-    if not hostname:
+    """Whether every address `hostname` (a name or an address, not a URL) resolves to is public. With
+    `allow_local`: whether it is this machine under one of its plain names."""
+    if not hostname or (allow_local and hostname not in _CANONICAL_LOCAL_HOSTS):
         return False
-
-    if allow_local:
-        # Gate on raw hostname BEFORE DNS resolution to block rebinding
-        if hostname not in _CANONICAL_LOCAL_HOSTS:
-            return False
-
-        try:
-            results = socket.getaddrinfo(hostname, None, family=0, type=socket.SOCK_STREAM)
-        except OSError:
-            return False
-
-        if not results:
-            return False
-
-        for _family, _type, _proto, _canonname, sockaddr in results:
-            raw_ip = sockaddr[0]
-            try:
-                ip: ipaddress.IPv4Address | ipaddress.IPv6Address = ipaddress.ip_address(raw_ip)
-            except ValueError:
-                return False
-
-            # Keep original for ::1 which unmaps to 0.0.0.1 via IPv4-compat
-            original_ip = ip
-            ip = _unmap_ip(ip)
-
-            if not (
-                any(ip in lb for lb in _LOOPBACK_NETS)
-                or any(original_ip in lb for lb in _LOOPBACK_NETS)
-            ):
-                return False
-
-        return True
-
     try:
-        results = socket.getaddrinfo(hostname, None, family=0, type=socket.SOCK_STREAM)
-    except OSError:
+        infos = socket.getaddrinfo(hostname, None, family=0, type=socket.SOCK_STREAM)
+        judged = [_judged(str(info[4][0])) for info in infos]
+    except (OSError, ValueError):  # it does not resolve, or it is no name that could
         return False
-
-    if not results:
-        return False
-
-    for _family, _type, _proto, _canonname, sockaddr in results:
-        raw_ip = sockaddr[0]
-        try:
-            ip = ipaddress.ip_address(raw_ip)
-        except ValueError:
-            return False
-
-        ip = _unmap_ip(ip)
-
-        if any(ip in net for net in _BLOCKED_NETS):
-            return False
-
-    return True
+    return bool(judged) and all(ip.is_loopback if allow_local else ok for ip, ok in judged)
