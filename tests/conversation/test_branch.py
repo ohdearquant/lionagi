@@ -226,7 +226,9 @@ async def test_messages_are_announced_in_the_order_they_are_added():
     assert added == ["Instruction", "AssistantResponse"]
 
 
-@pytest.mark.parametrize("left", ["use_lion_system_message", "log_config", "system_template"])
+@pytest.mark.parametrize(
+    "left", ["use_lion_system_message", "log_config", "logs", "system_template"]
+)
 def test_an_argument_that_left_is_refused_by_its_name(left):
     with pytest.raises(ValueError, match=left):
         New(**{left: True})
