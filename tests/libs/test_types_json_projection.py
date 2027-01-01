@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import datetime as dt
+from collections import OrderedDict, namedtuple
 from dataclasses import dataclass, field
 from decimal import Decimal
 from enum import Enum
 from pathlib import Path
+from types import MappingProxyType
 from uuid import UUID
 
 import pytest
@@ -244,7 +246,10 @@ def test_nested_serializer_exceptions_are_not_swallowed():
         value.to_dict(mode="json")
 
 
-@pytest.mark.parametrize("value", [float("inf"), float("-inf"), float("nan")])
+@pytest.mark.parametrize(
+    "value",
+    [float("inf"), float("-inf"), float("nan"), type("Metric", (float,), {})("nan")],
+)
 def test_json_projection_rejects_non_finite_numbers_instead_of_writing_null(value):
     projected = ProjectionDataClass(
         params=NestedParams(),
@@ -264,6 +269,22 @@ def test_json_projection_walks_into_sets_as_it_does_lists(container):
 
     with pytest.raises(ValueError, match=r"non-finite float at \$\.payload\.metric\[0\]"):
         projected.to_dict(mode="json")
+
+
+@pytest.mark.parametrize(
+    "container",
+    [
+        namedtuple("Pair", "path color")(Path("a/b"), ProjectionColor.BLUE),
+        type("Listed", (list,), {})([Path("a/b"), ProjectionColor.BLUE]),
+    ],
+)
+def test_each_kind_of_sequence_is_an_array_and_each_mapping_an_object(container):
+    value = ProjectionDataClass(
+        params=NestedParams(),
+        payload=MappingProxyType({"items": OrderedDict(inner=container)}),
+    )
+
+    assert value.to_dict(mode="json")["payload"] == {"items": {"inner": ["a/b", "blue"]}}
 
 
 def test_json_projection_rejects_bytes_until_snapshot_encoding_is_versioned():
@@ -324,12 +345,47 @@ def test_plain_dataclass_keeps_field_projection_instead_of_claiming_substrate_se
     assert value.to_dict(mode="json")["payload"] == {"path": "plain/value.json"}
 
 
+class _Unhashable:
+    __hash__ = None
+
+    def __call__(self, *, mode="python"):
+        return {"mode": mode}
+
+
+class _PositionalMode:
+    def to_dict(self, mode="legacy", /):
+        return {"mode": mode}
+
+
+class _AnyNumberOfModes:
+    def to_dict(self, *mode):
+        return {"mode": list(mode)}
+
+
+class _CallableToDict:
+    to_dict = _Unhashable()
+
+
+@pytest.mark.parametrize(
+    ("part", "mode"),
+    [(_PositionalMode(), "legacy"), (_AnyNumberOfModes(), []), (_CallableToDict(), "json")],
+)
+def test_a_part_is_told_the_mode_only_where_its_to_dict_takes_it_by_name(part, mode):
+    value = ProjectionDataClass(params=NestedParams(), payload=part)
+
+    assert value.to_dict(mode="json")["payload"] == {"mode": mode}
+
+
 def test_json_projection_rejects_cyclic_containers():
     payload: dict[str, object] = {}
     payload["self"] = payload
     value = ProjectionDataClass(params=NestedParams(), payload=payload)
 
-    with pytest.raises(TypeError, match="Circular reference"):
+    with pytest.raises(TypeError, match="Recursion limit reached"):
+        value.to_dict(mode="json")
+
+    value.payload = value  # asked through its own to_dict each time
+    with pytest.raises(TypeError, match="^Recursion limit reached$"):
         value.to_dict(mode="json")
 
 
@@ -344,7 +400,7 @@ def test_json_projection_rejects_model_returning_itself():
         payload=SelfReturningModel(),
     )
 
-    with pytest.raises(TypeError, match="Circular reference"):
+    with pytest.raises(TypeError, match="^Recursion limit reached$"):
         value.to_dict(mode="json")
 
 
