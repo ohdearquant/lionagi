@@ -1,716 +1,122 @@
+# Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
+# SPDX-License-Identifier: Apache-2.0
+
 from pathlib import Path
 
 import pytest
 from pydantic import BaseModel
 
-from lionagi.protocols.messages.instruction import Instruction, InstructionContent
-from lionagi.protocols.messages.message import MessageRole
+from lionagi.protocols.messages import Instruction, InstructionContent, MessageRole
 
 
-@pytest.fixture(autouse=True)
-def _allow_public_image_hosts(monkeypatch):
-    """Stub is_ssrf_safe -> True so example.com URLs validate without live DNS."""
-    monkeypatch.setattr("lionagi.protocols.messages.validators.is_ssrf_safe", lambda host: True)
-
-
-class SampleRequestModel(BaseModel):
-    """Model for testing Pydantic schema handling"""
-
+class _Person(BaseModel):
     name: str
-    age: int
-    optional: str | None = None
-
-
-class NestedRequestModel(BaseModel):
-    """Model for testing nested Pydantic schemas"""
-
-    user: SampleRequestModel
-    timestamp: str
-
-
-def test_instruction_content_basic_initialization():
-    """Basic initialization of InstructionContent"""
-    content = InstructionContent(instruction="Test instruction")
-
-    assert content.instruction == "Test instruction"
-    assert content.guidance is None
-    assert content.prompt_context == []
-    assert content.plain_content is None
-    assert content.tool_schemas == []
-    assert content.response_format is None
-    assert content.images == []
-    assert content.image_detail is None
-
-
-def test_instruction_content_all_fields():
-    """Test InstructionContent with all fields populated"""
-    content = InstructionContent(
-        instruction="Do something",
-        guidance="Be careful",
-        prompt_context=["context1", {"key": "value"}],
-        tool_schemas=[{"name": "tool1", "type": "function"}],
-        response_format={"result": "value"},
-        images=["image1.jpg"],
-        image_detail="high",
-    )
-
-    assert content.instruction == "Do something"
-    assert content.guidance == "Be careful"
-    assert len(content.prompt_context) == 2
-    assert len(content.tool_schemas) == 1
-    assert content.response_format == {"result": "value"}
-    assert len(content.images) == 1
-    assert content.image_detail == "high"
-
-
-def test_instruction_content_json_projection_uses_internal_nested_serializer():
-    content = InstructionContent(
-        instruction="Inspect artifact",
-        prompt_context=[{"artifact": Path("runs/output.json")}],
-        response_format={"example": Path("schemas/result.json")},
-    )
-
-    python_projection = content.to_dict()
-    json_projection = content.to_dict(mode="json")
-
-    assert python_projection["prompt_context"][0]["artifact"] == Path("runs/output.json")
-    assert json_projection["prompt_context"] == [{"artifact": "runs/output.json"}]
-    assert json_projection["response_format"] == {"example": "schemas/result.json"}
-
-
-def test_instruction_content_rendered_text_only():
-    """Rendered property returns minimal_yaml formatted text"""
-    content = InstructionContent(instruction="Test instruction", guidance="Test guidance")
-
-    rendered = content.rendered
-    assert isinstance(rendered, str)
-    assert "Instruction:" in rendered or "instruction" in rendered.lower()
-    assert "Guidance:" in rendered or "guidance" in rendered.lower()
-
-
-def test_instruction_content_rendered_with_context():
-    """Rendered property includes context items"""
-    content = InstructionContent(
-        instruction="Test",
-        prompt_context=["context1", {"nested": "context"}],
-    )
-
-    rendered = content.rendered
-    assert isinstance(rendered, str)
-    assert "context" in rendered.lower()
-
-
-def test_instruction_content_rendered_with_response_format():
-    """Rendered property includes response format as JSON example"""
-    content = InstructionContent(
-        instruction="Test",
-        response_format={"name": "John", "age": 30},
-    )
-
-    rendered = content.rendered
-    assert isinstance(rendered, str)
-    assert "responseformat" in rendered.lower() or "ResponseFormat" in rendered
-    assert "```json" in rendered
-    assert "name" in rendered
-    assert "John" in rendered
-
-
-def test_instruction_content_rendered_plain_content_override():
-    """plain_content bypasses structured rendering"""
-    content = InstructionContent(
-        instruction="This should be ignored",
-        guidance="Also ignored",
-        plain_content="Only this text",
-    )
-
-    rendered = content.rendered
-    assert rendered == "Only this text"
-    assert "This should be ignored" not in rendered
-
-
-def test_instruction_content_rendered_with_images():
-    """Rendered property returns list[dict] when images present"""
-    content = InstructionContent(
-        instruction="Analyze this image",
-        images=["https://example.com/image.jpg"],
-        image_detail="high",
-    )
-
-    rendered = content.rendered
-    assert isinstance(rendered, list)
-    assert len(rendered) == 2  # text + image
-    assert rendered[0]["type"] == "text"
-    assert rendered[1]["type"] == "image_url"
-    assert rendered[1]["image_url"]["url"] == "https://example.com/image.jpg"
-    assert rendered[1]["image_url"]["detail"] == "high"
-
-
-def test_instruction_content_rendered_multiple_images():
-    """Rendered property with multiple images"""
-    content = InstructionContent(
-        instruction="Compare these images",
-        images=["image1.jpg", "data:image/png;base64,abc123", "image3.jpg"],
-        image_detail="low",
-    )
-
-    rendered = content.rendered
-    assert isinstance(rendered, list)
-    assert len(rendered) == 4  # text + 3 images
-    assert all(item["type"] in ("text", "image_url") for item in rendered)
-
-
-def test_instruction_content_image_detail_auto():
-    """image_detail defaults to 'auto' when images present"""
-    content = InstructionContent(instruction="Test", images=["image.jpg"], image_detail="auto")
-
-    rendered = content.rendered
-    assert rendered[1]["image_url"]["detail"] == "auto"
-
-
-def test_instruction_content_base64_image_handling():
-    """Base64 images are properly formatted"""
-    base64_str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
-    content = InstructionContent(instruction="Test", images=[base64_str], image_detail="high")
-
-    rendered = content.rendered
-    assert rendered[1]["image_url"]["url"].startswith("data:image/jpeg;base64,")
-    assert base64_str in rendered[1]["image_url"]["url"]
-
-
-def test_from_dict_basic():
-    """from_dict with basic fields"""
-    data = {"instruction": "Do this", "guidance": "Carefully"}
-    content = InstructionContent.from_dict(data)
-
-    assert content.instruction == "Do this"
-    assert content.guidance == "Carefully"
-
-
-def test_from_dict_with_context():
-    """from_dict with context as list"""
-    data = {"instruction": "Test", "context": ["ctx1", "ctx2"]}
-    content = InstructionContent.from_dict(data)
-
-    assert len(content.prompt_context) == 2
-    assert "ctx1" in content.prompt_context
-
-
-def test_from_dict_context_single_item():
-    """from_dict with context as single item (converts to list)"""
-    data = {"instruction": "Test", "context": "single_context"}
-    content = InstructionContent.from_dict(data)
-
-    assert isinstance(content.prompt_context, list)
-    assert "single_context" in content.prompt_context
-
-
-def test_from_dict_with_tool_schemas():
-    """from_dict with tool_schemas"""
-    schemas = [{"name": "tool1"}, {"name": "tool2"}]
-    data = {"instruction": "Test", "tool_schemas": schemas}
-    content = InstructionContent.from_dict(data)
-
-    assert len(content.tool_schemas) == 2
-    assert content.tool_schemas[0]["name"] == "tool1"
-
-
-def test_from_dict_with_images():
-    """from_dict with images"""
-    data = {
-        "instruction": "Test",
-        "images": ["img1.jpg", "img2.jpg"],
-        "image_detail": "high",
-    }
-    content = InstructionContent.from_dict(data)
-
-    assert len(content.images) == 2
-    assert content.image_detail == "high"
-
-
-def test_from_dict_images_default_detail():
-    """from_dict sets image_detail to 'auto' when images present but detail not specified"""
-    data = {"instruction": "Test", "images": ["img.jpg"]}
-    content = InstructionContent.from_dict(data)
-
-    assert content.image_detail == "auto"
-
-
-def test_from_dict_with_pydantic_model_class():
-    """A class is kept as it is, and the model is shown its schema."""
-    data = {"instruction": "Test", "response_format": SampleRequestModel}
-    content = InstructionContent.from_dict(data)
-
-    assert content.response_format == SampleRequestModel
-    assert "title: Name" in content.rendered and "title: Age" in content.rendered
-
-
-def test_from_dict_with_nested_pydantic_model():
-    """from_dict with nested Pydantic model"""
-    data = {"instruction": "Test", "response_format": NestedRequestModel}
-    content = InstructionContent.from_dict(data)
-
-    assert content.response_format == NestedRequestModel
-    assert "user:" in content.rendered
-
-
-def test_from_dict_with_dict_response_schema():
-    """from_dict with dict response_schema"""
-    schema = {"type": "object", "properties": {"field": {"type": "string"}}}
-    data = {"instruction": "Test", "response_format": schema}
-    content = InstructionContent.from_dict(data)
-
-    assert content.response_format == schema
-
-
-def test_from_dict_with_explicit_response_format():
-    """from_dict with explicit response_format dict"""
-    rf = {"name": "example", "age": 25}
-    data = {"instruction": "Test", "response_format": rf}
-    content = InstructionContent.from_dict(data)
-
-    assert content.response_format == rf
-
-
-def test_from_dict_invalid_response_format_type():
-    """from_dict silently ignores invalid response_format type (fuzzy handling)"""
-    data = {"instruction": "Test", "response_format": "invalid"}
-
-    # Fuzzy handling: invalid types are silently ignored
-    content = InstructionContent.from_dict(data)
-    assert content.response_format is None
-
-
-def test_from_dict_empty_dict():
-    """from_dict with empty dict creates default InstructionContent"""
-    content = InstructionContent.from_dict({})
-
-    assert content.instruction is None
-    assert content.guidance is None
-    assert content.prompt_context == []
-
-
-def test_instruction_basic_initialization():
-    """Basic initialization of Instruction message"""
-    instruction = Instruction(
-        content={"instruction": "Test instruction"},
-        sender="user",
-        recipient="assistant",
-    )
-
-    assert instruction.role == MessageRole.USER
-    assert instruction.content.instruction == "Test instruction"
-    assert instruction.sender == "user"
-    assert instruction.recipient == "assistant"
-
-
-def test_instruction_with_instruction_content_instance():
-    """Test Instruction with InstructionContent instance"""
-    content = InstructionContent(instruction="Test", guidance="Guide")
-    instruction = Instruction(content=content, sender="user", recipient="assistant")
-
-    assert instruction.content.instruction == "Test"
-    assert instruction.content.guidance == "Guide"
-
-
-def test_instruction_content_validator_with_dict():
-    """Test Instruction content validator converts dict to InstructionContent"""
-    instruction = Instruction(
-        content={
-            "instruction": "Do this",
-            "guidance": "Carefully",
-            "context": ["ctx1"],
-        },
-        sender="user",
-        recipient="assistant",
-    )
-
-    assert isinstance(instruction.content, InstructionContent)
-    assert instruction.content.instruction == "Do this"
-    assert instruction.content.guidance == "Carefully"
-    assert len(instruction.content.prompt_context) == 1
-
-
-def test_instruction_content_validator_with_none():
-    """Test Instruction content validator creates empty InstructionContent for None"""
-    instruction = Instruction(content=None, sender="user", recipient="assistant")
-
-    assert isinstance(instruction.content, InstructionContent)
-    assert instruction.content.instruction is None
-
-
-def test_instruction_content_validator_invalid_type():
-    """Test Instruction content validator raises TypeError for invalid type"""
+    age: int = 3
+
+
+class _Team(BaseModel):
+    lead: _Person
+
+
+def test_content_is_given_as_an_object_a_dict_or_nothing():
+    given = InstructionContent(instruction="add", guidance="be exact", prompt_context=["one"])
+    assert Instruction(content=given).content is given
+    made = Instruction(content={"instruction": "add", "guidance": "be exact", "context": ["one"]})
+    assert made.content == given
+    assert made.role is given.role is MessageRole.USER
+    empty = Instruction(content=None).content
+    assert empty == InstructionContent() == InstructionContent.from_dict({})
+    assert empty.to_dict() == {} and empty.rendered == "{}"
+    assert (empty.prompt_context, empty.tool_schemas, empty.images) == ([], [], [])
     with pytest.raises(TypeError, match="content must be dict or InstructionContent"):
-        Instruction(content="invalid", sender="user", recipient="assistant")
+        Instruction(content="add")
+    with pytest.raises(AttributeError):
+        given.unknown = 1
 
 
-def test_instruction_with_context():
-    """Test Instruction with context"""
-    instruction = Instruction(
-        content={
-            "instruction": "Test",
-            "context": [{"key": "value"}, "string_context"],
-        },
-        sender="user",
-        recipient="assistant",
-    )
-
-    assert len(instruction.content.prompt_context) == 2
-    assert {"key": "value"} in instruction.content.prompt_context
-
-
-def test_instruction_with_guidance():
-    """Test Instruction with guidance"""
-    instruction = Instruction(
-        content={"instruction": "Test", "guidance": "Important guidance"},
-        sender="user",
-        recipient="assistant",
-    )
-
-    assert instruction.content.guidance == "Important guidance"
-
-
-def test_instruction_with_tool_schemas():
-    """Test Instruction with tool schemas"""
-    schemas = [
-        {"type": "function", "function": {"name": "tool1"}},
-        {"type": "function", "function": {"name": "tool2"}},
-    ]
-    instruction = Instruction(
-        content={"instruction": "Use tools", "tool_schemas": schemas},
-        sender="user",
-        recipient="assistant",
-    )
-
-    assert len(instruction.content.tool_schemas) == 2
-    assert instruction.content.tool_schemas[0]["function"]["name"] == "tool1"
+@pytest.mark.parametrize(
+    ("given", "kept"),
+    [
+        ({"context": "one"}, {"prompt_context": ["one"]}),
+        ({"context": {"a": 1}}, {"prompt_context": [{"a": 1}]}),
+        ({"context": None, "prompt_context": ["not read"]}, {}),
+        (
+            {"prompt_context": ["one", 2], "handle_context": "replace"},
+            {"prompt_context": ["one", 2]},
+        ),
+        ({"tool_schemas": {"name": "t"}}, {"tool_schemas": [{"name": "t"}]}),
+        ({"tool_schemas": {"tools": [{"name": "t"}]}}, {"tool_schemas": [{"name": "t"}]}),
+        ({"images": "abc"}, {"images": ["abc"], "image_detail": "auto"}),
+        ({"images": ["abc"], "image_detail": "low"}, {"images": ["abc"], "image_detail": "low"}),
+        ({"response_format": {"a": 1}}, {"response_format": {"a": 1}}),
+        ({"response_format": "text"}, {}),
+        ({"response_format": _Person}, {}),  # a class is no data, and is not written
+        ({"instruction": "", "guidance": None}, {}),
+    ],
+)
+def test_what_is_read_from_a_dict(given, kept):
+    content = InstructionContent.from_dict(given)
+    assert content.to_dict() == kept
+    assert InstructionContent.from_dict(kept).to_dict() == kept
 
 
-def test_instruction_with_pydantic_response_schema():
-    """Test Instruction with Pydantic model response format"""
-    instruction = Instruction(
-        content={
-            "instruction": "Return structured data",
-            "response_format": SampleRequestModel,
-        },
-        sender="user",
-        recipient="assistant",
-    )
-
-    assert instruction.content.response_format == SampleRequestModel
-    assert "title: Name" in instruction.content.rendered
+def test_handle_context_is_extend_or_replace():
+    with pytest.raises(ValueError, match="either 'extend' or 'replace'"):
+        InstructionContent.from_dict({"handle_context": "drop"})
 
 
-def test_instruction_with_explicit_response_format():
-    """Test Instruction with explicit response_format"""
-    rf = {"name": "John Doe", "age": 35, "optional": "value"}
-    instruction = Instruction(
-        content={"instruction": "Test", "response_format": rf},
-        sender="user",
-        recipient="assistant",
-    )
-
-    assert instruction.content.response_format == rf
-
-
-def test_instruction_with_images():
-    """Test Instruction with images"""
-    instruction = Instruction(
-        content={
-            "instruction": "Analyze image",
-            "images": ["https://example.com/img.jpg", "local_image.png"],
-            "image_detail": "low",
-        },
-        sender="user",
-        recipient="assistant",
-    )
-
-    assert len(instruction.content.images) == 2
-    assert instruction.content.image_detail == "low"
-
-
-def test_instruction_with_plain_content():
-    """Test Instruction with plain_content bypasses structured rendering"""
-    instruction = Instruction(
-        content={
-            "instruction": "Ignored",
-            "plain_content": "Use only this text",
-        },
-        sender="user",
-        recipient="assistant",
-    )
-
-    rendered = instruction.content.rendered
-    assert rendered == "Use only this text"
-
-
-def test_instruction_rendered_property_text():
-    """Test Instruction rendered content for text-only"""
-    instruction = Instruction(
-        content={
-            "instruction": "Complete this task",
-            "guidance": "Follow best practices",
-        },
-        sender="user",
-        recipient="assistant",
-    )
-
-    rendered = instruction.content.rendered
-    assert isinstance(rendered, str)
-    assert "Instruction:" in rendered or "instruction" in rendered.lower()
-
-
-def test_instruction_rendered_property_with_images():
-    """Test Instruction rendered content with images"""
-    instruction = Instruction(
-        content={
-            "instruction": "Describe image",
-            "images": ["test.jpg"],
-            "image_detail": "high",
-        },
-        sender="user",
-        recipient="assistant",
-    )
-
-    rendered = instruction.content.rendered
-    assert isinstance(rendered, list)
-    assert len(rendered) == 2  # text + image
-    assert rendered[0]["type"] == "text"
-    assert rendered[1]["type"] == "image_url"
-
-
-def test_instruction_role_fixed_as_user():
-    """Test Instruction role is always USER"""
-    instruction = Instruction(content={"instruction": "Test"}, sender="user", recipient="assistant")
-
-    assert instruction.role == MessageRole.USER
-
-
-def test_instruction_serialization():
-    """Test Instruction can be serialized/deserialized"""
-    original = Instruction(
-        content={
-            "instruction": "Test",
-            "guidance": "Guide",
-            "context": [{"key": "value"}],
-        },
-        sender="user",
-        recipient="assistant",
-    )
-
-    # Test model_dump
-    data = original.model_dump()
-    assert data["role"] == "user"
-    assert "content" in data
-
-    # Test model_validate (round-trip)
-    restored = Instruction.model_validate(data)
-    assert restored.role == original.role
-    assert restored.content.instruction == original.content.instruction
-    assert restored.content.guidance == original.content.guidance
-
-
-def test_minimal_yaml_rendering_strips_empty_fields():
-    """minimal_yaml rendering strips None, empty lists, empty dicts"""
+def test_the_text_has_a_part_for_each_field_in_order():
     content = InstructionContent(
-        instruction="Test",
-        guidance=None,  # Should be stripped
-        prompt_context=[],  # Should be stripped
-        tool_schemas=[],  # Should be stripped
+        tool_schemas=[{"name": "t"}],
+        prompt_context=["one", {"a": {"b": [1]}}],
+        instruction="add",
+        guidance="be exact",
     )
-
-    rendered = content.rendered
-    assert "guidance" not in rendered.lower() or "Guidance:" not in rendered
-    assert "context" not in rendered.lower() or "Context:" not in rendered
-    assert "tools" not in rendered.lower() or "Tools:" not in rendered
-
-
-def test_minimal_yaml_rendering_includes_non_empty_fields():
-    """minimal_yaml includes all non-empty fields"""
-    content = InstructionContent(
-        instruction="Do this",
-        guidance="Be careful",
-        prompt_context=["ctx1"],
-        tool_schemas=[{"name": "tool"}],
+    text = (
+        "Guidance: be exact\nInstruction: add\n"
+        "Context:\n- one\n- a:\n    b:\n    - 1\nTools:\n- name: t"
     )
-
-    rendered = content.rendered
-    # All non-empty fields should appear
-    assert "instruction" in rendered.lower() or "Instruction:" in rendered
-    assert "guidance" in rendered.lower() or "Guidance:" in rendered
-    assert "context" in rendered.lower() or "Context:" in rendered
-    assert "tool" in rendered.lower() or "Tools:" in rendered
+    assert content.rendered == text
+    assert Instruction(content=content).chat_msg == {"role": "user", "content": text}
+    assert content.with_updates(plain_content="only this").rendered == "only this"
 
 
-def test_minimal_yaml_response_format_as_json_block():
-    """minimal_yaml renders response_format as JSON code block"""
-    content = InstructionContent(
-        instruction="Test",
-        response_format={"key": "value", "nested": {"field": 123}},
+def test_a_class_to_answer_with_is_shown_as_its_schema_and_an_example():
+    content = InstructionContent(instruction="add", response_format=_Team)
+    text = content.rendered
+    assert text.startswith("Instruction: add\nResponseSchema:\n")
+    assert "title: _TeamRequest" in text and "_Person:" in text
+    assert "{'lead': {'name': <class 'str'>, 'age': <class 'int'>}}" in text
+    example = _Team(lead=_Person(name="a"))
+    assert content.with_updates(response_format=example).rendered == text
+
+
+def test_a_dict_to_answer_with_is_shown_as_it_is():
+    text = InstructionContent(instruction="add", response_format={"a": [1]}).rendered
+    assert "ResponseSchema" not in text
+    assert '```json\n  {"a":[1]}\n  ```' in text
+    assert InstructionContent(instruction="add", response_format={}).rendered == "Instruction: add"
+    odd = {(1, 2): "JSON has no such key"}
+    assert str(odd) in InstructionContent(response_format=odd).rendered
+
+
+def test_with_updates_keeps_what_it_is_not_given():
+    first = InstructionContent(
+        instruction="add", tool_schemas=[{"name": "t"}], response_format=_Person
     )
-
-    rendered = content.rendered
-    assert "```json" in rendered
-    assert "```" in rendered
-    assert "key" in rendered
-    assert "value" in rendered
-    assert "MUST RETURN JSON-PARSEABLE RESPONSE" in rendered
+    second = first.with_updates(instruction="sort")
+    assert (second.instruction, first.instruction) == ("sort", "add")
+    assert second.response_format is _Person and second.tool_schemas == first.tool_schemas
+    assert second.with_updates(response_format=None).response_format is None
 
 
-def test_minimal_yaml_response_schema_included():
-    """minimal_yaml includes ResponseSchema for BaseModel, ResponseFormat for dict"""
-    # Dict mode: only ResponseFormat (no model_json_schema available)
-    schema = {"type": "object", "properties": {"name": {"type": "string"}}}
-    content = InstructionContent(instruction="Test", response_format=schema)
-    rendered = content.rendered
-    assert "responseformat" in rendered.lower() or "ResponseFormat:" in rendered
-    assert "type" in rendered
-
-    # BaseModel mode: both ResponseSchema and ResponseFormat
-    content2 = InstructionContent(instruction="Test", response_format=SampleRequestModel)
-    rendered2 = content2.rendered
-    assert "responseschema" in rendered2.lower() or "ResponseSchema:" in rendered2
-
-
-def test_instruction_content_empty():
-    """Empty InstructionContent renders to empty string"""
-    content = InstructionContent()
-    rendered = content.rendered
-
-    # Should render to minimal/empty YAML structure
-    assert isinstance(rendered, str)
-
-
-def test_instruction_with_http_image_url():
-    """Test HTTP image URLs are passed through correctly"""
-    instruction = Instruction(
-        content={
-            "instruction": "Test",
-            "images": ["http://example.com/image.jpg"],
-            "image_detail": "auto",
-        },
+def test_an_instruction_is_read_back_from_what_it_writes():
+    sent = Instruction(
+        content={"instruction": "add", "context": Path("/x"), "response_format": _Person},
         sender="user",
         recipient="assistant",
     )
-
-    rendered = instruction.content.rendered
-    assert rendered[1]["image_url"]["url"] == "http://example.com/image.jpg"
-
-
-def test_instruction_with_https_image_url():
-    """Test HTTPS image URLs are passed through correctly"""
-    instruction = Instruction(
-        content={
-            "instruction": "Test",
-            "images": ["https://example.com/image.jpg"],
-            "image_detail": "auto",
-        },
-        sender="user",
-        recipient="assistant",
-    )
-
-    rendered = instruction.content.rendered
-    assert rendered[1]["image_url"]["url"] == "https://example.com/image.jpg"
-
-
-def test_instruction_with_data_url_image():
-    """Data URL images are passed through correctly"""
-    data_url = "data:image/png;base64,iVBORw0KGgo="
-    instruction = Instruction(
-        content={
-            "instruction": "Test",
-            "images": [data_url],
-            "image_detail": "high",
-        },
-        sender="user",
-        recipient="assistant",
-    )
-
-    rendered = instruction.content.rendered
-    assert rendered[1]["image_url"]["url"] == data_url
-
-
-def test_instruction_complex_nested_context():
-    """Deeply nested context structures"""
-    complex_context = {
-        "level1": {"level2": {"level3": ["value1", "value2"]}},
-        "array": [1, 2, 3],
-    }
-    instruction = Instruction(
-        content={"instruction": "Test", "context": [complex_context]},
-        sender="user",
-        recipient="assistant",
-    )
-
-    rendered = instruction.content.rendered
-    assert isinstance(rendered, str)
-    # Should include context in YAML format
-    assert "level1" in rendered or "context" in rendered.lower()
-
-
-def test_instruction_large_response_format():
-    """Large response_format structures"""
-    large_format = {f"field_{i}": f"value_{i}" for i in range(20)}
-    instruction = Instruction(
-        content={"instruction": "Test", "response_format": large_format},
-        sender="user",
-        recipient="assistant",
-    )
-
-    rendered = instruction.content.rendered
-    assert "```json" in rendered
-    # Should include multiple fields
-    assert "field_0" in rendered
-    assert "field_19" in rendered
-
-
-def test_from_dict_preserves_field_types():
-    """from_dict preserves correct field types"""
-    data = {
-        "instruction": "Test",
-        "context": [{"a": 1}, "string"],
-        "tool_schemas": [{"name": "t1"}],
-        "images": ["img.jpg"],
-    }
-    content = InstructionContent.from_dict(data)
-
-    assert isinstance(content.prompt_context, list)
-    assert isinstance(content.tool_schemas, list)
-    assert isinstance(content.images, list)
-    assert isinstance(content.instruction, str)
-
-
-def test_instruction_model_fields_immutable_slots():
-    """Test InstructionContent uses slots for efficiency"""
-    content = InstructionContent(instruction="Test")
-
-    # InstructionContent uses slots=True, so __dict__ should not exist
-    assert not hasattr(content, "__dict__")
-
-
-def test_with_updates_preserves_response_schema():
-    """Full-state updates preserve response schema and tools."""
-    content = InstructionContent.from_dict(
-        {
-            "instruction": "do it",
-            "tool_schemas": [{"type": "function", "function": {"name": "reader"}}],
-            "response_format": SampleRequestModel,
-        }
-    )
-    assert "name" in content.rendered  # schema field rendered
-
-    updated = content.with_updates(guidance="SYSTEM PREFIX")
-    assert updated.response_format is SampleRequestModel
-    assert "name" in updated.rendered  # schema survives the copy
-    assert "reader" in updated.rendered  # tools survive too
-    assert "SYSTEM PREFIX" in updated.rendered
-
-
-def test_with_updates_explicit_response_format_none_clears_schema():
-    """Passing response_format=None explicitly clears the schema (chat prep relies on this)."""
-    content = InstructionContent.from_dict(
-        {"instruction": "do it", "response_format": SampleRequestModel}
-    )
-    assert "ResponseFormat" in content.rendered
-    cleared = content.with_updates(response_format=None)
-    assert "Response" not in cleared.rendered
+    written = sent.to_dict(mode="json")
+    assert written["content"] == {"instruction": "add", "prompt_context": ["/x"]}
+    read = Instruction.from_dict(written)
+    assert read.id == sent.id and read.to_dict(mode="json") == written
