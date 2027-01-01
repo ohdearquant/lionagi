@@ -621,6 +621,18 @@ async def a_json_schema_without_its_type():
     await a_branch(answer).communicate("go", response_format=untyped)  # said
 
 
+@use("form-schema", operation="communicate")
+async def a_json_schema_that_may_be_null():
+    nullable = {**A_SCHEMA, "type": ["object", "null"]}
+    await a_branch(text('{"type": 1}')).communicate("go", response_format=nullable)  # said
+
+
+@use("form-schema", operation="communicate")
+async def a_json_schema_with_its_name_beside_it():
+    flat = {"type": "json_schema", "name": "q", "schema": A_SCHEMA}
+    await a_branch(text('{"name": 1}')).communicate("go", response_format=flat)  # said
+
+
 @use("branch-logs", names="log_config=, logs=")
 def logs_of_a_branch():
     logs = [Log(content={"function": "add"})]

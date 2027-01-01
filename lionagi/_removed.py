@@ -1570,8 +1570,10 @@ def _is_schema(form: Any) -> bool:
     if not form.keys().isdisjoint(("$schema", "$ref", "$defs")):
         return True
     kind = form.get("type")
-    if kind == "json_schema":  # as a provider's own argument has it
-        return "json_schema" in form
+    if kind == "json_schema":  # as the provider's own argument has it, of either of its two APIs
+        return "json_schema" in form or isinstance(form.get("schema"), dict)
+    if isinstance(kind, list):  # one that may be null
+        kind = next((one for one in kind if one in ("object", "array")), "")
     if kind in ("object", "array", "json_object") and len(form) == 1:
         return True
     if any(isinstance(form.get(word), list) for word in ("allOf", "anyOf", "oneOf")):
