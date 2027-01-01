@@ -11,7 +11,8 @@ from collections.abc import Iterable, Mapping
 from itertools import product
 
 # A tool that runs what a model writes is a shell, whatever its server calls it. It is known by its name, by what its
-# description says, or by what it takes, and is refused unless the program names it.
+# description says, or by what it takes, and is refused unless the program names it. Its name and what it takes are
+# the wall. The description is prose, and only the plain wordings of it are caught.
 _SHELL_NAMES = frozenset(
     "bash cmd commandexec exec execcommand executecommand powershell pwsh runcommand runprocess runshell sh shell "
     "shellexec spawnprocess terminal zsh".split()
