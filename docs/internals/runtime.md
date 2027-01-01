@@ -63,23 +63,3 @@ to, counts like any other, so a keyword that JSON Schema does not have yet hides
 is taken by naming it. So is a tool whose schema has more than `_MAX_VALUES` values at all its depths, which is not read
 to the end. A list or an object is counted before it is walked. What is not seen is a tool that runs
 commands and says so nowhere: that the server is one to trust is what `allow_commands` and `allow_urls` are for.
-
-## lionagi/testing/
-
-### `testing/_script.py`
-
-- `_build_entry()` — response entries are dispatched to their concrete subclass
-  (`TextResponse`, `ToolCallResponse`, `StructuredResponse`, `StreamResponse`, `ErrorResponse`)
-  by manually branching on the `type` field rather than relying on Pydantic v2's discriminated-
-  union support. Deliberate: Pydantic v2 won't reliably select a discriminated-union member
-  when fields beyond the discriminator (`type`) differ between candidate models, so manual
-  dispatch is used to get clearer validation errors when a script entry is malformed.
-- `ScriptModel.next()` — response-entry matching has a two-phase precedence contract that test
-  authors writing scripts rely on. **Phase 1**: unless `mode == "positional"`, every entry with
-  a non-empty `when:` matcher is checked (skipping entries already served by a `when:` match)
-  and the first one whose predicate matches (`call_index`, `after_calls`, `prompt_contains`,
-  `prompt_regex`, `has_tool`) is returned; if `mode == "when_only"` and nothing matched, it
-  raises immediately. **Phase 2**: falls back to positional order over entries that do NOT have
-  a `when:` matcher, advancing an internal cursor; raises `ScriptExhaustedError` once positional
-  entries are exhausted. This order (when-matchers-first, then positional) is the core scripted-
-  fixture replay semantic and isn't obvious from the fixture's public surface alone.

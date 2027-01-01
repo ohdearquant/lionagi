@@ -67,7 +67,26 @@ assert len(TestBranch.scripted(branch).calls) == 2
 ```
 
 `StructuredResponse(data={...})` answers with an object, as JSON, and `ErrorResponse(kind="rate_limit")` with an error. A
-script that has no answer left fails the call. `scripted_imodel` makes the model alone, and `scripted_env` gives a
+script that has no answer left fails the call. An entry with a `when` waits for the call it describes, and is given before
+the next one in order:
+
+```python
+from lionagi.testing import TestBranch
+
+branch = TestBranch.from_responses(
+    [
+        {"type": "text", "content": "Rain.", "when": {"prompt_contains": "weather"}},
+        {"type": "text", "content": "Hello."},
+    ]
+)
+assert await branch.chat("Hi!") == "Hello."
+assert await branch.chat("How is the weather?") == "Rain."
+```
+
+The conditions are `prompt_contains` and `prompt_regex` on the last user message, `has_tool`, `call_index`, counted from 0,
+and `after_calls`. When an entry has several, all of them must hold.
+
+`scripted_imodel` makes the model alone, and `scripted_env` gives a
 script file to a program your test starts.
 
 Each of `calls` is a request as the server would get it: `payload` is its body. With tools or a form, lionagi's own words

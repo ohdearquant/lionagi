@@ -16,7 +16,8 @@ ErrorKind = Literal["rate_limit", "timeout", "server_error", "bad_request", "val
 
 
 class WhenMatcher(BaseModel):
-    """Declarative AND-composed match condition; empty matcher defers to positional cursor."""
+    """When an entry is given: once every condition that is set holds. With none set it has its place in the
+    order, like an entry without a ``when``."""
 
     model_config = {"extra": "forbid"}
 
@@ -115,16 +116,7 @@ class RecordedCall:
 
     @property
     def last_user_message(self) -> str | None:
-        msgs = self.payload.get("messages") or []
-        for msg in reversed(msgs):
-            if isinstance(msg, dict) and msg.get("role") == "user":
-                content = msg.get("content")
-                if isinstance(content, str):
-                    return content
-                if isinstance(content, list):
-                    parts = [p.get("text", "") for p in content if isinstance(p, dict)]
-                    return "".join(parts) or None
-        return None
+        return _last_user_message(self.payload)
 
     @property
     def system_message(self) -> str | None:
@@ -138,14 +130,24 @@ class RecordedCall:
 
     @property
     def tool_names(self) -> list[str]:
-        tools = self.payload.get("tools") or []
-        names: list[str] = []
-        for t in tools:
-            if isinstance(t, dict):
-                fn = t.get("function") or {}
-                if name := fn.get("name") or t.get("name"):
-                    names.append(name)
-        return names
+        return _tool_names(self.payload)
+
+
+def _last_user_message(payload: dict[str, Any]) -> str | None:
+    for msg in reversed(payload.get("messages") or []):
+        if isinstance(msg, dict) and msg.get("role") == "user":
+            content = msg.get("content")
+            if isinstance(content, str):
+                return content
+            if isinstance(content, list):
+                return "".join(p.get("text", "") for p in content if isinstance(p, dict)) or None
+    return None
+
+
+def _tool_names(payload: dict[str, Any]) -> list[str]:
+    tools = [t for t in payload.get("tools") or [] if isinstance(t, dict)]
+    names = [(t.get("function") or {}).get("name") or t.get("name") for t in tools]
+    return [name for name in names if name]
 
 
 __all__ = (

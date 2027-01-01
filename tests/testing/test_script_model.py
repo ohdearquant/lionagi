@@ -38,6 +38,7 @@ def _play(script, *prompts):
         ({"prompt_contains": "Weather"}, "when:prompt_contains:'Weather'"),
         ({"prompt_regex": r"^the \w+$"}, r"when:prompt_regex:'^the \\w+$'"),
         ({"has_tool": "lookup", "call_index": 1}, "when:has_tool:'lookup'"),
+        ({"prompt_contains": "the", "prompt_regex": "er$"}, "when:prompt_contains:'the'"),
         ({"call_index": 1}, "when:call_index:1"),
         ({"after_calls": 1}, "when:after_calls:1"),
     ],
@@ -54,7 +55,18 @@ def test_an_answer_with_a_condition_is_given_once_and_only_when_it_holds(when, w
         script.reset()
 
 
-@pytest.mark.parametrize("when", [{"has_tool": "other"}, {"prompt_contains": "no"}])
+@pytest.mark.parametrize(
+    "when",
+    [
+        {"has_tool": "other"},
+        {"prompt_contains": "no"},
+        # each has one that holds
+        {"prompt_contains": "Hi", "prompt_regex": "no"},
+        {"prompt_contains": "Hi", "has_tool": "other"},
+        {"prompt_regex": "Hi", "has_tool": "other"},
+        {"has_tool": "lookup", "after_calls": 1},
+    ],
+)
 @pytest.mark.parametrize("mode", ["auto", "when_only"])
 def test_an_answer_whose_condition_never_holds_is_never_given(when, mode):
     script = ScriptModel.from_responses([_text("asked", **when)], mode=mode)
@@ -87,7 +99,7 @@ def test_a_script_shares_nothing_with_what_it_was_made_of(kind):
 @pytest.mark.parametrize(
     ("responses", "error", "match"),
     [
-        ([{"type": "made_up"}], ValidationError, "unknown response type 'made_up'"),
+        ([{"type": "made_up"}], ValidationError, "made_up' found using 'type'"),
         ([{**_text("x"), "typo": 1}], ValidationError, "typo"),
         ([1], ValidationError, "responses"),
         (1, TypeError, "cannot coerce int"),

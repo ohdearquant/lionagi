@@ -8,38 +8,15 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
-from pydantic import BaseModel, Field, PrivateAttr, model_validator
+from pydantic import BaseModel, Field, PrivateAttr
 
-from ._types import (
-    ErrorResponse,
-    ResponseEntry,
-    StreamResponse,
-    StructuredResponse,
-    TextResponse,
-    ToolCallResponse,
-    WhenMatcher,
-)
+from ._types import ResponseEntry, WhenMatcher, _last_user_message, _tool_names
 
 
-def _build_entry(data: dict[str, Any]) -> ResponseEntry:
-    """Construct a ``ResponseEntry`` from a dict, dispatching to the subclass by ``type``
-    (manual dispatch, not a pydantic discriminated union — see docs/internals/runtime.md)."""
-
-    if not isinstance(data, dict):
-        raise TypeError(f"response entry must be dict, got {type(data).__name__}")
-    t = data.get("type")
-    cls_map: dict[str, type[ResponseEntry]] = {
-        "text": TextResponse,
-        "tool_call": ToolCallResponse,
-        "structured": StructuredResponse,
-        "stream": StreamResponse,
-        "error": ErrorResponse,
-    }
-    if t not in cls_map:
-        raise ValueError(f"unknown response type {t!r}; expected one of {sorted(cls_map)}")
-    return cls_map[t].model_validate(data)
+def _asks(entry: ResponseEntry) -> bool:
+    return entry.when is not None and not entry.when.is_empty()
 
 
 class ScriptModel(BaseModel):
@@ -49,30 +26,11 @@ class ScriptModel(BaseModel):
 
     version: int = 1
     mode: str = Field(default="auto", pattern="^(auto|positional|when_only)$")
-    responses: list[ResponseEntry] = Field(default_factory=list)
+    responses: list[Annotated[ResponseEntry, Field(discriminator="type")]] = []
 
     # ── runtime cursors — PrivateAttr so they don't appear in model_dump
     _cursor: int = PrivateAttr(default=0)
     _served_by_when: list[int] = PrivateAttr(default_factory=list)
-
-    @model_validator(mode="before")
-    @classmethod
-    def _coerce_responses(cls, data: Any) -> Any:
-        """Accept raw dicts in ``responses`` and dispatch to subclasses; works on a shallow
-        copy so the caller-supplied dict is never mutated."""
-
-        if isinstance(data, dict):
-            data = dict(data)
-            raw = data.get("responses")
-            if isinstance(raw, list):
-                coerced: list[Any] = []
-                for entry in raw:
-                    if isinstance(entry, dict):
-                        coerced.append(_build_entry(dict(entry)))
-                    else:
-                        coerced.append(entry)
-                data["responses"] = coerced
-        return data
 
     # ─────────────────────────────── factories ────────────────────────────
 
@@ -109,77 +67,52 @@ class ScriptModel(BaseModel):
     # ─────────────────────────────── matching ─────────────────────────────
 
     def next(self, payload: dict[str, Any], call_index: int) -> tuple[ResponseEntry, str]:
-        """Pick the next response: try ``when:`` matchers first (unless mode is
-        ``positional``), then fall back to positional order — see docs/internals/runtime.md."""
-
-        # Phase 1: try ``when:`` matchers (skipped only when mode == positional).
+        """The answer to a request and why it is that one: the first entry not given yet whose ``when``
+        holds, or else the next one without a ``when``. In the mode ``positional`` no entry with a
+        ``when`` is given, and in ``when_only`` no other."""
         if self.mode != "positional":
             for i, entry in enumerate(self.responses):
-                if entry.when is None or entry.when.is_empty():
+                if not _asks(entry) or i in self._served_by_when:
                     continue
-                if i in self._served_by_when:
-                    continue
-                ok, why = self._matches(entry.when, payload, call_index)
-                if ok:
+                if why := self._matches(entry.when, payload, call_index):
                     self._served_by_when.append(i)
                     return entry, why
 
         if self.mode == "when_only":
             raise ScriptExhaustedError(
                 f"no when: matcher matched call_index={call_index}; "
-                f"payload last user message={_extract_last_user(payload)!r}"
+                f"payload last user message={_last_user_message(payload)!r}"
             )
 
-        # Phase 2: positional fallback. Skip entries with non-empty when:
-        # (they're reserved for matching).
         while self._cursor < len(self.responses):
             entry = self.responses[self._cursor]
             self._cursor += 1
-            if entry.when is not None and not entry.when.is_empty():
-                continue
-            return entry, "positional"
+            if not _asks(entry):
+                return entry, "positional"
 
-        positional_count = sum(1 for e in self.responses if e.when is None or e.when.is_empty())
+        positional_count = sum(not _asks(e) for e in self.responses)
         raise ScriptExhaustedError(
             f"script exhausted at call_index={call_index}; "
             f"only {positional_count} positional entries available; "
-            f"payload last user message={_extract_last_user(payload)!r}"
+            f"payload last user message={_last_user_message(payload)!r}"
         )
 
     @staticmethod
-    def _matches(when: WhenMatcher, payload: dict[str, Any], call_index: int) -> tuple[bool, str]:
-        if when.call_index is not None and call_index != when.call_index:
-            return False, ""
-        if when.after_calls is not None and call_index < when.after_calls:
-            return False, ""
-
-        last_user = _extract_last_user(payload) or ""
-        if when.prompt_contains is not None:
-            if when.prompt_contains.lower() not in last_user.lower():
-                return False, ""
-            return True, f"when:prompt_contains:{when.prompt_contains!r}"
-        if when.prompt_regex is not None:
-            if not re.search(when.prompt_regex, last_user):
-                return False, ""
-            return True, f"when:prompt_regex:{when.prompt_regex!r}"
-        if when.has_tool is not None:
-            tools = payload.get("tools") or []
-            names = [
-                ((t.get("function") or {}).get("name") or t.get("name"))
-                for t in tools
-                if isinstance(t, dict)
-            ]
-            if when.has_tool not in names:
-                return False, ""
-            return True, f"when:has_tool:{when.has_tool!r}"
-
-        # No content predicate but call_index / after_calls matched — that's
-        # enough to count as a match.
-        if when.call_index is not None:
-            return True, f"when:call_index:{when.call_index}"
-        if when.after_calls is not None:
-            return True, f"when:after_calls:{when.after_calls}"
-        return False, ""
+    def _matches(when: WhenMatcher, payload: dict[str, Any], call_index: int) -> str | None:
+        """The first condition set, when every one that is set holds."""
+        said = _last_user_message(payload) or ""
+        holds = {
+            "prompt_contains": lambda text: text.lower() in said.lower(),
+            "prompt_regex": lambda pattern: re.search(pattern, said),
+            "has_tool": lambda name: name in _tool_names(payload),
+            "call_index": lambda index: index == call_index,
+            "after_calls": lambda count: count <= call_index,
+        }
+        given = [(k, v) for k in holds if (v := getattr(when, k)) is not None]
+        if not all(holds[k](v) for k, v in given):
+            return None
+        name, value = given[0]
+        return f"when:{name}:{value!r}"
 
     # ─────────────────────────────── inspection ───────────────────────────
 
@@ -190,13 +123,8 @@ class ScriptModel(BaseModel):
     @property
     def exhausted(self) -> bool:
         if self.mode == "when_only":
-            return len(self._served_by_when) == sum(1 for e in self.responses if e.when is not None)
-        # Positional cursor past the end AND no remaining positional entries.
-        for i in range(self._cursor, len(self.responses)):
-            e = self.responses[i]
-            if e.when is None or e.when.is_empty():
-                return False
-        return True
+            return len(self._served_by_when) == sum(map(_asks, self.responses))
+        return all(map(_asks, self.responses[self._cursor :]))
 
     def reset(self) -> None:
         self._cursor = 0
@@ -205,23 +133,6 @@ class ScriptModel(BaseModel):
 
 class ScriptExhaustedError(RuntimeError):
     """Raised when no response is available for a call — extend the script or add a ``when:`` entry."""
-
-
-def _extract_last_user(payload: dict[str, Any]) -> str | None:
-    msgs = payload.get("messages") or []
-    for msg in reversed(msgs):
-        if isinstance(msg, dict) and msg.get("role") == "user":
-            content = msg.get("content")
-            if isinstance(content, str):
-                return content
-            if isinstance(content, list):
-                parts = [p.get("text", "") for p in content if isinstance(p, dict)]
-                return "".join(parts) or None
-    # OpenAI Responses API: ``input`` field
-    inp = payload.get("input")
-    if isinstance(inp, str):
-        return inp
-    return None
 
 
 __all__ = ("ScriptExhaustedError", "ScriptModel")
