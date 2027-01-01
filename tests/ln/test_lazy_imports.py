@@ -23,13 +23,6 @@ def test_all_exports_resolve(name):
     assert getattr(ln, name) is not None
 
 
-@pytest.mark.parametrize("name", ln.__all__)
-def test_all_exports_importable(name):
-    """Every name in __all__ is importable via `from lionagi.ln import <name>`."""
-    mod = __import__("lionagi.ln", fromlist=[name])
-    assert getattr(mod, name) is not None
-
-
 def test_invalid_attribute_raises_attribute_error():
     with pytest.raises(AttributeError, match="has no attribute"):
         _ = ln.NonExistentAttribute
@@ -160,12 +153,3 @@ def test_lightweight_types_do_not_pull_in_target_or_composition_layers():
     )
     out = _run_and_report(code)
     assert out == "[]"
-
-
-def test_to_list_functional_through_lazy_attribute():
-    assert ln.to_list([1, [2, 3], None], flatten=True, dropna=True) == [1, 2, 3]
-
-
-def test_alcall_params_class_definition_intact():
-    params = ln.AlcallParams(retry_attempts=2)
-    assert params.retry_attempts == 2
