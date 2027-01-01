@@ -2428,11 +2428,11 @@ METHODS_THAT_LEAVE = {
     ),
     "Message.is_broadcast": (
         lambda s, b: Message(recipient=None).is_broadcast,
-        "ask whether its recipient is None",
+        "leave it out; no message of 2.0.0 says how it is delivered, and its value is that of recipient is None",
     ),
     "Message.is_direct": (
         lambda s, b: Message().is_direct,
-        "ask whether its recipient is not None",
+        "leave it out; no message of 2.0.0 says how it is delivered, and its value is that of recipient is not None",
     ),
     "Message.image_content": (
         lambda s, b: Message().image_content,
