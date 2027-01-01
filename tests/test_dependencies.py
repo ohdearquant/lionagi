@@ -20,7 +20,6 @@ BROUGHT_BY_THE_USER = {
     "ipython",
     "pytest",
     "pyyaml",
-    "rapidfuzz",
 }
 
 

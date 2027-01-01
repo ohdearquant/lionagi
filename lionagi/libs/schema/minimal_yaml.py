@@ -217,31 +217,16 @@ def _escape(match: re.Match[str]) -> str:
 
 def _is_empty(x: Any) -> bool:
     """True for None, blank strings, and empty containers; keeps 0 and False."""
-    if x is None:
-        return True
     if isinstance(x, str):
-        return x.strip() == ""
-    if isinstance(x, dict):
-        return len(x) == 0
-    if isinstance(x, (list, tuple, set)):
-        return len(x) == 0
-    # Keep numbers (including 0) and booleans (including False)
-    return False
+        return not x.strip()
+    return x is None or (isinstance(x, (dict, list, tuple, set)) and not x)
 
 
 def _prune(x: Any) -> Any:
-    """Recursively remove empty leaves and empty containers produced thereby."""
+    """`x` without what is empty, and without what is empty after that."""
     if isinstance(x, dict):
-        pruned = {k: _prune(v) for k, v in x.items() if not _is_empty(v)}
-        # Remove keys that became empty after recursion
-        return {k: v for k, v in pruned.items() if not _is_empty(v)}
-    if isinstance(x, list):
-        pruned_list = [_prune(v) for v in x if not _is_empty(v)]
-        return [v for v in pruned_list if not _is_empty(v)]
-    if isinstance(x, tuple):
-        pruned_list = [_prune(v) for v in x if not _is_empty(v)]
-        return tuple(v for v in pruned_list if not _is_empty(v))
-    if isinstance(x, set):
-        pruned_set = {_prune(v) for v in x if not _is_empty(v)}
-        return {v for v in pruned_set if not _is_empty(v)}
+        return {k: kept for k, v in x.items() if not _is_empty(kept := _prune(v))}
+    for kind in (list, tuple, set):
+        if isinstance(x, kind):
+            return kind(kept for v in x if not _is_empty(kept := _prune(v)))
     return x

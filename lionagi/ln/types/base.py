@@ -3,13 +3,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, MutableMapping
+from collections.abc import Collection, MutableMapping
 from dataclasses import MISSING, dataclass, fields
 from enum import Enum as _Enum
 from typing import Any, ClassVar, Literal, Self
 from weakref import finalize
 
-from typing_extensions import TypedDict, override
+from typing_extensions import TypedDict
 
 from ._sentinel import Undefined, Unset, _says_nothing
 
@@ -89,85 +89,33 @@ def _field_layout(model_type: type[Any]) -> _FieldLayout:
     return layout
 
 
-def _validate_declared_fields(
-    instance: Any,
-    set_field: Callable[[Any, str, Any], None],
-) -> None:
-    config = instance._config
-    for name in _field_layout(type(instance)).names:
-        value = getattr(instance, name, Undefined)
-        if config.strict and instance._is_sentinel(value):
-            raise ValueError(f"Missing required parameter: {name}")
-        if config.prefill_unset and value is Undefined:
-            set_field(instance, name, Unset)
+class _Declared:
+    """What `Params` and `DataClass` both do with the fields a subclass declares. A name that begins with `_` is none."""
 
-
-def _declared_fields_to_dict(
-    instance: Any,
-    exclude: Collection[str] | None,
-) -> dict[str, Any]:
-    excluded = frozenset(exclude or ())
-    data: dict[str, Any] = {}
-    for name in _field_layout(type(instance)).names:
-        if name in excluded:
-            continue
-        value = getattr(instance, name, Undefined)
-        if not instance._is_sentinel(value):
-            data[name] = instance._normalize_value(value)
-    return data
-
-
-def _same_fields(one: Any, other: Any) -> bool:
-    for name in _field_layout(type(one)).names:
-        mine, its = getattr(one, name, Undefined), getattr(other, name, Undefined)
-        if mine is not its and not mine == its:
-            return False
-    return True
-
-
-def _declared_field_state(instance: Any) -> dict[str, Any]:
-    """Copy the complete in-memory field state without wire omission."""
-    return {
-        name: getattr(instance, name, Undefined) for name in _field_layout(type(instance)).names
-    }
-
-
-def _apply_serialization_mode(
-    data: dict[str, Any],
-    mode: Literal["python", "json"],
-) -> dict[str, Any]:
-    if mode == "python":
-        return data
-    if mode == "json":
-        from .._json_dump import _to_json_value
-
-        return _to_json_value(data)
-    raise ValueError(f"Unsupported serialization mode: {mode!r}")
-
-
-@dataclass(slots=True, frozen=True, init=False, eq=False)
-class Params:
-    """Immutable keyword-argument parameter bag; configure via _config = ModelConfig(...)."""
-
+    __slots__ = ()
     _config: ClassVar[ModelConfig] = ModelConfig()
 
-    def __init__(self, **kwargs: Any):
-        unknown = next((key for key in kwargs if key not in self.allowed()), None)
-        if unknown is not None:
-            raise ValueError(f"Invalid parameter: {unknown}")
+    @classmethod
+    def field_names(cls) -> tuple[str, ...]:
+        """Return public fields in inherited dataclass declaration order."""
+        return _field_layout(cls).names
 
-        for field_info in _field_layout(type(self)).declared:
-            if field_info.name in kwargs:
-                value = kwargs[field_info.name]
-            elif field_info.default is not MISSING:
-                value = field_info.default
-            elif field_info.default_factory is not MISSING:
-                value = field_info.default_factory()
-            else:
-                value = Undefined
-            object.__setattr__(self, field_info.name, value)
+    @classmethod
+    def allowed(cls) -> frozenset[str]:
+        """Return the immutable membership view of declared public fields."""
+        return _field_layout(cls).allowed
 
-        self._validate()
+    def _validate(self) -> None:
+        config = self._config
+        for name in _field_layout(type(self)).names:
+            value = getattr(self, name, Undefined)
+            if config.strict and self._is_sentinel(value):
+                raise ValueError(f"Missing required parameter: {name}")
+            if config.prefill_unset and value is Undefined:
+                self._set(name, Unset)
+
+    def _set(self, name: str, value: Any) -> None:
+        setattr(self, name, value)
 
     @classmethod
     def _is_sentinel(cls, value: Any) -> bool:
@@ -182,19 +130,68 @@ class Params:
             return value.value
         return value
 
-    @classmethod
-    def field_names(cls) -> tuple[str, ...]:
-        """Return public fields in inherited dataclass declaration order."""
-        return _field_layout(cls).names
+    def to_dict(
+        self,
+        exclude: Collection[str] | None = None,
+        *,
+        mode: Literal["python", "json"] = "python",
+    ) -> dict[str, Any]:
+        excluded = frozenset(exclude or ())
+        data: dict[str, Any] = {}
+        for name in _field_layout(type(self)).names:
+            if name in excluded:
+                continue
+            value = getattr(self, name, Undefined)
+            if not self._is_sentinel(value):
+                data[name] = self._normalize_value(value)
+        if mode == "python":
+            return data
+        if mode == "json":
+            from .._json_dump import _to_json_value
 
-    @classmethod
-    def allowed(cls) -> frozenset[str]:
-        """Return the immutable membership view of declared public fields."""
-        return _field_layout(cls).allowed
+            return _to_json_value(data)
+        raise ValueError(f"Unsupported serialization mode: {mode!r}")
 
-    @override
-    def _validate(self) -> None:
-        _validate_declared_fields(self, object.__setattr__)
+    def _field_state(self) -> dict[str, Any]:
+        """Every field as it is held, with what `to_dict` leaves out."""
+        return {name: getattr(self, name, Undefined) for name in _field_layout(type(self)).names}
+
+    def __eq__(self, other: object) -> bool:
+        """Whether the other is of the same class and its fields are equal."""
+        if type(self) is not type(other):
+            return False
+        for name in _field_layout(type(self)).names:
+            mine, its = getattr(self, name, Undefined), getattr(other, name, Undefined)
+            if mine is not its and not mine == its:
+                return False
+        return True
+
+
+@dataclass(slots=True, frozen=True, init=False, eq=False)
+class Params(_Declared):
+    """Immutable keyword-argument parameter bag; configure via _config = ModelConfig(...)."""
+
+    def __init__(self, **kwargs: Any):
+        layout = _field_layout(type(self))
+        unknown = next((key for key in kwargs if key not in layout.allowed), None)
+        if unknown is not None:
+            raise ValueError(f"Invalid parameter: {unknown}")
+
+        for field_info in layout.declared:
+            if field_info.name in kwargs:
+                value = kwargs[field_info.name]
+            elif field_info.default is not MISSING:
+                value = field_info.default
+            elif field_info.default_factory is not MISSING:
+                value = field_info.default_factory()
+            else:
+                value = Undefined
+            self._set(field_info.name, value)
+
+        self._validate()
+
+    def _set(self, name: str, value: Any) -> None:
+        object.__setattr__(self, name, value)
 
     def default_kw(self) -> Any:
         dict_ = self.to_dict()
@@ -206,86 +203,25 @@ class Params:
         dict_.update(kw_)
         return dict_
 
-    def to_dict(
-        self,
-        exclude: Collection[str] | None = None,
-        *,
-        mode: Literal["python", "json"] = "python",
-    ) -> dict[str, Any]:
-        return _apply_serialization_mode(
-            _declared_fields_to_dict(self, exclude),
-            mode,
-        )
-
     def __hash__(self) -> int:
         return hash((type(self), *self._field_state().values()))
 
-    def __eq__(self, other: object) -> bool:
-        """Whether the other is of the same class and its fields are equal."""
-        return type(self) is type(other) and _same_fields(self, other)
-
     def with_updates(self, **kwargs: Any) -> Self:
         """Return a new instance with updated fields."""
-        dict_ = self._field_state()
-        dict_.update(kwargs)
-        return type(self)(**dict_)
-
-    def _field_state(self) -> dict[str, Any]:
-        """Return constructor values without applying wire omission rules."""
-        return _declared_field_state(self)
+        return type(self)(**self._field_state() | kwargs)
 
 
-@dataclass(slots=True)
-class DataClass:
+@dataclass(slots=True, eq=False)
+class DataClass(_Declared):
     """Unhashable mutable dataclass with sentinel-aware serialization.
 
     Configure serialization through ``_config = ModelConfig(...)``.
     """
 
-    _config: ClassVar[ModelConfig] = ModelConfig()
+    __hash__ = None
 
     def __post_init__(self):
         self._validate()
-
-    @classmethod
-    def field_names(cls) -> tuple[str, ...]:
-        """Return public fields in inherited dataclass declaration order."""
-        return _field_layout(cls).names
-
-    @classmethod
-    def allowed(cls) -> frozenset[str]:
-        """Return the immutable membership view of declared public fields."""
-        return _field_layout(cls).allowed
-
-    @override
-    def _validate(self) -> None:
-        _validate_declared_fields(self, setattr)
-
-    def to_dict(
-        self,
-        exclude: Collection[str] | None = None,
-        *,
-        mode: Literal["python", "json"] = "python",
-    ) -> dict[str, Any]:
-        return _apply_serialization_mode(
-            _declared_fields_to_dict(self, exclude),
-            mode,
-        )
-
-    @classmethod
-    def _is_sentinel(cls, value: Any) -> bool:
-        return _says_nothing(
-            value, none=cls._config.none_as_sentinel, empty=cls._config.empty_as_sentinel
-        )
-
-    @classmethod
-    def _normalize_value(cls, value: Any) -> Any:
-        """Apply use_enum_values coercion before serialization."""
-        from enum import Enum as _Enum
-
-        if cls._config.use_enum_values and isinstance(value, _Enum):
-            return value.value
-        return value
 
     def with_updates(self, **kwargs: Any) -> Self:
         """Return a new instance with updated fields."""
@@ -296,30 +232,14 @@ class DataClass:
                 f"{type(self).__name__}.__init__() got an unexpected keyword argument {unknown!r}"
             )
 
-        dict_ = self._field_state()
-        dict_.update(kwargs)
-        constructor_values = {
-            field_info.name: dict_[field_info.name]
-            for field_info in layout.declared
-            if field_info.init
-        }
-        updated = type(self)(**constructor_values)
-        deferred = tuple(field_info for field_info in layout.declared if not field_info.init)
-        for field_info in deferred:
-            setattr(updated, field_info.name, dict_[field_info.name])
-        if deferred:
+        held = self._field_state() | kwargs
+        given = {field.name: held.pop(field.name) for field in layout.declared if field.init}
+        updated = type(self)(**given)
+        for name, value in held.items():  # the fields a constructor does not take
+            setattr(updated, name, value)
+        if held:
             updated._validate()
         return updated
-
-    def _field_state(self) -> dict[str, Any]:
-        """Return constructor values without applying wire omission rules."""
-        return _declared_field_state(self)
-
-    __hash__ = None
-
-    def __eq__(self, other: object) -> bool:
-        """Whether the other is of the same class and its fields are equal."""
-        return type(self) is type(other) and _same_fields(self, other)
 
 
 # Concrete key-container types accepted by fuzzy_match_keys. Bare ``str`` is
