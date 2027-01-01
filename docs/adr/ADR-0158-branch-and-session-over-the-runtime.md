@@ -153,15 +153,13 @@ already ends a chat's Run as `completed`, `failed`, `cancelled` or `timed_out`
 
 The layer is the package `lionagi.conversation`. It holds `Branch`, `Session` and `iModel` over the
 runtime, and imports the runtime, the backends, the handlers, and the parts of the core that 2.0
-keeps: the elements and collections, the message types and the utilities. It imports nothing of
-`lionagi.operations`, `lionagi.service` or `lionagi.session`, and a test holds that.
+keeps: the elements and collections, the message types and the utilities. The operations of
+`lionagi.operations` are built on it, so it imports that package only inside the methods that call an
+operation or run a flow. `tests/test_imports.py` fails when two parts of lionagi need each other to load.
 
-Until the change that prepares the 2.0.0 candidate, `lionagi.Branch`, `lionagi.Session` and
-`lionagi.iModel` stay the 1.x classes, `import lionagi` loads neither the new package nor the runtime,
-and the hub runs on the 1.x classes unchanged. That change points the public names, and the module
-paths they are documented under, at the new classes, and removes the 1.x implementations with
-the compatibility names beside them. The hub imports the 1.x `Branch` and `Session`, so it leaves
-the main line no later than that change (ADR-0147 D5).
+`lionagi.Branch`, `lionagi.Session` and `lionagi.iModel` are these classes. The 1.x ones have left `main`
+with the packages `lionagi.service` and `lionagi.session` and the hub, and are on the 1.x release branch.
+`import lionagi` loads neither this package nor the runtime: a name is loaded when it is first used.
 
 Step 4 lands in five parts, each its own change or series:
 
