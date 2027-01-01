@@ -89,7 +89,10 @@ Both changes come from the maintainer's request of 2027-01-01 to remove the cons
 
 ## Amendment 4 (2027-01-01): the system text is the system message, and each message is a turn of its own
 
-The maintainer's decision of 2027-01-01. D2 had a chat send the very messages 1.x sends, and D10 compared them with recordings of 1.x.
+This comes from the maintainer's request of 2027-01-01 to remove the constraints this project had set for itself. One of them was that a
+chat sends the very messages 1.x sends (D2), which D10 compared with recordings of 1.x. Nobody had asked for it. What takes its place is
+the project's own choice.
+
 That kept two things a new program has no use for. The system text stood in a user message, though the providers have a place for
 it. And a context provider's block stood with that text, at the head of the request, so each change of the block changed the request
 from its beginning on and a provider's prompt cache read none of it again. D2, D3, D5 and D10 below are changed in place:
