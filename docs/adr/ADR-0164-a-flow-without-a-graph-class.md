@@ -9,9 +9,9 @@
   [ADR-0162](ADR-0162-the-data-classes-and-what-leaves-with-the-old-machinery.md) D2 and D7,
   [ADR-0161](ADR-0161-hooks-and-events-of-a-session.md) D2 (one kind of event) and
   [ADR-0001](ADR-0001-element-identity-and-polymorphic-serialization-envelope.md) D3 and D4; on the 2.0 line takes the place of
-  [ADR-0004](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0004-directed-graph-structural-invariants.md),
-  [ADR-0023](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0023-dependency-aware-operation-graph-execution-kernel.md) and
-  [ADR-0033](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0033-operation-graph-orchestration-boundary.md); keeps
+  [ADR-0004](ADR-0004-directed-graph-structural-invariants.md),
+  [ADR-0023](ADR-0023-dependency-aware-operation-graph-execution-kernel.md) and
+  [ADR-0033](ADR-0033-operation-graph-orchestration-boundary.md); keeps
   [ADR-0145](ADR-0145-lionagi-2-0-0-compatibility.md) Amendment 3 as it is
 
 ## Context

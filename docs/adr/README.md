@@ -67,6 +67,8 @@ its area block.
 
 - [ADR-0001](ADR-0001-element-identity-and-polymorphic-serialization-envelope.md) — Element
   identity and polymorphic serialization envelope
+- [ADR-0004](ADR-0004-directed-graph-structural-invariants.md) — Directed graph structural
+  invariants
 - 0005 — unused (intentional gap)
 - [ADR-0162](ADR-0162-the-data-classes-and-what-leaves-with-the-old-machinery.md) — The data classes that
   stay, and the old machinery that leaves (sequential number)
@@ -103,6 +105,8 @@ its area block.
 
 ### operations (0021-0026)
 
+- [ADR-0023](ADR-0023-dependency-aware-operation-graph-execution-kernel.md) — Dependency-aware
+  operation-graph execution kernel
 - 0025-0026 — unused (intentional gaps)
 - [ADR-0159](ADR-0159-the-operations-and-a-flow-over-the-runtime.md) — The operations and a flow
   over the runtime (sequential number; see Numbering)
@@ -119,6 +123,8 @@ its area block.
 
 ### orchestration (0033-0040)
 
+- [ADR-0033](ADR-0033-operation-graph-orchestration-boundary.md) — Operation-graph orchestration
+  boundary
 - 0039-0040 — unused (intentional gaps)
 - [ADR-0149](ADR-0149-the-run.md) — The run (sequential number; migrated from lion1, ADR-0147
   Amendment 1 A7)
@@ -178,10 +184,10 @@ its area block.
 
 Their numbers stay taken. Each is at
 [`docs/adr` of that branch](https://github.com/ohdearquant/lionagi/tree/release/1.x/docs/adr):
-0002, 0003, 0004, 0007, 0012, 0013, 0016, 0017, 0018, 0021, 0022, 0023, 0024, 0027, 0028, 0029,
-0030, 0033, 0034, 0035, 0036, 0037, 0038, 0041, 0042, 0043, 0044, 0047, 0048, 0051, 0055, 0056,
-0057, 0058, 0059, 0060, 0062, 0063, 0064, 0065, 0066, 0068, 0069, 0070, 0071, 0072, 0073, 0076,
-0077, 0078, 0079, 0080, 0081, 0082, 0083, 0086, 0087, 0090, 0091, 0093, 0094, 0095, 0104, 0105,
-0106, 0107, 0108, 0109, 0110, 0111, 0113, 0114, 0115, 0116, 0117, 0118, 0120, 0121, 0123, 0124,
-0125, 0126, 0127, 0128, 0129, 0130, 0131, 0132, 0133, 0134, 0135, 0136, 0137, 0138, 0139, 0140,
-0141, 0142, 0143, 0144.
+0002, 0003, 0007, 0012, 0013, 0016, 0017, 0018, 0021, 0022, 0024, 0027, 0028, 0029, 0030, 0034,
+0035, 0036, 0037, 0038, 0041, 0042, 0043, 0044, 0047, 0048, 0051, 0055, 0056, 0057, 0058, 0059,
+0060, 0062, 0063, 0064, 0065, 0066, 0068, 0069, 0070, 0071, 0072, 0073, 0076, 0077, 0078, 0079,
+0080, 0081, 0082, 0083, 0086, 0087, 0090, 0091, 0093, 0094, 0095, 0104, 0105, 0106, 0107, 0108,
+0109, 0110, 0111, 0113, 0114, 0115, 0116, 0117, 0118, 0120, 0121, 0123, 0124, 0125, 0126, 0127,
+0128, 0129, 0130, 0131, 0132, 0133, 0134, 0135, 0136, 0137, 0138, 0139, 0140, 0141, 0142, 0143,
+0144.
