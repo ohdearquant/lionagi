@@ -57,16 +57,21 @@ def _argument_text(arguments: object) -> str:
 
 
 async def _not_made(
-    branch: "Branch", name: str | None, arguments: object, error: str, suppress_errors: bool
+    branch: "Branch",
+    name: str | None,
+    arguments: object,
+    error: str,
+    suppress_errors: bool,
+    why: Literal["unknown", "invalid"] = "invalid",
 ) -> ActionResponseModel:
-    """Record a call that names nothing it may call, with an error for its result."""
+    """Record a call that was refused before its tool was looked up, with an error for its result."""
     if name is not None and isinstance(arguments, BaseModel):  # no name: they are not read
         try:
             arguments = arguments.model_dump(exclude_unset=True)
         except Exception:  # what cannot be read is left out of the refusal
             arguments = {}
     args = arguments if isinstance(arguments, dict) else {}
-    branch._action_manager.not_made(name, args, "unknown" if name else "invalid")
+    branch._action_manager.not_made(name, args, why)
     await _refused(branch, name, args, error)
     if not suppress_errors:
         raise ValueError(error)
@@ -106,14 +111,10 @@ async def _act(
     stopped: list[SettingsError] | None = None,
 ):
     _request = action_request
-    if isinstance(action_request, ActionRequest):
-        _request = {
-            "function": action_request.function,
-            "arguments": action_request.arguments,
-        }
-    elif isinstance(action_request, BaseModel) and set(
-        action_request.__class__.model_fields.keys()
-    ) >= {"function", "arguments"}:
+    if isinstance(action_request, ActionRequest) or (
+        isinstance(action_request, BaseModel)
+        and {"function", "arguments"} <= type(action_request).model_fields.keys()
+    ):
         _request = {
             "function": action_request.function,
             "arguments": action_request.arguments,
@@ -138,39 +139,21 @@ async def _act(
             f"{_request['function']} is not a tool this turn was offered; the tools are: {names}"
         )
         return await _not_made(
-            branch, _request["function"], _request["arguments"], error, suppress_errors
+            branch, _request["function"], _request["arguments"], error, suppress_errors, "unknown"
         )
 
     if isinstance(_request["arguments"], BaseModel):
         # FunctionCalling uses the same dump. Unset model fields do not reach the
         # manager; the tool's defaults apply on invocation.
-        normalization_error = None
+        error = None
         try:
             arguments = _request["arguments"].model_dump(exclude_unset=True)
             if not isinstance(arguments, dict):
                 raise TypeError("model arguments must serialize to a dictionary")
         except Exception as e:
-            normalization_error = f"could not normalize action arguments ({type(e).__name__})"
-        if normalization_error is not None:
-            # Do not expose or reserialize arguments that could not be inspected.
-            error = normalization_error
-            safe_request = {"function": _request["function"], "arguments": {}}
-            branch._action_manager.not_made(_request["function"], {}, "invalid")
-            failed_request = ActionRequest(
-                content=safe_request, sender=branch.id, recipient=branch.id
-            )
-            answer = ActionResponse.answering(
-                failed_request,
-                {**safe_request, "error": error},
-                sender=branch.id,
-                recipient=branch.id,
-            )
-            await _keep(branch, failed_request, answer)
-            if not suppress_errors:
-                raise ValueError(error)
-            return ActionResponseModel(
-                function=_request["function"], arguments={}, output={"error": error}
-            )
+            error = f"could not normalize action arguments ({type(e).__name__})"
+        if error is not None:  # the arguments could not be read, and none are shown
+            return await _not_made(branch, _request["function"], {}, error, suppress_errors)
         _request = {**_request, "arguments": arguments}
 
     func_call = None

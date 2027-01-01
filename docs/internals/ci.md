@@ -136,83 +136,27 @@ environment and module state, so file affinity is part of isolation. Duration
 data should be reviewed for stragglers before proposing `loadgroup`; a change
 also requires explicit `xdist_group` markers for every state-leaking file.
 
-## Run directory isolation
+## Homes of the suite's own
 
-`lionagi._paths` reads `LIONAGI_HOME` once, at import, and derives `RUNS_ROOT`
-from it; several modules then bind those two constants into their own
-namespace by name. `tests/conftest.py` redirects `LIONAGI_HOME` to a fresh
-temporary directory before anything else in the suite can import `lionagi`,
-so that every test's run-directory writes (manifests, branch snapshots,
-stream buffers) land in a throwaway location instead of interleaving with a
-developer's real store or a persistent CI one. The redirect has to sit above
-every other import in `conftest.py`, because once `lionagi._paths` is
-imported the constants it derived are fixed for the process.
+`tests/conftest.py` points `HOME`, `LIONAGI_HOME` and `CODEX_HOME` into one new temporary
+directory, whatever they said before, and removes it when the process ends. Settings, plugins,
+MCP servers and Codex profiles are looked up through them, so a run that kept the developer's would
+read the developer's files and could write beside them. The processes a test starts inherit the
+replacement.
 
-The value is overwritten unconditionally rather than only filled in when
-absent. `LIONAGI_HOME` is an ordinary production variable that plenty of
-shells and CI environments already set for reasons unrelated to the suite;
-deferring to an existing value would let that ambient setting silently turn
-isolation off. `LIONAGI_TEST_HOME` is the deliberate way through this: when
-set, the suite adopts it as `LIONAGI_HOME` and writes there instead of a
-throwaway directory. Anything written under it survives the run — it is not
-cleaned up — so it exists for a case that actually wants the suite pointed at
-a specific, inspectable directory. When neither is a concern, the suite
-allocates a temp directory and registers its removal with `atexit`.
+This comes before any import, since `lionagi._paths` reads `LIONAGI_HOME` once, when it is imported.
+If lionagi is already imported by then, the suite stops with an error.
 
-`HOME` is replaced the same way, unconditionally and before any import, with a
-temporary directory of its own. Discovery reads the user-level `.lionagi`
-(agent profiles, MCP configuration, `settings.toml`) through `HOME` on every
-call, so a run that kept the developer's `HOME` would hand any test that builds
-a profiled agent the real directory. Child processes the suite starts inherit
-the replacement. When the password database identifies the account home,
-project walks exclude its `.lionagi` regardless of `HOME` (ADR-0088 Amendment 1),
-and spawned MCP discovery skips a bare `.mcp.json` there. If the account home
-cannot be identified, that exclusion is unavailable. Together with the `HOME`
-replacement, these checks keep tests from loading account-level configuration
-from a checkout below the account home.
-`test_the_callers_home_reaches_neither_the_suite_nor_its_children` in
-`tests/test_run_directory_isolation.py` checks the replacement from outside.
+A lookup that walks up from the working directory leaves out the `.lionagi` of the account's own
+home, read from the password database (ADR-0088 Amendment 1). A checkout below that home therefore
+does not find it either. Where there is no such entry, nothing is left out.
 
-A run outside the suite is kept apart from the account's settings the same way, by
-pointing `HOME` and `LIONAGI_HOME` into one scratch directory.
+Keys are read from the environment and from dotenv files. The conftest empties the list of dotenv
+files of the suite's settings, so a key in a developer's `.env` is no key of the suite's.
+`tests/test_home_dotenv.py` writes a `.env` of its own and removes it afterwards.
 
-Keys are read from the environment and from dotenv files. The conftest empties the list of
-dotenv files of the suite's own settings, so a key in a developer's `.env` is no key of the
-suite's. `tests/test_home_dotenv.py` writes a `.env` of its own under the test home and
-removes it afterwards.
+`tests/test_suite_setup.py` starts a second pytest with homes of a caller and checks that they are
+neither used nor written to.
 
-Cleanup runs after pytest has already reported the session's result, so a
-failure there has nowhere left to be an assertion. `_remove_test_home`
-therefore never raises: it catches `OSError` and `RecursionError` (the latter
-because `shutil.rmtree` descends recursively and a sufficiently deep tree
-exhausts the stack without the filesystem objecting to anything) and writes
-the surviving root and the underlying error to stderr instead. Nothing wider
-is caught — a bug inside the cleanup call itself (a `TypeError` from a
-misused API, say) is left to propagate rather than being reported as a
-directory the machine refused to delete.
-
-`tests/test_run_directory_isolation.py` verifies this from the outside, since
-by the time a test is running inside the suite the redirect has already
-happened and the original environment is gone. It launches a second pytest
-process with `LIONAGI_HOME` pre-set to a disposable directory (through a
-`probe` fixture that writes a throwaway test file under a dot-directory in
-`tests/`, so real `conftest.py` discovery still applies to it, and runs it
-with `-n0` to avoid xdist startup overhead for a single test) and reads back
-what the child process actually bound `_paths.LIONAGI_HOME` and
-`_paths.RUNS_ROOT` to. That is also how the suite verifies its own
-`atexit` cleanup: only a second process can observe what a first one wrote to
-stderr on the way out.
-
-One probe simulates a root that cannot be removed at all, using file
-permissions: `chmod(0o500)` on a subdirectory makes it impossible for the
-owning process to unlink the entry inside, so `rmtree` walks in and stops.
-The probe records the paths it is about to lock *before* locking them, so a
-caller can find and clear them even if the probe process hangs or is killed
-before it can report anything else. Recovery (`_recover_reported_roots`)
-processes every recorded root even after one fails: it collects failures
-and raises them together at the end rather than stopping at the first one,
-because a loop that stops early would strand every later root with nothing
-left to unlock it. The per-record exception handling is deliberately broad —
-everything caught is named in the consolidated failure — so an unrelated
-error can't decide silently that the remaining roots aren't worth
-attempting.
+To keep a run outside the suite apart from the account's settings, point `HOME` and `LIONAGI_HOME`
+into a scratch directory.
