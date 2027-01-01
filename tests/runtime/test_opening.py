@@ -78,6 +78,21 @@ def test_a_conversation_is_compiled_once_after_the_runs_row_is_written(awaited):
     assert [e.meta for e in held] == [e.meta for e in run.record]
 
 
+def test_a_run_keeps_the_entries_made_for_it_and_copies_those_of_a_request():
+    actor = Actor("o", store=fresh_store())
+    history = (
+        Entry(0, Kind.INPUT, "one", alias="first", meta={"k": [1]}),
+        Entry(1, Kind.TEXT, "1"),
+    )
+    made = ask(actor, lambda run: Prepared(history=history, inputs=("two",))).record
+    assert made.by_seq(0) is history[0] and made.get("first") is history[0]
+
+    request = RunRequest(history=history, inputs=("two",))
+    given = asyncio.run(actor.run(PLAIN, request, lambda messages: "a")).record
+    given.by_seq(0).meta["more"] = True
+    assert given.get("first") is given.by_seq(0) and history[0].meta == {"k": [1]}
+
+
 @pytest.mark.parametrize("own", [{"inputs": ("q",)}, {"history": conversation("q")}])
 def test_a_request_that_prepares_names_no_conversation_of_its_own(own):
     actor = Actor("o", store=fresh_store())
