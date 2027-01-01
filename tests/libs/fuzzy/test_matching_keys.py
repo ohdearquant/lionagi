@@ -60,6 +60,8 @@ def test_a_key_or_a_field_left_over_can_be_refused():
         fuzzy_match_keys(GIVEN, KEYS, handle_unmatched="raise")
     with pytest.raises(ValueError, match=r"Missing required keys: \['email'\]"):
         fuzzy_match_keys(GIVEN, KEYS, strict=True)
+    with pytest.raises(ValueError, match=r"Missing required keys: \['email'\]"):
+        fuzzy_validate_mapping(GIVEN, KEYS, strict=True)
     whole = {"username": 1, "age": 2, "email": 3}
     assert fuzzy_match_keys(whole, KEYS, handle_unmatched="raise", strict=True) == whole
 

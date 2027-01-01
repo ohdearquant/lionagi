@@ -47,7 +47,7 @@
       "__all__ = (\n    \"ActionRequest\",\n    \"ActionRequestContent\",\n    \"ActionResponse\",\n    \"ActionResponseContent\",\n    \"AssistantResponse\",\n    \"AssistantResponseContent\",\n    \"Instruction\",\n    \"InstructionContent\",\n    \"MESSAGE_FIELDS\",\n    \"Message\",\n    \"MessageContent\",\n    \"MessageRole\",\n    \"RoledMessage\",\n    \"SenderRecipient\",\n    \"System\",\n    \"SystemContent\",\n    \"validate_image_url\",\n)"
     ],
     "lionagi/protocols/messages/base.py": [
-      "__all__ = (\n    \"MessageRole\",\n    \"MessageField\",\n    \"MESSAGE_FIELDS\",\n    \"validate_sender_recipient\",\n    \"serialize_sender_recipient\",\n)"
+      "__all__ = (\n    \"MessageRole\",\n    \"MESSAGE_FIELDS\",\n    \"validate_sender_recipient\",\n    \"serialize_sender_recipient\",\n)"
     ],
     "lionagi/protocols/messages/validators.py": [
       "__all__ = (\"validate_image_url\",)"
@@ -110,7 +110,6 @@
       "AssistantResponseContent"
     ],
     "lionagi/protocols/messages/base.py": [
-      "MessageField",
       "MessageRole",
       "serialize_sender_recipient",
       "validate_sender_recipient"

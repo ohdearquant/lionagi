@@ -707,24 +707,26 @@ runtime (ADR-0158). A report that is always the same and never fails is read by 
   asks, and `lionagi/_class_registry.py` and `lionagi/ln/_utils.py` for a class whose path stands in stored data.
 - **Loading.** `import lionagi` loads `ln` and the version and no package but `typing_extensions`, and the runtime, the backends and the handlers load nothing
   else of lionagi. A new process shows both.
+- **Nothing outside the process.** `import lionagi`, and the import of each name it exports, opens no connection, no database and no thread, starts no process,
+  writes no file, opens and lists nothing in the home folder, and leaves the environment and the import path as they were. A test watches a new process for these.
 
 What of the other decisions holds on `main`:
 
 | Decision | In 2.0 |
 | --- | --- |
 | D1, five layers | D9. An import inside a function or for a type checker counts, as D1 said |
-| D2, composition roots | The library has none. That an import activates nothing is ADR-0165 D1 |
+| D2, composition roots | The library has none. That an import registers nothing is ADR-0165 D1, held by `tests/test_import_registers_nothing.py` |
 | D3, profiles | Three packages are required. `rich`, `pandas`, `xml` and `mcp-http` are extras, and `tests/test_dependencies.py` compares both with the imports |
 | D4, one loader and `MissingFeatureError` | Not built and not planned. Four extras of one package each need no loader. A package that is not installed is an `ImportError` with its name |
 | D5, settings by feature | The features it names are on `release/1.x`. ADR-0165 D1 says where a registration is kept |
-| D6, the gates | The graph is D9. CI installs the package with no extra and imports its public parts. A matrix of extras and a hash of a manifest are not planned |
+| D6, the gates | The graph is D9. CI installs the package with no extra and imports its public parts. The probe of the effects of an import, `scripts/probe_import_effects.py`, was run by hand on one module at a time and is gone: the test named in D9 watches the package in its place, and the deeper modules are not watched one by one. A matrix of extras and a hash of a manifest are not planned |
 | D7, one distribution | Holds |
 | D8, compatibility | ADR-0145 says it for 2.0 |
 
 The phases and the acceptance criteria are for the package of August 2026 and are not worked off on `main`.
 
 - **Violated when**: a part imports another that its row does not name; a row names one that is not imported; two parts are each under the other; or one of
-  the three that go against the order runs when its module is loaded.
+  the three that go against the order runs when its module is loaded; or `import lionagi` loads a second package or does something outside its process.
 - **Tests**: `tests/test_imports.py`, `tests/test_dependencies.py`.
 
 **Rejected**: to put the right layers into the file and let the script fail. The layers of 2.0 are one short table, and the script, its file and the one that

@@ -7,6 +7,7 @@ A part is a module or a folder directly under `lionagi`. What a part imports fro
 import ast
 import graphlib
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -145,11 +146,12 @@ def parts():
     return sorted({n.split(".")[1] for n in sys.modules if n.startswith("lionagi.")})
 
 
+before = set(sys.modules)
 began = time.perf_counter()
 import lionagi
 
 took = time.perf_counter() - began
-others = {n.split(".")[0] for n in sys.modules} - set(sys.stdlib_module_names)
+others = {n.split(".")[0] for n in set(sys.modules) - before} - set(sys.stdlib_module_names)
 seen = {"lionagi": parts()}
 for name in ("runtime", "backends", "handlers", "protocols", "conversation"):
     part = importlib.import_module(f"lionagi.{name}")
@@ -172,7 +174,7 @@ def fresh():
 
 def test_importing_lionagi_loads_next_to_nothing(fresh):
     assert fresh["seen"]["lionagi"] == ["ln", "version"]
-    assert not {"pydantic", "tiktoken", "httpx", "pandas", "rich"} & set(fresh["others"])
+    assert fresh["others"] == ["lionagi", "typing_extensions"]
 
 
 def test_the_runtime_the_backends_and_the_handlers_load_nothing_else_of_lionagi(fresh):
@@ -187,6 +189,74 @@ def test_what_goes_against_the_order_is_not_loaded(fresh):
     for part, other in LATER:
         assert part in fresh["seen"][part]
         assert other not in fresh["seen"][part]
+
+
+WATCHED = """
+import json, os, sys, threading
+
+seen = []
+home = os.path.realpath(os.environ["HOME"])
+writes = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
+
+
+def audit(event, args):
+    if event in ("open", "os.listdir", "os.scandir"):
+        path = args[0] if isinstance(args[0], str) else ""
+        written = event == "open" and isinstance(args[2], int) and args[2] & writes
+        if not written and not os.path.realpath(path).startswith(home):
+            return
+    elif not event.startswith(("os.", "shutil.", "socket.", "subprocess.", "sqlite3.")):
+        return
+    seen.append(event)
+
+
+threading.Thread.start = lambda thread: seen.append("thread")
+before = dict(os.environ), list(sys.path), os.getcwd()
+sys.addaudithook(audit)
+exec(sys.argv[1])
+found = list(seen)
+if before != (dict(os.environ), list(sys.path), os.getcwd()):
+    found.append("changed")
+print(json.dumps(found))
+"""
+
+
+@pytest.mark.parametrize(
+    ("program", "found"),
+    [
+        ("import lionagi", []),
+        ("import lionagi; [getattr(lionagi, name) for name in lionagi.__all__]", []),
+        # and what it would see
+        ("import socket; socket.socket()", ["socket.__new__"]),
+        (
+            "import subprocess; subprocess.Popen([sys.executable, '-V']).wait()",
+            ["subprocess.Popen"],
+        ),
+        ("import sqlite3; sqlite3.connect(':memory:')", ["sqlite3.connect"]),
+        ("import threading; threading.Thread(target=int).start()", ["thread"]),
+        ("open(os.path.join(home, 'new'), 'w')", ["open"]),
+        ("os.listdir(home)", ["os.listdir"]),
+        ("os.mkdir(os.path.join(home, 'new'))", ["os.mkdir"]),
+        ("os.environ['NEW'] = '1'", ["changed"]),
+    ],
+)
+def test_importing_lionagi_does_nothing_outside_its_process(tmp_path, program, found):
+    """No connection, process, thread, database or written file, and nothing read in the home folder."""
+    paths = [str(ROOT.parent), os.environ.get("PYTHONPATH", "")]
+    done = subprocess.run(
+        [sys.executable, "-B", "-P", "-c", WATCHED, program],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        env={
+            **os.environ,
+            "HOME": str(tmp_path),
+            "PYTHONPATH": os.pathsep.join(filter(None, paths)),
+        },
+    )
+    assert done.returncode == 0, done.stderr
+    seen = json.loads(done.stdout.splitlines()[-1])
+    assert seen == [] if not found else found[0] in seen
 
 
 @pytest.mark.performance

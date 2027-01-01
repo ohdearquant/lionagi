@@ -6,6 +6,27 @@
 - **Date**: 2026-07-09
 - **Relations**: amended by ADR-0163 Amendment 3: a message is an `Element`, and `Sendable` of D1 and D6 is gone
 
+## Amendment 1 (2026-12-31): what a message no longer answers
+
+**What was there.** D1 gave a message `is_direct` and `is_broadcast`, for the `Exchange` of D5. The `Exchange` is not in 2.0.0. A
+recipient that was never given is `MessageRole.UNSET`, so `is_direct` was true of a message to nobody, as row 2 of the delta table
+says. `image_content`, `render_compact` and `render_summary` were for programs of 1.x that are not in 2.0.0, and the enum
+`MessageField` had the same seven names as the list `MESSAGE_FIELDS`.
+
+**D7. A message does not say how it is delivered, and its content is shown in one way, `rendered`.**
+
+- `is_direct`, `is_broadcast` and `image_content` of `Message`, `render_compact` of `ActionRequestContent`, `render_summary` of
+  `ActionResponseContent`, `render()` of a content, which gave `rendered` back, and `MessageField` are gone. This closes row 2.
+- `sender`, `recipient`, `channel`, `rendered` and `chat_msg` stay as they are, and so does what is saved. `recipient` is whom
+  the message is for, as it was given. A message draws no conclusion from it about one receiver or many.
+- `rendered` is a text. Of an instruction with images it is a list of parts: one `text`, then an `image_url` for each image.
+- **Violated when**: a message has a member that says whether it goes to one receiver or to all, or a content has a second way
+  to be shown beside `rendered`.
+- **Tests**: `tests/protocols/messages/test_message.py`, `tests/protocols/messages/test_rendering.py`, and for the seven names of
+  `MESSAGE_FIELDS` `tests/ln/test_enum_adoption.py`.
+
+**Rejected**: to repair `is_direct`, since no delivery is left that it could tell about.
+
 ## Context
 
 LionAGI uses one identifiable record shape for both conversational turns and routed inter-branch
@@ -512,7 +533,7 @@ flowchart LR
 | # | Delta | Size | Issue |
 |---|-------|------|-------|
 | 1 | Deprecate `RoledMessage` in public exports and type annotations, migrate internal and documented uses to `Message`, and remove the alias only at a declared breaking-change boundary; acceptance requires compatibility warnings and import coverage through the deprecation window. | S | (filled at issue-open time) |
-| 2 | Define one routing state model for absent, unset, direct, and broadcast recipients; acceptance requires constructor defaults, validation, serialization, `is_direct`, and `is_broadcast` to agree under round-trip tests. | S | (filled at issue-open time) |
+| 2 | Define one routing state model for absent, unset, direct, and broadcast recipients; acceptance requires constructor defaults, validation, serialization, `is_direct`, and `is_broadcast` to agree under round-trip tests. Closed by Amendment 1. | S | (none: closed) |
 | 3 | Either replace `Sendable` with a runtime-checkable structural contract for typed sender and recipient fields or document and rename it as a marker; acceptance requires public annotations and conformance tests to match the chosen meaning. | S | (filled at issue-open time) |
 | 4 | Publish message-added callback transaction semantics; acceptance requires sync and async tests to specify pre-mutation rejection, post-insertion callback failures, error aggregation, and any durable-hook retry responsibility. | S | (filled at issue-open time) |
 | 5 | Implement the canonical turn-request compiler defined by ADR-0007 and remove prompt policy from durable records and `MessageManager`; acceptance requires chat and run payload characterization tests, transient fields absent from replayed history, and every legacy preparation entry point removed or delegated. | M | (filled at issue-open time) |
