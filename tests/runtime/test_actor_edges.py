@@ -29,7 +29,7 @@ from lionagi.runtime import (
     Success,
 )
 from lionagi.runtime import actor as runtime
-from lionagi.runtime.runstore import MemoryStore, StoreError
+from lionagi.runtime.runstore import InMemoryRunStore, StoreError
 from tests.runtime.stores import store as fresh_store
 from tests.runtime.test_actor import (
     Answer,
@@ -1137,7 +1137,7 @@ def test_an_aborts_reap_that_fails_after_a_second_cancel_reaches_the_caller_and_
     assert still and isinstance(result, Defect) and told == []
 
 
-class Refuses(MemoryStore):
+class Refuses(InMemoryRunStore):
     """A store that fails at one of its calls."""
 
     def __init__(self, at):

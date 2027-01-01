@@ -879,9 +879,9 @@ class Actor:
         if (
             store is None
         ):  # with none given, the runs' rows are kept in memory (lionagi ADR-0147 D2)
-            from .runstore import MemoryStore  # here: the store module imports this one
+            from .runstore import InMemoryRunStore  # here: the store module imports this one
 
-            store = MemoryStore()
+            store = InMemoryRunStore()
         self.name = name
         self.store = store  # the runs' rows (ADR-0147 D2)
         self.privileges = frozenset(privileges)

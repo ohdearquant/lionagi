@@ -12,7 +12,7 @@ from lionagi.conversation import Branch
 from lionagi.protocols.messages import ActionRequest, ActionResponse
 from lionagi.runtime.actor import Handler, Reply
 from lionagi.runtime.record import Kind
-from lionagi.runtime.runstore import MemoryStore
+from lionagi.runtime.runstore import InMemoryRunStore
 
 
 class Model:
@@ -265,7 +265,7 @@ async def test_a_results_words_are_cut_for_a_run_as_for_a_chat():
 
 
 async def test_the_store_keeps_an_earlier_result_once_however_many_runs_begin_with_it():
-    class Kept(MemoryStore):
+    class Kept(InMemoryRunStore):
         opened: tuple = ()
 
         async def open(self, run, **how):

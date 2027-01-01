@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 
 import pytest
 
-from lionagi.runtime import Actor, MemoryStore, Profile, StoreError
+from lionagi.runtime import Actor, InMemoryRunStore, Profile, StoreError
 from lionagi.runtime.checkpoint import row_json
 from lionagi.runtime.flow import Flow, FlowError, Step, flow_from, read, render, run_flow
 from tests.runtime.test_actor import scripted
@@ -223,7 +223,7 @@ def caster(store, *replies: str, fails: BaseException | None = None, interrupts=
 
 
 def test_a_flow_names_each_run_as_it_opens_and_closes_with_its_output_steps_output():
-    store, told = MemoryStore(), []
+    store, told = InMemoryRunStore(), []
     flow = Flow("f", (Step("a", "w", "go"), Step("b", "w", "{item}", "xs")), "a", 1)
     ended = asyncio.run(
         run_flow(
@@ -243,7 +243,7 @@ def planned(
     """A flow whose first step, `a`, gives `replies` in turn, one reply at every turn when it is one, and
     whose later steps, `b` and on, each fan out over one of `each`: how it ended, the names of the runs it
     opened, and what `a`'s model was shown, by turn."""
-    store = store or MemoryStore()
+    store = store or InMemoryRunStore()
     shown: list[str] = []
     turns = iter(replies if isinstance(replies, tuple) else (replies,) * 9)
 
@@ -290,7 +290,7 @@ def test_a_step_whose_field_a_fanout_reads_is_told_it_is_no_list_and_writes_it_a
 
 @pytest.mark.parametrize(("reply", "why"), NO_LISTS)
 def test_a_step_that_never_writes_the_list_ends_refused_and_the_flow_stops_there(reply, why):
-    store = MemoryStore()
+    store = InMemoryRunStore()
     ended, runs, shown = planned(reply, "a.output.items", store=store)
     assert (ended.outcome, ended.failed, runs, len(shown)) == ("stopped", "a", ["a"], 3)
     assert ended.output == {"failed": "a", "outcome": "refused", "error": why}
@@ -307,7 +307,7 @@ def test_every_field_a_later_step_reads_is_held_to_a_list_and_no_other_is():
 
 
 def test_a_step_no_fanout_reads_a_field_of_is_held_to_no_list():
-    store = MemoryStore()
+    store = InMemoryRunStore()
 
     @asynccontextmanager
     async def cast(profile):
@@ -353,7 +353,7 @@ def test_a_flow_built_in_code_holds_the_same_ceiling():
 
 
 def test_a_step_whose_box_fails_stops_the_flow_and_no_later_step_opens():
-    store = MemoryStore()
+    store = InMemoryRunStore()
     flow = Flow("f", (Step("a", "w", "go"), Step("b", "w", "{a.text}")), "b")
     ended = asyncio.run(
         run_flow(store, flow, {}, caster(store, fails=RuntimeError("no such profile")))
@@ -368,7 +368,7 @@ def test_a_step_whose_box_fails_stops_the_flow_and_no_later_step_opens():
 
 
 def test_a_step_whose_run_an_error_ends_is_in_the_flows_output_as_its_row_has_it():
-    store = MemoryStore()
+    store = InMemoryRunStore()
 
     @asynccontextmanager
     async def cast(profile):
@@ -387,7 +387,7 @@ def test_a_step_whose_run_an_error_ends_is_in_the_flows_output_as_its_row_has_it
     assert asyncio.run(store.result(step["run_id"]))["error"] == ended.output["error"]
 
 
-class Paced(MemoryStore):
+class Paced(InMemoryRunStore):
     """A memory store whose flow `at` (open or close) cancels the flow's task `cancels` times as it
     starts, as interrupts landing there would, then writes its row, or is refused when `fails`. `torn`:
     the row opened, two interrupts land at once and the open's own task is cancelled first, as the loop's
