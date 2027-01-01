@@ -98,11 +98,13 @@ def prepare_operate_kw(
     if isinstance(instruct, dict):
         instruct = Instruct(**instruct)
 
-    instruct = instruct or Instruct(
-        instruction=instruction,
-        guidance=guidance,
-        context=context,
-    )
+    beside = {"instruction": instruction, "guidance": guidance, "context": context}
+    if instruct is None:
+        instruct = Instruct(**beside)
+    else:
+        # as in ReAct, an argument given beside ``instruct`` wins; the caller's own is not changed
+        beside = {name: value for name, value in beside.items() if value is not None}
+        instruct = instruct.model_copy(update=beside)
 
     if reason:
         instruct.reason = True

@@ -88,7 +88,7 @@ and streaming persistence. Registered tools are only exposed and invoked when `a
 | Param | Type | Default | Notes |
 |-------|------|---------|-------|
 | `instruction` | `Instruction \| JsonValue` | `None` | User message |
-| `instruct` | `Instruct` | `None` | Alternative to `instruction` — structured instruct object |
+| `instruct` | `Instruct` | `None` | `instruction`, `guidance` and `context` in one object, which 2.0.0 does not take. What is given beside it wins |
 | `guidance` | `JsonValue` | `None` | Additional guidance injected into instruction |
 | `context` | `JsonValue` | `None` | Prompt context visible to the model |
 | `response_format` | `type[BaseModel]` | `None` | Parse output into this Pydantic model |
@@ -265,7 +265,7 @@ Returns: `list[ActionResponse]`
 
 ```python
 result = await branch.ReAct(
-    instruct={"instruction": "Find the latest papers on diffusion models and summarize."},
+    instruction="Find the latest papers on diffusion models and summarize.",
     tools=["search", "read_url"],
     max_extensions=5,
     response_format=ResearchReport,
@@ -276,7 +276,8 @@ Multi-round reasoning with tool use. Iterates until `max_extensions` or a termin
 
 | Param | Type | Default | Notes |
 |-------|------|---------|-------|
-| `instruct` | `Instruct \| dict` | required | Initial instruction |
+| `instruction`, `guidance`, `context` | as for `operate()` | `None` | The task |
+| `instruct` | `Instruct \| dict` | `None` | The same three in one object, which 2.0.0 does not take |
 | `tools` | `Any` | `None` | Tools to expose (defaults to all registered) |
 | `response_format` | `type[BaseModel]` | `None` | Final output schema |
 | `max_extensions` | `int \| None` | `3` | Max reasoning iterations |

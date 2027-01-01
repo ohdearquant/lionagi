@@ -11,6 +11,7 @@ from pydantic import BaseModel
 from lionagi._errors import ExecutionError, InputTokenCapError
 from lionagi._provider_errors import ProviderError
 from lionagi.libs.schema.as_readable import as_readable
+from lionagi.libs.schema.minimal_yaml import minimal_yaml
 from lionagi.libs.validate.common_field_validators import validate_model_to_type
 from lionagi.models.field_model import FieldModel
 from lionagi.protocols.messages._context import _react_context
@@ -355,6 +356,10 @@ async def ReActStream(  # noqa: N802  # public name preserves the ReAct acronym
     between_rounds: Callable[["Branch", int], Awaitable[str | None]] | None = None,
 ) -> AsyncGenerator:
     """Core ReAct streaming implementation with context-based architecture."""
+
+    # The prompts below are added to its text. YAML ends a bare number with a line of dots.
+    if isinstance(instruction, (dict, list, int, float)):
+        instruction = minimal_yaml(instruction).strip().removesuffix("\n...")
 
     if max_extensions and max_extensions > 100:
         logger.warning("max_extensions should not exceed 100; defaulting to 100.")

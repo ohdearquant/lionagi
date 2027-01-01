@@ -140,6 +140,24 @@ Attend to them before continuing. Most recent last.
 """
 
 
+def _lift_instruct(operation: "Operation") -> None:
+    """Give an operation the instruction and context its ``instruct`` carries as its own arguments.
+
+    A flow adds results to ``context`` and operator messages to ``instruction``, and an argument given
+    beside ``instruct`` wins over it: without this, what ``instruct`` says would be lost.
+    """
+    parameters = operation.parameters
+    if operation.operation not in ("operate", "ReAct", "ReActStream"):
+        return
+    if not isinstance(parameters, dict) or not (instruct := parameters.get("instruct")):
+        return
+    for name in ("instruction", "context"):
+        if parameters.get(name) is None:
+            said = instruct.get(name) if isinstance(instruct, dict) else getattr(instruct, name)
+            if said is not None:
+                parameters[name] = dict(said) if isinstance(said, dict) else said
+
+
 def _format_operator_ts(ts: Any) -> str:
     try:
         dt = coerce_created_at(float(ts))
@@ -1411,6 +1429,7 @@ class DependencyAwareExecutor:
 
     def _prepare_operation(self, operation: Operation):
         """Prepare operation with context and branch assignment."""
+        _lift_instruct(operation)
         predecessors = self._get_predecessors(operation)
         if predecessors:
             pred_ctx = Note()

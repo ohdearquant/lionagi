@@ -315,6 +315,11 @@ REMOVED: dict[str, tuple[str, str]] = {
         "{names} of Branch.{operation}",
         "ask for a clearer prompt with Branch.chat first, and give the answer as the instruction",
     ),
+    # ADR-0163 Amendment 4
+    "task-in-instruct": (
+        "{names} of Branch.{operation}",
+        "give what is in it as instruction=, guidance= and context=, which 1.x takes too",
+    ),
     # ADR-0163 Amendment 2
     "form-schema": (
         "a JSON schema as the response_format= of Branch.{operation}",
@@ -893,10 +898,15 @@ LEFT["lionagi.libs"] = {
         (
             "validate_dict_kwargs_params",
             "validate_list_dict_str_keys",
+            "validate_nullable_jsonvalue_field",
             "validate_same_dtype_flat_list",
             "validate_str_str_dict",
         ),
         "declare a pydantic field of that type",
+    ),
+    **dict.fromkeys(
+        ("FALSE_VALUES", "TRUE_VALUES", "validate_boolean", "validate_boolean_field"),
+        "declare a pydantic field of type bool",
     ),
     "MinimalDumper": "use a dumper of PyYAML",
     "py_json_msp": "write a dict of your own",
@@ -939,12 +949,15 @@ LEFT["lionagi.operations"] = {
             "ACTION_REQUESTS_FIELD": "action_requests: list[ActionRequestModel]",
             "ACTION_REQUIRED_FIELD": "action_required: bool",
             "ACTION_RESPONSES_FIELD": "action_responses: list[ActionResponseModel]",
-            "INSTRUCT_FIELD": "instruct: Instruct",
-            "LIST_INSTRUCT_FIELD_MODEL": "instruct: list[Instruct]",
             "REASON_FIELD": "reason: Reason",
-            "get_default_field": "a field of Reason, ActionRequestModel, ActionResponseModel or Instruct",
+            "get_default_field": "a field of Reason, ActionRequestModel or ActionResponseModel",
         }.items()
     },
+    # ADR-0163 Amendment 4
+    **dict.fromkeys(
+        ("INSTRUCT_FIELD", "Instruct", "LIST_INSTRUCT_FIELD_MODEL"),
+        "write a pydantic class with the fields you need, and give each to the operation by its name",
+    ),
     "Operative": "pass a pydantic class as response_format=",
     "Step": "call Branch.operate with reason=, actions= and a pydantic class as response_format=",
     # ADR-0163 Amendment 3
@@ -1568,6 +1581,7 @@ _ARGUMENTS = {
     "exclude_fields": "operate-operative",
     "verbose_analysis": "react-verbose",
     "middle": "operate-middle",
+    "instruct": "task-in-instruct",
     **dict.fromkeys(
         (
             "interpret",

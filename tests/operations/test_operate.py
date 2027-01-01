@@ -625,3 +625,21 @@ async def test_operate_transport_unchanged_without_a_model_override(monkeypatch)
     )
 
     assert selected == ["communicate"]
+
+
+@pytest.mark.parametrize("as_dict", [True, False])
+def test_what_is_given_beside_an_instruct_wins_and_the_instruct_is_left_alone(as_dict):
+    from lionagi.operations.fields import Instruct
+
+    said = {"instruction": "inside", "guidance": "kept", "context": {"a": 1}}
+    instruct = said if as_dict else Instruct(**said)
+    made = prepare_operate_kw(
+        Branch(), instruct=instruct, instruction="beside", context={"b": 2}, reason=True
+    )
+    assert made["instruction"] == "beside"
+    assert made["chat_param"].guidance == "kept"
+    assert made["chat_param"].context == {"b": 2}
+    assert made["reason"] is True
+    if not as_dict:
+        assert (instruct.instruction, instruct.context) == ("inside", {"a": 1})
+        assert not instruct.reason

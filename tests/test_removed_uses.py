@@ -42,7 +42,7 @@ from lionagi.hooks import HookBus, HookPoint
 from lionagi.libs.schema.function_to_schema import FunctionSchema
 from lionagi.ln.concurrency import CapacityLimiter, create_task_group
 from lionagi.ln.types import Operable, Spec
-from lionagi.operations.fields import Instruct, Reason
+from lionagi.operations.fields import Reason
 from lionagi.operations.node import Operation
 from lionagi.operations.operate.operative import Operative
 from lionagi.operations.operate.step import Step
@@ -536,12 +536,33 @@ async def keeping_the_reply_of_communicate():
 @use("cache-control")
 async def keeping_the_reply_of_a_call_it_makes():
     branch = a_branch(text('{"analysis": "one", "extension_needed": false}'), text("done"))
-    await branch.ReAct({"instruction": "go"}, response_kwargs={"cache_control": True})  # said
+    await branch.ReAct(instruction="go", response_kwargs={"cache_control": True})  # said
 
 
 @use("cache-control")
 async def keeping_one_reply():
     await a_branch().chat("hi", cache_control=True)  # said
+
+
+A_TASK = LEFT["lionagi.operations"]["Instruct"]
+
+
+@use("task-in-instruct", names="instruct=", operation="operate")
+async def a_task_in_one_object():
+    await a_branch().operate(instruct={"instruction": "go"})  # said
+
+
+@use("task-in-instruct", names="instruct=", operation="ReAct")
+async def a_task_in_one_object_by_its_place():
+    branch = a_branch(text('{"analysis": "one", "extension_needed": false}'), text("done"))
+    await branch.ReAct({"instruction": "go"})  # said
+
+
+@use("task-in-instruct", names="instruct=", operation="ReActStream")
+async def a_task_in_one_object_as_it_goes():
+    branch = a_branch(text('{"analysis": "one", "extension_needed": false}'), text("done"))
+    async for _ in branch.ReActStream({"instruction": "go"}):  # said
+        pass
 
 
 INTERPRETS = {"operation": "ReAct"}
@@ -552,7 +573,7 @@ async def asking_for_a_clearer_prompt():
     branch = a_branch(
         text("clearer"), text('{"analysis": "one", "extension_needed": false}'), text("done")
     )
-    await branch.ReAct({"instruction": "go"}, interpret=True)  # said
+    await branch.ReAct(instruction="go", interpret=True)  # said
 
 
 @use("react-interpret", names="interpret=, interpret_domain=, interpret_style=", **INTERPRETS)
@@ -561,7 +582,7 @@ async def asking_for_a_clearer_prompt_of_a_kind():
         text("clearer"), text('{"analysis": "one", "extension_needed": false}'), text("done")
     )
     how = {"interpret_domain": "law", "interpret_style": "short"}
-    await branch.ReAct({"instruction": "go"}, interpret=True, **how)  # said
+    await branch.ReAct(instruction="go", interpret=True, **how)  # said
 
 
 @use(
@@ -572,7 +593,7 @@ async def asking_for_a_clearer_prompt_of_a_kind():
 async def asking_for_a_clearer_prompt_as_it_goes():
     branch = a_branch(text('{"analysis": "one", "extension_needed": false}'), text("done"))
     how = {"interpret_model": a_model(), "interpret_sample": "so", "interpret_kwargs": {"n": 1}}
-    async for _ in branch.ReActStream({"instruction": "go"}, interpret=True, **how):  # said
+    async for _ in branch.ReActStream(instruction="go", interpret=True, **how):  # said
         pass
 
 
@@ -733,7 +754,7 @@ async def an_operation_by_its_name():
 @use("react-verbose", names="verbose_analysis=", operation="ReAct")
 async def a_verbose_analysis():
     branch = a_branch(text('{"analysis": "one", "extension_needed": false}'), text("done"))
-    await branch.ReAct({"instruction": "go"}, verbose_analysis=True)  # said
+    await branch.ReAct(instruction="go", verbose_analysis=True)  # said
 
 
 @use("operation-module", name="RunParam", method="run")
@@ -1140,11 +1161,16 @@ def a_type_read_from_types():
 
 @use(
     "name",
-    name="Instruct",
+    name="Reason",
     module="lionagi.types",
     instead="import it from lionagi.operations.fields",
 )
 def a_form_read_from_types():
+    lionagi.types.Reason  # said
+
+
+@use("name", name="Instruct", module="lionagi.types", instead=A_TASK)
+def a_task_as_a_form_read_from_types():
     lionagi.types.Instruct  # said
 
 
@@ -1667,19 +1693,19 @@ def a_form_as_a_dict():
     Reason(title="t").to_dict()  # said
 
 
-@use("form-method", name="Instruct.to_json", instead="model_dump_json")
+@use("form-method", name="Reason.to_json", instead="model_dump_json")
 def a_form_as_json():
-    Instruct(instruction="i").to_json()  # said
+    Reason(title="t").to_json()  # said
 
 
-@use("form-method", name="Instruct.from_dict", instead="model_validate")
+@use("form-method", name="Reason.from_dict", instead="model_validate")
 def a_form_from_a_dict():
-    Instruct.from_dict({"instruction": "i"})  # said
+    Reason.from_dict({"title": "t"})  # said
 
 
-@use("form-method", name="Instruct.from_json", instead="model_validate_json")
+@use("form-method", name="Reason.from_json", instead="model_validate_json")
 def a_form_from_json():
-    Instruct.from_json('{"instruction": "i"}')  # said
+    Reason.from_json('{"title": "t"}')  # said
 
 
 @kept
@@ -2112,12 +2138,23 @@ TOLD = [
     (
         "lionagi.operations.fields",
         "LIST_INSTRUCT_FIELD_MODEL",
-        "write instruct: list[Instruct] in a pydantic class",
+        A_TASK,
+    ),
+    ("lionagi.operations.fields", "Instruct", A_TASK),
+    (
+        "lionagi.libs.validate.validate_boolean",
+        "validate_boolean",
+        "declare a pydantic field of type bool",
+    ),
+    (
+        "lionagi.libs.validate.common_field_validators",
+        "validate_nullable_jsonvalue_field",
+        "declare a pydantic field of that type",
     ),
     (
         "lionagi.operations.fields",
         "get_default_field",
-        "write a field of Reason, ActionRequestModel, ActionResponseModel or Instruct in a pydantic class",
+        "write a field of Reason, ActionRequestModel or ActionResponseModel in a pydantic class",
     ),
     (
         "lionagi.operations.operate.operative",
@@ -2143,10 +2180,8 @@ _UNLISTED = {
     "lionagi.libs.validate.to_num": set(),
     "lionagi.libs.path_safety": {"contain_and_resolve", "has_traversal", "validate_bare_name"},
     "lionagi.libs.validate.common_field_validators": {
-        "validate_boolean_field",
         "validate_callable",
         "validate_model_to_type",
-        "validate_nullable_jsonvalue_field",
         "validate_nullable_string_field",
     },
 }
@@ -2701,7 +2736,7 @@ async def splits_a_branch():
 @kept
 async def thinks_in_rounds():
     branch = a_branch(text('{"analysis": "one", "extension_needed": false}'), text("done"))
-    await branch.ReAct({"instruction": "go"})
+    await branch.ReAct(instruction="go")
 
 
 @kept
@@ -2773,14 +2808,14 @@ import asyncio
 from pydantic import BaseModel, create_model
 
 from lionagi import Branch, Builder, Node, Session, load_mcp_tools
-from lionagi.operations.fields import ActionRequestModel, ActionResponseModel, Instruct, Reason
+from lionagi.operations.fields import ActionRequestModel, ActionResponseModel, Reason
 from lionagi.testing import TestBranch
 
 
 class Answer(BaseModel):
     value: int
     reason: Reason | None = None
-    steps: list[Instruct] = []
+    steps: list[str] = []
 
 
 def add(a: int, b: int) -> int:
