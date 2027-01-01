@@ -93,8 +93,9 @@ This comes from the maintainer's request of 2027-01-01 to remove the constraints
 project's own choice.
 
 - **D4 has left.** D9 has its place since Amendment 1.
-- **D5 has left.** `Spec` and `Operable` are not in 2.0. ADR-0163 D1 and D2 say what a form is declared with.
+- **D5 has left.** It was about the `Spec` and `Operable` of `lionagi.ln.types`, which are not in 2.0. The runtime has a pair of its own, and ADR-0163 D1
+  and D2 say what a form is declared with.
 - **D6 and D7 have left.** They were not built, and ADR-0165 D1 and D2 say why 2.0 does without.
 - **D8 has left.** It listed tests for all of the above. Each decision names its own.
 - **The fields of a class are looked up by the class.** They were kept by its `id()`, with a finalizer, so that two classes whose metaclass calls them
-  equal were told apart. No such class is known.
+  equal were told apart. Such classes now share their fields, and a class that cannot be hashed is refused. No class of either kind is known.
