@@ -15,6 +15,7 @@ PATTERNS = {
     "complex_sci": r"[-+]?(?:\d*\.)?\d+(?:[eE][-+]?\d+)?[-+](?:\d*\.)?\d+(?:[eE][-+]?\d+)?[jJ]",
     "complex": r"[-+]?(?:\d*\.)?\d+[-+](?:\d*\.)?\d+[jJ]",
     # a `j`, `inf` or `nan` inside a word, as in "just" or "information", is no number
+    # (the look back is after the sign, so "x-2j" is -2j)
     "pure_imaginary": r"[-+]?(?<![\w.])(?:\d*\.)?\d*[jJ](?!\w)",
     "percentage": r"[-+]?(?:\d*\.)?\d+%",
     "fraction": r"[-+]?\d+/\d+",
