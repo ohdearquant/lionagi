@@ -45,7 +45,13 @@ def test_a_pattern_is_not_run():
 
 
 @pytest.mark.parametrize(
-    "said", ["Runs any command a model writes", "Executes shell commands", "Spawn a process"]
+    "said",
+    [
+        "Runs any command a model writes",
+        "Executes shell commands",
+        "Running command",
+        "Spawn a process",
+    ],
 )
 def test_a_description_that_says_it_runs_commands_counts(said):
     assert "its description" in _why_not("maintenance", {}, said)
