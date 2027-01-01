@@ -525,7 +525,8 @@ fixed words. A program had no way to take a tool that was refused.
 program may take it by naming it.**
 
 - Its name is that of a shell: `bash`, `exec`, `run_command` and the others of `_SHELL_NAMES`. The schema does not clear it.
-- Its description says that it runs commands or scripts, or spawns processes.
+- Its description says that it runs commands or scripts, or spawns processes. Only the plain wordings of this are caught, and the wall is
+  the tool's name and its schema: a description is prose, and there is always one more way to say it.
 - At any depth of its schema it takes a text of the model's own as one of these:
   - a command: `cmd` or `command`, in the plural too, alone or with `bash`, `full`, `os`, `raw`, `shell`, `system` or `terminal` before it
     and `line`, `string` or `text` after it, so `cmdLine`, `command_string` and `shell_command` are commands;
