@@ -3,7 +3,7 @@
 
 import pytest
 
-from lionagi._errors import ItemNotFoundError
+from lionagi._errors import NotFoundError
 from lionagi.conversation._messages import Messages
 from lionagi.protocols.messages import (
     ActionRequest,
@@ -55,7 +55,7 @@ def test_a_message_is_found_by_itself_its_uuid_or_its_string_id():
 
 
 def test_get_of_an_id_not_held_raises_item_not_found():
-    with pytest.raises(ItemNotFoundError):
+    with pytest.raises(NotFoundError):
         Messages().get(_ins("a").id)
 
 
@@ -97,7 +97,7 @@ def test_remove_gives_the_message_back_and_refuses_the_system_and_strangers():
     assert msgs.progression == (s.id, b.id)
     with pytest.raises(ValueError, match="system message"):
         msgs.remove(s)
-    with pytest.raises(ItemNotFoundError):
+    with pytest.raises(NotFoundError):
         msgs.remove(a)
     assert msgs.progression == (s.id, b.id)
 

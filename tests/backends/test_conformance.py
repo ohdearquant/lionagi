@@ -45,6 +45,7 @@ from lionagi.backends import openrouter as openrouter_mod
 from lionagi.backends.catalog import DEFAULT_MAX_TOKENS, Catalog, Model
 from lionagi.backends.codex import Codex, CodexSession
 from lionagi.backends.credentials import Environment, Key
+from lionagi.ln import _tokens
 from lionagi.runtime import Actor, Entry, Image, Kind, Message, Prepared, Profile, RunRequest
 from lionagi.runtime.actor import Reply
 from lionagi.runtime.checkpoint import entry_row
@@ -1284,26 +1285,20 @@ def test_a_small_body_within_the_ceiling_is_admitted_without_a_count(monkeypatch
     def uncountable(text):
         raise AssertionError("counted")
 
-    monkeypatch.setattr(_transport, "_count", uncountable)
+    monkeypatch.setattr(_transport, "count_tokens", uncountable)
     provider, _ = _serve(monkeypatch, backend, Ok(backend.answer("<lvar v>x</lvar>", 40)))
     assert _call(backend.make(retries=0, max_input_tokens=100_000), "word " * 100)
     assert len(provider.requests) == 1
 
 
-def test_a_tokenizer_that_cannot_load_refuses_the_request_unsent(monkeypatch, backend):
-    import tiktoken
-
-    def unavailable(name):
-        raise OSError("the encoding file could not be fetched")
-
-    monkeypatch.setattr(tiktoken, "get_encoding", unavailable)
+def test_a_request_is_sent_where_the_encoding_can_not_be_loaded(monkeypatch, backend):
+    monkeypatch.setattr(_tokens, "_encoding", lambda: None)
     provider, _ = _serve(monkeypatch, backend, Ok(backend.answer("<lvar v>x</lvar>", 40)))
     model = backend.make(retries=0, max_input_tokens=100_000)
-    with pytest.raises(backend.error, match=r"could not be counted.*o200k_base.*\(OSError\)"):
-        _call(model, "word " * 5000)
-    (call,) = model.calls
-    assert provider.requests == [] and call["attempts"] == 0
-    assert "could not be fetched" not in call["error"]  # the failure's class, never its text
+    assert _call(model, "word " * 5000)
+    with pytest.raises(backend.error, match="refused before sending"):
+        _call(model, "word " * 100_000)  # the ceiling still holds
+    assert len(provider.requests) == 1
 
 
 @pytest.mark.parametrize(

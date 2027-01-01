@@ -2,8 +2,6 @@
 
 import copy
 import json
-import sys
-from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
@@ -62,22 +60,10 @@ def test_an_answer_whose_condition_never_holds_is_never_given(when, mode):
         _play(script, "Hi")
 
 
-@pytest.mark.parametrize(
-    ("suffix", "text"),
-    [
-        (".json", json.dumps({"version": 1, "responses": [_text("read")]})),
-        (".yaml", "version: 1\nresponses:\n  - type: text\n    content: read\n"),
-    ],
-)
-def test_a_script_is_read_from_a_file(tmp_path, suffix, text):
-    (path := tmp_path / f"script{suffix}").write_text(text)
+def test_a_script_is_read_from_a_file(tmp_path):
+    path = tmp_path / "script.json"
+    path.write_text(json.dumps({"version": 1, "responses": [_text("read")]}))
     assert _play(ScriptModel.coerce(path), "Hi") == [("read", "positional")]
-
-
-def test_a_yaml_script_without_pyyaml_says_what_to_install(monkeypatch):
-    monkeypatch.setitem(sys.modules, "yaml", None)
-    with pytest.raises(ImportError, match="pip install pyyaml"):
-        ScriptModel.from_yaml(Path("script.yaml"))
 
 
 @pytest.mark.parametrize("kind", [list, dict, ScriptModel])

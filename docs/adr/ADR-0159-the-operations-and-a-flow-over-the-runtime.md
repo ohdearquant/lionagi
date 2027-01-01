@@ -298,7 +298,7 @@ D9 takes away what only the hub and the 1.x model layer ran. Two parts of it wer
 caller in the package:
 
 - `lionagi/ln/_proc.py`, which ends a process group for the hub's commands and for the 1.x command-line endpoints. The
-  runtime ends the programs it starts by itself (`lionagi/runtime/_child.py`).
+  runtime ends the programs it starts by itself (`lionagi/ln/_child.py`).
 - `OperationManager`, of which the 1.x Branch and Session kept one each. A Session keeps the operations registered on it
   without the class (D7).
 

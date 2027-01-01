@@ -7,7 +7,7 @@ from uuid import uuid4
 
 import pytest
 
-from lionagi._errors import ItemNotFoundError
+from lionagi._errors import NotFoundError
 from lionagi.conversation._messages import _instruction_of
 from lionagi.conversation.branch import Branch
 from lionagi.conversation.session import Session
@@ -224,11 +224,11 @@ def test_a_branch_is_found_by_its_id_or_its_name():
         assert session.get_branch(ref) is branch
     for ref in ("nobody", uuid4()):
         assert session.get_branch(ref, None) is None
-        with pytest.raises(ItemNotFoundError, match="not found"):
+        with pytest.raises(NotFoundError, match="not found"):
             session.get_branch(ref)
     session.change_default_branch(branch.id)
     assert session.default_branch is branch
-    with pytest.raises(ItemNotFoundError):
+    with pytest.raises(NotFoundError):
         session.change_default_branch(uuid4())
 
 
@@ -241,7 +241,7 @@ def test_a_branch_that_leaves_takes_its_own():
     assert first not in session.branches and session.default_branch is second
     say(first, "two")
     assert len(first.messages) == 2
-    with pytest.raises(ItemNotFoundError, match="does not exist"):
+    with pytest.raises(NotFoundError, match="does not exist"):
         session.remove_branch(first.id)
 
     third, fourth = session.new_branch(as_default_branch=True), session.new_branch()
@@ -276,7 +276,7 @@ def test_the_branches_are_a_tuple_and_one_is_found_by_get_branch():
     assert session.branches == (first, second)
     assert session.get_branch(second.id) is second and session.get_branch("two") is second
     assert session.get_branch(str(second.id)) is second
-    with pytest.raises(ItemNotFoundError):
+    with pytest.raises(NotFoundError):
         session.get_branch(uuid4())
     with pytest.raises(TypeError):
         session.branches[second.id]

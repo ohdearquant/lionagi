@@ -66,10 +66,7 @@ def _spawns(source: str) -> list[str]:
 def test_the_runtime_starts_no_process_and_holds_no_descriptor_so_such_a_leak_is_another_modules():
     """The child-process, socket and file filters in `_LEAKED` rest on this: were a runtime module to
     start a process, open a socket or a pipe, or open a file by descriptor number, its own leak would be
-    ignored with the others. Such a change takes those entries out of `_LEAKED` first.
-
-    `_child` is the one module that does: it starts the programs of the backends and the handlers.
-    No other module of the runtime uses it, so no test here runs it; its own are the backends'."""
+    ignored with the others. Such a change takes those entries out of `_LEAKED` first."""
     # the walk finds what it looks for, under another name too, and an attribute of another object
     # by an `os` name is not it
     assert _spawns("import asyncio\nawait asyncio.create_subprocess_exec('x')\n") == [
@@ -88,10 +85,7 @@ def test_the_runtime_starts_no_process_and_holds_no_descriptor_so_such_a_leak_is
     modules = sorted(_RUNTIME.rglob("*.py"))
     assert _RUNTIME / "__init__.py" in modules, modules  # the runtime was found where it lives
     found = {str(m.relative_to(_RUNTIME)): _spawns(m.read_text()) for m in modules}
-    assert found.pop("_child.py")  # the walk sees what it does
     assert {m: f for m, f in found.items() if f} == {}
-    others = [m for m in modules if m.name != "_child.py"]
-    assert [m.name for m in others if "_child" in m.read_text()] == []
 
 
 def _ignored(text: str) -> bool:

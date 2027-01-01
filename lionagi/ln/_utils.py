@@ -11,16 +11,9 @@ import inspect
 import warnings
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
-from functools import wraps
-from typing import (
-    Any,
-    ParamSpec,
-    TypeVar,
-)
+from typing import Any, TypeVar
 from uuid import UUID
 
-P = ParamSpec("P")
-R = TypeVar("R")
 T = TypeVar("T")
 
 __all__ = (
@@ -34,7 +27,6 @@ __all__ = (
     "now_utc",
     "quick_factory",
     "register_type_prefix",
-    "synchronized",
     "to_uuid",
 )
 
@@ -209,21 +201,6 @@ def coerce_created_at(v: Any) -> datetime:
         raise ValueError(f"String '{v}' is neither timestamp nor ISO format")
 
     raise ValueError(f"Expected datetime/timestamp/string, got {type(v).__name__}")
-
-
-# Synchronization decorators
-
-
-def synchronized(func: Callable[P, R]) -> Callable[P, R]:
-    """Thread-safe method decorator; requires ``self._lock``."""
-
-    @wraps(func)
-    def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
-        self = args[0]
-        with self._lock:
-            return func(*args, **kwargs)
-
-    return wrapper
 
 
 def copy(obj: T, /, *, deep: bool = True, num: int = 1) -> T | list[T]:

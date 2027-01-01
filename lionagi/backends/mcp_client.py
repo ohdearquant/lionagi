@@ -22,7 +22,7 @@ from typing import Any, ClassVar, Literal, Self, Union
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, create_model
 
-from lionagi.runtime import _child
+from lionagi.ln import _child
 from lionagi.runtime.actor import Actor, Handler
 from lionagi.version import __version__
 

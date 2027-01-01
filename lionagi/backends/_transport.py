@@ -22,6 +22,7 @@ import urllib.request
 from collections.abc import Collection
 
 from lionagi.ln._lookup import Lookups
+from lionagi.ln._tokens import count_tokens
 from lionagi.runtime.record import IMAGE_TOKENS
 
 # what a header value takes: one line of printable ASCII, no space, and a length no key form approaches;
@@ -452,25 +453,6 @@ _CALIBRATION_FLOOR = 4_000
 _SCALE_MAX = 8.0
 
 
-class _InputUncountedError(RuntimeError):
-    """The request's input could not be counted, so it was not sent: a ceiling that cannot be checked
-    refuses rather than admits. The text names the tokenizer and the failure's class, never its text."""
-
-
-def _count(text: str) -> int:
-    """`o200k_base` tokens in *text*. The encoding's file is fetched on first use and cached after."""
-    try:
-        import tiktoken
-
-        encoding = tiktoken.get_encoding("o200k_base")
-    except Exception as e:
-        raise _InputUncountedError(
-            "the request was refused before sending: its input could not be counted, the o200k_base"
-            f" tokenizer is unavailable ({type(e).__name__})"
-        ) from None
-    return len(encoding.encode(text, disallowed_special=()))
-
-
 def _without_images(messages: list[dict]) -> tuple[list[dict], int]:
     """A body's messages with their images left out, and how many there were."""
     out, images = [], 0
@@ -512,7 +494,7 @@ def _input_estimate(body: dict, ceiling: int, scale: float) -> tuple[int | None,
     bound = math.ceil(size * scale) + images * IMAGE_TOKENS
     if size < _CALIBRATION_FLOOR and bound <= ceiling:
         return None, bound
-    counted = _count(text)
+    counted = count_tokens(text)
     return None if images else counted, math.ceil(counted * scale) + images * IMAGE_TOKENS
 
 
@@ -523,7 +505,7 @@ def _over_ceiling(estimate: int, ceiling: int, scale: float) -> str:
     )
     return (
         f"the request was refused before sending: its input is estimated at {estimate:,} tokens, over"
-        f" the model's input ceiling of {ceiling:,} (o200k_base tokens over the system, messages and"
+        f" the model's input ceiling of {ceiling:,} (tokens counted over the system, messages and"
         f" tools{scaled}, and {IMAGE_TOKENS:,} for each image)"
     )
 
