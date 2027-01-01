@@ -50,8 +50,7 @@ dev = [
     "pyarrow>=21.0.0",
     "pytest-xdist>=3.8.0",
     "pytest-timeout>=2.4.0",
-    # Tests that pass a msgspec Struct through the structural helpers; lionagi
-    # accepts one when msgspec is installed and works without it.
+    # Nothing here uses it any more; it leaves with the next change of the lock.
     "msgspec>=0.20.0",
     # Tests of what an MCP tool schema admits ask a validator what it accepts.
     "jsonschema>=4.26.0",

@@ -895,7 +895,7 @@ class of a program that set one got a `ValueError`.
 **D9. Two values are equal when they are of one class and their fields are equal.** That is the whole rule, for `Params`, `DataClass` and `Meta`.
 
 - **Equal** is what Python says of the fields. `Params(1)` equals `Params(1.0)` and `Params(True)`, as the numbers do, where 1.x told them apart. The
-  comparison stops at the first field that differs.
+  comparison stops at the first field that differs. When two fields can not be compared, as two arrays, `==` raises what they raise.
 - **A hash** is the hash of the class and the fields. A field that has none gives Python's own `TypeError`, where there was an
   `UnhashableStructuralValueError`. A `DataClass` has no hash, as before.
 - **A subclass** may let `@dataclass` write its equality. Both say the same, so the rule of D4 that a subclass declares `eq=False` is gone, with the check
@@ -906,8 +906,8 @@ class of a program that set one got a `ValueError`.
   the same function.
 - **The two flags** may be set by any class, and a subclass inherits them. `is_sentinel(value)` and `not_sentinel(value)` know `Undefined` and `Unset` and
   take nothing else.
-- **`hash_obj`** gave `to_list` its keys and is now for programs alone. It gives equal contents one int, as it did. A value that holds itself is a
-  `TypeError`. What it, `to_list` and `alcall` did for a `Struct` of msgspec is gone: to them it is an object like any other, and `import lionagi` no longer
+- **`hash_obj`** gave `to_list` its keys and is now for programs alone. It gives equal contents one int. Two equal dicts with the keys `1` and `"1"`
+  had two, by the order they were filled in. A value that holds itself is a `TypeError`, a pydantic model too. What it, `to_list` and `alcall` did for a `Struct` of msgspec is gone: to them it is an object like any other, and `import lionagi` no longer
   loads msgspec where it is installed.
 
 | Name | Use instead |
@@ -917,6 +917,7 @@ class of a program that set one got a `ValueError`.
 | `LIONAGI_STRUCTURAL_CACHE_SIZE`, `LIONAGI_STRUCTURAL_CACHE_VALUE_LIMIT` | nothing: there is no cache |
 | `strict=` of `hash_obj` | leave it out: it hashed a copy, with the same result |
 | `LazyInit` of `lionagi.ln`, which only these modules used | `functools.cache` |
+| `forget` of `BoundedLRUCache`, which only the cache of keys used | `weak_values=True`, which drops an entry with its value |
 
 They have rows in the guide, and a release of 1.x warns of the names and of `strict=` before the final 2.0.0 (ADR-0145 D3).
 

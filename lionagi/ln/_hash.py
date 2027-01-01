@@ -17,8 +17,7 @@ def _frozen(item: Any) -> Any:
     if isinstance(item, BaseModel):
         return ("model", _frozen(item.model_dump()))
     if isinstance(item, dict):
-        rows = sorted(item.items(), key=lambda row: str(row[0]))
-        return ("dict", tuple((str(key), _frozen(value)) for key, value in rows))
+        return ("dict", frozenset((key, _frozen(value)) for key, value in item.items()))
     if isinstance(item, frozenset | set):
         kind = "frozenset" if isinstance(item, frozenset) else "set"
         return (kind, frozenset(_frozen(one) for one in item))
@@ -37,5 +36,8 @@ def hash_obj(data: Any) -> int:
     """
     try:
         return hash(_frozen(data))
-    except RecursionError as error:
+    except (RecursionError, ValueError) as error:
+        # pydantic says it with a ValueError, which has nothing but its text to be told by
+        if isinstance(error, ValueError) and "Circular reference" not in str(error):
+            raise
         raise TypeError(f"a {type(data).__name__} that holds itself has no hash") from error
