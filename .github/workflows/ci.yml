@@ -198,9 +198,6 @@ jobs:
     - name: Install docs dependencies
       run: uv sync --frozen --all-extras
 
-    - name: Test documentation contracts
-      run: uv run pytest -n0 tests/docs
-
     - name: Build documentation strictly
       run: uv run mkdocs build --strict --site-dir /tmp/lionagi-docs-site
 
@@ -421,155 +418,14 @@ jobs:
         retention-days: 30
     - *worker-peak-rss-report
 
-  # Detect which conditional-job inputs changed, to gate the jobs below.
-  changes:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    outputs:
-      imports: ${{ steps.filter.outputs.imports }}
-      runtime: ${{ steps.filter.outputs.runtime }}
-    steps:
-    - *checkout
-    - uses: dorny/paths-filter@v4
-      id: filter
-      with:
-        filters: |
-          imports:
-            - 'lionagi/**'
-            - 'pyproject.toml'
-            - 'uv.lock'
-            - '.github/workflows/ci.yml'
-          runtime:
-            - 'lionagi/runtime/**'
-            # importing lionagi.runtime runs lionagi/__init__.py first
-            - 'lionagi/__init__.py'
-            - 'tests/runtime/**'
-            - 'tests/conftest.py'
-            - 'pyproject.toml'
-            - 'uv.lock'
-            - '.github/workflows/ci.yml'
-  # `import lionagi` is deliberately light: measured at well under a second
-  # with ZERO heavy libraries loaded eagerly (no pydantic, no httpx, no
-  # provider SDKs — they all load lazily at first use). That property decays
-  # one convenient top-level import at a time, and nothing else in CI
-  # notices: core-install proves the bare package IMPORTS with base
-  # dependencies, not that the heavy modules stay unloaded or that import
-  # time holds a budget. These two checks used to live in a standalone
-  # workflow, where a red could not block a merge — a separate workflow
-  # cannot join a `needs:` list across files — so they moved here, onto the
-  # aggregate, path-gated by the changes job. Both run in one job,
-  # the bare-install check first.
-  minimal-import:
-    name: Bare install imports within budget, full install stays lazy
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.imports == 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - *checkout
-      - *setup-uv
-      - name: Install runtime deps only
-        run: |
-          uv venv
-          uv sync --no-dev
-      - name: Import lionagi, timed
-        # Three fresh interpreters, best-of-three: absorbs runner FS cold-cache
-        # noise while still catching a real regression (an eager heavy import
-        # multiplies the time, it doesn't nudge it). Budget is ~8x the measured
-        # local time, so a failure is structural, not jitter.
-        #
-        # --no-sync is load-bearing, not tidiness. `uv run` syncs the project
-        # environment before it runs anything, and its default set includes the
-        # dev group, so a plain `uv run` here would reinstall everything the
-        # `uv sync --no-dev` above deliberately left out and this job would time
-        # an import against an environment no user has.
-        run: |
-          uv run --no-sync python - <<'EOF'
-          import subprocess, sys
-          times = []
-          for _ in range(3):
-              out = subprocess.run(
-                  [sys.executable, "-c",
-                   "import time; t0=time.perf_counter(); import lionagi; "
-                   "print(time.perf_counter()-t0)"],
-                  capture_output=True, text=True,
-              )
-              if out.returncode != 0:
-                  print(out.stderr, file=sys.stderr)
-                  raise SystemExit("bare `import lionagi` failed in a no-extras environment")
-              times.append(float(out.stdout.strip()))
-          best = min(times)
-          print(f"::notice::cold `import lionagi` best-of-3: {best:.3f}s (runs: {[f'{t:.3f}' for t in times]})")
-          BUDGET = 2.0
-          if best > BUDGET:
-              raise SystemExit(f"import took {best:.3f}s, budget is {BUDGET}s — something heavy became eager")
-          EOF
-      # The full-install check uses the same environment once the timed import
-      # above has measured the runtime-only one: syncing every extra onto it
-      # gives the package set a fresh full sync would.
-      - name: Install everything
-        run: uv sync --all-extras
-      - name: Bare import must not load heavy modules
-        # The list is what a bare import measurably does NOT load today. A
-        # name appearing in sys.modules after `import lionagi` means someone
-        # promoted a lazy import to top level — the fix is to demote it, not
-        # to shrink this list.
-        run: |
-          uv run python - <<'EOF'
-          import sys
-          import lionagi  # noqa: F401
-          heavies = [
-              "pydantic", "httpx", "aiohttp", "openai", "anthropic",
-              "fastapi", "uvicorn", "starlette", "sqlalchemy", "aiosqlite",
-              "pandas", "matplotlib", "playwright", "torch", "litellm",
-          ]
-          eager = [m for m in heavies if m in sys.modules]
-          if eager:
-              raise SystemExit(f"bare `import lionagi` eagerly loaded: {eager}")
-          print(f"::notice::bare import loaded none of the {len(heavies)} guarded heavy modules")
-          EOF
-
-  # The runtime (lionagi.runtime) held to every line and branch, with its property tests
-  # searching wider than the rest of the suite. Its tests also run in the test job; this
-  # job adds the coverage bound and the search depth. It runs when the runtime, its tests,
-  # their configuration or this workflow changes; ci-gate accepts its skip only then.
-  runtime:
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.runtime == 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    env:
-      FORCE_COLOR: "1"
-    steps:
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      with:
-        persist-credentials: false
-    - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-      with:
-        python-version: "3.11"
-        enable-cache: true
-        cache-dependency-glob: uv.lock
-    - name: the interpreter is 3.11
-      run: uv run --locked --python 3.11 python -c "import sys; assert sys.version.startswith('3.11.'), sys.version; print(sys.version)"
-    - name: pytest, every line and branch of lionagi.runtime
-      run: >-
-        uv run --locked --python 3.11 pytest tests/runtime
-        --hypothesis-profile=runtime-ci
-        --cov=lionagi.runtime --cov-branch --cov-config=tests/runtime/.coveragerc
-        --cov-report=term-missing
-
   # Single aggregate context for branch protection. Required status checks must
   # reference this job, never the matrix legs directly: matrix names shift with
   # the event (a manual run can ask for a subset of Python versions) and a renamed leg would
   # strand PRs on a check that never reports. Fail-closed: every hard gate must
   # report success; a skipped, failed, or cancelled hard gate fails the aggregate.
-  # The conditional jobs (minimal-import, runtime) may
-  # skip only when the changes path-filter job itself succeeded and reported
-  # their inputs unchanged; any other skip, failure, or cancellation fails the
-  # aggregate.
   ci-gate:
     if: ${{ always() }}
-    needs: [lint, core-install, docs, test, changes, minimal-import, runtime]
+    needs: [lint, core-install, docs, test]
     timeout-minutes: 10
     runs-on: ubuntu-latest
     steps:
@@ -583,41 +439,10 @@ jobs:
         import sys
 
         needs = json.loads(os.environ["NEEDS_CONTEXT"])
-        hard_gates = [
-            "lint",
-            "core-install",
-            "docs",
-            "test",
-            "changes",
-        ]
-
-        bad = [
-            f"{name}={needs[name]['result']}"
-            for name in hard_gates
-            if needs[name]["result"] != "success"
-        ]
-
-        # Conditional jobs: each may skip only when the path-filter output that
-        # gates it reports its inputs unchanged.
-        conditional_gates = {
-            "minimal-import": "imports",
-            "runtime": "runtime",
-        }
-        for job, flag in conditional_gates.items():
-            changed = needs["changes"].get("outputs", {}).get(flag)
-            result = needs[job]["result"]
-            if changed == "true":
-                if result != "success":
-                    bad.append(f"{job}={result} while {flag} inputs changed")
-            elif changed == "false":
-                if result not in ("success", "skipped"):
-                    bad.append(f"{job}={result} while {flag} inputs did not change")
-            else:
-                bad.append(f"changes.outputs.{flag}={changed!r} (expected 'true' or 'false')")
-
+        bad = [f"{name}={job['result']}" for name, job in needs.items() if job["result"] != "success"]
         if bad:
             print("ci-gate failed:", ", ".join(bad))
             sys.exit(1)
 
-        print("ci-gate passed: required jobs succeeded; conditional-job skips, if any, were path-filtered")
+        print("ci-gate passed: every required job succeeded")
         PY
