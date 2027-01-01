@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field, PrivateAttr, field_serializer, field_vali
 from lionagi import ln
 from lionagi.ln.types import DataClass, ModelConfig
 
+from .._concepts import Sendable
 from ..generic.element import Element
 from .base import (
     MessageRole,
@@ -223,7 +224,7 @@ class MessageContent(DataClass):
         raise NotImplementedError("Subclasses must implement from_dict method.")
 
 
-class Message(Element):
+class Message(Element, Sendable):
     """Base class for all messages; subclasses fix their role via _role ClassVar."""
 
     _role: ClassVar[MessageRole] = MessageRole.UNSET
