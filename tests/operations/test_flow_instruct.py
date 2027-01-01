@@ -33,9 +33,8 @@ async def test_an_instruct_is_sent_with_the_results_before_it(operation, as_dict
     answer = json.dumps({"analysis": "done", "extension_needed": False, "answer": "done"})
     first = TestBranch.from_text("forty-two", name="first")
     then = TestBranch.from_text([answer] * 4, name="then")
-    session = Session()
-    session.include_branches([first, then])
-    session.default_branch = first
+    session = Session(default_branch=first)
+    session.include_branches(then)
     instruct = _form(as_dict)
     given = {"instruct": instruct}
     if operation == "ReAct":
@@ -62,9 +61,7 @@ async def test_an_instruct_is_sent_with_the_results_before_it(operation, as_dict
 @pytest.mark.parametrize("as_dict", [True, False])
 async def test_an_operator_message_is_put_before_the_task_of_an_instruct(as_dict):
     branch = TestBranch.from_text("done", name="only")
-    session = Session()
-    session.include_branches(branch)
-    session.default_branch = branch
+    session = Session(default_branch=branch)
     only = create_operation("operate", parameters={"instruct": _form(as_dict)})
     only.branch_id = branch.id
     graph = Graph()
@@ -77,7 +74,7 @@ async def test_an_operator_message_is_put_before_the_task_of_an_instruct(as_dict
 
 
 def test_what_is_given_beside_an_instruct_stays_and_another_operation_is_left_alone():
-    session, graph = Session(), Graph()
+    session, graph = Session(default_branch=TestBranch.from_text("done")), Graph()
     beside = create_operation(
         "operate", parameters={"instruct": dict(TASK), "instruction": "this", "context": {"k": 1}}
     )
