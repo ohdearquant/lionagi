@@ -1,3 +1,5 @@
+# Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
+# SPDX-License-Identifier: Apache-2.0
 """`Branch.run`: one chat, or with tools a run in which the model acts, given to the program message by message
 (ADR-0159 D5)."""
 

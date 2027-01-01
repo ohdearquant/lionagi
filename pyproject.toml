@@ -48,18 +48,11 @@ dev = [
     "mkdocstrings>=0.30.0",
     "mkdocstrings-python>=1.17.0",
     "hypothesis>=6.152.2",
-    "pyarrow>=21.0.0",
     "pytest-xdist>=3.8.0",
     "pytest-timeout>=2.4.0",
-    # Nothing here uses it any more; it leaves with the next change of the lock.
-    "msgspec>=0.20.0",
-    # Tests of what an MCP tool schema admits ask a validator what it accepts.
-    "jsonschema>=4.26.0",
-    # Tests that serve TLS on the loopback address make their own certificate.
-    "cryptography>=50.0.0",
-    # Tests of the check that reads a pull request's dependency changes.
+    # The reference for how a plugin's version range is read.
     "packaging>=21.0",
-    # Tests that read the workflows, convert a 1.x settings file, or compare the YAML a model reads.
+    # Tests that read the workflows or compare the YAML a model reads.
     "pyyaml>=6.0",
 ]
 
@@ -92,7 +85,6 @@ src = ["."]
 select = ["E", "F", "W", "B", "I", "UP", "N", "S", "A", "RUF013"]
 ignore = [
     "N805",   # pydantic validator first-arg naming
-    "A004",   # ExceptionGroup stdlib shadowing (compat shim)
     "UP035",  # typing-module imports are left as written
     "UP006",  # typing-module generics are left as written
     "UP007",  # Optional/Union annotations are left as written
