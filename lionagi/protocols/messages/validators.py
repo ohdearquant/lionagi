@@ -4,7 +4,7 @@
 """Image URL validation for the message layer."""
 
 import socket
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 from lionagi.ln._ssrf import judged
 
@@ -43,6 +43,8 @@ def validate_image_url(url: str) -> None:
 
     try:
         parsed = urlparse(url)
+        # as a browser reads it: %31 is 1, a fullwidth digit or letter is the plain one, 。 is a dot
+        host = unquote(parsed.hostname or "").encode("idna").decode().lower()
     except Exception as e:
         raise ValueError(f"Malformed image URL '{url}': {e}") from e
 
@@ -54,10 +56,10 @@ def validate_image_url(url: str) -> None:
             f"security risks (local file access, XSS, DoS)"
         )
 
-    if not parsed.hostname:
+    if not host:
         raise ValueError(f"Image URL missing domain: {url}")
 
-    if _is_local(parsed.hostname):
+    if _is_local(host):
         raise ValueError(
             f"Image URL host {parsed.hostname!r} is not allowed: it is a private, loopback, or "
             f"link-local address (SSRF risk).\nRejected URL: {url}"

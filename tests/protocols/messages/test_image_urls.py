@@ -37,6 +37,14 @@ def _sent(url: str, detail: str = "auto") -> list[dict]:
         ("http://[::ffff:10.0.0.1]/image.png", "SSRF"),
         ("http://LOCALHOST:8000/image.png", "SSRF"),
         ("http://app.localhost/image.png", "SSRF"),
+        ("http://１２７.0.0.1/image.png", "SSRF"),
+        ("http://127。0。0。1/image.png", "SSRF"),
+        ("http://ｌｏｃａｌｈｏｓｔ/image.png", "SSRF"),
+        ("http://local\u00adhost/image.png", "SSRF"),
+        ("http://%31%32%37.0.0.1/image.png", "SSRF"),
+        ("http://%6cocalhost/image.png", "SSRF"),
+        ("http://[fe80::1%25eth0]/image.png", "SSRF"),
+        ("http://a..example.com/image.png", "Malformed"),
         ("http://:80/image.png", "missing domain"),
     ],
 )
@@ -61,6 +69,8 @@ def test_a_data_url_is_not_taken_where_a_web_address_is_asked():
     [
         ("https://example.com/photo.jpg", None),
         ("http://example.com/photo.png", None),
+        ("https://münchen.de/photo.png", None),
+        ("https://my_bucket.example.com/photo.png", None),
         ("https://8.8.8.8/photo.png", None),
         ("https://[2606:4700::1111]/photo.png", None),
         ("data:image/png;base64,iVBORw0KGgo=", None),
