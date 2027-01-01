@@ -12,13 +12,19 @@ from lionagi._errors import ConfigurationError
 from lionagi.conversation._models import named
 from lionagi.ln import is_pydantic_model_class
 
-from ._answering import Calls
-from ._asking import ask, form_of, request_of, turn, unparsed
-from ._forms import acted_class, declared, filled, form_class, request_class, response_class
-from ._guards import refuse_operable, refuse_removed, refuse_schema
-from ._matching import matching
+from ._asking import Calls, ask, no_answer, request_of, turn
+from ._forms import (
+    acted_class,
+    declared,
+    filled,
+    form_class,
+    form_of,
+    matching,
+    request_class,
+    response_class,
+)
+from ._guards import refuse_form, refuse_removed
 from .act import CALL_PARAMS, act
-from .types import ExtractionError, HandleValidation, SchemaRejectedError, UnparsedResponse
 
 if TYPE_CHECKING:
     from pydantic import JsonValue
@@ -29,6 +35,8 @@ if TYPE_CHECKING:
     from lionagi.protocols.action.tool import ToolRef
     from lionagi.protocols.generic import ID
     from lionagi.protocols.messages import Instruction, SenderRecipient
+
+    from .types import HandleValidation
 
 __all__ = ("operate",)
 
@@ -65,9 +73,7 @@ async def operate(
     """`Branch.operate`. `options` are those of the requests."""
     options = dict(options or {})
     refuse_removed("operate", options)
-    refuse_operable(response_format)
-    if not skip_validation:  # else nobody reads the keys
-        refuse_schema(response_format)
+    refuse_form(response_format, read=not skip_validation)
     model = named(chat_model, made=True) or branch.chat_model
     parser = named(parse_model, made=True) or model
     if (
@@ -149,8 +155,7 @@ async def operate(
     )
     if answer.why:
         wanted = response_format if made is not None else kind or form
-        text = unparsed(answer.text, answer.why, answer.unfit, wanted)
-        return _no_answer(text, wanted, handle_validation)
+        return no_answer(answer.text, answer.why, answer.unfit, wanted, handle_validation)
     if made is not None:
         return made(answer.value)
     if form is None and not answer.calls:
@@ -209,21 +214,3 @@ async def _acted(
         offered=frozenset(calls.tools),
     )
     return [one for one in made if one is not None]
-
-
-def _no_answer(
-    text: UnparsedResponse, wanted: Any, handle_validation: HandleValidation
-) -> UnparsedResponse | None:
-    """What the program gets, or the error it is raised, when `text` holds no answer in the form it asked for."""
-    if handle_validation == "return_none":
-        return None
-    if handle_validation != "raise":
-        return text
-    name = getattr(wanted, "__name__", repr(wanted))
-    received = f"Received (truncated): {text[:200]!r}."
-    if text.failure_kind == "validation":  # the JSON is whole, so it is not the provider's doing
-        raise SchemaRejectedError(
-            f"Model response parsed as JSON but did not satisfy '{name}': {text.validation_error}. {received}",
-            validation_error=text.validation_error,
-        )
-    raise ExtractionError(f"Failed to parse LLM response into '{name}': {text.reason}. {received}")

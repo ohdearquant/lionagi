@@ -1,4 +1,4 @@
-"""Reading what `to_dict` wrote, by this version or by lionagi 1.x (ADR-0158 D8).
+"""A copy of a Branch, and reading what `to_dict` wrote, by this version or by lionagi 1.x (ADR-0158 D8).
 
 Stored data is trusted, but it may hold a password, so what does not fit is refused by the names of its
 fields and never with a value.
@@ -7,13 +7,16 @@ fields and never with a value.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from pydantic import ValidationError
 
-from lionagi.protocols.generic import Element
+from lionagi.protocols.generic import ID, Element
 
-__all__ = ("made", "stored")
+if TYPE_CHECKING:
+    from .branch import Branch
+
+__all__ = ("cloned", "made", "stored")
 
 T = TypeVar("T", bound=Element)
 
@@ -53,3 +56,45 @@ def made(cls: type[T], known: Mapping[str, Any], *beside: str) -> T:
         f"The stored {cls.__name__.lower()} does not validate ({'; '.join(problems)}). Its values are "
         "left out of this message."
     )
+
+
+def cloned(branch: Branch, sender: Any = None) -> Branch:
+    """A Branch with a copy of the messages, the same tools, models and hooks, and no run or name of the other.
+
+    The copies have ids of their own, so what names a message by its id, in the messages or in the metadata,
+    is written again to name the copy.
+    """
+    from .branch import Branch
+
+    if sender is not None:
+        if not ID.is_id(sender):
+            raise ValueError(f"Cannot clone Branch: '{sender}' is not a valid sender ID.")
+        sender = ID.get_id(sender)
+    copies = [message.clone() for message in branch.messages]
+    ids = {message.metadata["clone_from"]: str(message.id) for message in copies}
+    one = Branch(user=branch.user, messages=copies, metadata={"clone_from": branch})
+    one._models = branch._models.copy()
+    one._privileges = branch._privileges
+    one._shared = branch._shared  # its Session's hooks, also while the copy is in no Session
+    one._model_befores = branch._model_befores.copy()
+    if (actor := branch._actor) is not None and (actor.befores or actor.afters):
+        # what refuses a call on the Branch refuses it on a copy, and a flow runs operations on copies
+        one.actor.befores.extend(actor.befores)
+        one.actor.afters.extend(actor.afters)
+    if tools := list(branch.tools.values()):
+        one.register_tools(tools)
+
+    for message in one.messages:
+        message.sender = sender or branch.id
+        message.recipient = one.id
+        content: Any = message.content
+        if (linked := ids.get(str(getattr(content, "action_request_id", None)))) is not None:
+            content.action_request_id = linked
+        if (linked := ids.get(str(getattr(content, "action_response_id", None)))) is not None:
+            content.action_response_id = linked
+
+    if (view := branch.metadata.get("current_progression")) is not None:
+        one.metadata["current_progression"] = [
+            ID.get_id(ids[str(uid)]) for uid in view if str(uid) in ids
+        ]
+    return one

@@ -31,13 +31,11 @@ from lionagi.conversation._chat import (
     opening,
     over_tokens,
 )
-from lionagi.conversation._control import LoopBreak, LoopDirective
 from lionagi.conversation._messages import _instruction_of
 from lionagi.conversation._models import named
-from lionagi.conversation._notices import Notices
-from lionagi.conversation._operation import Feed, given
+from lionagi.conversation._operation import Feed, LoopBreak, LoopDirective, given
 from lionagi.conversation._tools import _why
-from lionagi.conversation._turns import ToolCall, Turn, called, over, tell, turn_of
+from lionagi.conversation._turns import Notices, ToolCall, Turn, called, over, tell, turn_of
 from lionagi.conversation.model import iModel
 from lionagi.protocols.messages import ActionRequest
 from lionagi.runtime import lndl
@@ -53,7 +51,7 @@ from lionagi.runtime.actor import (
     Success,
 )
 
-from ._guards import refuse_operable, refuse_removed
+from ._guards import refuse_form, refuse_removed
 from .act import _act, _cut_off, _refused
 
 if TYPE_CHECKING:
@@ -118,7 +116,7 @@ def run(
     asked. CANCEL ends the run there as closing it does, and BREAK raises `LoopBreak`."""
     options = dict(options or {})
     refuse_removed("run", options)
-    refuse_operable(response_format)
+    refuse_form(response_format, read=False)
     feed, offered = Feed(), _offered(branch, tools)
     model = branch.chat_model if chat_model is None else named(chat_model, made=True)
     if offered and max_turns is not None and getattr(model, "is_cli", False):

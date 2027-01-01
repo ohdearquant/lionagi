@@ -44,7 +44,11 @@ traces back to. One that `when` skipped has no response.
 The reasons in `dropped_spawns` are `builder_error`, `null_child`, `duplicate`, `max_spawn_exceeded`, `inherit_context`,
 `depends_on` and `branch`.
 
-**`_forms.py`** — the class an answer is read into: `request_class` is what a
+**`_asking.py`** — what the operations share: `turn` is one turn of a model, `ask` is an answer in a form, as one
+run, and `parsed` reads a text that is there already. `no_answer` decides what a program gets when there is none.
+
+**`_forms.py`** — the form of an answer. Its second half reads a text into one: `reader` for a turn of a run, `in_form` for
+a text. Its first half makes the class an answer is read into: `request_class` is what a
 model is asked for, `response_class` adds what is filled in afterwards. The same
 form with the same added fields gives the same class, so never mutate one. The
 key holds the classes themselves, so two of one name and shape stay apart, and an

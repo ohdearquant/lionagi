@@ -9,7 +9,7 @@ import sys
 import pytest
 from pydantic import BaseModel, create_model
 
-from lionagi.operations._matching import _same_words
+from lionagi.operations._forms import _same_words
 from lionagi.operations.types import ExtractionError
 from lionagi.testing import TestBranch
 

@@ -49,8 +49,8 @@ from lionagi.runtime.runstore import InMemoryRunStore, StoreError
 
 from . import _turns
 from ._compile import Compiled, compile_chat
-from ._notices import Notices
 from ._slots import Slots
+from ._turns import Notices
 from .model import iModel
 
 if TYPE_CHECKING:

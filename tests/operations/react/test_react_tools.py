@@ -98,7 +98,7 @@ async def test_a_round_that_asks_for_nothing_runs_nothing():
 
 async def test_a_call_that_came_to_nothing_is_left_out_of_the_results():
     branch = tool_branch([{"action_requests": [asks("multiply", a=6, b=7)]}], [multiply], "Done")
-    with patch("lionagi.operations._answering._act", new=AsyncMock(return_value=None)) as act:
+    with patch("lionagi.operations._asking._act", new=AsyncMock(return_value=None)) as act:
         analysis, final = await branch.ReAct(
             instruction="Go", tools=True, max_extensions=0, return_analysis=True
         )

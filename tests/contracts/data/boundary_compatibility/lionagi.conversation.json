@@ -9,26 +9,17 @@
       "from typing import TYPE_CHECKING",
       "from lionagi.ln._lazy_init import lazy_import",
       "__all__ = (\n    \"Branch\",\n    \"LoopBreak\",\n    \"LoopControl\",\n    \"LoopDirective\",\n    \"MCPTools\",\n    \"Session\",\n    \"ToolCall\",\n    \"Turn\",\n    \"iModel\",\n    \"load_mcp_tools\",\n)",
-      "_LAZY_MAP = {\n    \"Branch\": (\"branch\", None),\n    \"LoopBreak\": (\"_control\", None),\n    \"LoopControl\": (\"_control\", None),\n    \"LoopDirective\": (\"_control\", None),\n    \"MCPTools\": (\"_mcp\", None),\n    \"Session\": (\"session\", None),\n    \"ToolCall\": (\"_turns\", None),\n    \"Turn\": (\"_turns\", None),\n    \"iModel\": (\"model\", None),\n    \"load_mcp_tools\": (\"_mcp\", None),\n}",
+      "_LAZY_MAP = {\n    \"Branch\": (\"branch\", None),\n    \"LoopBreak\": (\"_operation\", None),\n    \"LoopControl\": (\"_operation\", None),\n    \"LoopDirective\": (\"_operation\", None),\n    \"MCPTools\": (\"_mcp\", None),\n    \"Session\": (\"session\", None),\n    \"ToolCall\": (\"_turns\", None),\n    \"Turn\": (\"_turns\", None),\n    \"iModel\": (\"model\", None),\n    \"load_mcp_tools\": (\"_mcp\", None),\n}",
       "def __getattr__(name: str) -> object:\n    return lazy_import(name, _LAZY_MAP, __name__, globals())"
     ],
     "lionagi/conversation/_budget.py": [
       "__all__ = (\"TokenBudget\", \"context_window\", \"token_budget\")"
     ],
-    "lionagi/conversation/_calling.py": [
-      "__all__ = (\"FunctionCalling\",)"
-    ],
     "lionagi/conversation/_chat.py": [
       "__all__ = (\n    \"Admission\",\n    \"BeforeModelFn\",\n    \"Held\",\n    \"Watched\",\n    \"actor_of\",\n    \"admitted\",\n    \"answer_of\",\n    \"backend_of\",\n    \"chat\",\n    \"entered\",\n    \"failed\",\n    \"held\",\n    \"inside\",\n    \"joined\",\n    \"lent\",\n    \"opening\",\n    \"store_of\",\n    \"working\",\n)"
     ],
-    "lionagi/conversation/_clone.py": [
-      "__all__ = (\"cloned\",)"
-    ],
     "lionagi/conversation/_compile.py": [
       "__all__ = (\"Compiled\", \"Turn\", \"compile_chat\")"
-    ],
-    "lionagi/conversation/_control.py": [
-      "__all__ = (\"LoopBreak\", \"LoopControl\", \"LoopDirective\")"
     ],
     "lionagi/conversation/_mcp.py": [
       "__all__ = (\"MCPTools\", \"load_mcp_tools\")"
@@ -39,23 +30,20 @@
     "lionagi/conversation/_models.py": [
       "__all__ = (\"Models\", \"named\")"
     ],
-    "lionagi/conversation/_notices.py": [
-      "__all__ = (\"Notices\",)"
-    ],
     "lionagi/conversation/_operation.py": [
-      "__all__ = (\"Feed\", \"given\", \"named_operation\", \"operation\", \"streamed\")"
+      "__all__ = (\n    \"Feed\",\n    \"LoopBreak\",\n    \"LoopControl\",\n    \"LoopDirective\",\n    \"given\",\n    \"named_operation\",\n    \"operation\",\n    \"streamed\",\n)"
     ],
     "lionagi/conversation/_saved.py": [
-      "__all__ = (\"made\", \"stored\")"
+      "__all__ = (\"cloned\", \"made\", \"stored\")"
     ],
     "lionagi/conversation/_slots.py": [
       "__all__ = (\"Slots\",)"
     ],
     "lionagi/conversation/_tools.py": [
-      "__all__ = (\"Tools\",)"
+      "__all__ = (\"FunctionCalling\", \"Tools\")"
     ],
     "lionagi/conversation/_turns.py": [
-      "__all__ = (\n    \"ToolCall\",\n    \"Turn\",\n    \"answered\",\n    \"asked\",\n    \"called\",\n    \"over\",\n    \"requested\",\n    \"tell\",\n    \"turn_of\",\n    \"words\",\n)"
+      "__all__ = (\n    \"Notices\",\n    \"ToolCall\",\n    \"Turn\",\n    \"answered\",\n    \"asked\",\n    \"called\",\n    \"over\",\n    \"requested\",\n    \"tell\",\n    \"turn_of\",\n    \"words\",\n)"
     ],
     "lionagi/conversation/branch.py": [
       "__all__ = (\"Branch\", \"run_store\")"
@@ -72,10 +60,6 @@
       "TokenBudget",
       "context_window",
       "token_budget"
-    ],
-    "lionagi/conversation/_calling.py": [
-      "FunctionCalling",
-      "RevalidationDeniedError"
     ],
     "lionagi/conversation/_chat.py": [
       "Admission",
@@ -98,18 +82,10 @@
       "store_of",
       "working"
     ],
-    "lionagi/conversation/_clone.py": [
-      "cloned"
-    ],
     "lionagi/conversation/_compile.py": [
       "Compiled",
       "Turn",
       "compile_chat"
-    ],
-    "lionagi/conversation/_control.py": [
-      "LoopBreak",
-      "LoopControl",
-      "LoopDirective"
     ],
     "lionagi/conversation/_mcp.py": [
       "MCPTools",
@@ -123,17 +99,18 @@
       "Models",
       "named"
     ],
-    "lionagi/conversation/_notices.py": [
-      "Notices"
-    ],
     "lionagi/conversation/_operation.py": [
       "Feed",
+      "LoopBreak",
+      "LoopControl",
+      "LoopDirective",
       "given",
       "named_operation",
       "operation",
       "streamed"
     ],
     "lionagi/conversation/_saved.py": [
+      "cloned",
       "made",
       "stored"
     ],
@@ -141,9 +118,12 @@
       "Slots"
     ],
     "lionagi/conversation/_tools.py": [
+      "FunctionCalling",
+      "RevalidationDeniedError",
       "Tools"
     ],
     "lionagi/conversation/_turns.py": [
+      "Notices",
       "ToolCall",
       "Turn",
       "answered",

@@ -8,8 +8,8 @@ from typing import TYPE_CHECKING
 from lionagi.ln._lazy_init import lazy_import
 
 if TYPE_CHECKING:
-    from ._control import LoopBreak, LoopControl, LoopDirective
     from ._mcp import MCPTools, load_mcp_tools
+    from ._operation import LoopBreak, LoopControl, LoopDirective
     from ._turns import ToolCall, Turn
     from .branch import Branch
     from .model import iModel
@@ -30,9 +30,9 @@ __all__ = (
 
 _LAZY_MAP = {
     "Branch": ("branch", None),
-    "LoopBreak": ("_control", None),
-    "LoopControl": ("_control", None),
-    "LoopDirective": ("_control", None),
+    "LoopBreak": ("_operation", None),
+    "LoopControl": ("_operation", None),
+    "LoopDirective": ("_operation", None),
     "MCPTools": ("_mcp", None),
     "Session": ("session", None),
     "ToolCall": ("_turns", None),

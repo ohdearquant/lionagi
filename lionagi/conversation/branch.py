@@ -33,7 +33,7 @@ from lionagi.protocols.messages import (
 
 from ._messages import Messages, _instruction_of, _system_of
 from ._models import Models, named
-from ._saved import made, stored
+from ._saved import cloned, made, stored
 from ._slots import Slots
 
 if TYPE_CHECKING:
@@ -52,8 +52,8 @@ if TYPE_CHECKING:
 
     from ._budget import TokenBudget
     from ._chat import Admission, BeforeModelFn, Held
-    from ._control import LoopControl, LoopDirective
     from ._models import Model
+    from ._operation import LoopControl, LoopDirective
     from ._tools import Tools
     from ._turns import Turn
     from .model import iModel
@@ -368,7 +368,7 @@ class Branch(Element):
     def control(self, directive: LoopDirective | str, *, reason: str | None = None) -> None:
         """Leaves a directive for the operation that is running, in the place of an earlier one: `"cancel"`,
         `"break"` or `"continue"`, or the `LoopDirective` of that name."""
-        from ._control import LoopControl, LoopDirective
+        from ._operation import LoopControl, LoopDirective
 
         self._loop_control = LoopControl(LoopDirective(directive), reason)
 
@@ -383,8 +383,6 @@ class Branch(Element):
         """A Branch with a copy of the messages and with the same tools and models. The copies are from
         `sender`, or from this Branch, which `metadata["clone_from"]` of the clone is. It has a record of its
         own."""
-        from ._clone import cloned
-
         return cloned(self, sender)
 
     def to_df(self, *, progression: Iterable[UUID | str] | None = None) -> DataFrame:
@@ -579,11 +577,11 @@ class Branch(Element):
         is shown inside the first instruction of a conversation, so one that has `plain_content` is sent without
         it. What a context provider adds is put before the plain content.
         """
-        from lionagi.operations._guards import refuse_operable, refuse_removed
+        from lionagi.operations._guards import refuse_form, refuse_removed
 
         from ._chat import admitted, chat
 
-        refuse_operable(response_format)
+        refuse_form(response_format, read=False)
         refuse_removed("chat", kwargs)
         if chat_model is None:
             chat_model = imodel

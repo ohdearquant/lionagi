@@ -29,4 +29,4 @@ def test_no_asyncio_shield():
         for path in ROOT.rglob("*.py")
     }
     found = {name for name, source in sources.items() if _shields(source)}
-    assert found == {"runtime/flow/driver.py"}
+    assert found == {"runtime/flow.py"}

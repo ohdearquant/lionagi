@@ -39,8 +39,8 @@ field's, case and separators aside, is left out, and when it is like one the ans
 again. The model is told each field's
 default as well, so keep a secret out of a default. The default of a `SecretStr` is shown to it masked.
 
-When none of the answers has the form, `communicate` raises a `ValueError` that quotes the last one. They stay on the
-Branch.
+When none of the answers has the form, `communicate` raises a `ValueError` that quotes the last one: the `ParseError` of
+`lionagi.operations.types` that `operate` and `parse` raise too. The answers stay on the Branch.
 
 `images` takes addresses or data URLs of pictures, for a model that reads them.
 
