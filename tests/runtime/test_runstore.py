@@ -71,7 +71,7 @@ def test_a_run_writes_its_rows_and_a_second_run_replays_them(store):
         2,
     )
     assert row["cost"] == pytest.approx(0.002) and row["ended"] is not None
-    assert json.loads(row["trigger"]) == ["mail-1"] and row["continues"] is None
+    assert json.loads(row["trigger"]) == ["mail-1"] and row["replays"] is None
     assert json.loads(row["output"]) == {"done": {"summary": "read", "files": []}}
     rows = asyncio.run(store.messages(run.id))
     assert [r["seq"] for r in rows] == [e.seq for e in run.record]
@@ -85,12 +85,13 @@ def test_a_run_writes_its_rows_and_a_second_run_replays_them(store):
     assert [(c["turn"], c["attempt"], c["status"]) for c in calls] == [(1, 1, "ok"), (2, 1, "ok")]
     assert [c["reply_seq"] for c in calls] == [e.seq for e in run.record if e.kind is Kind.TEXT]
     assert all(c["tokens_in"] == 11 and c["cost"] == 0.001 and c["duration_ms"] >= 0 for c in calls)
-    # a second run continues from the rows alone, and writes only its own entries
+    # a second run goes on from the rows alone, and writes only its own entries
     history = asyncio.run(store.history(run.id))
     assert [(e.kind, e.content) for e in history] == [(e.kind, e.content) for e in run.record]
-    again = a_run(store, history=history, continues=run.id)
+    again = a_run(store, history=history, replays=run.id)
     assert isinstance(again.outcome, Success) and len(again.record) == 2 * len(run.record)
-    assert asyncio.run(store.result(again.id))["continues"] == run.id
+    row = asyncio.run(store.result(again.id))
+    assert (row["replays"], row["replayed"]) == (run.id, len(history))
     own = [e.seq for e in again.record][len(history) :]
     assert [r["seq"] for r in asyncio.run(store.messages(again.id))] == own
     # the chain replays oldest first
@@ -137,7 +138,7 @@ def test_rows_in_a_sqlite_file_outlive_the_store_that_wrote_them(tmp_path):
     with SqliteStore(path) as second:
         history = asyncio.run(second.history(run.id))
         assert [e.content for e in history] == [e.content for e in run.record]
-        again = a_run(second, history=history, continues=run.id)
+        again = a_run(second, history=history, replays=run.id)
         assert isinstance(again.outcome, Success)
 
 
@@ -157,11 +158,12 @@ def test_history_of_a_run_not_held_or_a_chain_that_loops_is_refused(store):
     with pytest.raises(StoreError) as e:
         asyncio.run(store.result("gone"))
     assert e.value.kind == "not_found"
-    # two flows' rows naming each other as what they continue: a chain with no start
-    a, b = fake_run("loop-a"), fake_run("loop-b")
-    asyncio.run(store.open(a, continues="loop-b"))
-    asyncio.run(store.open(b, continues="loop-a"))
-    with pytest.raises(StoreError, match="continues itself") as e:
+    # two rows naming each other as what they replay, which no run writes: a chain with no start
+    for name, other in (("loop-a", "loop-b"), ("loop-b", "loop-a")):
+        asyncio.run(store.open(fake_run(name)))
+        cols = {"replays": other, "replayed": 1}
+        asyncio.run(store._tx(lambda t, name=name, cols=cols: t.set_run(name, cols), write=True))
+    with pytest.raises(StoreError, match="replays itself") as e:
         asyncio.run(store.history("loop-a"))
     assert e.value.kind == "invalid"
 

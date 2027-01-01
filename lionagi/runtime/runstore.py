@@ -101,7 +101,6 @@ class RunStore(Protocol):
         run: Run,
         *,
         trigger: list[str] | None = None,
-        continues: str | None = None,
         step: dict[str, Any] | None = None,
     ) -> None: ...
 
@@ -255,15 +254,9 @@ def _held_run(t: _Rows, run_id: str) -> dict:
 
 def _holds(t: _Rows, run_id: str) -> int:
     """How many entries a run's history has: up to the last it wrote or, with none of its own, what it
-    opened with, all of the run it continues or what it replays."""
-    named = set()
-    while (last := t.last_seq(run_id)) is None:
-        held = _held_run(t, run_id)
-        if held["continues"] is None or run_id in named:  # met twice: `history` refuses that chain
-            return held["replayed"] or 0
-        named.add(run_id)
-        run_id = held["continues"]
-    return last + 1
+    replays."""
+    last = t.last_seq(run_id)
+    return last + 1 if last is not None else _held_run(t, run_id)["replayed"] or 0
 
 
 def _entry_at(t: _Rows, run_id: str, seq: int) -> dict | None:
@@ -272,8 +265,7 @@ def _entry_at(t: _Rows, run_id: str, seq: int) -> dict | None:
     named = set()
     while (row := t.message(run_id, seq)) is None and run_id not in named:
         named.add(run_id)
-        held = _held_run(t, run_id)
-        run_id = held["continues"] or held["replays"] or run_id
+        run_id = _held_run(t, run_id)["replays"] or run_id
     return row
 
 
@@ -326,12 +318,10 @@ class _TableStore:
         run: Run,
         *,
         trigger: list[str] | None = None,
-        continues: str | None = None,
         step: dict[str, Any] | None = None,
     ) -> None:
-        """The run's row, naming what started it. A run that continues another writes none of the history
-        it replays: those entries are rows of the run it continues. A run that is a step of a flow
-        writes its step row with its own, in one write."""
+        """The run's row, naming what started it. A run that is a step of a flow writes its step row
+        with its own, in one write."""
         row = {
             "id": run.id,
             "session_id": run.id,
@@ -339,7 +329,6 @@ class _TableStore:
             "profile": run.profile.name,
             "bounds": json.dumps(run.bounds),
             "trigger": json.dumps(trigger) if trigger is not None else None,
-            "continues": continues,
         }
         step_row = None
         if step is not None:
@@ -491,10 +480,9 @@ class _TableStore:
         await self._tx(lambda t: _close_run(t, run.id, closing, now), write=True)
 
     async def history(self, run_id: str) -> tuple[Entry, ...]:
-        """Every entry of `run_id`'s record, in seq order, which is what a run that continues it replays:
-        its own after those it opened with, read from the run it continues, whole, or from the run it
-        replays, as many as it replays, and so on back. A run of the chain the store does not hold is
-        `not_found`; a chain that comes back to a run is `invalid`."""
+        """Every entry of `run_id`'s record, in seq order: its own after those it opened with, read from
+        the run it replays, as many as it replays, and so on back. A run of the chain the store does not
+        hold is `not_found`; a chain that comes back to a run is `invalid`."""
 
         def read(t: _Rows) -> list[list[dict]]:
             runs: list[list[dict]] = []
@@ -506,14 +494,13 @@ class _TableStore:
             while at is not None:
                 if at in named:
                     raise StoreError(
-                        f"run {at} continues itself through {' <- '.join(named)}", "invalid"
+                        f"run {at} replays itself through {' <- '.join(named)}", "invalid"
                     )
                 named[at] = None
                 held = _held_run(t, at)
                 runs.append(t.messages(at, below))
-                at = held["continues"]
-                if held["replays"] is not None:
-                    at, replayed = held["replays"], held["replayed"]
+                at, replayed = held["replays"], held["replayed"]
+                if at is not None:
                     below = replayed if below is None else min(below, replayed)
             return runs
 
@@ -537,7 +524,6 @@ class _TableStore:
             "profile": f"flow:{name}",
             "bounds": None,
             "trigger": json.dumps(trigger) if trigger is not None else None,
-            "continues": None,
         }
         now = _now()
         await self._tx(lambda t: _open_run(t, row, None, now), write=True)
@@ -703,7 +689,7 @@ class InMemoryRunStore(_TableStore):
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (
     id TEXT PRIMARY KEY, session_id TEXT NOT NULL, actor TEXT, profile TEXT NOT NULL, bounds TEXT,
-    trigger TEXT, continues TEXT, replays TEXT, replayed INTEGER, outcome TEXT, error TEXT, cost REAL,
+    trigger TEXT, replays TEXT, replayed INTEGER, outcome TEXT, error TEXT, cost REAL,
     turns INTEGER, output TEXT, started INTEGER NOT NULL, ended INTEGER
 );
 CREATE TABLE IF NOT EXISTS messages (

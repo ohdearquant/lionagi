@@ -443,8 +443,7 @@ class Prepared:
         default_factory=dict
     )  # what the inputs' entries carry beside their text
     # the first `replayed` entries of `history` are the ones run `replays` of the same store opens with, so
-    # the store reads them there and writes only what follows (ADR-0158 D5). It says where rows are, not
-    # that this run resumes that one: `RunRequest.continues` says that
+    # the store reads them there and writes only what follows (ADR-0158 D5)
     replays: str | None = None
     replayed: int = 0
 
@@ -494,12 +493,16 @@ class RunRequest:
     # a resumed conversation: entries of an earlier run, replayed onto this run's record before its
     # inputs, their aliases and values in reach again (a pointer to an old result or value resolves)
     history: tuple[Entry, ...] = ()
+    # the run of the same store that holds those entries, and how many of them, from the first, are its
+    # own: all when left out. The store reads them there and writes only what follows. A history with no
+    # entry, that of a run which ended before it wrote one, leaves nothing to refer to
+    replays: str | None = None
+    replayed: int | None = None
     # in place of `inputs` and `history`: called once, after the run's row is written, so a conversation
     # that cannot be compiled ends this run and is on its row (ADR-0158 D4)
     prepare: Callable[[Run], Awaitable[Prepared] | Prepared] | None = None
-    # for the store (ADR-0147 D2): what started this run, by id, and the run it resumes by replay
+    # for the store (ADR-0147 D2): what started this run, by id
     trigger: tuple[str, ...] = ()
-    continues: str | None = None
     # for the store too: this run as one step of a flow's run (ADR-0156 D5), its row written with the
     # run's own: `flow_run_id`, `idx`, `name` and `inputs_from`, the steps its text read
     step: dict[str, Any] | None = None
@@ -1068,7 +1071,7 @@ class Actor:
                 f"`answer` ends a run with its model's text: profile {profile.name!r} is "
                 f"{profile.language}, and it takes core, with no `emits`, `accept`, `read` or `wait`"
             )
-        if request.prepare is not None and (request.inputs or request.history):
+        if request.prepare is not None and (request.inputs or request.history or request.replays):
             raise ValueError(
                 "a request with `prepare` takes its inputs and its history from it, and names none itself"
             )
@@ -1076,7 +1079,18 @@ class Actor:
         run.plan = getattr(backend, "plan", None)
         subset = self.subset(profile)
         if request.prepare is None:
-            self._replay(run, Prepared(history=request.history, inputs=request.inputs))
+            count = request.replayed
+            if count is None:
+                count = len(request.history) if request.replays is not None else 0
+            self._replay(
+                run,
+                Prepared(
+                    history=request.history,
+                    inputs=request.inputs,
+                    replays=request.replays if request.history else None,
+                    replayed=count,
+                ),
+            )
         await self._open(run)  # live from here: a history that does not replay leaves no run behind
         call, warned = None, False
         try:
@@ -1491,7 +1505,6 @@ class Actor:
                 self.store.open(
                     run,
                     trigger=list(request.trigger) or None,
-                    continues=request.continues,
                     step=request.step,
                 )
             )
@@ -1586,16 +1599,10 @@ class Actor:
                 )
         if given.replays is None and given.replayed:
             raise ValueError(f"{given.replayed} entries are replayed from a run that is not named")
-        if given.replays is not None:
-            if run.request.continues is not None:
-                raise ValueError(
-                    f"a run continues another ({run.request.continues}) or replays the entries of one "
-                    f"({given.replays}), never both"
-                )
-            if not 0 < given.replayed <= count:
-                raise ValueError(
-                    f"{given.replayed} entries replayed from run {given.replays}, of a history of {count}"
-                )
+        if given.replays is not None and not 0 < given.replayed <= count:
+            raise ValueError(
+                f"{given.replayed} entries replayed from run {given.replays}, of a history of {count}"
+            )
         for e in given.history:
             replayed = e if made else dataclasses.replace(e, meta=dict(e.meta))
             run.record.keep(replayed)
@@ -1629,8 +1636,7 @@ class Actor:
         for text in given.inputs:
             run.record.append(Kind.INPUT, text, **given.meta)
         run.carried, run.replays, run.replayed = count, given.replays, given.replayed
-        # rows already: all of the run this one continues, or what it replays of another
-        run.store_flushed = count if run.request.continues is not None else given.replayed
+        run.store_flushed = given.replayed  # rows already, of the run it replays
 
     async def _tell(self, run: Run) -> None:
         """The turn's notification, onto the record with what the view and a replay read off it."""

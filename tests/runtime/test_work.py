@@ -330,7 +330,7 @@ def test_an_answer_another_actor_still_owes_is_not_waited_for(error):
     ("said", "named"),
     [
         ({"max_turns": 3}, "max_turns"),
-        ({"wait": lambda run: False, "continues": "r"}, "wait, continues"),
+        ({"wait": lambda run: False, "replays": "r"}, "wait, replays"),
         ({"prepare": lambda run: None}, "prepare"),
         ({"extend": lambda *a: False}, "extend"),
     ],
