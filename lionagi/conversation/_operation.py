@@ -1,4 +1,5 @@
-"""One operation of a Branch, as one run that the program drives (ADR-0159 D2)."""
+"""One operation of a Branch, as one run that the program drives (ADR-0159 D2), and what a program tells one that is
+running (`Branch.control`)."""
 
 from __future__ import annotations
 
@@ -6,8 +7,10 @@ import asyncio
 import re
 from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine
 from contextlib import aclosing, nullcontext
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from lionagi.ln.types import Enum
 from lionagi.runtime.actor import Profile, RunRequest
 
 from ._chat import Admission, actor_of, admitted, inside, lent, working
@@ -16,7 +19,16 @@ from ._turns import over, words
 if TYPE_CHECKING:
     from .branch import Branch
 
-__all__ = ("Feed", "given", "named_operation", "operation", "streamed")
+__all__ = (
+    "Feed",
+    "LoopBreak",
+    "LoopControl",
+    "LoopDirective",
+    "given",
+    "named_operation",
+    "operation",
+    "streamed",
+)
 
 _END = object()
 _UNFIT = re.compile(r"[^A-Za-z0-9_.-]|\.(?=\.)")  # for a profile's name
@@ -55,6 +67,26 @@ def named_operation(
 ) -> Coroutine[Any, Any, Any]:
     """`operation` under a name a program chose."""
     return operation(branch, _UNFIT.sub("_", name), asked, call)
+
+
+class LoopDirective(Enum):
+    CONTINUE = "continue"
+    CANCEL = "cancel"
+    BREAK = "break"
+
+
+@dataclass(frozen=True, slots=True)
+class LoopControl:
+    directive: LoopDirective
+    reason: str | None = None
+
+
+class LoopBreak(Exception):  # noqa: N818
+    """Raised out of `Branch.run` when a program told it to stop with `LoopDirective.BREAK`."""
+
+    def __init__(self, reason: str | None = None) -> None:
+        super().__init__(reason or "the run was told to stop")
+        self.reason = reason
 
 
 class Feed:

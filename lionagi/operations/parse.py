@@ -5,9 +5,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Literal
 
-from ._asking import parsed, unparsed
-from ._guards import refuse_operable, refuse_schema
-from ._matching import matching
+from ._asking import no_answer, parsed
+from ._forms import matching
+from ._guards import refuse_form
 from .types import (
     ExtractionError,
     HandleValidation,
@@ -47,9 +47,9 @@ async def parse(
 ) -> Any:
     """`Branch.parse`. When the text has no answer in the form, `handle_validation` decides: the error, None, or the
     text as an `UnparsedResponse` with the last reason, and pydantic's error if there was one."""
-    refuse_operable(response_format)  # before the `or`: an empty one is false
+    refuse_form(response_format)  # before the `or`: an empty one is false
     wanted = response_format or request_type
-    refuse_schema(wanted)
+    refuse_form(wanted)
     value, why, unfit = await parsed(
         branch,
         text,
@@ -66,11 +66,4 @@ async def parse(
         model=branch.parse_model,
         turns=(3 if max_retries is None else max_retries) + 1,
     )
-    if not why:
-        return value
-    if handle_validation == "return_none":
-        return None
-    if handle_validation == "raise":
-        made = ExtractionError if unfit is None else SchemaRejectedError
-        raise made(f"Failed to parse response: {why}", validation_error=unfit)
-    return unparsed(text, why, unfit, wanted)
+    return no_answer(text, why, unfit, wanted, handle_validation) if why else value

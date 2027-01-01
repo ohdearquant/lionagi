@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-__all__ = ("refuse_operable", "refuse_removed", "refuse_schema")
+__all__ = ("refuse_form", "refuse_removed")
 
 _STORED = "the Branch's store keeps the record of every call"
 _FORM = "name the form as response_format"
@@ -50,16 +50,6 @@ def refuse_removed(where: str, options: dict[str, Any], **more: str) -> None:
             raise TypeError(f"{where}() no longer accepts {name!r}: {why}")
 
 
-def refuse_operable(form: object) -> None:
-    """An `Operable` is the commands of an actor. 1.x took one of its own as a form and gave back the text."""
-    from lionagi.runtime import Operable
-
-    if isinstance(form, Operable):
-        raise TypeError(
-            "response_format takes a pydantic class or a dict, and an Operable is the commands of an actor"
-        )
-
-
 # what a JSON schema of an object or a list says beside its `type`, never as a text
 _KEYWORDS = (
     *("properties", "required", "additionalProperties", "patternProperties", "propertyNames"),
@@ -86,10 +76,17 @@ def _is_schema(form: dict[Any, Any]) -> bool:
     )
 
 
-def refuse_schema(form: object) -> None:
-    """The keys of a dict are those of the answer, so one that is a JSON schema asks for an answer with a `type` and
-    `properties`."""
-    if isinstance(form, dict) and _is_schema(form):
+def refuse_form(form: object, *, read: bool = True) -> None:
+    """Raises for a `response_format` that is no form. An `Operable` is the commands of an actor: 1.x took one of its own
+    and gave back the text. The keys of a dict are those of the answer, so one that is a JSON schema asks for an answer
+    with a `type` and `properties`, which is wrong when somebody will `read` it."""
+    from lionagi.runtime import Operable
+
+    if isinstance(form, Operable):
+        raise TypeError(
+            "response_format takes a pydantic class or a dict, and an Operable is the commands of an actor"
+        )
+    if read and isinstance(form, dict) and _is_schema(form):
         raise TypeError(
             "response_format is a JSON schema, and a dict names the keys of the answer. Give a pydantic class, or "
             "a dict such as {'title': 'the title of the page'}"

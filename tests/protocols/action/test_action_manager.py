@@ -6,7 +6,7 @@ import asyncio
 import pytest
 
 from lionagi import Branch
-from lionagi.conversation._calling import FunctionCalling
+from lionagi.conversation._tools import FunctionCalling
 from lionagi.operations.fields import ActionRequestModel
 from lionagi.protocols.action.tool import Tool
 from lionagi.protocols.generic.event import EventStatus

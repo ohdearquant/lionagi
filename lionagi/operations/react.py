@@ -23,8 +23,8 @@ from lionagi.protocols.messages._context import _react_context
 from lionagi.protocols.messages.instruction import Instruction
 
 from ._forms import MayReason
-from ._guards import refuse_operable, refuse_removed, refuse_schema
-from ._unrecorded import unrecorded
+from ._guards import refuse_form, refuse_removed
+from .act import unrecorded
 from .fields import _FORM
 from .operate import operate
 
@@ -233,9 +233,8 @@ async def ReActStream(  # noqa: N802
     refuse_removed("ReAct", options, verbose_action="1.x did not use it")
     of_answer = dict(response_kwargs or {})
     final_format = response_format or of_answer.get("response_format") or Analysis
-    refuse_operable(response_format)  # now, and not when the rounds are over
-    refuse_operable(final_format)
-    refuse_schema(final_format)
+    refuse_form(response_format)  # now, and not when the rounds are over
+    refuse_form(final_format)
     # The first argument of 1.x was one object with the whole task. An instruction is put into more than one prompt here,
     # so a message that is one already is not taken.
     if isinstance(instruction, Instruction) or (

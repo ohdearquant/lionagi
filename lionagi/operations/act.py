@@ -11,9 +11,9 @@ from lionagi._errors import ConfigurationError
 from lionagi.ln import AlcallParams
 from lionagi.protocols.generic.event import EventStatus
 from lionagi.protocols.messages import ActionRequest, ActionResponse
+from lionagi.runtime.runstore import StoreError
 from lionagi.settings import SettingsError
 
-from ._unrecorded import unrecorded
 from .fields import ActionResponseModel
 
 __all__ = ("act",)
@@ -26,6 +26,18 @@ _CUT = "cancelled before it ended, so it may have done its work or a part of it"
 
 if TYPE_CHECKING:
     from lionagi.conversation import Branch
+
+
+def unrecorded(error: BaseException) -> bool:
+    """Whether a call failed because the store of its runs did not take what the call wrote."""
+    return unrecorded_in(error) is not None
+
+
+def unrecorded_in(error: BaseException | None) -> BaseException | None:
+    """The failure of a store of runs that *error* is, or carries beside others inside exception groups."""
+    if isinstance(error, BaseExceptionGroup):
+        return next((e for e in map(unrecorded_in, error.exceptions) if e is not None), None)
+    return error if isinstance(error, StoreError) else None
 
 
 async def _keep(branch: "Branch", *messages: ActionRequest | ActionResponse) -> None:

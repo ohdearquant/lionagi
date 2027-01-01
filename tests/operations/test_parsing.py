@@ -11,7 +11,7 @@ import pytest
 from pydantic import BaseModel, Field
 
 from lionagi import Branch
-from lionagi.operations._matching import in_form
+from lionagi.operations._forms import in_form
 from lionagi.operations.types import ExtractionError, SchemaRejectedError, UnparsedResponse
 
 

@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from lionagi.conversation._calling import FunctionCalling
+from lionagi.conversation._tools import FunctionCalling
 from lionagi.ln import json_dumps
 from lionagi.protocols.action.tool import Tool
 from lionagi.protocols.generic import element

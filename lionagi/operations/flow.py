@@ -32,7 +32,7 @@ from lionagi.protocols.messages import System
 from lionagi.runtime._waits import finished, seen_through
 from lionagi.runtime.actor import ending_of, error_text
 
-from ._unrecorded import unrecorded_in
+from .act import unrecorded_in
 from .node import FlowEvent, Operation
 
 if TYPE_CHECKING:
