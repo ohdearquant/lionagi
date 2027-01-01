@@ -3,7 +3,7 @@
 
 import asyncio
 import logging
-from typing import TYPE_CHECKING, Literal, TypeVar
+from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel
 
@@ -27,15 +27,25 @@ _CUT = "cancelled before it ended, so it may have done its work or a part of it"
 if TYPE_CHECKING:
     from lionagi.conversation import Branch
 
-_M = TypeVar("_M", ActionRequest, ActionResponse)
 
-
-async def _keep(branch: "Branch", message: _M) -> _M:
-    """Store one message on the branch. It gives the loop one turn first, as the locked add of 1.x
+async def _keep(branch: "Branch", *messages: ActionRequest | ActionResponse) -> None:
+    """Stores messages on the branch. It gives the loop one turn before each, as the locked add of 1.x
     did, so the requests and results of calls run together are stored in the order 1.x stored
-    them, and the next request shows them in that order."""
-    await asyncio.sleep(0)
-    return branch.msgs.add(message)
+    them, and the next request shows them in that order. Cancelled meanwhile, it stores what is left first:
+    the call was made."""
+    left = list(messages)
+    try:
+        while left:
+            await asyncio.sleep(0)
+            branch.msgs.add(left.pop(0))
+    except asyncio.CancelledError:
+        for message in left:
+            branch.msgs.add(message)
+        raise
+
+
+def _unkept(branch: "Branch", request: ActionRequest) -> tuple[ActionRequest, ...]:
+    return () if request in branch.msgs else (request,)
 
 
 def _argument_text(arguments: object) -> str:
@@ -63,11 +73,11 @@ async def _not_made(
     return ActionResponseModel(function=name or "", arguments=args, output={"error": error})
 
 
-def _cut_off(branch: "Branch", request: ActionRequest) -> ActionResponse | None:
-    """Records a call that was cancelled after it had begun, so that the model is told of it later. None for one
-    that has its result."""
-    if request.content.action_response_id is not None:
-        return None
+def _cut_off(branch: "Branch", request: ActionRequest) -> ActionResponse:
+    """The result of a call that was cancelled after it had begun. One that has none by now is given an error, so
+    that the model is told of the call later."""
+    if (uid := request.content.action_response_id) is not None:
+        return branch.msgs.get(uid)
     if request not in branch.msgs:
         branch.msgs.add(request)
     given = {"error": _CUT, "function": request.function, "arguments": request.arguments}
@@ -80,16 +90,11 @@ async def _refused(branch: "Branch", name: str | None, args: dict, error: str) -
     request = ActionRequest(
         content={"function": name or "", "arguments": args}, sender=branch.id, recipient=branch.id
     )
-    await _keep(branch, request)
-    return await _keep(
-        branch,
-        ActionResponse.answering(
-            request,
-            {"error": error, "function": name, "arguments": args},
-            sender=branch.id,
-            recipient=branch.id,
-        ),
-    )
+    logger.warning("A call of %r was not made: %s", name, error)
+    given = {"error": error, "function": name, "arguments": args}
+    answer = ActionResponse.answering(request, given, sender=branch.id, recipient=branch.id)
+    await _keep(branch, request, answer)
+    return answer
 
 
 async def _act(
@@ -154,16 +159,13 @@ async def _act(
             failed_request = ActionRequest(
                 content=safe_request, sender=branch.id, recipient=branch.id
             )
-            await _keep(branch, failed_request)
-            await _keep(
-                branch,
-                ActionResponse.answering(
-                    failed_request,
-                    {**safe_request, "error": error},
-                    sender=branch.id,
-                    recipient=branch.id,
-                ),
+            answer = ActionResponse.answering(
+                failed_request,
+                {**safe_request, "error": error},
+                sender=branch.id,
+                recipient=branch.id,
             )
+            await _keep(branch, failed_request, answer)
             if not suppress_errors:
                 raise ValueError(error)
             return ActionResponseModel(
@@ -219,21 +221,17 @@ async def _act(
                     sender=branch.id,
                     recipient=branch.id,
                 )
-            if action_request not in branch.msgs:
-                await _keep(branch, action_request)
-            await _keep(
-                branch,
-                ActionResponse.answering(
-                    action_request,
-                    {
-                        "error": str(e),
-                        "function": _request.get("function"),
-                        "arguments": _request.get("arguments"),
-                    },
-                    sender=branch.id,
-                    recipient=branch.id,
-                ),
+            answer = ActionResponse.answering(
+                action_request,
+                {
+                    "error": str(e),
+                    "function": _request.get("function"),
+                    "arguments": _request.get("arguments"),
+                },
+                sender=branch.id,
+                recipient=branch.id,
             )
+            await _keep(branch, *_unkept(branch, action_request), answer)
 
         if suppress_errors:
             # a tool may well return None, so a call that failed says that it did
@@ -251,10 +249,9 @@ async def _act(
             recipient=func_call.func_tool.id,
         )
 
-    if action_request not in branch.msgs:
-        await _keep(branch, action_request)
     # a call whose output is None still leaves a response, linked to its request
-    await _keep(branch, ActionResponse.answering(action_request, func_call.response))
+    answer = ActionResponse.answering(action_request, func_call.response)
+    await _keep(branch, *_unkept(branch, action_request), answer)
 
     return ActionResponseModel(
         function=action_request.function,

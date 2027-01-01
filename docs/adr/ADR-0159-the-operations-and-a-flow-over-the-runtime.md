@@ -494,13 +494,18 @@ could ask for it again and not know that the first may have gone. In `operate` a
 **What it does now.** A call that had begun when it was cancelled is recorded as any other is, with a request and a result.
 The result is an error that says it was cancelled before it ended and may have done its work or a part of it.
 
-- This holds for the calls a model makes in `run`, `operate` and `ReAct`. `Branch.act` is a call of the program, which knows
-  that it cancelled it, and records nothing, as before.
-- `on_turn` is told of the call with the turn that made it, so a history kept elsewhere has it too.
+- This holds for the calls a model makes as commands in `run`, `operate` and `ReAct`. `Branch.act` is a call of the program, which
+  knows that it cancelled it, and records nothing, as before. The calls an answer of `operate` holds in an `action_requests`
+  field of the program's own form are made by `act` after the answer, and are as that has them.
+- A tool that had ended when the cancel was raised keeps what it came to, its result or its error. One that is not async cannot
+  be cancelled, so it always does. This holds for `Branch.act` too.
+- A call that waits in a `before` hook has begun. It is recorded like the others, and the words "may have" hold for it.
+- `on_turn` is told of the call with the turn that made it, so a history kept elsewhere has it too. What `on_turn` raises while the
+  run is being cancelled is logged, and the cancel goes on.
 - A run that the `time_budget` ends gives the result to its program before it raises. A run whose reader was cancelled has no
   one to give it to.
-- A call that had not begun is not recorded. Nor is one that `call_params` of `operate` gave up on: the model is told of that
-  in the same run.
+- A call that had not begun is not recorded. Nor is one that `call_params` of `operate` gave up on: what they say is then the
+  result of the call, or the error that the operation raises.
 - A tool that ends although an order to stop was left has its own result on the Branch. The run does not give it, since the
   order ends the run before the next message (Amendment 2).
 

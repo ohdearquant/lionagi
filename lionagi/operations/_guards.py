@@ -59,13 +59,34 @@ def refuse_operable(form: object) -> None:
         )
 
 
+# what a JSON schema of an object or a list says beside its `type`, never as a text
+_KEYWORDS = (
+    *("properties", "required", "additionalProperties", "patternProperties", "propertyNames"),
+    *("minProperties", "maxProperties", "items", "prefixItems", "minItems", "maxItems"),
+)
+
+
+def _is_schema(form: dict[Any, Any]) -> bool:
+    if not form.keys().isdisjoint(("$schema", "$ref", "$defs")):
+        return True
+    kind = form.get("type")
+    if kind == "json_schema":  # as a provider's own argument has it
+        return "json_schema" in form
+    if kind in ("object", "array", "json_object") and len(form) == 1:
+        return True
+    if any(isinstance(form.get(word), list) for word in ("allOf", "anyOf", "oneOf")):
+        return True
+    if kind is None:  # the type may be left out
+        return isinstance(form.get("properties"), dict) and isinstance(form.get("required"), list)
+    return kind in ("object", "array") and any(
+        not isinstance(form.get(word, ""), str) for word in _KEYWORDS
+    )
+
+
 def refuse_schema(form: object) -> None:
     """The keys of a dict are those of the answer, so one that is a JSON schema asks for an answer with a `type` and
     `properties`."""
-    if isinstance(form, dict) and (
-        (form.get("type") == "object" and isinstance(form.get("properties"), dict))
-        or (form.get("type") == "json_schema" and "json_schema" in form)
-    ):
+    if isinstance(form, dict) and _is_schema(form):
         raise TypeError(
             "response_format is a JSON schema, and a dict names the keys of the answer. Give a pydantic class, or "
             "a dict such as {'title': 'the title of the page'}"

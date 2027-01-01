@@ -417,8 +417,9 @@ one that is wrong, and the program had an `ActionRequest` for `unoffered_tool`.
 **What it does now.** The call is written under the name the model gave, and the runtime refuses it as it refuses that name in LNDL:
 `unknown command 'ad'`. The request on the Branch, the events and `on_turn` have the name too.
 
-`unoffered_tool` stays for a name that the parser does not read, for arguments that are no JSON object, and for a command called by its
-own dotted name where the provider was given another for it.
+`unoffered_tool` stays for a name that the parser does not read or would read as another: one with other letters than `A-Z`, `a-z`, digits, `_`
+and `.`, and one that holds a word Python keeps for itself, such as `class`. It stays too for arguments that are no JSON object, and for a command
+called by its own dotted name where the provider was given another for it.
 
 This gives a model nothing it could not reach before. The text of the same answer is read for commands, so a name the runtime would run
 could be written there, and the runtime checks every call against the profile whichever way it came.

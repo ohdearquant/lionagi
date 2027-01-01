@@ -3,6 +3,7 @@
 
 """The record of one call of a tool, which `Tools.invoke` makes, runs and gives back."""
 
+from collections.abc import Callable
 from typing import Any, Self
 
 from pydantic import (
@@ -38,6 +39,8 @@ class FunctionCalling(Element):
 
     # whether the actor has told of the call, which leaves nothing to tell of a refusal
     _told: bool = PrivateAttr(default=False)
+    # gives or raises what the call came to, once the tool has ended
+    _outcome: Callable[[], Any] | None = PrivateAttr(default=None)
 
     func_tool: Tool = Field(
         ...,

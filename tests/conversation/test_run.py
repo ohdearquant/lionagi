@@ -3,6 +3,7 @@
 import asyncio
 import io
 import json
+import time
 
 import pytest
 from pydantic import BaseModel
@@ -359,6 +360,50 @@ async def test_the_next_run_tells_the_model_of_a_call_that_was_cut_off(how):
     assert "send(to=" in told and "it may have done its work" in told
 
 
+@pytest.mark.parametrize("how", ["run", "operate", "ReAct"])
+@pytest.mark.parametrize("kind", ["sync", "async"])
+async def test_a_tool_that_ends_although_it_was_cancelled_keeps_its_result(how, kind):
+    def slow(to: str) -> str:
+        time.sleep(0.3)  # the deadline is over when it gives the loop back
+        return f"sent {to}"
+
+    async def cleans(to: str) -> str:
+        try:
+            await asyncio.sleep(60)
+        except asyncio.CancelledError:
+            return f"sent {to}"
+
+    slow.__name__ = cleans.__name__ = "send"
+    tool, turns = (slow if kind == "sync" else cleans), []
+    program = New(MAILS, "Done.", tools=[tool], on_turn=turns.append)
+    branch = program.branch
+    with pytest.raises(TimeoutError):
+        async with asyncio.timeout(0.1):
+            if how == "run":
+                await everything(branch.run("Mail.", tools=True))
+            elif how == "operate":
+                await branch.operate(instruction="Mail.", actions=True)
+            else:
+                await branch.ReAct(instruction="Mail.", tools=True)
+    request, response = list(branch.messages)[-2:]
+    assert response.content.action_request_id == str(request.id)
+    assert response.output == "sent ann"
+    assert [(c.name, c.result) for c in turns[-1].calls] == [("send", "sent ann")]
+
+
+async def test_an_on_turn_that_fails_does_not_take_the_place_of_a_cancel(caplog):
+    async def send(to: str) -> str:
+        await asyncio.sleep(60)
+
+    def fails(turn):
+        if turn.calls:
+            raise RuntimeError("the log is full")
+
+    program = New(MAILS, tools=[send], on_turn=fails)
+    await _cancelled(program.branch.operate(instruction="Mail.", actions=True))
+    assert "the log is full" in caplog.text
+
+
 async def test_a_tool_cut_off_by_the_time_budget_is_given_as_a_result():
     async def send(to: str) -> str:
         await asyncio.sleep(60)
@@ -370,6 +415,25 @@ async def test_a_tool_cut_off_by_the_time_budget_is_given_as_a_result():
     assert raised.value.details["reason"] == "time"
     assert seen == list(program.branch.messages)
     assert seen[-1].output["error"].startswith("cancelled before it ended")
+
+
+@pytest.mark.parametrize("fails", [False, True])
+async def test_a_tool_that_ends_after_the_time_budget_keeps_what_it_came_to(fails):
+    def send(to: str) -> str:
+        time.sleep(0.3)
+        if fails:
+            raise OSError("no route")
+        return f"sent {to}"
+
+    turns, seen = [], []
+    program = New(MAILS, tools=[send], on_turn=turns.append)
+    with pytest.raises(ExecutionError) as raised:
+        async for message in program.branch.run("Mail.", tools=True, time_budget=0.1):
+            seen.append(message)
+    assert raised.value.details["reason"] == "time"
+    assert seen == list(program.branch.messages)
+    (call,) = turns[-1].calls
+    assert (call.result, call.error) == ((None, "no route") if fails else ("sent ann", None))
 
 
 async def test_the_calls_of_a_turn_are_made_in_the_order_written():

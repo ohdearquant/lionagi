@@ -31,7 +31,8 @@ the limits below are not read.
 | `cost_budget` | once its turns have cost that much, as far as the provider says what they cost |
 
 They are read between turns, and the model's `timeout` bounds each turn. A tool still at work when the `time_budget` is
-over is cancelled, so let one that must not stop halfway handle `asyncio.CancelledError`. A model that does not say what a call cost,
+over is cancelled, so let one that must not stop halfway handle `asyncio.CancelledError`. A tool that is not async
+ends first, and its result is kept. A model that does not say what a call cost,
 Codex or one on your own machine, is not held by `cost_budget`: the run logs a warning the first time.
 
 The model is told at each turn what is spent of them, so it can finish before one ends the run.

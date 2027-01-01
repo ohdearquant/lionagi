@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 from collections.abc import AsyncGenerator, Callable, Iterable, Mapping
 from dataclasses import replace
@@ -72,6 +73,8 @@ if TYPE_CHECKING:
     from lionagi.runtime.spec import Spec
 
 __all__ = ("run",)
+
+logger = logging.getLogger(__name__)
 
 _UNSAID = re.compile(r"[^A-Za-z0-9_.]")  # what a command's name does not hold
 _SPENT = {
@@ -256,6 +259,12 @@ class _Acting:
                 try:
                     with entered(admission):
                         run = await self._actor.run(profile, request, backend, stop=self._stop)
+                except asyncio.CancelledError:
+                    try:
+                        await self._told()
+                    except Exception:  # whoever cancelled the run waits for the cancel
+                        logger.exception("on_turn failed after the run was cancelled")
+                    raise
                 finally:
                     if isinstance(model, iModel):
                         model.learned(backend.backend)
@@ -412,9 +421,9 @@ class _Acting:
         try:
             await _act(branch, asked, suppress_errors=True)
         except asyncio.CancelledError:
-            if (answer := _cut_off(branch, asked)) is not None:
-                self._calls.append((place, called(answer)))
-                feed.put(answer)
+            answer = _cut_off(branch, asked)
+            self._calls.append((place, called(answer)))
+            feed.put(answer)
             raise
         answer = branch.msgs.get(asked.content.action_response_id)
         feed.put(answer)

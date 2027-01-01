@@ -209,8 +209,12 @@ def _name(key: str) -> str:
 
 
 def _made_up(name: str, names: dict[str, str]) -> bool:
-    """Whether a call can be written under the name the model gave, which is no tool's."""
-    return bool(_COMMAND.fullmatch(name)) and name not in names.values() and name != _UNREAD
+    """Whether a call can be written under the name the model gave, which is no tool's. The parser reads a name as
+    Python does: one word that Python keeps for itself would spoil the turn, and other letters than the plain ones
+    can come back as another name."""
+    if name in names.values() or name == _UNREAD or not name.isascii():
+        return False
+    return bool(_COMMAND.fullmatch(name)) and not any(map(iskeyword, name.split(".")))
 
 
 def native_calls_text(content: str, calls: list[dict], names: dict[str, str]) -> str:

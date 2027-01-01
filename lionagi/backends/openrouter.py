@@ -354,8 +354,8 @@ class ChatCompletions:
                         await asyncio.sleep(2.0 * 2**attempt)
                         continue
                     self._bill_failure(spent, error, attempt + 1, t0, account)
-                    code = err.get("code")
-                    raise OpenRouterError(error, status=code if isinstance(code, int) else None)
+                    code = str(err.get("code"))  # a number, or its digits as a text
+                    raise OpenRouterError(error, status=int(code) if code.isdecimal() else None)
                 choice = (data.get("choices") or [{}])[0]
                 message = choice.get("message") or {}
                 text = message.get("content") or ""

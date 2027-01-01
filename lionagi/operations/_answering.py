@@ -320,8 +320,8 @@ class _Answering(_Acting):
             try:
                 found = await how.params([0], one, max_concurrent=None, throttle_period=None)
             except asyncio.CancelledError:
-                if begun and (answer := _cut_off(branch, message)) is not None:
-                    self._calls.append((place, called(answer)))
+                if begun:
+                    self._calls.append((place, called(_cut_off(branch, message))))
                 raise
         if stopped:
             raise stopped[0]

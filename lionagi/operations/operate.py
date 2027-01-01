@@ -68,7 +68,8 @@ async def operate(
     options = dict(options or {})
     refuse_removed("operate", options)
     refuse_operable(response_format)
-    refuse_schema(response_format)
+    if not skip_validation:  # else nobody reads the keys
+        refuse_schema(response_format)
     if instruct is not None:
         given = Instruct(**instruct) if isinstance(instruct, dict) else instruct
         instruction, guidance, context = given.instruction, given.guidance, given.context
@@ -223,7 +224,7 @@ def _no_answer(
     if handle_validation != "raise":
         return text
     name = getattr(wanted, "__name__", repr(wanted))
-    received = f"Received (truncated): {repr(text)[:200]}."
+    received = f"Received (truncated): {text[:200]!r}."
     if text.failure_kind == "validation":  # the JSON is whole, so it is not the provider's doing
         raise SchemaRejectedError(
             f"Model response parsed as JSON but did not satisfy '{name}': {text.validation_error}. {received}",

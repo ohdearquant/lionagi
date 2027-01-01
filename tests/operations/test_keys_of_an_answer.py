@@ -46,6 +46,57 @@ async def test_a_key_that_is_only_like_a_field_is_not_taken_for_it(name, form, w
     assert len(TestBranch.calls(branch)) == 2
 
 
+class Ship(BaseModel):
+    name: str = "n"
+    can_ship: bool = False
+    note: str | None = None
+
+
+@pytest.mark.parametrize("name", ["operate", "communicate"])
+@pytest.mark.parametrize(
+    ("form", "wrong", "right"),
+    [
+        (Ship, {"name": "x", "can_shp": True}, {"name": "x", "can_ship": True}),
+        (Ship, {"name": "x", "cannot_ship": True}, {"name": "x"}),
+        ({"response": "the text"}, {"reponse": "hello"}, {"response": "hello"}),
+    ],
+)
+async def test_a_value_is_not_lost_where_the_field_may_be_left_out(name, form, wrong, right):
+    branch = a_branch(wrong, right)
+    got = await ask(branch, name, form)
+    assert got == (right if isinstance(form, dict) else form(**right))
+    stray = next(key for key in wrong if key != "name")
+    assert f"{stray!r} is the name of no field" in str(TestBranch.calls(branch)[1].payload)
+
+
+async def test_a_key_that_is_like_no_field_is_left_out_and_one_the_class_takes_is_kept():
+    branch = a_branch({"name": "x", "color": "red"})
+    assert await ask(branch, "operate", Ship) == Ship(name="x")
+    form = create_model("Open", __config__={"extra": "allow"}, note=(str, ""))
+    got = await ask(a_branch({"notes": "fragile"}), "operate", form)
+    assert got.notes == "fragile"
+
+
+async def test_the_fields_of_a_request_are_matched_by_their_words():
+    branch = a_branch({"is_invalid": True, "maxPrice": 9})
+    fields = {"is_valid": "bool", "max_price": "int"}
+    assert await branch.communicate("go", request_fields=fields) == {"max_price": 9}
+    asked = {"similarity_threshold": 0.85}
+    branch = a_branch({"reponse": "yes"})
+    got = await branch.communicate(
+        "go", request_fields={"response": "str"}, fuzzy_match_kwargs=asked
+    )
+    assert got == {"response": "yes"}
+
+
+@pytest.mark.parametrize(
+    ("key", "field"), [("दान", "दिन"), ("C++", "c"), ("v10", "v1.0"), ("!important", "important")]
+)
+async def test_a_mark_that_is_no_separator_makes_another_key(key, field):
+    fields = {field: "a text"}
+    assert await a_branch({key: "x"}).communicate("go", request_fields=fields) == {}
+
+
 @pytest.mark.parametrize("key", ["minPrice", "Min Price", "min-price", "MIN_PRICE", "minprice"])
 async def test_case_and_separators_do_not_matter(key):
     branch = a_branch({key: 4})
@@ -80,8 +131,19 @@ async def test_a_program_that_names_a_threshold_has_keys_matched_by_likeness():
     [
         Quote.model_json_schema(),
         {"type": "json_schema", "json_schema": {"name": "q", "schema": Quote.model_json_schema()}},
+        {"type": "object", "required": ["min_price"]},
+        {"type": "object", "additionalProperties": False},
+        {"type": "array", "items": Quote.model_json_schema()},
+        {"$ref": "#/$defs/Quote", "$defs": {"Quote": Quote.model_json_schema()}},
+        {"type": "object"},
+        {"type": "json_object"},
+        {"anyOf": [Quote.model_json_schema(), Order.model_json_schema()]},
+        {"properties": {"min_price": {"type": "integer"}}, "required": ["min_price"]},
     ],
-    ids=["schema", "wrapped"],
+    ids=[
+        *("schema", "wrapped", "required", "closed", "list", "by_reference", "bare", "json_mode"),
+        *("one_of_two", "no_type"),
+    ],
 )
 async def test_a_json_schema_is_refused_before_the_model_is_asked(name, form):
     branch = a_branch({"min_price": 4})
@@ -92,7 +154,18 @@ async def test_a_json_schema_is_refused_before_the_model_is_asked(name, form):
     assert TestBranch.calls(branch) == []
 
 
-async def test_a_dict_may_have_a_key_called_type():
+@pytest.mark.parametrize("name", ["operate", "communicate"])
+async def test_a_schema_is_shown_where_nobody_reads_the_answer(name):
+    schema = Quote.model_json_schema()
+    branch = a_branch({"min_price": 4})
+    said = await getattr(branch, name)(
+        instruction="go", response_format=schema, skip_validation=True
+    )
+    assert said == '{"min_price": 4}'
+
+
+@pytest.mark.parametrize("kind", ["what it is", "object"])
+async def test_a_dict_may_have_a_key_called_type(kind):
     said = {"type": "cat", "properties": ["soft"]}
-    form = {"type": "what it is", "properties": "what it is like"}
+    form = {"type": kind, "properties": "what it is like"}
     assert await a_branch(said).operate(instruction="go", response_format=form) == said

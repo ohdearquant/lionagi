@@ -238,6 +238,9 @@ def test_native_calls_become_the_answers_text_then_each_call_as_its_command():
     [
         "unread_arguments",  # what a call that cannot be read is written under
         "page-fetch",  # no name the parser reads
+        "class",  # nor this, which Python keeps for itself
+        "fs.import",
+        "ech\uff4f",  # Python reads it as echo
         "fs.read",  # an offered command by its own name, where it was offered as fs__read
     ],
 )
