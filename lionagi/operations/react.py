@@ -42,7 +42,7 @@ _MOST_ROUNDS = 100
 # what a terminal obeys instead of showing it, what turns the order of a text around, and half a character, which
 # cannot be printed; a line break and a tab are text
 _CONTROL = re.compile(
-    r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069\ud800-\udfff]|\r(?!\n)"
+    r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069\ud800-\udfff]|\r(?!\n)"
 )
 _EFFORT = {
     "low": "Quick concise reasoning.\n",

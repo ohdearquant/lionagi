@@ -64,8 +64,11 @@ def test_what_a_terminal_would_obey_is_shown(written_as, capsys):
     assert "\\x1b[2J\\x9b1m\\x07\\r\\x7f\r\n\tb" in capsys.readouterr().out
     _show("Round", Said(analysis=told), written_as, None)
     assert not {"\x1b", "\x9b", "\x07", "\x7f"} & {*capsys.readouterr().out}
-    _show("Final Answer", "a\u202eb\u2066c\ud800", written_as, None)
-    assert r"a\u202eb\u2066c\ud800" in capsys.readouterr().out
+    turning = "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
+    _show("Final Answer", f"{turning}\u2028\ud800", written_as, None)
+    out = capsys.readouterr().out
+    assert r"\u061c\u200e\u200f\u202a" in out and r"\u2069\u2028\ud800" in out
+    assert not {*turning, "\u2028", "\ud800"} & {*out}
 
 
 def test_a_terminal_has_a_panel_if_rich_is_installed(monkeypatch, capsys):
