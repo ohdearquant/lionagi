@@ -49,6 +49,9 @@ class BoundedLRUCache(Generic[K, V]):
         than at the next read or write; raised from a weakref callback, Python reports it as
         unraisable and the entry stays.
         """
+        from lionagi._removed import warn_removed
+
+        warn_removed("cache-forget")
         hash(key)
         self._pending_removals.append(key)
 

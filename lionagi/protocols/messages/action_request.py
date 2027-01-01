@@ -5,6 +5,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
+from lionagi._removed import warn_method
 from lionagi.ln import copy
 from lionagi.utils import to_dict
 
@@ -33,6 +34,7 @@ class ActionRequestContent(MessageContent):
 
     def render_compact(self) -> str:
         """Function-call representation for round summaries."""
+        warn_method("ActionRequestContent.render_compact")
         func = self.function or "unknown"
         parts = [
             f"{k}={v!r}" if isinstance(v, str) else f"{k}={v}" for k, v in self.arguments.items()

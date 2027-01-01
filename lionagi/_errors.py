@@ -5,6 +5,8 @@ from __future__ import annotations
 
 from typing import Any, ClassVar, TypeVar
 
+from ._removed import module_leaves
+
 __all__ = (
     "LionError",
     "ValidationError",
@@ -313,3 +315,5 @@ class FailedRoundError(LionError):
 
 ItemNotFoundError = NotFoundError
 ItemExistsError = ExistsError
+
+module_leaves(__name__)
