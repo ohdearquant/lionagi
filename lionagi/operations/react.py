@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import sys
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
@@ -38,6 +39,8 @@ __all__ = ("Analysis", "ReAct", "ReActAnalysis", "ReActStream")
 logger = logging.getLogger(__name__)
 
 _MOST_ROUNDS = 100
+# what a terminal obeys instead of showing it; a line break and a tab are text
+_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]|\r(?!\n)")
 _EFFORT = {
     "low": "Quick concise reasoning.\n",
     "medium": "Reasonably balanced reasoning.\n",
@@ -153,6 +156,7 @@ def _show(title: str, said: Any, written_as: str, most: int | None) -> None:
         text = minimal_yaml(data, drop_empties=False).strip()
     else:
         text = json.dumps(data, indent=2, ensure_ascii=False)
+    text = _CONTROL.sub(lambda found: repr(found[0])[1:-1], text)
     if most is not None and len(text) > most:
         text = f"{text[:most]}...\n\n[Truncated output]"
     text = f"\n### ReAct {title}:\n\n```{written_as}\n{text}\n```\n---------\n"

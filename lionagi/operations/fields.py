@@ -138,15 +138,17 @@ class Instruct(BaseModel):
         return cls.model_validate({**(instruct or {}), **given})
 
 
-# `0.8`, `80%` or `4/5`, and no part of a complex number
-_NUMBER = re.compile(r"([-+]?(?:\d*\.)?\d+(?:e[-+]?\d+)?)(?:(%)|/(\d+))?(?![-+.\w]*j)", re.I)
+# `0.8`, `80%` or `4/5`, and last what makes it a complex number
+_NUMBER = re.compile(
+    r"([-+]?(?:\d*\.)?\d+(?:e[-+]?\d+)?)(?:(%)|/(\d+))?((?:[-+][-+.\de]+)?j\b)?", re.I
+)
 
 
 def _first_number(text: str) -> float:
     found = _NUMBER.search(text)
-    if found is None:
-        raise ValueError(f"no number in {text!r}")
-    number, percent, divisor = found.groups()
+    if found is None or found[4]:
+        raise ValueError(f"no number, or a complex one, in {text!r}")
+    number, percent, divisor, _ = found.groups()
     return float(number) / (100 if percent else int(divisor or 1))
 
 

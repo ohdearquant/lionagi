@@ -37,6 +37,15 @@ def test_a_long_one_is_cut(capsys):
     assert "```\naaaa...\n\n[Truncated output]\n```\n" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("written_as", ["yaml", "json"])
+def test_what_a_terminal_would_obey_is_shown(written_as, capsys):
+    told = "\x1b[2J\x9b1m\x07\r\x7f\r\n\tb"
+    _show("Final Answer", told, written_as, None)
+    assert "\\x1b[2J\\x9b1m\\x07\\r\\x7f\r\n\tb" in capsys.readouterr().out
+    _show("Round", Said(analysis=told), written_as, None)
+    assert not {"\x1b", "\x9b", "\x07", "\x7f"} & {*capsys.readouterr().out}
+
+
 def test_a_terminal_has_a_panel_if_rich_is_installed(monkeypatch, capsys):
     monkeypatch.setattr(sys.stdout, "isatty", lambda: True, raising=False)
     _show("Round", Said(), "yaml", None)
