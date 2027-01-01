@@ -308,12 +308,12 @@ runs under `-I` with lion's own interpreter (C7).
   in the result. The exceptions are the job's: an output refused `max_refusals` times in a row, and
   a bound `extend` would not raise ([ADR-0150](ADR-0150-the-bounds.md)).
 - **S3**: A slow hook slows every command it matches; `match` and `timeout` are the person's levers.
-- **S4**: The reference file `hub/hooks/hooks.toml` carries `no-secrets` over `read*` and `search`,
+- **S4**: _Not moved here ([ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) A3); this describes lion1._ The reference file `hub/hooks/hooks.toml` carries `no-secrets` over `read*` and `search`,
   `guard-bash`, `audit`, `clock` and `tree-changed`. A path or glob that looks like a secret is
   refused unless git tracks it. The bash guard refuses the network into a shell, a recursive delete
   of the tree or above it, `sudo`, a push, and `git checkout .` with its kin, reading git's `-C`,
   `-c`, `--git-dir`, `--work-tree` and `--` before the subcommand (C8).
-- **S5**: A directory's `hooks.toml` is executable configuration: `lion chat` runs what the
+- **S5**: _Not moved here ([ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) A3); this describes lion1._ A directory's `hooks.toml` is executable configuration: `lion chat` runs what the
   directory holds, so opening a directory is trusting its hooks, as with any tool that reads a local
   config. A table that names no event is refused by name, so a misspelled one never loads as nothing.
 - **S6**: `Context.get` reads only what is settled: an alias's value, a record name or a note. A
