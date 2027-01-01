@@ -140,12 +140,20 @@ def validate_mcp_tool_admission(
     """Raise a PermissionError for a tool that runs any command a model writes, unless `allowed` has the name it is
     registered as."""
     registered_as = registered_as or tool_name
-    if registered_as in frozenset(allowed):
+    # the first `__` after `mcp__` ends the server's name, so a name here is that of one tool of one server
+    _, _, read_as = registered_as.removeprefix("mcp__").partition("__")
+    alone = tool_name in (registered_as, read_as)
+    if alone and registered_as in frozenset(allowed):
         return
     if (by := _runs_commands(tool_name, input_schema, description)) is not None:
+        remedy = (
+            f"To take it all the same, name it: MCPSecurityConfig(command_tools=frozenset({{{registered_as!r}}}))"
+            if alone
+            else f"{registered_as!r} could be a tool of another server too. To name it in command_tools, give its "
+            "server a name that has no '__' and does not end with '_'"
+        )
         raise PermissionError(
-            f"MCP tool {tool_name!r} was not registered: by {by} it runs any command a model writes. To take it "
-            f"all the same, name it: MCPSecurityConfig(command_tools=frozenset({{{registered_as!r}}}))"
+            f"MCP tool {tool_name!r} was not registered: by {by} it runs any command a model writes. {remedy}"
         )
 
 

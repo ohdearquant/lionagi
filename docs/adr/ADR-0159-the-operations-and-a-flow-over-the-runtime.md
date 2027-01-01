@@ -530,6 +530,9 @@ program may take it by naming it.**
   with the shell it is for. A choice from a list is no such text, except for the shell.
 - `MCPSecurityConfig(command_tools=...)` takes the names of the tools that are wanted all the same, as they are registered,
   `mcp__<server>__<tool>`. The error of a refusal has the name to write. Naming a tool starts no server and reaches no address.
+- A name is that of one tool of one server: the first `__` after `mcp__` ends the server's name. A server whose own name has `__` in
+  it or ends with `_` could share a registered name with a tool of another, so no name takes a tool of it that runs commands, and the
+  error says to give the server another name. Its other tools are taken as before.
 - A refusal still refuses every server of the call. `max_connections_per_server`, which nothing read, is gone.
 
 **What was compared.** The 147 descriptors of the tests of the old rule were given to both. 110 are refused by both and 13
@@ -537,7 +540,8 @@ taken by both. 24 are refused by the new rule alone, each named `exec` or `spawn
 tried again under three names that say nothing, 477 in all: 135 refused by both, 321 taken by both, and 21 refused by the new rule
 alone, for a `command` in a part of the schema that JSON Schema does not apply. None is refused by the old rule and taken by the new.
 
-**What it does not see.** A tool that runs commands and says so nowhere, as before. Whether a server is to be trusted is said by
+**What it does not see.** A tool that runs commands and says so nowhere, as before. One that takes an object of any keys is such a
+tool: an object of JSON Schema takes more keys than it names unless it says otherwise, so this tells of no tool in particular. Whether a server is to be trusted is said by
 `allow_commands`, `allow_urls` and their lists.
 
 - **Violated when**: a tool that one of the three tells of is registered and `command_tools` does not have its name, or a name

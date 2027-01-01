@@ -58,7 +58,7 @@ if MODE == "badschema":
     TOOLS += [{"name": "loose", "inputSchema": {"type": "string"}}]
 if MODE == "shell":
     line = {"type": "object", "properties": {"command": {"type": "string"}}}
-    TOOLS += [{"name": "run_command", "inputSchema": line}]
+    TOOLS += [{"name": [*sys.argv, "run_command"][2], "inputSchema": line}]
 PAGE = 3
 
 

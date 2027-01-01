@@ -268,6 +268,19 @@ async def test_a_tool_that_runs_commands_is_taken_when_it_is_named(declare):
         assert "mcp__bad__run_command" in [t.function for t in tools]
 
 
+async def test_a_name_takes_the_tool_of_one_server_alone(declare):
+    # a tool of each is registered as `mcp__box__sh__run_command`
+    path = declare(box={"args": [SERVER, "shell", "sh__run_command"]}, other="shell")
+    declared = Path(path).read_text().replace('"other":', '"box__sh":')
+    Path(path).write_text(declared)
+    named = replace(TRUSTED, command_tools=frozenset({"mcp__box__sh__run_command"}))
+    for servers in (["box", "box__sh"], ["box__sh"]):
+        with pytest.raises(PermissionError, match="'run_command' .* could be a tool of another"):
+            await load_mcp_tools(path, servers, mcp_security=named)
+    async with await load_mcp_tools(path, ["box"], mcp_security=named) as tools:
+        assert "mcp__box__sh__run_command" in [t.function for t in tools]
+
+
 async def test_a_server_that_does_not_start_leaves_none_running(declare, clients):
     path = declare(good="normal", bad={"args": [SERVER, "mute"], "timeout": 0.3})
     with pytest.raises(MCPError, match="server 'bad' did not answer initialize within 0.3 s"):

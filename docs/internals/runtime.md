@@ -46,7 +46,8 @@ shared parser can't. Nothing in this module runs at `import lionagi` time.
 says which of their tools are taken. It is pure: it reads the name, the schema and the description of the tool, and no
 setting, file or connection.
 
-A tool that runs any command a model writes is refused, unless `command_tools` has the name it is registered as. One
+A tool that runs any command a model writes is refused, unless `command_tools` has the name it is registered as. In such a
+name the first `__` after `mcp__` ends the server's name, so it takes the tool of one server and never another's. One
 of three things tells it:
 
 - **Its name** is that of a shell (`_SHELL_NAMES`). Nothing in the schema clears it.

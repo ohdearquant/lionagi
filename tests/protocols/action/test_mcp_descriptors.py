@@ -119,6 +119,10 @@ def test_a_refused_tool_is_taken_when_the_program_names_it():
     with pytest.raises(PermissionError, match=rf"command_tools=frozenset\({{'{name}'}}\)"):
         validate_mcp_tool_admission("bash", COMMAND, None, registered_as=name, allowed=["bash"])
     validate_mcp_tool_admission("bash", COMMAND, None, registered_as=name, allowed=[name])
+    for server, tool in (("box_", "bash"), ("a__b", "bash")):
+        name = f"mcp__{server}__{tool}"
+        with pytest.raises(PermissionError, match="give its server a name"):
+            validate_mcp_tool_admission(tool, COMMAND, None, registered_as=name, allowed=[name])
     with pytest.raises(PermissionError):  # a text is no set of names
         validate_mcp_tool_admission("sh", COMMAND, None, allowed="sh")
 
