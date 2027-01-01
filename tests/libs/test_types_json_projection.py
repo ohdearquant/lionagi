@@ -120,7 +120,8 @@ PAIR = [Path("a/b"), Color.BLUE]
     ],
 )
 def test_it_is_written_as(owner, value, written):
-    assert owner(value=value).to_dict(mode="json") == {"value": written, "null": None}
+    held = owner(value=value).to_dict(mode="json")
+    assert list(held.items()) == [("value", written), ("null", None)]  # in the order of the fields
 
 
 CYCLE: dict = {}
