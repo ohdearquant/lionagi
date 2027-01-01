@@ -91,7 +91,7 @@ from pydantic import BaseModel
 
 from lionagi.backends import _kept
 from lionagi.backends.mcp_server import ToolServer, ToolServerError
-from lionagi.runtime import _child
+from lionagi.ln import _child
 from lionagi.runtime.actor import Actor, Message, Profile, Reply, Run, RunRequest, SessionPlan
 from lionagi.version import __version__
 

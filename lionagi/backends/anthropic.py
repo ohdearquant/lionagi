@@ -40,7 +40,6 @@ from ._transport import (
     _deadline,
     _extra,
     _input_estimate,
-    _InputUncountedError,
     _left,
     _over_ceiling,
     _passed,
@@ -229,14 +228,10 @@ class Anthropic:
         try:
             body = self.body(messages)
             if self.max_input_tokens is not None:
-                try:
-                    # off the loop: a long body takes a while to count, and the encoding's first use
-                    # reads its file
-                    counted, estimate = await asyncio.to_thread(
-                        _input_estimate, body, self.max_input_tokens, self._input_scale
-                    )
-                except _InputUncountedError as e:
-                    raise AnthropicError(str(e)) from None
+                # off the loop: a long body takes a while to count, and the encoding's first use reads its file
+                counted, estimate = await asyncio.to_thread(
+                    _input_estimate, body, self.max_input_tokens, self._input_scale
+                )
                 if over := estimate > self.max_input_tokens:
                     raise AnthropicError(
                         _over_ceiling(estimate, self.max_input_tokens, self._input_scale)

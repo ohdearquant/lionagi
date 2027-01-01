@@ -10,6 +10,8 @@ import logging
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
+from lionagi.ln._tokens import count_tokens
+
 if TYPE_CHECKING:
     from lionagi.conversation import Branch
     from lionagi.protocols.messages.instruction import Instruction
@@ -23,12 +25,6 @@ __all__ = (
 logger = logging.getLogger(__name__)
 
 _DEFAULT_BUDGET = 2000
-
-
-def _tokens(text: str) -> int:
-    import tiktoken  # which reads a file of its own, for a Branch that has providers
-
-    return len(tiktoken.get_encoding("o200k_base").encode(text, disallowed_special=()))
 
 
 @runtime_checkable
@@ -115,7 +111,7 @@ class ContextProviderRegistry:
                     raise TypeError("context provider output must be a string or None")
                 if not text:
                     continue
-                tokens = _tokens(text)
+                tokens = count_tokens(text)
                 if entry.max_tokens and tokens > entry.max_tokens:
                     report.skipped.append(entry.name)
                     continue

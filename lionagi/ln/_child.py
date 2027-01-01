@@ -13,9 +13,6 @@ every child, or ignores SIGCHLD so that the system does, takes that away: the ex
 whatever it was, and a process left in the group may live on (waitid) or the last signal may be sent
 once the number is free (kqueue).
 
-No other module of the runtime uses this one. It is here because the backends and the handlers both
-start programs, and the runtime is what both may import.
-
 Where there are no process groups (Windows), or no way to see an exit without collecting, asyncio
 starts the program, and the program alone is stopped.
 """

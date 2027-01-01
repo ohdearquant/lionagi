@@ -3,15 +3,34 @@
 
 """Image URL validation for the message layer."""
 
+import socket
 from urllib.parse import urlparse
 
-from lionagi.ln import is_ssrf_safe
+from lionagi.ln._ssrf import judged
 
 __all__ = ("validate_image_url",)
 
 
+def _is_local(host: str) -> bool:
+    """Whether `host` is an address that is not public, in any spelling, or a name of this machine. No name is
+    looked up: whoever fetches the image does that."""
+    host = host.rstrip(".")
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        host = socket.inet_ntoa(
+            socket.inet_aton(host)
+        )  # reads 127.1, 0x7f.0.0.1 and 2130706433 too
+    except OSError:
+        pass
+    try:
+        return not judged(host)[1]
+    except ValueError:  # a name
+        return False
+
+
 def validate_image_url(url: str) -> None:
-    """Validate image URL; raises ValueError for null bytes, non-http(s) schemes, missing netloc, or SSRF-prone hosts."""
+    """Validate image URL; raises ValueError for null bytes, non-http(s) schemes, missing domain, or an address that is not public."""
     if not url or not isinstance(url, str):
         raise ValueError(f"Image URL must be non-empty string, got: {type(url).__name__}")
 
@@ -35,14 +54,11 @@ def validate_image_url(url: str) -> None:
             f"security risks (local file access, XSS, DoS)"
         )
 
-    if not parsed.netloc:
+    if not parsed.hostname:
         raise ValueError(f"Image URL missing domain: {url}")
 
-    # SSRF guard: reject hosts resolving to private/loopback/link-local ranges
-    # (e.g. cloud metadata 169.254.169.254). Fail-closed: unresolvable hosts too.
-    if not is_ssrf_safe(parsed.hostname or ""):
+    if _is_local(parsed.hostname):
         raise ValueError(
-            f"Image URL host {parsed.hostname!r} is not allowed: it resolves to a "
-            f"private, loopback, or link-local address (SSRF risk), or could not be "
-            f"resolved.\nRejected URL: {url}"
+            f"Image URL host {parsed.hostname!r} is not allowed: it is a private, loopback, or "
+            f"link-local address (SSRF risk).\nRejected URL: {url}"
         )

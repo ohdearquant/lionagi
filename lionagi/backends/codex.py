@@ -113,7 +113,7 @@ from lionagi.backends.claude_code import (
     _transcript,
 )
 from lionagi.backends.mcp_server import ToolServer, ToolServerError
-from lionagi.runtime import _child
+from lionagi.ln import _child
 from lionagi.runtime.actor import Actor, Message, Reply, SessionPlan
 
 __all__ = (

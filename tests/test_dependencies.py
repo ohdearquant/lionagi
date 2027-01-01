@@ -16,11 +16,7 @@ PROJECT = PYPROJECT["project"]
 # the distribution of a module, where its name is another one
 DISTRIBUTION = {"yaml": "pyyaml", "pydantic_core": "pydantic", "_pytest": "pytest"}
 # imported only where the program calls for one, and named by no extra: the user installs it
-BROUGHT_BY_THE_USER = {
-    "ipython",
-    "pytest",
-    "pyyaml",
-}
+BROUGHT_BY_THE_USER = {"ipython", "pytest"}
 
 
 def _names(requirements):

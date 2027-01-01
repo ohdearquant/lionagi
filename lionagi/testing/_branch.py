@@ -81,10 +81,6 @@ class TestBranch:
         return TestBranch.from_responses(responses, **kwargs)
 
     @staticmethod
-    def from_yaml(path: str | Path, **kwargs: Any) -> Branch:
-        return TestBranch.from_script(ScriptModel.from_yaml(path), **kwargs)
-
-    @staticmethod
     def from_json(path: str | Path, **kwargs: Any) -> Branch:
         return TestBranch.from_script(ScriptModel.from_json(path), **kwargs)
 

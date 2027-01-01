@@ -17,7 +17,7 @@ from pydantic import (
     model_serializer,
 )
 
-from lionagi._errors import ItemNotFoundError
+from lionagi._errors import NotFoundError
 from lionagi.ln import is_coro_func
 from lionagi.ln._utils import quick_factory
 from lionagi.ln.concurrency import Lock
@@ -247,7 +247,7 @@ class Session(Element):
                 if held.name == branch:
                     return held
         if default is ...:
-            raise ItemNotFoundError(f"Branch '{branch}' not found.")
+            raise NotFoundError(f"Branch '{branch}' not found.")
         return default
 
     def remove_branch(self, branch: ID.Ref) -> None:
@@ -255,7 +255,7 @@ class Session(Element):
         the Session's hooks. It may join another Session."""
         uid = ID.get_id(branch)
         if uid not in self._branches:
-            raise ItemNotFoundError(f"Branch {uid} does not exist.")
+            raise NotFoundError(f"Branch {uid} does not exist.")
         gone = self._branches.pop(uid)
         gone._owning_session_id = None
         gone._shared = ([], [], [])

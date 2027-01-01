@@ -14,7 +14,6 @@ __all__ = (
     "ConfigurationError",
     "EmptyOutgoingContentError",
     "InputTokenCapError",
-    "ItemNotFoundError",
 )
 
 
@@ -103,6 +102,3 @@ class InputTokenCapError(ExecutionError):
     default_message = "Request input exceeds max_input_tokens"
     default_status_code = 400
     __slots__ = ()
-
-
-ItemNotFoundError = NotFoundError

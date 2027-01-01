@@ -10,7 +10,7 @@ from collections.abc import Callable, Iterable, Iterator
 from typing import Any, Literal, NoReturn, TypeVar
 from uuid import UUID
 
-from lionagi._errors import ItemNotFoundError
+from lionagi._errors import NotFoundError
 from lionagi.protocols.messages import (
     ActionRequest,
     ActionResponse,
@@ -209,7 +209,7 @@ class Messages:
         """The message of that id.
 
         Raises:
-            ItemNotFoundError: This holds no message of that id.
+            NotFoundError: This holds no message of that id.
             ValueError: A string that is not an id.
             TypeError: Neither a message nor an id.
         """
@@ -217,7 +217,7 @@ class Messages:
         try:
             return self._by_id[uid]
         except KeyError:
-            raise ItemNotFoundError(f"no message {uid} in this Branch") from None
+            raise NotFoundError(f"no message {uid} in this Branch") from None
 
     def _of_type(self, kind: type[_M]) -> tuple[_M, ...]:
         by_id = self._by_id
@@ -301,7 +301,7 @@ class Messages:
 
         Raises:
             ValueError: It is the system message, which `set_system` replaces.
-            ItemNotFoundError: This holds no message of that id.
+            NotFoundError: This holds no message of that id.
         """
         message = self.get(message_id)
         if message is self._system:

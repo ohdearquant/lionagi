@@ -31,7 +31,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from lionagi.runtime import _child
+from lionagi.ln import _child
 from lionagi.runtime.actor import Context, Handler
 
 __all__ = ("Bash", "bash_handler")
