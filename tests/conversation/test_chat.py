@@ -19,7 +19,7 @@ from lionagi.conversation.branch import Branch
 from lionagi.conversation.model import iModel
 from lionagi.protocols.messages import ActionRequest, ActionResponse
 from lionagi.runtime.actor import Reply
-from lionagi.runtime.runstore import MemoryStore, SqliteStore, StoreError
+from lionagi.runtime.runstore import InMemoryRunStore, SqliteStore, StoreError
 from lionagi.testing import ErrorResponse, scripted_imodel
 
 from ._programs import Gate, Kept, echo, settle
@@ -152,7 +152,7 @@ async def test_a_record_can_be_kept_in_a_file(tmp_path):
 
 
 async def test_a_store_that_opens_no_run_stops_the_chat_before_anything_is_made():
-    class Full(MemoryStore):
+    class Full(InMemoryRunStore):
         async def open(self, run, **how):
             raise StoreError("the disk is full")
 

@@ -48,7 +48,7 @@ from lionagi.backends.credentials import Environment, Key
 from lionagi.runtime import Actor, Entry, Image, Kind, Message, Prepared, Profile, RunRequest
 from lionagi.runtime.actor import Reply
 from lionagi.runtime.checkpoint import entry_row
-from lionagi.runtime.runstore import MemoryStore
+from lionagi.runtime.runstore import InMemoryRunStore
 
 
 @dataclass(frozen=True)
@@ -472,7 +472,7 @@ def test_a_recorded_run_writes_the_same_record_as_the_bare_callable(monkeypatch,
         return Reply(text, prompt_tokens=prompt)
 
     reference = asyncio.run(
-        Actor("conformance", store=MemoryStore()).run(
+        Actor("conformance", store=InMemoryRunStore()).run(
             Profile("p"), RunRequest(inputs=("go",), max_turns=2), bare
         )
     )
@@ -500,7 +500,7 @@ def test_a_plain_run_sends_the_conversation_alone_and_reads_no_command_in_the_re
 
     model = backend.make(retries=0)
     run = ran(model, store)
-    reference = ran(lambda messages: Reply(said, prompt_tokens=40), MemoryStore())
+    reference = ran(lambda messages: Reply(said, prompt_tokens=40), InMemoryRunStore())
     assert _rows(run) == _rows(reference)
     assert run.output == said and run.values == {} and run.turn == 1
     head = [Message("system", system)] if system else []
@@ -1035,7 +1035,7 @@ def _native_answer(content: str | None, calls: list[tuple[str, str, dict]], prom
 
 
 def _store_actor(ran: list[tuple[str, str]]) -> Actor:
-    actor = Actor("conformance", store=MemoryStore())
+    actor = Actor("conformance", store=InMemoryRunStore())
 
     @actor.handler(Put)
     async def put(req: Put, ctx) -> str:
@@ -1132,7 +1132,7 @@ def test_a_native_call_whose_arguments_do_not_read_runs_no_command(monkeypatch, 
     body["choices"][0]["finish_reason"] = "tool_calls"
     _serve(monkeypatch, native, Ok(body))
     ran: list[str] = []
-    actor = Actor("conformance", store=MemoryStore())
+    actor = Actor("conformance", store=InMemoryRunStore())
 
     @actor.handler(Wipe)
     async def wipe(req: Wipe, ctx) -> str:

@@ -2,7 +2,7 @@
 `STORE_KIND` names, in memory or in SQLite. conftest's `each_store` sets the kind per test, and
 closes at the end of each test every SQLite store `store()` made for it (`close_all()`)."""
 
-from lionagi.runtime import MemoryStore, RunStore, SqliteStore
+from lionagi.runtime import InMemoryRunStore, RunStore, SqliteStore
 
 __all__ = ("STORE_KIND", "close_all", "store")
 
@@ -20,7 +20,7 @@ def store() -> RunStore:
         made = SqliteStore(":memory:")
         _OPEN.append(made)
         return made
-    return MemoryStore()
+    return InMemoryRunStore()
 
 
 def close_all() -> None:

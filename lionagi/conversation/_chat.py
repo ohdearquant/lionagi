@@ -45,7 +45,7 @@ from lionagi.runtime.actor import (
     Stopped,
 )
 from lionagi.runtime.record import Entry, Kind
-from lionagi.runtime.runstore import MemoryStore, StoreError
+from lionagi.runtime.runstore import InMemoryRunStore, StoreError
 
 from . import _turns
 from ._compile import Compiled, compile_chat
@@ -519,7 +519,7 @@ def store_of(branch: Branch) -> RunStore:
     """Where the runs of a Branch go: its own store, else its Session's, else one in memory."""
     if branch._store is not None:
         return branch._store
-    return MemoryStore() if branch._store_from is None else branch._store_from()
+    return InMemoryRunStore() if branch._store_from is None else branch._store_from()
 
 
 def actor_of(branch: Branch, *, runs: bool = False) -> Actor:
