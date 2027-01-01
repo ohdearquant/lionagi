@@ -32,6 +32,21 @@ def test_an_answer_that_is_a_text_or_holds_any_object_is_printed(capsys):
     assert '```\n{"a": 1\n```' in out and '"held": "<class ' in out
 
 
+@pytest.mark.parametrize("written_as", ["yaml", "json"])
+def test_what_cannot_be_written_does_not_end_the_run(written_as, capsys):
+    class Silent:
+        def __repr__(self):
+            raise RuntimeError("no text")
+
+    ring = [1]
+    ring.append(ring)
+    _show("Round", Said(analysis="kept", held=ring), written_as, None)
+    out = capsys.readouterr().out
+    assert "kept" in out and "[1, [...]]" in out
+    _show("Round", Said(held=Silent()), written_as, None)
+    assert "<Said, not shown: RuntimeError>" in capsys.readouterr().out
+
+
 def test_a_long_one_is_cut(capsys):
     _show("Round", "a" * 9, "yaml", 4)
     assert "```\naaaa...\n\n[Truncated output]\n```\n" in capsys.readouterr().out
@@ -49,6 +64,8 @@ def test_what_a_terminal_would_obey_is_shown(written_as, capsys):
     assert "\\x1b[2J\\x9b1m\\x07\\r\\x7f\r\n\tb" in capsys.readouterr().out
     _show("Round", Said(analysis=told), written_as, None)
     assert not {"\x1b", "\x9b", "\x07", "\x7f"} & {*capsys.readouterr().out}
+    _show("Final Answer", "a\u202eb\u2066c\ud800", written_as, None)
+    assert r"a\u202eb\u2066c\ud800" in capsys.readouterr().out
 
 
 def test_a_terminal_has_a_panel_if_rich_is_installed(monkeypatch, capsys):

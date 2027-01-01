@@ -39,8 +39,11 @@ __all__ = ("Analysis", "ReAct", "ReActAnalysis", "ReActStream")
 logger = logging.getLogger(__name__)
 
 _MOST_ROUNDS = 100
-# what a terminal obeys instead of showing it; a line break and a tab are text
-_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]|\r(?!\n)")
+# what a terminal obeys instead of showing it, what turns the order of a text around, and half a character, which
+# cannot be printed; a line break and a tab are text
+_CONTROL = re.compile(
+    r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069\ud800-\udfff]|\r(?!\n)"
+)
 _EFFORT = {
     "low": "Quick concise reasoning.\n",
     "medium": "Reasonably balanced reasoning.\n",
@@ -149,7 +152,13 @@ class Analysis(BaseModel):
 def _show(title: str, said: Any, written_as: str, most: int | None) -> None:
     """Prints what a round said: as Markdown in a notebook, in a panel where a person reads a terminal and `rich`
     is installed, and else as it is."""
-    data = to_jsonable_python(said, fallback=str)
+    try:
+        data = to_jsonable_python(said, fallback=str)
+    except Exception:  # a tool may have given something that holds itself, and the round goes on
+        try:
+            data = repr(said)
+        except Exception as error:
+            data = f"<{type(said).__name__}, not shown: {type(error).__name__}>"
     if isinstance(data, str):
         written_as, text = "", data
     elif written_as == "yaml":
