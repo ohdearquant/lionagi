@@ -37,6 +37,11 @@ def test_a_long_one_is_cut(capsys):
     assert "```\naaaa...\n\n[Truncated output]\n```\n" in capsys.readouterr().out
 
 
+def test_a_fence_in_the_text_does_not_end_the_block(capsys):
+    _show("Final Answer", "```\n[a link](https://example.com)\n````", "yaml", None)
+    assert "\n`````\n```\n[a link](https://example.com)\n````\n`````\n" in capsys.readouterr().out
+
+
 @pytest.mark.parametrize("written_as", ["yaml", "json"])
 def test_what_a_terminal_would_obey_is_shown(written_as, capsys):
     told = "\x1b[2J\x9b1m\x07\r\x7f\r\n\tb"

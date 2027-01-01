@@ -1,5 +1,7 @@
 """The form `Reason`."""
 
+from decimal import Decimal
+
 import pytest
 
 from lionagi.operations.fields import Reason
@@ -23,6 +25,12 @@ def test_each_field_may_be_left_out():
         (".5", 0.5),
         ("information: 75%", 0.75),
         ("3/4", 0.75),
+        ("+4/5", 0.8),
+        ("4.5/5", 0.9),
+        ("0.5/10", 0.05),
+        ("5e-1%", 0.005),
+        ({"value": 0.8}, 0.8),
+        (Decimal("0.5"), 0.5),
         ("5e-1", 0.5),
         ("0.9, or 0.2", 0.9),
         (None, None),
@@ -33,6 +41,9 @@ def test_each_field_may_be_left_out():
         ("1/0", -1),
         ("high", -1),
         ("NaN", -1),
+        ("nan, 0.5", -1),
+        ("-inf or 0.5", -1),
+        ("4/5j", -1),
         (float("nan"), -1),
         ("1+2j", -1),
         ("1+2j, 0.5", -1),

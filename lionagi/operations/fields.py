@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import logging
 import re
+from decimal import Decimal
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator
@@ -138,18 +139,19 @@ class Instruct(BaseModel):
         return cls.model_validate({**(instruct or {}), **given})
 
 
-# `0.8`, `80%` or `4/5`, and last what makes it a complex number
+# `0.8`, `80%` or `4/5`, and last what makes it a complex number; `inf` and `nan` are numbers too
 _NUMBER = re.compile(
-    r"([-+]?(?:\d*\.)?\d+(?:e[-+]?\d+)?)(?:(%)|/(\d+))?((?:[-+][-+.\de]+)?j\b)?", re.I
+    r"(?P<number>[-+]?(?:\d*\.)?\d+(?:e[-+]?\d+)?|[-+]?\b(?:inf|infinity|nan)\b)"
+    r"(?:(?P<percent>%)|/(?P<divisor>\d+))?(?P<complex>(?:[-+][-+.\de]+)?j\b)?",
+    re.I,
 )
 
 
 def _first_number(text: str) -> float:
     found = _NUMBER.search(text)
-    if found is None or found[4]:
+    if found is None or found["complex"]:
         raise ValueError(f"no number, or a complex one, in {text!r}")
-    number, percent, divisor, _ = found.groups()
-    return float(number) / (100 if percent else int(divisor or 1))
+    return float(found["number"]) / (100 if found["percent"] else int(found["divisor"] or 1))
 
 
 class Reason(BaseModel):
@@ -175,7 +177,10 @@ class Reason(BaseModel):
         if v is None:
             return None
         try:
-            score = _first_number(v) if isinstance(v, str) else float(v)
+            if isinstance(v, int | float | Decimal | list | tuple):
+                score = float(v)  # which refuses a list
+            else:
+                score = _first_number(str(v))
         except (TypeError, ValueError, ArithmeticError):
             return -1
         return round(score, 3) if 0 <= score <= 1 else -1  # NaN is not between them

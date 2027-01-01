@@ -159,7 +159,8 @@ def _show(title: str, said: Any, written_as: str, most: int | None) -> None:
     text = _CONTROL.sub(lambda found: repr(found[0])[1:-1], text)
     if most is not None and len(text) > most:
         text = f"{text[:most]}...\n\n[Truncated output]"
-    text = f"\n### ReAct {title}:\n\n```{written_as}\n{text}\n```\n---------\n"
+    fence = max(["``", *re.findall("`{3,}", text)], key=len) + "`"  # no line of the text ends it
+    text = f"\n### ReAct {title}:\n\n{fence}{written_as}\n{text}\n{fence}\n---------\n"
 
     shell = getattr(sys.modules.get("IPython"), "get_ipython", lambda: None)()
     if type(shell).__name__ == "ZMQInteractiveShell":

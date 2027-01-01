@@ -165,7 +165,6 @@
       "extract_json"
     ],
     "lionagi/ln/fuzzy/_fuzzy_json.py": [
-      "fix_json_string",
       "fuzzy_json"
     ],
     "lionagi/ln/fuzzy/_fuzzy_match.py": [
