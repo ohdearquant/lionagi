@@ -48,6 +48,8 @@ def _sent(url: str, detail: str = "auto") -> list[dict]:
             "http://127.0.0.1\\@example.com/image.png",
             "SSRF",
         ),  # a browser ends the host at the backslash
+        ("http://example.com\\@127.0.0.1/image.png", "SSRF"),  # and httpx does not
+        ("http://example.com\\@169.254.169.254/latest/meta-data", "SSRF"),
         ("http://a..example.com/image.png", "Malformed"),
         ("http://:80/image.png", "missing domain"),
     ],

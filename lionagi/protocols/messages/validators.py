@@ -42,10 +42,13 @@ def validate_image_url(url: str) -> None:
         )
 
     try:
-        # as a browser reads it: a backslash is a slash, %31 is 1, a fullwidth digit or letter is the
-        # plain one, 。 is a dot
-        parsed = urlparse(url.replace("\\", "/"))
-        host = unquote(parsed.hostname or "").encode("idna").decode().lower()
+        # %31 is 1, a fullwidth digit or letter is the plain one, 。 is a dot. A backslash is a slash to a
+        # browser and a character of the user's name to other clients, so the host may be either of two
+        parsed = urlparse(url)
+        hosts = [
+            unquote(read.hostname or "").encode("idna").decode().lower()
+            for read in (parsed, urlparse(url.replace("\\", "/")))
+        ]
     except Exception as e:
         raise ValueError(f"Malformed image URL '{url}': {e}") from e
 
@@ -57,11 +60,11 @@ def validate_image_url(url: str) -> None:
             f"security risks (local file access, XSS, DoS)"
         )
 
-    if not host:
+    if not all(hosts):
         raise ValueError(f"Image URL missing domain: {url}")
 
-    if _is_local(host):
+    if local := next(filter(_is_local, hosts), None):
         raise ValueError(
-            f"Image URL host {parsed.hostname!r} is not allowed: it is a private, loopback, or "
+            f"Image URL host {local!r} is not allowed: it is a private, loopback, or "
             f"link-local address (SSRF risk).\nRejected URL: {url}"
         )
