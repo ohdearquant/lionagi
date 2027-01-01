@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import datetime as dt
+from collections import OrderedDict, namedtuple
 from dataclasses import dataclass, field
 from decimal import Decimal
 from enum import Enum
 from pathlib import Path
+from types import MappingProxyType
 from uuid import UUID
 
 import pytest
@@ -266,6 +268,22 @@ def test_json_projection_walks_into_sets_as_it_does_lists(container):
         projected.to_dict(mode="json")
 
 
+@pytest.mark.parametrize(
+    "container",
+    [
+        namedtuple("Pair", "path color")(Path("a/b"), ProjectionColor.BLUE),
+        type("Listed", (list,), {})([Path("a/b"), ProjectionColor.BLUE]),
+    ],
+)
+def test_each_kind_of_sequence_is_an_array_and_each_mapping_an_object(container):
+    value = ProjectionDataClass(
+        params=NestedParams(),
+        payload=MappingProxyType({"items": OrderedDict(inner=container)}),
+    )
+
+    assert value.to_dict(mode="json")["payload"] == {"items": {"inner": ["a/b", "blue"]}}
+
+
 def test_json_projection_rejects_bytes_until_snapshot_encoding_is_versioned():
     value = ProjectionDataClass(params=NestedParams(), payload={"raw": b"opaque"})
 
@@ -329,6 +347,10 @@ def test_json_projection_rejects_cyclic_containers():
     payload["self"] = payload
     value = ProjectionDataClass(params=NestedParams(), payload=payload)
 
+    with pytest.raises(TypeError, match="Recursion limit reached"):
+        value.to_dict(mode="json")
+
+    value.payload = value  # asked through its own to_dict each time
     with pytest.raises(TypeError, match="Circular reference"):
         value.to_dict(mode="json")
 
