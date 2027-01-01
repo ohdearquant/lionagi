@@ -7,7 +7,7 @@ from collections.abc import Callable
 from itertools import takewhile
 from typing import Literal
 
-# Where the parameters are told of, and any line that ends what comes before it
+# The line above the parameters, and a line that ends the description: `Args:`, `Returns:` or `:returns: text`
 _ARGS = re.compile(r"(args|arguments|params|parameters)\s*:?\s*", re.IGNORECASE)
 _SECTION = re.compile(
     r"(args|arguments|params|parameters|returns?|yields?|raises)\s*:\s*|:\w.*:.*", re.I

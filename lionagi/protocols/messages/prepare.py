@@ -144,7 +144,7 @@ def prepare_messages_for_chat(
     first_msg = to_use[0]
     first_content = _get_content(first_msg)
     if isinstance(first_content, SystemContent):
-        system_text = first_content.render()
+        system_text = first_content.rendered
         start_idx = 1
 
     # Phase 1b: Prepend system_prefix (e.g., LNDL prompt)
@@ -191,7 +191,7 @@ def prepare_messages_for_chat(
             if aggregate_actions:
                 pending_responses.append(content)
             else:
-                pending_actions.append(content.render())
+                pending_actions.append(content.rendered)
             continue
 
         # System in middle: skip

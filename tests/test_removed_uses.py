@@ -2062,6 +2062,17 @@ TOLD = [
         "declare a pydantic field of that type",
     ),
     ("lionagi.libs.schema.minimal_yaml", "MinimalDumper", "use a dumper of PyYAML"),
+    ("lionagi.libs.schema.function_to_schema", "py_json_msp", "write a dict of your own"),
+    (
+        "lionagi.libs.schema.as_readable",
+        "as_readable",
+        "write it with json.dumps, or with minimal_yaml of lionagi.libs.schema.minimal_yaml",
+    ),
+    (
+        "lionagi.libs.validate.to_num",
+        "to_num",
+        "find the number with a regular expression and give it to float",
+    ),
     (
         "lionagi.libs.validate.to_num",
         "NumericType",
@@ -2122,6 +2133,8 @@ TOLD = [
 
 # Modules without `__all__`, whose names the guide lists too.
 _UNLISTED = {
+    "lionagi.libs.schema.as_readable": {"MINIMAL", "ROUNDED"},  # of rich
+    "lionagi.libs.validate.to_num": set(),
     "lionagi.libs.path_safety": {"contain_and_resolve", "has_traversal", "validate_bare_name"},
     "lionagi.libs.validate.common_field_validators": {
         "validate_boolean_field",
@@ -2143,6 +2156,7 @@ def test_each_name_of_an_unlisted_module_is_said_unless_it_stays(module):
         and (name.isupper() or getattr(value, "__module__", None) == module)
     }
     assert _UNLISTED[module] < names
+    assert len(names) > 3
     for name in sorted(names):
         said = heard(lambda n=name: exec(f"from {module} import {n}", {"__name__": "program"}))
         assert len(said) == (name not in _UNLISTED[module]), name
@@ -2433,6 +2447,10 @@ METHODS_THAT_LEAVE = {
     "Message.is_direct": (
         lambda s, b: Message().is_direct,
         "leave it out; no message of 2.0.0 says how it is delivered, and its value is that of recipient is not None",
+    ),
+    "MessageContent.render": (
+        lambda s, b: ActionRequestContent(function="look").render(),
+        "read rendered, which it gives back",
     ),
     "Message.image_content": (
         lambda s, b: Message().image_content,

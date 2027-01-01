@@ -217,6 +217,7 @@ class MessageContent(DataClass):
         raise NotImplementedError("Subclasses must implement rendered property.")
 
     def render(self, *_args: Any, **_kwargs: Any) -> str:
+        warn_method("MessageContent.render")
         return self.rendered
 
     @classmethod
