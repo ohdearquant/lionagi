@@ -17,7 +17,6 @@ from collections.abc import Callable, Iterable, Mapping
 from enum import Enum, EnumType
 from functools import lru_cache
 from pathlib import Path
-from textwrap import shorten
 from typing import Any, Literal, NoReturn, overload
 from uuid import UUID
 
@@ -43,8 +42,8 @@ _PROJECTION_METHODS = ("to_dict", *(m for m in _SERIALIZATION_METHODS if m != "t
 _ADDR_PAT = re.compile(r" at 0x[0-9A-Fa-f]+")
 
 
-def _clip(s: str, limit: int = 2048) -> str:
-    return shorten(s, width=limit, placeholder=f"...(+{len(s) - limit} chars)")  # type: ignore[arg-type]
+def _clip(s: str, limit: int) -> str:
+    return s if len(s) <= limit else f"{s[:limit]}...(+{len(s) - limit} chars)"
 
 
 def _normalize_for_sorting(x: Any) -> str:
@@ -390,7 +389,7 @@ class _Plain:
     """Turns a value into text, numbers, lists and dicts that ``json`` writes without asking back.
 
     What it does natively, before ``default`` is asked: ``datetime``, ``date``, ``time`` and ``UUID`` as text, an
-    ``Enum`` member by its value, a dataclass by its fields without those that start with ``_``. A subclass of
+    ``Enum`` member by its value or its name, a dataclass by its fields without those that start with ``_``. A subclass of
     ``tuple`` or ``float`` goes to ``default``. An integer outside 64 bits is refused: ``json_loads`` would
     read it back as a float.
     """
@@ -398,6 +397,7 @@ class _Plain:
     __slots__ = (
         "check_non_finite",
         "default",
+        "enum_as_name",
         "exponent",
         "naive_utc",
         "non_str_keys",
@@ -416,6 +416,7 @@ class _Plain:
         passthrough_dataclass: bool = False,
         non_str_keys: bool = False,
         check_non_finite: bool = False,
+        enum_as_name: bool = False,
     ) -> None:
         self.default = default
         self.naive_utc = naive_utc
@@ -424,6 +425,7 @@ class _Plain:
         self.passthrough_dataclass = passthrough_dataclass
         self.non_str_keys = non_str_keys
         self.check_non_finite = check_non_finite
+        self.enum_as_name = enum_as_name
         # Whether a number was seen whose text json writes in another way.
         self.exponent = False
 
@@ -442,7 +444,7 @@ class _Plain:
         if cls in _NATIVE and (cls is UUID or not self.passthrough_datetime):
             return self._text(obj)
         if isinstance(cls, EnumType):
-            return self.value(obj.value, depth, asked)
+            return self.value(obj.name if self.enum_as_name else obj.value, depth, asked)
         if isinstance(obj, str):
             return str.__str__(obj)
         if isinstance(obj, int):
@@ -546,7 +548,7 @@ class _Plain:
         if cls in _NATIVE:
             return self._text(key)
         if isinstance(cls, EnumType):
-            value = key.value
+            value = key.name if self.enum_as_name else key.value
             return value if type(value) is str else self._key(value)
         if isinstance(key, str):
             return str.__str__(key)
@@ -637,6 +639,7 @@ def json_dumpb(
         passthrough_datetime=passthrough_datetime,
         non_str_keys=allow_non_str_keys,
         check_non_finite=check_non_finite,
+        enum_as_name=enum_as_name,
     )
     out = _dumpb(obj, plain, pretty=pretty, sort_keys=sort_keys)
     return out + b"\n" if append_newline else out

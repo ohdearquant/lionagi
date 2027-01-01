@@ -17,7 +17,7 @@ def test_stdlib_copy_imports_stay_at_the_shared_or_memo_aware_boundary():
             continue
         if relative.startswith("lionagi/runtime/"):
             # The runtime imports nothing of lionagi outside itself (ADR-0147 Amendment 1 A1,
-            # tests/runtime/test_dependence.py), so it copies with the standard library.
+            # tests/test_imports.py), so it copies with the standard library.
             continue
         tree = ast.parse(source.read_text(encoding="utf-8"), filename=str(source))
         for node in ast.walk(tree):
