@@ -93,7 +93,6 @@ line-length = 100
 src = ["."]
 
 [tool.ruff.lint]
-extend-select = ["TID251"]
 select = ["E", "F", "W", "B", "I", "UP", "N", "S", "A", "RUF013"]
 ignore = [
     "N805",   # pydantic validator first-arg naming
@@ -118,8 +117,6 @@ known-first-party = ["lionagi"]
 extend-immutable-calls = ["pydantic.Field"]
 
 [tool.ruff.lint.per-file-ignores]
-# Enforce shared helpers only in the migrated import and concurrency modules.
-"!lionagi/_class_registry.py" = ["TID251"]
 "tests/**" = [
     "S",      # security rules relaxed in tests
     "A",      # builtin shadowing (test fixtures reuse names like `exit`, `aiter`)
@@ -132,11 +129,6 @@ extend-immutable-calls = ["pydantic.Field"]
     "N",      # naming relaxed in tests
 ]
 "scripts/**" = ["S", "E731"]
-
-[tool.ruff.lint.flake8-tidy-imports.banned-api]
-"importlib.import_module" = {msg = "Use lionagi.ln.import_module in this migrated module."}
-"asyncio.sleep" = {msg = "Use lionagi.ln.concurrency.sleep in this migrated module."}
-"asyncio.to_thread" = {msg = "Use lionagi.ln.concurrency.run_sync in this migrated module."}
 
 [tool.pytest.ini_options]
 # --max-worker-restart belongs here rather than only in scripts/ci.sh, so that it

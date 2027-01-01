@@ -41,7 +41,7 @@ In this order:
 
 - How the change was reviewed, tested or produced, and who or what produced it.
 - A change that was merged and reverted inside the same release.
-- Promises about a later release, except a removal date required by the deprecation policy.
+- Promises about a later release.
 
 ## 5. The check
 

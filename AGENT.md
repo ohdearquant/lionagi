@@ -43,7 +43,7 @@ CI tests Python 3.11-3.14 on PRs into `main` and on `main`/`develop` pushes; oth
 
 ## Architecture Invariants
 
-- `lionagi.runtime` imports nothing of lionagi outside itself. `lionagi.backends` and `lionagi.handlers` import only the runtime and themselves. Tests hold all three to it.
+- No part of lionagi imports another in a circle, and only `conversation`, `operations` and `testing` import `conversation` or `operations` when they are loaded. `tests/test_imports.py` holds both.
 - `import lionagi` loads names on first use; `tests/test_imports.py` pins what it may load.
 - `Session.flow()`: multiple ops with the same `branch=` reference reuse the Branch without cloning.
 - An argument or a name that 1.x had and 2.0 does not is refused by name, never swallowed by `**kwargs`.
@@ -69,11 +69,11 @@ A part that is individually redundant is not necessarily wrong — redundancy ac
 - Ruff lint selects `E F W B I UP N S A` (incl. bugbear, isort, pyupgrade, naming, bandit).
 - New or materially changed `.py` files under `lionagi/` should keep/add the Apache-2.0 SPDX header, `from __future__ import annotations`, and an `__all__` tuple for public surface.
 - Reuse existing abstractions before creating new ones — `lionagi.ln` (`alcall`, `fuzzy_json`, `json_dumps`, sentinels), `Element`, `iModel`. Don't fork near-duplicates.
-- Prefer LionAGI-native primitives over naked stdlib/third-party calls when a local helper exists. Examples: `alcall` over raw gather loops, `json_dumps`/`fuzzy_json` over direct `json` on model/provider payloads, `now_utc`/`to_uuid` over ad hoc time/UUID handling. Raw stdlib is fine at process boundaries when no LionAGI abstraction applies.
+- What Python 3.11 has is used from Python. A lionagi helper is for what it does not have: `alcall` for bounded parallel calls with retries, `fuzzy_json` for JSON that a model wrote.
 - Keep code async-safe; avoid blocking calls in async execution paths.
 - Follow existing typing patterns; add type hints on new/changed public APIs.
 - Keep changes surgical: do not refactor unrelated modules in the same patch.
-- Preserve backward compatibility unless the request explicitly allows breaking changes. Removing or renaming a public name (`__all__` export, hook name, provider identifier) requires an alias, a `DeprecationWarning`, and a CHANGELOG entry before removal. See [docs/governance/standards/deprecation-policy.md](docs/governance/standards/deprecation-policy.md).
+- A public name is removed or renamed directly, without an alias or a warning first, and the change is listed in the changelog. See [docs/governance/standards/deprecation-policy.md](docs/governance/standards/deprecation-policy.md).
 
 ## Common Pitfalls
 
