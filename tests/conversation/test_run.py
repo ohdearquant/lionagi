@@ -363,11 +363,17 @@ async def test_the_next_run_tells_the_model_of_a_call_that_was_cut_off(how):
 @pytest.mark.parametrize("how", ["run", "operate", "ReAct"])
 @pytest.mark.parametrize("kind", ["sync", "async"])
 async def test_a_tool_that_ends_although_it_was_cancelled_keeps_its_result(how, kind):
+    limit = asyncio.timeout(30)
+
+    def over():
+        limit.reschedule(asyncio.get_running_loop().time())
+
     def slow(to: str) -> str:
-        time.sleep(0.3)  # the deadline is over when it gives the loop back
+        over()  # and the loop learns of it when the tool gives it back
         return f"sent {to}"
 
     async def cleans(to: str) -> str:
+        over()
         try:
             await asyncio.sleep(60)
         except asyncio.CancelledError:
@@ -378,7 +384,7 @@ async def test_a_tool_that_ends_although_it_was_cancelled_keeps_its_result(how, 
     program = New(MAILS, "Done.", tools=[tool], on_turn=turns.append)
     branch = program.branch
     with pytest.raises(TimeoutError):
-        async with asyncio.timeout(0.1):
+        async with limit:
             if how == "run":
                 await everything(branch.run("Mail.", tools=True))
             elif how == "operate":
@@ -410,7 +416,7 @@ async def test_a_tool_cut_off_by_the_time_budget_is_given_as_a_result():
 
     program, seen = New(MAILS, tools=[send]), []
     with pytest.raises(ExecutionError) as raised:
-        async for message in program.branch.run("Mail.", tools=True, time_budget=0.2):
+        async for message in program.branch.run("Mail.", tools=True, time_budget=1):
             seen.append(message)
     assert raised.value.details["reason"] == "time"
     assert seen == list(program.branch.messages)
@@ -420,7 +426,7 @@ async def test_a_tool_cut_off_by_the_time_budget_is_given_as_a_result():
 @pytest.mark.parametrize("fails", [False, True])
 async def test_a_tool_that_ends_after_the_time_budget_keeps_what_it_came_to(fails):
     def send(to: str) -> str:
-        time.sleep(0.3)
+        time.sleep(1.1)
         if fails:
             raise OSError("no route")
         return f"sent {to}"
@@ -428,7 +434,7 @@ async def test_a_tool_that_ends_after_the_time_budget_keeps_what_it_came_to(fail
     turns, seen = [], []
     program = New(MAILS, tools=[send], on_turn=turns.append)
     with pytest.raises(ExecutionError) as raised:
-        async for message in program.branch.run("Mail.", tools=True, time_budget=0.1):
+        async for message in program.branch.run("Mail.", tools=True, time_budget=1):
             seen.append(message)
     assert raised.value.details["reason"] == "time"
     assert seen == list(program.branch.messages)
