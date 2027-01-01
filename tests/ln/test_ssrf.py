@@ -1,228 +1,86 @@
-# Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
-# SPDX-License-Identifier: Apache-2.0
+"""Which hosts a request may go to, by the addresses they resolve to."""
 
-"""Tests for lionagi.ln._ssrf: is_ssrf_safe and open_url."""
-
-import http.client
-import io
 import socket
-from unittest.mock import patch
 
 import pytest
 
-from lionagi.ln._ssrf import is_ssrf_safe
+from lionagi.handlers.web import WebError, _public_addresses
+from lionagi.ln import is_ssrf_safe
+
+PUBLIC = ["8.8.8.8", "52.84.0.1", "2001:4860:4860::8888"]
+PRIVATE = [
+    *("10.0.0.1", "10.255.255.255", "172.16.0.1", "172.31.255.255", "192.168.1.1", "100.64.0.1"),
+    *("169.254.169.254", "0.0.0.0", "0.0.0.1", "224.0.0.1", "240.0.0.1", "192.0.0.1"),
+    *("64:ff9b:1::1", "2001::1", "2002::1", "3fff::1"),
+    *("::", "fc00::1", "fdff:ffff::ffff", "fe80::1", "fe80::1%lo0", "ff02::1", "ff0e::1"),
+]
+LOOPBACK = ["127.0.0.1", "127.255.255.255", "::1"]
+# A v6 address that carries a v4 one is judged by that one
+CARRIES = ["::ffff:{}", "::{}", "::ffff:0:{}", "64:ff9b::{}"]
 
 
-def _mock_getaddrinfo(ip_str: str):
-    """Return a getaddrinfo-shaped list for a single IP."""
-    family = socket.AF_INET6 if ":" in ip_str else socket.AF_INET
-    return [(family, socket.SOCK_STREAM, 6, "", (ip_str, 0))]
+@pytest.fixture
+def resolves(monkeypatch):
+    """Every name resolves to the addresses given, or fails with the error given."""
 
+    def to(*addresses):
+        def getaddrinfo(host, port, **_):
+            if addresses and isinstance(addresses[0], Exception):
+                raise addresses[0]
+            return [(0, socket.SOCK_STREAM, 6, "", (address, 0)) for address in addresses]
 
-@pytest.mark.parametrize(
-    "ip",
-    [
-        "8.8.8.8",  # Google DNS
-        "1.1.1.1",  # Cloudflare
-        "52.84.0.1",  # AWS CloudFront (public)
-        "2001:4860:4860::8888",  # Google IPv6 DNS
-    ],
-)
-def test_public_ips_safe(ip):
-    with patch("socket.getaddrinfo", return_value=_mock_getaddrinfo(ip)):
-        assert is_ssrf_safe("example.com") is True
+        monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
 
-
-@pytest.mark.parametrize(
-    "ip",
-    [
-        "10.0.0.1",  # RFC 1918
-        "10.255.255.255",  # RFC 1918 boundary
-        "172.16.0.1",  # RFC 1918
-        "172.31.255.255",  # RFC 1918 boundary
-        "192.168.1.1",  # RFC 1918
-        "169.254.169.254",  # AWS IMDS
-        "169.254.0.1",  # link-local
-        "127.0.0.1",  # loopback
-        "127.255.255.255",  # loopback boundary
-        "0.0.0.0",  # bind-all exact address (MEDIUM 2 regression)
-        "0.0.0.1",  # bind-all range
-        "100.64.0.1",  # CGN (RFC 6598)
-    ],
-)
-def test_private_ipv4_blocked(ip):
-    with patch("socket.getaddrinfo", return_value=_mock_getaddrinfo(ip)):
-        assert is_ssrf_safe("evil.internal") is False
+    return to
 
 
 @pytest.mark.parametrize(
-    "ip",
+    ("address", "safe", "local"),
     [
-        "::1",  # IPv6 loopback
-        "fc00::1",  # IPv6 unique local
-        "fd00::1",  # IPv6 unique local
-        "fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",  # boundary
-        "fe80::1",  # IPv6 link-local (HIGH 1 regression)
-        "ff02::1",  # IPv6 multicast all-nodes (HIGH 1 regression)
-        "ff00::1",  # IPv6 multicast range start (HIGH 1 regression)
+        *((address, True, False) for address in PUBLIC),
+        *((address, False, False) for address in PRIVATE),
+        *((address, False, True) for address in LOOPBACK),
+        *((form.format("8.8.8.8"), True, False) for form in CARRIES),
+        *((form.format("169.254.169.254"), False, False) for form in CARRIES),
+        *((form.format("10.0.0.1"), False, False) for form in CARRIES),
+        *((form.format("127.0.0.1"), False, True) for form in CARRIES),
     ],
 )
-def test_private_ipv6_blocked(ip):
-    with patch("socket.getaddrinfo", return_value=_mock_getaddrinfo(ip)):
-        assert is_ssrf_safe("evil.internal") is False
+def test_a_host_is_judged_by_the_address_it_resolves_to(resolves, address, safe, local):
+    resolves(address)
+    assert is_ssrf_safe("some.example") is safe
+    assert is_ssrf_safe("localhost", allow_local=True) is local
+    # the web tool has the rule once more, and has to agree
+    if safe:
+        assert _public_addresses("some.example", 443)
+    else:
+        with pytest.raises(WebError, match="not a public address"):
+            _public_addresses("some.example", 443)
 
 
-def test_ipv6_link_local_scoped_blocked():
-    """fe80::1%lo0 — scoped link-local; getaddrinfo returns unscoped form on most platforms."""
-    # Scoped forms ("fe80::1%lo0") cause ipaddress.ip_address to raise ValueError,
-    # which the guard's except-ValueError branch handles (fail-closed).
-    with patch("socket.getaddrinfo", return_value=_mock_getaddrinfo("fe80::1")):
-        assert is_ssrf_safe("link-local.example.com") is False
+def test_one_address_that_is_not_allowed_refuses_the_host(resolves):
+    resolves("8.8.8.8", "10.0.0.1")
+    assert not is_ssrf_safe("some.example")
+    resolves("127.0.0.1", "8.8.8.8")
+    assert not is_ssrf_safe("localhost", allow_local=True)
 
 
-@pytest.mark.parametrize(
-    "ipv4_mapped",
-    [
-        "::ffff:169.254.169.254",  # AWS IMDS via IPv4-mapped IPv6
-        "::ffff:10.0.0.1",  # Private via IPv4-mapped IPv6
-        "::ffff:192.168.1.1",  # Private via IPv4-mapped IPv6
-        "::ffff:127.0.0.1",  # Loopback via IPv4-mapped IPv6
-    ],
-)
-def test_ipv4_mapped_ipv6_blocked(ipv4_mapped):
-    """IPv4-mapped IPv6 must not bypass IPv4 network checks."""
-    with patch("socket.getaddrinfo", return_value=_mock_getaddrinfo(ipv4_mapped)):
-        assert is_ssrf_safe("rebind.example.com") is False
+@pytest.mark.parametrize("found", [[], [OSError("no such host")], [UnicodeError()], ["no address"]])
+def test_a_host_without_an_address_is_refused(resolves, found):
+    resolves(*found)
+    assert not is_ssrf_safe("some.example")
+    assert not is_ssrf_safe("localhost", allow_local=True)
 
 
-def test_ipv4_mapped_public_safe():
-    """IPv4-mapped public IPv6 should be safe."""
-    with patch("socket.getaddrinfo", return_value=_mock_getaddrinfo("::ffff:8.8.8.8")):
-        assert is_ssrf_safe("dns.example.com") is True
-
-
-# 4b. IPv4-compatible IPv6 (::a.b.c.d) — must return False (CWE-918)
-# Deprecated form without the 0xffff marker; ipv4_mapped returns None so the
-# ::ffff: unmap path does NOT catch it — separate fix required.
-
-
-@pytest.mark.parametrize(
-    "ipv4_compat",
-    [
-        "::169.254.169.254",  # AWS/GCP IMDS — the live IMDS bypass
-        "::10.0.0.1",  # RFC 1918 private via IPv4-compat
-        "::192.168.1.1",  # RFC 1918 private via IPv4-compat
-        "::127.0.0.1",  # Loopback via IPv4-compat
-        "::172.16.0.1",  # RFC 1918 private via IPv4-compat
-        "::100.64.0.1",  # CGN (RFC 6598) via IPv4-compat
-    ],
-)
-def test_ipv4_compatible_ipv6_blocked(ipv4_compat):
-    """IPv4-compatible IPv6 (::a.b.c.d) must not bypass IPv4 network checks."""
-    with patch("socket.getaddrinfo", return_value=_mock_getaddrinfo(ipv4_compat)):
-        assert is_ssrf_safe("evil.internal") is False
-
-
-def test_ipv4_compatible_public_safe():
-    """IPv4-compatible IPv6 wrapping a public IP should be safe."""
-    with patch("socket.getaddrinfo", return_value=_mock_getaddrinfo("::8.8.8.8")):
-        assert is_ssrf_safe("dns.example.com") is True
-
-
-def test_dns_failure_returns_false():
-    with patch("socket.getaddrinfo", side_effect=OSError("NXDOMAIN")):
-        assert is_ssrf_safe("nonexistent.example.invalid") is False
-
-
-def test_empty_hostname_returns_false():
-    assert is_ssrf_safe("") is False
-
-
-def test_any_private_ip_blocks():
-    """If getaddrinfo returns both public and private IPs, block."""
-    results = [
-        (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("8.8.8.8", 0)),
-        (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("169.254.169.254", 0)),
-    ]
-    with patch("socket.getaddrinfo", return_value=results):
-        assert is_ssrf_safe("mixed.example.com") is False
-
-
-def test_localhost_blocked():
-    """'localhost' resolves to 127.0.0.1 or ::1, both blocked."""
-    # Do not mock — use real DNS for this test (localhost is always loopback)
-    assert is_ssrf_safe("localhost") is False
-
-
-class _RecordingOpener:
-    """Stands in for the opener that is built without proxy handlers."""
-
-    def __init__(self, calls):
-        self._calls = calls
-
-    def open(self, request, timeout):
-        self._calls.append((request, timeout))
-        return "opened without proxy"
-
-
-class _RawSocket:
-    """Hands ``http.client`` the bytes of one response."""
-
-    def __init__(self, data):
-        self._data = data
-
-    def makefile(self, mode="rb", *args, **kwargs):
-        return io.BytesIO(self._data)
-
-
-class _Wire:
-    """Stands in for the HTTP connection class, so no socket is opened.
-
-    ``answers`` maps ``"host:port/path"`` to ``(status, location)``; an address that is not
-    listed answers 200. Every connection urllib opens and every request it sends is recorded.
-    """
-
-    def __init__(self, answers):
-        self.answers = answers
-        self.connections = []
-        self.requests = []
-
-    def install(self, monkeypatch):
-        wire = self
-
-        class Connection:
-            # urllib reads this class attribute when it builds its HTTP handler.
-            debuglevel = 0
-
-            def __init__(self, host, timeout=None, **kwargs):
-                self.host = host
-                self.sock = None
-                self._selector = ""
-                wire.connections.append(host)
-
-            def set_debuglevel(self, level):
-                pass
-
-            def close(self):
-                pass
-
-            def request(self, method, selector, body=None, headers=None, **kwargs):
-                self._selector = selector
-                wire.requests.append((self.host, selector, dict(headers or {})))
-
-            def getresponse(self):
-                status, location = wire.answers.get(f"{self.host}{self._selector}", (200, None))
-                reason = http.client.responses.get(status, "Status")
-                head = [f"HTTP/1.1 {status} {reason}"]
-                if location is not None:
-                    head.append(f"Location: {location}")
-                head += ["Content-Length: 2", "Connection: close", "", "{}"]
-                response = http.client.HTTPResponse(_RawSocket("\r\n".join(head).encode()))
-                response.begin()
-                return response
-
-        monkeypatch.setattr(http.client, "HTTPConnection", Connection)
-
-
-_LOOPBACK = "127.0.0.1:8765"
-_OTHER = "studio.example.test:9000"
+def test_this_machine_is_local_under_its_plain_names_alone(resolves):
+    resolves("127.0.0.1")
+    for name in ("localhost", "127.0.0.1", "::1"):
+        assert is_ssrf_safe(name, allow_local=True)
+    # an owner of a name may let it resolve to this machine, and a spelling is read differently by others
+    others = (
+        "loopback.example 2130706433 017700000001 0x7f000001 127.1 127.000.000.001 ::ffff:127.0.0.1"
+    )
+    for name in ("", *others.split()):
+        assert not is_ssrf_safe(name, allow_local=True)
+    resolves("8.8.8.8")
+    assert not is_ssrf_safe("")
