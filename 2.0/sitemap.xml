@@ -29,23 +29,11 @@
          <lastmod>2027-01-01</lastmod>
     </url>
     <url>
-         <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0002-uuid-keyed-ordered-collection-model/</loc>
-         <lastmod>2027-01-01</lastmod>
-    </url>
-    <url>
-         <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0003-in-process-event-execution-lifecycle/</loc>
-         <lastmod>2027-01-01</lastmod>
-    </url>
-    <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0004-directed-graph-structural-invariants/</loc>
          <lastmod>2027-01-01</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0006-conversational-message-envelope-and-ordered-history/</loc>
-         <lastmod>2027-01-01</lastmod>
-    </url>
-    <url>
-         <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0007-canonical-turn-request-compilation-boundary/</loc>
          <lastmod>2027-01-01</lastmod>
     </url>
     <url>
@@ -57,51 +45,11 @@
          <lastmod>2027-01-01</lastmod>
     </url>
     <url>
-         <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0012-branch-action-execution-and-event-lifecycle/</loc>
-         <lastmod>2027-01-01</lastmod>
-    </url>
-    <url>
-         <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0016-branch-conversation-aggregate-and-attachment-boundary/</loc>
-         <lastmod>2027-01-01</lastmod>
-    </url>
-    <url>
-         <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0017-session-membership-and-coordination-boundary/</loc>
-         <lastmod>2027-01-01</lastmod>
-    </url>
-    <url>
-         <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0018-turn-scoped-branch-execution-state/</loc>
-         <lastmod>2027-01-01</lastmod>
-    </url>
-    <url>
-         <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0021-branch-operation-facade-and-turn-adapters/</loc>
-         <lastmod>2027-01-01</lastmod>
-    </url>
-    <url>
-         <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0022-composed-branch-operation-pipeline/</loc>
-         <lastmod>2027-01-01</lastmod>
-    </url>
-    <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0023-dependency-aware-operation-graph-execution-kernel/</loc>
          <lastmod>2027-01-01</lastmod>
     </url>
     <url>
-         <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0029-unified-request-admission-deadline-and-resilience-policy/</loc>
-         <lastmod>2027-01-01</lastmod>
-    </url>
-    <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0033-operation-graph-orchestration-boundary/</loc>
-         <lastmod>2027-01-01</lastmod>
-    </url>
-    <url>
-         <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0038-escalation-tier-routing/</loc>
-         <lastmod>2027-01-01</lastmod>
-    </url>
-    <url>
-         <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0044-agent-prompt-directives-and-executable-permissions/</loc>
-         <lastmod>2027-01-01</lastmod>
-    </url>
-    <url>
-         <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0047-hook-mechanism-scopes-and-canonical-ownership/</loc>
          <lastmod>2027-01-01</lastmod>
     </url>
     <url>
@@ -113,23 +61,11 @@
          <lastmod>2027-01-01</lastmod>
     </url>
     <url>
-         <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0086-local-tool-controls-and-session-authorization/</loc>
-         <lastmod>2027-01-01</lastmod>
-    </url>
-    <url>
-         <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0087-evidence-backed-governed-execution/</loc>
-         <lastmod>2027-01-01</lastmod>
-    </url>
-    <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0088-plugin-system/</loc>
          <lastmod>2027-01-01</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0092-minimal-branch-and-session-memory-store/</loc>
-         <lastmod>2027-01-01</lastmod>
-    </url>
-    <url>
-         <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0093-external-memory-adapter-fidelity-contract/</loc>
          <lastmod>2027-01-01</lastmod>
     </url>
     <url>
@@ -141,43 +77,7 @@
          <lastmod>2027-01-01</lastmod>
     </url>
     <url>
-         <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0120-interception-observation-and-durable-delivery-planes/</loc>
-         <lastmod>2027-01-01</lastmod>
-    </url>
-    <url>
-         <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0121-authoritative-action-execution-and-native-agent-harness/</loc>
-         <lastmod>2027-01-01</lastmod>
-    </url>
-    <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0122-feature-boundaries-and-optional-runtime-profiles/</loc>
-         <lastmod>2027-01-01</lastmod>
-    </url>
-    <url>
-         <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0125-bringing-the-lion1-runtime-into-lionagi/</loc>
-         <lastmod>2027-01-01</lastmod>
-    </url>
-    <url>
-         <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0127-prompt-cache-placement-for-prefix-caching-providers/</loc>
-         <lastmod>2027-01-01</lastmod>
-    </url>
-    <url>
-         <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0129-ordering-multiplicity-and-holder-coordination/</loc>
-         <lastmod>2027-01-01</lastmod>
-    </url>
-    <url>
-         <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0130-per-request-input-ceiling-and-context-management-past-it/</loc>
-         <lastmod>2027-01-01</lastmod>
-    </url>
-    <url>
-         <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0136-moving-non-core-packages-into-lionhub/</loc>
-         <lastmod>2027-01-01</lastmod>
-    </url>
-    <url>
-         <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0140-provider-discovery-contract/</loc>
-         <lastmod>2027-01-01</lastmod>
-    </url>
-    <url>
-         <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0142-child-agent-credential-isolation/</loc>
          <lastmod>2027-01-01</lastmod>
     </url>
     <url>
