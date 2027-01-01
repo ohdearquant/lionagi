@@ -44,7 +44,7 @@ CI tests Python 3.11-3.14 on PRs into `main` and on `main`/`develop` pushes; oth
 ## Architecture Invariants
 
 - `lionagi.runtime` imports nothing of lionagi outside itself. `lionagi.backends` and `lionagi.handlers` import only the runtime and themselves. Tests hold all three to it.
-- `import lionagi` loads names on first use; `tests/test_import_laziness.py` pins what it may load.
+- `import lionagi` loads names on first use; `tests/test_imports.py` pins what it may load.
 - `Session.flow()`: multiple ops with the same `branch=` reference reuse the Branch without cloning.
 - An argument or a name that 1.x had and 2.0 does not is refused by name, never swallowed by `**kwargs`.
 
