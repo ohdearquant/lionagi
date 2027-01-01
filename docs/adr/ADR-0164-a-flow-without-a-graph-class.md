@@ -1,6 +1,7 @@
 # ADR-0164: A flow without a graph class
 
-- **Status**: Proposed
+- **Status**: Accepted; that `Graph`, `Edge` and `Node` leave (D4 and D8) waits for the maintainer's word before a
+  release, a pre-release included, carries it
 - **Kind**: Aspirational
 - **Implementation-status**: implemented: both steps of D9 are done
 - **Area**: operations
