@@ -6,6 +6,7 @@ from typing import Any, ClassVar, Literal
 
 from pydantic import BaseModel
 
+from lionagi._removed import warn_removed
 from lionagi.ln import is_pydantic_model_class
 from lionagi.ln.types import ModelConfig
 
@@ -54,6 +55,8 @@ class InstructionContent(MessageContent):
         image_detail: Literal["low", "high", "auto"] | None = None,
         structure: type | str | None = None,
     ):
+        if structure is not None:
+            warn_removed("instruction-structure")
         structure_cls = _resolve_structure_cls(structure)
 
         object.__setattr__(self, "instruction", instruction)
@@ -179,6 +182,8 @@ class InstructionContent(MessageContent):
 
         response_format = data.get("response_format")
         structure = data.get("structure")
+        if structure is not None:
+            warn_removed("instruction-structure")
 
         if response_format is not None:
             valid = (

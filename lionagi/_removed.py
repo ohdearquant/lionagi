@@ -219,6 +219,15 @@ REMOVED: dict[str, tuple[str, str]] = {
         "MCP servers that speak HTTP with server-sent events",
         "give the server's address for streamable HTTP, or its command",
     ),
+    # ADR-0159 Amendment 17
+    "mcp-connections": (
+        "max_connections_per_server= of MCPSecurityConfig",
+        "leave it out, each server has one connection",
+    ),
+    "mcp-shell": (
+        "MCP tools such as {name}, taken here although {why},",
+        "name it there in MCPSecurityConfig(command_tools=...)",
+    ),
     "flow-loop": ("a flow under {library}", "run it under asyncio, which runs all of 2.0.0"),
     # ADR-0159 Amendment 5
     "service-name": ("lionagi.{name}", f"lionagi.iModel stays; {_FUNCTION}"),
@@ -235,6 +244,12 @@ REMOVED: dict[str, tuple[str, str]] = {
     "operation-name": (
         "an operation named {name}",
         "register it under another name, since Branch has {name} itself in 2.0.0",
+    ),
+    # ADR-0119 D9
+    "hash-strict": ("strict= of hash_obj", "leave it out, the hash is the same"),
+    "cache-forget": (
+        "forget of BoundedLRUCache",
+        "make the cache with weak_values=True, which drops an entry with its value, or keep a dict",
     ),
     # ADR-0023 Amendment 4
     "flow-dependency": (
@@ -303,6 +318,11 @@ REMOVED: dict[str, tuple[str, str]] = {
     "form-schema": (
         "a JSON schema as the response_format= of Branch.{operation}",
         "give a pydantic class; a dict names the keys of the answer",
+    ),
+    # ADR-0163 Amendment 3
+    "instruction-structure": (
+        "structure= of InstructionContent",
+        "leave it out; the form is shown as JSON, as it is without it",
     ),
     # #6069
     "from-dict-other": (
@@ -783,6 +803,9 @@ LEFT["lionagi.ln"].update(
             ),
             _UNION,
         ),
+        # ADR-0119 D9
+        "LazyInit": "use functools.cache on the function that makes the value",
+        "UnhashableStructuralValueError": "catch TypeError, which it is in 1.x too",
         "compute_hash": "use hashlib, over what json_dumpb writes for a value that is not text or bytes",
         **dict.fromkeys(
             (
@@ -884,7 +907,12 @@ LEFT["lionagi.operations"] = {
     },
     "Operative": "pass a pydantic class as response_format=",
     "Step": "call Branch.operate with reason=, actions= and a pydantic class as response_format=",
-    "Structure": "use JsonStructure of lionagi.operations.schema over a pydantic class that has the fields",
+    # ADR-0163 Amendment 3
+    **dict.fromkeys(
+        ("JsonStructure", "Structure"),
+        "pass a pydantic class as response_format=; Branch.parse reads an answer, and the rendered text of the "
+        "instruction has what a model is shown",
+    ),
     # ADR-0163 Amendment 1
     **{
         name: f"call Branch.{name}, with the arguments it declares"
@@ -918,9 +946,6 @@ LEFT["lionagi.operations.parse"] = {
         ("parse", "prepare_parse_kws"), "call Branch.parse, with the arguments it declares"
     ),
 }
-LEFT["lionagi.operations.schema.json_structure"] = _from(
-    "lionagi.operations.schema", "JsonStructure"
-)
 # ADR-0162 Amendment 4
 LEFT["lionagi.testing"] = {
     "AsyncTestHelpers": "wait with asyncio.timeout, asyncio.sleep and asyncio.gather in the test",
@@ -941,6 +966,30 @@ LEFT["lionagi.testing"] = {
 }
 # pytest reads each name of the plugin; a fixture is said when a test asks for it
 LEFT["lionagi.testing.pytest_plugin"] = {}
+# ADR-0147 Amendment 3: the errors 2.0.0 does not raise
+LEFT["lionagi._errors"] = {
+    **dict.fromkeys(
+        ("CredentialMissingError", "ProviderStreamError"),
+        "catch ExecutionError of the same module, which a failed call of a model raises",
+    ),
+    "RateLimitError": "catch ExecutionError of the same module; in 2.0.0 its details have the HTTP status",
+    "ValidationError": "catch ValueError, which it is a kind of, or declare an error of your own",
+    **dict.fromkeys(
+        ("ExistsError", "ItemExistsError", "ObservationError", "ResourceError", "TimeoutError"),
+        "declare an error of your own",
+    ),
+    "RelationError": "a flow raises OperationError of the same module",
+    **dict.fromkeys(
+        (
+            "CLIInputRefusedError",
+            "ContainmentRefusedError",
+            "FailedRoundError",
+            "HookRefusedError",
+            "RequireHooksRefusedError",
+        ),
+        _STAYS,
+    ),
+}
 LEFT["lionagi.settings"] = dict.fromkeys(
     (
         "check_project_settings_file",

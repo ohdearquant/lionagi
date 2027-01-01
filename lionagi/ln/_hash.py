@@ -232,6 +232,9 @@ def hash_obj(data: Any, strict: bool = False) -> int:
 
     data_to_process = data
     if strict:
+        from lionagi._removed import warn_removed
+
+        warn_removed("hash-strict")
         data_to_process = copy.deepcopy(data)
 
     hashable_repr = _generate_hashable_representation(data_to_process)
