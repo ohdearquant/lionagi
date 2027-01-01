@@ -88,7 +88,7 @@ class Tool(Element):
     @property
     def required_fields(self) -> set[str]:
         """Return the set of required parameter names from the schema."""
-        return set(self.tool_schema["function"]["parameters"]["required"])
+        return set(self.tool_schema["function"]["parameters"].get("required", ()))
 
     @property
     def minimum_acceptable_fields(self) -> set[str]:

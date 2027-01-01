@@ -6,6 +6,47 @@
 - **Date**: 2026-07-09
 - **Relations**: none
 
+## Amendment 1 (2027-01-01): a model is told of a function what its calls are validated against
+
+**What was there.** P2 names three readings of one signature: the schema a model is given, the check of a call's argument names, and
+what the function takes. In 2.0 a fourth one decides. A Branch validates each call against the handler of the function (ADR-0157
+Amendment 3, ADR-0159 D4), whose spec has a field for each parameter. The schema was still made apart from it, by 200 lines that read
+annotations by their spelling. It said of every parameter that it is required, of an `int` that it is a `number`, of a class only its
+name, and of a default nothing. A model that followed it had to make up a value for a parameter it could have left out.
+
+**D5. `function_to_schema` gives the JSON schema of the spec that a call of the function is validated against.**
+
+- The spec is `function_handler(f).spec`. So a parameter with a default is not in `required` and its default is told, a bound or a
+  description of an `Annotated` type is told, a pydantic model is told by its fields, and `additionalProperties` is false.
+- The docstring says the rest: its first paragraph is the description of the function, and what it says of a parameter is told in place
+  of a description in the annotation.
+- An annotation that is a string is evaluated in the function's own module (`typing.get_type_hints`), as it was when the tool was
+  registered. It is code of whoever wrote the function.
+- A type or a default that JSON has no word for is left out of what is told. The parameter stays.
+- A function that could not be registered has no schema either: one with `*args`, `**kwargs` or a positional-only parameter, with an
+  annotation that does not resolve, or with a parameter whose name no field of a pydantic model can have (`model_config`, or one that
+  starts with an underscore), raises `TypeError` when its `Tool` is made, which is before it is registered. With `tool_schema` or
+  `request_options` given, nothing is read from the signature, as before.
+- With `strict=True`, what the providers that hold a model to a schema want is told: every field is required, at every level, no
+  default is told, and `additionalProperties` is false. A field a call could leave out is then given with a value.
+  This holds for a pydantic class as well. A schema given as a `dict` is told as it was written. A mapping whose keys are not known
+  (`dict[str, int]`) is told as a mapping: those providers have no form for it and refuse it, and closed it would take only an empty
+  one.
+- A pydantic class given as the function is told by its own schema.
+- `strict_func_call` refuses an argument the schema does not name and asks for each required one. It no longer asks for an optional
+  one. A schema without `required` requires nothing.
+- This closes row 1 of the delta table. It replaces "Raw schema types", "Raw required set" and "Strict local check" of D2, and what
+  D2 and the Notes say of payloads that hold the old form: what 1.x tells a model is on `release/1.x` and does not change there.
+- **Violated when**: a call that fits the schema of a function is refused for its arguments, other than by a validator of the
+  function's own types; or a parameter that a call may leave out is told as required without `strict=True`.
+- **Tests**: `tests/libs/schema/test_function_to_schema.py`, `tests/protocols/action/test_optional_parameters.py`.
+
+`libs` imports `handlers` for this, which is a new entry in its row of ADR-0122 D9. `handlers` imports `runtime` alone, so the order
+has no circle.
+
+**Rejected**: to correct the reader of annotations. It would be a second reader of the same signature, and each type pydantic learns
+would have to be taught to it. And to build the spec in `libs` for the handler to import, since a handler stands on the runtime alone.
+
 ## Context
 
 LionAGI presents Python callables to model providers as function schemas and later

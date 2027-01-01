@@ -27,7 +27,9 @@ def extract_docstring(
     style = str(style).strip().lower()
     if style not in ("google", "rest"):
         raise ValueError(f'{style} is not supported. Please choose either "google" or "reST".')
-    lines = (inspect.getdoc(func) or "").splitlines()
+    # a class without one has its base's from `getdoc`, which says nothing of it
+    doc = inspect.cleandoc(func.__doc__ or "") if inspect.isclass(func) else inspect.getdoc(func)
+    lines = (doc or "").splitlines()
     first = takewhile(lambda line: line.strip() and not _SECTION.fullmatch(line), lines)
     said = _google(lines) if style == "google" else _rest(lines)
     return " ".join(line.strip() for line in first) or None, said

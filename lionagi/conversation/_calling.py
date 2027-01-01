@@ -67,15 +67,16 @@ class FunctionCalling(Element):
             self.arguments = args.model_dump(exclude_unset=True)
 
         if self.func_tool.strict_func_call is True:
-            self._match(self.func_tool.required_fields, exactly=True)
+            parameters = self.func_tool.tool_schema["function"]["parameters"]
+            self._match(self.func_tool.required_fields, set(parameters.get("properties", ())))
 
         else:
             self._match(self.func_tool.minimum_acceptable_fields)
         return self
 
-    def _match(self, needed: set[str], *, exactly: bool = False) -> None:
+    def _match(self, needed: set[str], known: set[str] | None = None) -> None:
         given = set(self.arguments)
-        wrong = {"missing": needed - given, "unknown": given - needed if exactly else ()}
+        wrong = {"missing": needed - given, "unknown": () if known is None else given - known}
         said = [f"{how}: {', '.join(sorted(names))}" for how, names in wrong.items() if names]
         if said:
             raise ValueError(f"arguments must match the function schema; {'; '.join(said)}")
