@@ -22,7 +22,7 @@ def test_a_tool_is_told_by_its_function():
     function = tool.tool_schema["function"]
     assert function["name"] == "find" and function["description"] == "Finds a book."
     assert set(function["parameters"]["properties"]) == {"title", "count"}
-    assert tool.required_fields == tool.minimum_acceptable_fields == {"title"}
+    assert function["parameters"]["required"] == ["title"]
     assert Tool(func_callable=lambda x: x).function == "<lambda>"
 
 
@@ -36,13 +36,12 @@ def test_a_tool_is_written_without_its_function_and_not_read_back():
         Tool.from_dict(written)
 
 
-def test_the_rest_of_the_arguments_is_required_by_no_name():
+def test_a_function_that_takes_any_arguments_needs_a_schema_of_its_own():
     def find(x, *places, y=1, **options):
         return x
 
     given = {"function": {"name": "find", "parameters": {}}}
-    tool = Tool(func_callable=find, tool_schema=given)
-    assert tool.minimum_acceptable_fields == {"x"} and tool.required_fields == set()
+    assert Tool(func_callable=find, tool_schema=given).tool_schema == given
     with pytest.raises(TypeError, match="'places' collects extra positional arguments"):
         Tool(func_callable=find)
 
@@ -67,24 +66,3 @@ def test_a_call_that_has_not_run_is_pending():
     assert call.status is EventStatus.PENDING
     for text in (str(call), repr(call)):
         assert "find" in text and "{'title': 'x'}" in text
-
-
-@pytest.mark.parametrize(
-    ("strict", "arguments", "why"),
-    [
-        (False, {"title": "x"}, None),
-        (False, {"title": "x", "at": 1}, None),  # refused when it runs, by what validates it
-        (False, {"count": 1}, "missing: title"),
-        (True, {"title": "x"}, None),
-        (True, {"title": "x", "count": 1}, None),
-        (True, {"at": 1}, "missing: title; unknown: at"),
-        (True, {"title": "x", "at": 1}, "unknown: at"),
-    ],
-)
-def test_the_names_of_the_arguments_are_checked_as_the_record_is_made(strict, arguments, why):
-    tool = Tool(func_callable=find, strict_func_call=strict)
-    if why is None:
-        assert FunctionCalling(func_tool=tool, arguments=arguments).arguments == arguments
-        return
-    with pytest.raises(ValueError, match=f"must match the function schema; {why}"):
-        FunctionCalling(func_tool=tool, arguments=arguments)

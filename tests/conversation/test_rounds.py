@@ -214,6 +214,13 @@ async def test_the_calls_may_be_left_to_the_program():
     assert (await made.branch.act(got.action_requests))[0].output == 3
 
 
+async def test_a_call_left_to_the_program_is_checked_before_it_is_given():
+    wrong, right = command("b", "add", a="one"), command("c", "add", a=1)
+    made = New(f"{wrong} {right}", tools=[add])
+    got = await made.branch.operate(instruction="one", actions=True, invoke_actions=False)
+    assert dumped(got)["action_requests"] == [calls("add", a=1)]
+
+
 @pytest.mark.parametrize(
     "how, answers, holds",
     [

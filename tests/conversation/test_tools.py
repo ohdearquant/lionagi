@@ -4,10 +4,12 @@ in (ADR-0159 D4)."""
 import asyncio
 import dataclasses
 import json
+import pkgutil
 from types import SimpleNamespace
+from typing import Annotated
 
 import pytest
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field
 
 from lionagi.conversation import Branch, Session
 from lionagi.conversation._chat import Admission, working
@@ -81,14 +83,15 @@ async def results(store, run):
     ],
 )
 @pytest.mark.parametrize("strategy", ["concurrent", "sequential"])
-async def test_a_call_returns_and_records_what_1x_does(asked, outputs, strategy):
-    async def ask(branch):
-        branch.register_tools([add, later, broken])
-        return plain(await branch.act(asked, strategy=strategy))
-
-    got, sent, messages = await as_in_1x(ask)
-    assert sent == [] and len(messages) == 2 * len(outputs)
-    assert len(got) == len(outputs)
+async def test_a_call_returns_its_output_and_keeps_its_request_beside_its_result(
+    asked, outputs, strategy
+):
+    branch, _ = a_branch(add, later, broken)
+    got = plain(await branch.act(asked, strategy=strategy))
+    messages = list(branch.messages)
+    for request, response in zip(messages[::2], messages[1::2], strict=True):
+        assert request.content.action_response_id == str(response.id)
+    assert len(got) == len(outputs) == len(messages) // 2
     for said, output in zip(got, outputs, strict=True):
         if isinstance(output, dict) and "error" in output:
             assert output["error"] in said["output"]["error"]
@@ -103,7 +106,7 @@ async def test_a_call_returns_and_records_what_1x_does(asked, outputs, strategy)
             asks("broken", text="way"),
             "no way",
         ),  # 1.x returned None, as a tool that says nothing does
-        (asks("add"), "arguments must match the function schema; missing: a"),
+        (asks("add"), "invalid arguments: a: Field required"),
     ],
 )
 @pytest.mark.parametrize("strategy", ["concurrent", "sequential"])
@@ -175,6 +178,41 @@ async def test_a_result_the_run_cannot_hold_is_still_the_tools_result(make, kept
 
 
 # --- what a tool may be, and its arguments -------------------------------------------------------
+
+
+async def test_a_tool_has_one_model_and_each_call_one_check(monkeypatch):
+    made, checked = [], []
+    for module in ("lionagi.handlers.function", "lionagi.operations.run"):
+        create = pkgutil.resolve_name(f"{module}:create_model")
+
+        def count(*given, _module=module, _create=create, **fields):
+            made.append(_module.rpartition(".")[2])
+            return _create(*given, **fields)
+
+        monkeypatch.setattr(f"{module}.create_model", count)
+
+    def double(a: Annotated[int, AfterValidator(lambda a: checked.append(a) or a)]) -> int:
+        """Doubles."""
+        return 2 * a
+
+    turns = [answer for n in (1, 2, 3) for answer in (f"<lact a>double(a={n})</lact>", "Done.")]
+    branch = New(*turns, tools=[double]).branch
+    assert made == ["function"]
+    for _ in range(3):
+        async for _ in branch.run("Double it", tools=True):
+            pass
+    await branch.act(asks("double", a=4))
+    assert checked == [1, 2, 3, 4]
+    assert made == ["function", "run"]  # the second is what a run tells the model
+
+
+async def test_the_words_of_a_schema_that_changed_are_told_in_the_next_run():
+    made = New("Done.", "Done.", tools=[add])
+    for said in ("Adds.", "Adds two numbers."):
+        made.branch.tools["add"].tool_schema["function"]["description"] = said
+        async for _ in made.branch.run("Add", tools=True):
+            pass
+        assert said in str(made.sent[-1])
 
 
 async def test_arguments_are_given_as_the_function_declares_them():
