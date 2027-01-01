@@ -113,19 +113,13 @@ existing warning-level diagnostics remain visible in the CI summary and the
    `from __future__ import annotations`, and an `__all__` tuple for public
    surface. This is an async-first SDK — no blocking I/O in async paths.
 
-4. **Public-surface changes**: removing or renaming anything in `__all__`,
-   documented hook names or provider identifiers requires the
-   deprecation path (alias + `DeprecationWarning` + CHANGELOG entry, minimum
-   one minor release before removal). See
+4. **Public-surface changes**: a public name is removed or renamed directly, without
+   an alias or a warning first, and the change is listed in the changelog. See
    [docs/governance/standards/deprecation-policy.md](docs/governance/standards/deprecation-policy.md).
 
-5. **Reuse before you create**: prefer existing abstractions
-   (`lionagi.ln` utilities, `Element`, `iModel`) over
-   introducing parallel ones. Prefer LionAGI-native primitives over naked
-   stdlib/third-party calls when a local helper exists (`alcall` over
-   raw gather loops, `json_dumps`/`fuzzy_json` over direct `json` on
-   model/provider payloads, `now_utc`/`to_uuid` over ad hoc time/UUID handling).
-   Keep changes surgical.
+5. **Reuse before you create**: prefer existing abstractions (`Element`, `iModel`) over
+   introducing parallel ones. What Python 3.11 has is used from Python; a
+   `lionagi.ln` helper is for what it does not have. Keep changes surgical.
 
 ## Dependencies
 

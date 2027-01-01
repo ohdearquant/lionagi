@@ -1,13 +1,12 @@
 """Fold per-pull-request changelog fragments into the Unreleased block of CHANGELOG.md.
 
-Each pull request adds ``changelog.d/<pull request number>.md`` instead of editing
-CHANGELOG.md. A fragment holds Keep a Changelog headings (``### Added``, ``### Changed``,
+Each pull request adds a file ``changelog.d/<any name>.md`` instead of editing CHANGELOG.md. A fragment holds Keep a Changelog headings (``### Added``, ``### Changed``,
 ``### Deprecated``, ``### Removed``, ``### Fixed``, ``### Security``), each followed by
 ``- `` bullets; a bullet may continue on indented lines.
 
 Run from the repository root: ``python scripts/fold_changelog_fragments.py``. The bullets are
-appended under the matching heading of the ``## [Unreleased]`` block, in ascending pull request
-number order, a missing heading is created in the order above, and the folded fragments are
+appended under the matching heading of the ``## [Unreleased]`` block, in the order
+of the file names, a missing heading is created in the order above, and the folded fragments are
 deleted. Every fragment is validated before anything is written, so a refusal leaves
 CHANGELOG.md and every fragment untouched.
 
@@ -19,7 +18,6 @@ from __future__ import annotations
 
 import argparse
 import os
-import re
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -30,7 +28,6 @@ FRAGMENT_DIR = "changelog.d"
 CHANGELOG = "CHANGELOG.md"
 README = "README.md"
 
-_FRAGMENT_NAME = re.compile(r"[0-9]+\.md")
 _UNRELEASED = "## [Unreleased]"
 
 
@@ -40,10 +37,9 @@ class FoldRefusedError(Exception):
 
 @dataclass
 class Fragment:
-    """One parsed fragment: its pull request number and its bullets in file order."""
+    """One parsed fragment: its file and its bullets in file order."""
 
     path: Path
-    number: int
     bullets: list[tuple[str, list[str]]]  # (heading, the bullet's lines)
 
 
@@ -97,11 +93,11 @@ def _parse_fragment(path: Path) -> Fragment:
         raise FoldRefusedError(f"{label}: no bullets")
     if not has_bullet:
         raise FoldRefusedError(f"{label}: no bullets under '### {heading}'")
-    return Fragment(path, int(path.stem), bullets)
+    return Fragment(path, bullets)
 
 
 def _discover(root: Path) -> list[Fragment]:
-    """Every fragment under ``root``, parsed, in ascending pull request number order."""
+    """Every fragment under ``root``, parsed, in the order of the file names."""
     directory = root / FRAGMENT_DIR
     if not directory.is_dir():
         return []
@@ -109,12 +105,11 @@ def _discover(root: Path) -> list[Fragment]:
     for path in sorted(directory.iterdir(), key=lambda p: p.name):
         if path.name == README:
             continue
-        if not (_FRAGMENT_NAME.fullmatch(path.name) and path.is_file()):
+        if not (path.suffix == ".md" and path.is_file()):
             raise FoldRefusedError(
-                f"{FRAGMENT_DIR}/{path.name}: not a fragment (expected <number>.md)"
+                f"{FRAGMENT_DIR}/{path.name}: not a fragment (expected <name>.md)"
             )
         fragments.append(_parse_fragment(path))
-    fragments.sort(key=lambda fragment: (fragment.number, fragment.path.name))
     return fragments
 
 
@@ -187,7 +182,7 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="fold_changelog_fragments.py",
         description=(
-            f"Fold {FRAGMENT_DIR}/<pull request number>.md into the '{_UNRELEASED}' block of "
+            f"Fold {FRAGMENT_DIR}/<name>.md into the '{_UNRELEASED}' block of "
             f"{CHANGELOG} and delete the folded fragments. Run from the repository root."
         ),
     )

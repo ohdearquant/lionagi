@@ -25,5 +25,5 @@ that is to stay on 1.x should require `lionagi<2`.
 
 ## Compatibility
 
-Within 2.x a public name is removed only after a release that warns of it. See the
-[deprecation policy](governance/standards/deprecation-policy.md).
+A public name can be removed or renamed in any 2.x release, and the changelog lists it. See the
+[policy](governance/standards/deprecation-policy.md).

@@ -6,13 +6,9 @@ path. Inline comments stay short; the full contract lives here.
 
 ## What imports what
 
-`tests/test_imports.py` has one row for each module and folder directly under `lionagi`, with the others it may import, and it
-fails both for an import that is not in the row and for a row that names one too many (ADR-0122 Amendment 1).
-`tests/test_dependencies.py` does the same for other packages and `pyproject.toml`.
-
-`tests/contracts/test_boundary_compatibility.py` compares the public names, settings, environment variables and extras with the
-files in `tests/contracts/data/boundary_compatibility/`. When one changes on purpose, run that file as a script and commit what
-it writes.
+`tests/test_imports.py` fails for a circle among the modules and folders directly under `lionagi`, and for an import that
+goes up into `conversation` or `operations` when a lower part is loaded.
+`tests/test_dependencies.py` compares the imports of other packages with `pyproject.toml`.
 
 ## `operations/`
 

@@ -1,7 +1,8 @@
 # Changelog fragments
 
-A pull request does not edit `CHANGELOG.md`. It adds one file here instead, named
-`<pull request number>.md`, for example `1234.md`.
+A pull request does not edit `CHANGELOG.md`. It adds one file here instead, with any name that is
+not taken and ends in `.md`, for example `web-fetch-redirects.md`. It can be part of the first
+commit; the pull request it came with is found with `git log -- changelog.d/<name>.md`.
 
 Inside the file, use only these Keep a Changelog headings: `### Added`, `### Changed`,
 `### Deprecated`, `### Removed`, `### Fixed` and `### Security`. Put one or more `- ` bullets
@@ -15,7 +16,7 @@ under each heading. A bullet may continue on indented lines, and a blank line en
 ```
 
 When the development branch is promoted to main, the fragments are folded into the
-`## [Unreleased]` block of `CHANGELOG.md` in pull request number order, and the fold deletes
+`## [Unreleased]` block of `CHANGELOG.md` in the order of their names, and the fold deletes
 them. Run it from the repository root:
 
 ```bash

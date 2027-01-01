@@ -68,13 +68,12 @@ ADDED_AND_CHANGED = (
 )
 
 
-def test_two_fragments_fold_under_their_headings_in_number_order(tmp_path):
-    # 10.md is written first and sorts first by name; number order puts 9.md ahead of it.
+def test_two_fragments_fold_under_their_headings_in_name_order(tmp_path):
     lay_out(
         tmp_path,
         changelog(*ADDED_AND_CHANGED),
         {
-            "10.md": text(
+            "web-fetch.md": text(
                 "### Added",
                 "",
                 "- Ten added.",
@@ -87,7 +86,7 @@ def test_two_fragments_fold_under_their_headings_in_number_order(tmp_path):
                 "",
                 "- Ten fixed.",
             ),
-            "9.md": text(
+            "6001.md": text(
                 "### Added",
                 "",
                 "- Nine added.",
