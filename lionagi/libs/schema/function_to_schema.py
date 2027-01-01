@@ -76,10 +76,8 @@ class _Said(GenerateJsonSchema):
         pass
 
 
-def _parameters(f_: Any, said: dict[str, str], strict: bool | None) -> dict[str, Any]:
-    """The JSON schema of what a call of the function is validated against, with what is *said* of each parameter.
-
-    A *strict* one asks for every field, as the providers that hold a model to a schema want it."""
+def _parameters(f_: Any, said: dict[str, str]) -> dict[str, Any]:
+    """The JSON schema of what a call of the function is validated against, with what is *said* of each parameter."""
     from lionagi.handlers import function_handler
 
     spec = function_handler(f_, name="arguments").spec
@@ -87,16 +85,19 @@ def _parameters(f_: Any, said: dict[str, str], strict: bool | None) -> dict[str,
     for name, one in schema["properties"].items():
         if text := said.get(name):
             one["description"] = text
-    if strict:
-        for form in (schema, *schema.get("$defs", {}).values()):
-            if "properties" in form:
-                form |= {"required": [*form["properties"]], "additionalProperties": False}
-                for one in form["properties"].values():
-                    one.pop("default", None)
     return {
         "required": [],
         **{k: v for k, v in schema.items() if k not in ("title", "description")},
     }
+
+
+def _ask_for_all(schema: dict[str, Any]) -> None:
+    """Makes every field of the schema a required one, as the providers that hold a model to a schema want it."""
+    for form in (schema, *schema.get("$defs", {}).values()):
+        if "properties" in form:
+            form |= {"required": [*form["properties"]], "additionalProperties": False}
+            for one in form["properties"].values():
+                one.pop("default", None)
 
 
 def function_to_schema(
@@ -118,9 +119,13 @@ def function_to_schema(
         func_description = func_description or func_desc
         parametert_description = parametert_description or params_desc
 
-    if not request_options and inspect.isclass(f_) and issubclass(f_, BaseModel):
-        request_options = f_
-    parameters = request_options or _parameters(f_, parametert_description, strict)
+    parameters = request_options or f_
+    if inspect.isclass(parameters) and issubclass(parameters, BaseModel):
+        parameters = parameters.model_json_schema()
+    elif not request_options:
+        parameters = _parameters(f_, parametert_description)
+    if strict and parameters is not request_options:  # a given schema is told as it was written
+        _ask_for_all(parameters)
 
     params = {
         "name": func_name,

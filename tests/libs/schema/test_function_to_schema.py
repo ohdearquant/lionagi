@@ -85,6 +85,29 @@ def test_a_strict_schema_asks_for_every_field():
     assert _told(put)["parameters"]["required"] == ["title", "at"]
 
 
+def test_a_strict_schema_of_a_class_asks_for_every_field_and_a_given_one_stays():
+    class Inner(BaseModel):
+        deep: int = 1
+
+    class Ask(BaseModel):
+        q: str
+        n: int = 3
+        inner: Inner = Inner()
+
+    for given in (_told(Ask, strict=True), _told(find, request_options=Ask, strict=True)):
+        told = given["parameters"]
+        assert given["strict"] is True and told["required"] == ["q", "n", "inner"]
+        assert told["$defs"]["Inner"]["required"] == ["deep"]
+        for form in (told, told["$defs"]["Inner"]):
+            assert form["additionalProperties"] is False
+            assert not any("default" in one for one in form["properties"].values())
+    assert _told(Ask)["parameters"] == Ask.model_json_schema()
+
+    own = {"type": "object", "properties": {"q": {"type": "string", "default": ""}}}
+    assert _told(find, request_options=own, strict=True)["parameters"] == own
+    assert own["properties"] == {"q": {"type": "string", "default": ""}} and "required" not in own
+
+
 def test_a_function_that_says_nothing_has_a_schema():
     given = _told(lambda: None)
     assert given["name"] == "<lambda>" and given["description"] is None
