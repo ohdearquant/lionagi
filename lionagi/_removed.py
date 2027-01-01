@@ -1028,6 +1028,12 @@ LEFT["lionagi._errors"] = {
         _STAYS,
     ),
 }
+LEFT["lionagi._paths"] = {
+    "LionagiHomeRelativeError": (
+        "catch LionagiHomeNotAbsoluteError of lionagi.settings for the settings file, or ConfigurationError "
+        "of lionagi._errors for every refusal of a relative LIONAGI_HOME, in 1.x too"
+    )
+}
 LEFT["lionagi.settings"] = dict.fromkeys(
     (
         "check_project_settings_file",

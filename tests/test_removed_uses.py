@@ -2090,6 +2090,12 @@ TOLD = [
         "load_settings",
         "2.0.0 reads the user's settings.toml, and no settings file of a project directory",
     ),
+    (
+        "lionagi._paths",
+        "LionagiHomeRelativeError",
+        "catch LionagiHomeNotAbsoluteError of lionagi.settings for the settings file, or ConfigurationError "
+        "of lionagi._errors for every refusal of a relative LIONAGI_HOME, in 1.x too",
+    ),
     *((module, "Spec", A_FIELD) for module in ("lionagi", "lionagi.ln", "lionagi.ln.types")),
     *((module, "Operable", A_FORM) for module in ("lionagi", "lionagi.ln", "lionagi.ln.types")),
     ("lionagi.ln.types.spec", "Spec", A_FIELD),
@@ -2166,6 +2172,20 @@ def test_each_name_of_an_unlisted_module_is_said_unless_it_stays(module):
 def test_a_program_is_told_what_to_use_in_place_of_a_name_that_leaves(module, name, instead):
     [warning] = heard(lambda: exec(f"from {module} import {name}", {"__name__": "program"}))
     assert str(warning.message) == f"lionagi 2.0.0 removes {name} from {module}: {instead}."
+
+
+def test_the_errors_named_for_a_relative_home_catch_what_1x_raises(monkeypatch):
+    from lionagi import _paths
+    from lionagi._errors import ConfigurationError
+    from lionagi.settings import LionagiHomeNotAbsoluteError, user_settings_path
+
+    monkeypatch.setenv("LIONAGI_HOME", "here")
+    monkeypatch.setattr(_paths, "LIONAGI_HOME", Path("here"))
+    with pytest.raises(LionagiHomeNotAbsoluteError) as settings:
+        user_settings_path()
+    assert isinstance(settings.value, ConfigurationError)
+    with pytest.raises(ConfigurationError, match="the runs would be read"):
+        _paths.checked_lionagi_home("the runs")
 
 
 _WITH_THE_HOOK_BUS = (
