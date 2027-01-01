@@ -450,5 +450,8 @@ its documentation said.
 
 It has a row in the guide, and a release of 1.x warns of it before the final 2.0.0 (ADR-0145 D3).
 
+Five base classes of the private module `lionagi.protocols._concepts` that no code used leave too: `Observer`, `Manager`, `Sendable`, `Collective` and
+`Ordering`. A message is an `Element`, where ADR-0006 D1 and D6 made it `Sendable` also.
+
 - **Violated when**: a module of `lionagi.protocols` imports from `lionagi.operations`, or the text shown for a form differs from that of 1.x.
 - **Tests**: `tests/conversation/test_imports.py`, `tests/protocols/messages/test_response_format_fence.py`, `tests/conversation/test_state.py`.
