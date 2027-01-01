@@ -3,11 +3,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, MutableMapping
-from dataclasses import MISSING, dataclass, fields
+from collections.abc import Collection
+from dataclasses import MISSING, Field, dataclass, fields
 from enum import Enum as _Enum
 from typing import Any, ClassVar, Literal, Self
-from weakref import finalize
+from weakref import WeakKeyDictionary
 
 from typing_extensions import TypedDict
 
@@ -55,38 +55,18 @@ class ModelConfig:
     serialize_exclude: frozenset[str] = frozenset()
 
 
-@dataclass(slots=True, frozen=True)
-class _FieldLayout:
-    declared: tuple[Any, ...]
-    names: tuple[str, ...]
-    allowed: frozenset[str]
+_FIELDS: WeakKeyDictionary[type, dict[str, Field]] = WeakKeyDictionary()
 
 
-# Keyed off the type rather than stored on it: any attribute name this could use is
-# also a name a subclass may declare as a field, and under slots that field becomes a
-# descriptor in the class namespace which reads back as a cached layout. Keyed on
-# id() rather than the type itself because a metaclass may overload __eq__/__hash__,
-# which would collide two unrelated models onto one layout. An int key holds no
-# reference, so the type stays collectable; the finalizer is what stops a dead type's
-# entry from being served to whatever later type reuses its id. Uncapped, so nothing
-# evicts.
-_LAYOUTS: MutableMapping[int, _FieldLayout] = {}
+def _public(model: type) -> dict[str, Field]:
+    """The public fields of a class by their names, in the order they are declared.
 
-
-def _field_layout(model_type: type[Any]) -> _FieldLayout:
-    """One immutable public-field layout per model type, keyed on that type's identity."""
-    key = id(model_type)
-    cached = _LAYOUTS.get(key)
-    if cached is not None:
-        return cached
-    declared = tuple(
-        field_info for field_info in fields(model_type) if not field_info.name.startswith("_")
-    )
-    names = tuple(field_info.name for field_info in declared)
-    layout = _FieldLayout(declared=declared, names=names, allowed=frozenset(names))
-    _LAYOUTS[key] = layout
-    finalize(model_type, _LAYOUTS.pop, key, None)
-    return layout
+    They are not kept on the class, where a field may have any name."""
+    found = _FIELDS.get(model)
+    if found is None:
+        found = {field.name: field for field in fields(model) if not field.name.startswith("_")}
+        _FIELDS[model] = found
+    return found
 
 
 class _Declared:
@@ -98,16 +78,16 @@ class _Declared:
     @classmethod
     def field_names(cls) -> tuple[str, ...]:
         """Return public fields in inherited dataclass declaration order."""
-        return _field_layout(cls).names
+        return tuple(_public(cls))
 
     @classmethod
     def allowed(cls) -> frozenset[str]:
         """Return the immutable membership view of declared public fields."""
-        return _field_layout(cls).allowed
+        return frozenset(_public(cls))
 
     def _validate(self) -> None:
         config = self._config
-        for name in _field_layout(type(self)).names:
+        for name in _public(type(self)):
             value = getattr(self, name, Undefined)
             if config.strict and self._is_sentinel(value):
                 raise ValueError(f"Missing required parameter: {name}")
@@ -138,7 +118,7 @@ class _Declared:
     ) -> dict[str, Any]:
         excluded = frozenset(exclude or ())
         data: dict[str, Any] = {}
-        for name in _field_layout(type(self)).names:
+        for name in _public(type(self)):
             if name in excluded:
                 continue
             value = getattr(self, name, Undefined)
@@ -154,13 +134,13 @@ class _Declared:
 
     def _field_state(self) -> dict[str, Any]:
         """Every field as it is held, with what `to_dict` leaves out."""
-        return {name: getattr(self, name, Undefined) for name in _field_layout(type(self)).names}
+        return {name: getattr(self, name, Undefined) for name in _public(type(self))}
 
     def __eq__(self, other: object) -> bool:
         """Whether the other is of the same class and its fields are equal."""
         if type(self) is not type(other):
             return False
-        for name in _field_layout(type(self)).names:
+        for name in _public(type(self)):
             mine, its = getattr(self, name, Undefined), getattr(other, name, Undefined)
             if mine is not its and not mine == its:
                 return False
@@ -172,21 +152,21 @@ class Params(_Declared):
     """Immutable keyword-argument parameter bag; configure via _config = ModelConfig(...)."""
 
     def __init__(self, **kwargs: Any):
-        layout = _field_layout(type(self))
-        unknown = next((key for key in kwargs if key not in layout.allowed), None)
+        declared = _public(type(self))
+        unknown = next((name for name in kwargs if name not in declared), None)
         if unknown is not None:
             raise ValueError(f"Invalid parameter: {unknown}")
 
-        for field_info in layout.declared:
-            if field_info.name in kwargs:
-                value = kwargs[field_info.name]
-            elif field_info.default is not MISSING:
-                value = field_info.default
-            elif field_info.default_factory is not MISSING:
-                value = field_info.default_factory()
+        for name, field in declared.items():
+            if name in kwargs:
+                value = kwargs[name]
+            elif field.default is not MISSING:
+                value = field.default
+            elif field.default_factory is not MISSING:
+                value = field.default_factory()
             else:
                 value = Undefined
-            self._set(field_info.name, value)
+            self._set(name, value)
 
         self._validate()
 
@@ -225,15 +205,15 @@ class DataClass(_Declared):
 
     def with_updates(self, **kwargs: Any) -> Self:
         """Return a new instance with updated fields."""
-        layout = _field_layout(type(self))
-        unknown = next((name for name in kwargs if name not in layout.allowed), None)
+        declared = _public(type(self))
+        unknown = next((name for name in kwargs if name not in declared), None)
         if unknown is not None:
             raise TypeError(
                 f"{type(self).__name__}.__init__() got an unexpected keyword argument {unknown!r}"
             )
 
         held = self._field_state() | kwargs
-        given = {field.name: held.pop(field.name) for field in layout.declared if field.init}
+        given = {name: held.pop(name) for name, field in declared.items() if field.init}
         updated = type(self)(**given)
         for name, value in held.items():  # the fields a constructor does not take
             setattr(updated, name, value)

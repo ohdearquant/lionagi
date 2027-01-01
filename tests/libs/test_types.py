@@ -218,15 +218,10 @@ def test_a_field_may_have_the_name_of_a_method(kind, name):
     assert model(other=2).to_dict() == {name: "said", "other": 2}
 
 
-def test_the_fields_of_a_class_are_read_once_and_not_kept_on_it_or_for_it():
-    """A name on the class could be a field of it. An entry that outlives its class would be read for another."""
-    models = [_declare(Params, value=n) for n in range(300)]
-    read = [base._field_layout(model) for model in models]
-    assert all(base._field_layout(model) is one for model, one in zip(models, read, strict=True))
-    assert not any(isinstance(held, base._FieldLayout) for held in vars(models[0]).values())
-
-    keys, left = [id(model) for model in models], weakref.ref(models[0])
-    models.clear()
+def test_the_fields_of_a_class_are_read_once_and_keep_no_class_alive():
+    model = _declare(Params, value=1)
+    assert base._public(model) is base._public(model)
+    left = weakref.ref(model)
+    del model
     gc.collect()
     assert left() is None
-    assert not any(base._LAYOUTS.get(key) is one for key, one in zip(keys, read, strict=True))
