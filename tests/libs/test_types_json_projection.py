@@ -357,12 +357,18 @@ class _PositionalMode:
         return {"mode": mode}
 
 
+class _AnyNumberOfModes:
+    def to_dict(self, *mode):
+        return {"mode": list(mode)}
+
+
 class _CallableToDict:
     to_dict = _Unhashable()
 
 
 @pytest.mark.parametrize(
-    ("part", "mode"), [(_PositionalMode(), "legacy"), (_CallableToDict(), "json")]
+    ("part", "mode"),
+    [(_PositionalMode(), "legacy"), (_AnyNumberOfModes(), []), (_CallableToDict(), "json")],
 )
 def test_a_part_is_told_the_mode_only_where_its_to_dict_takes_it_by_name(part, mode):
     value = ProjectionDataClass(params=NestedParams(), payload=part)

@@ -383,16 +383,20 @@ def _dumpb(obj: Any, plain: _Plain, *, pretty: bool = False, sort_keys: bool = F
 # `to_dict(mode="json")` of a `Params` or a `DataClass`
 
 
-@lru_cache(maxsize=256)
 def _takes_mode(function: Callable[..., Any]) -> bool:
     try:
         parameters = inspect.signature(function).parameters
     except (TypeError, ValueError):
         return False
     return any(
-        p.kind is p.VAR_KEYWORD or (p.name == "mode" and p.kind is not p.POSITIONAL_ONLY)
+        p.kind is p.VAR_KEYWORD
+        or (p.name == "mode" and p.kind in (p.POSITIONAL_OR_KEYWORD, p.KEYWORD_ONLY))
         for p in parameters.values()
     )
+
+
+# any other callable may have no hash, so only a function is remembered
+_function_takes_mode = lru_cache(maxsize=256)(_takes_mode)
 
 
 class _Projected(_Plain):
@@ -424,8 +428,7 @@ class _Projected(_Plain):
             # the to_dict of `_Declared` itself would only do for a part what is done here for the whole
             if name == "dict" or function is _Declared.to_dict:
                 return method()
-            # any other callable may have no hash, so only a function is remembered
-            takes_mode = _takes_mode if inspect.isfunction(function) else _takes_mode.__wrapped__
+            takes_mode = _function_takes_mode if inspect.isfunction(function) else _takes_mode
             return method(mode="json") if takes_mode(function) else method()
         return self.default(obj)
 
