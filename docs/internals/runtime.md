@@ -53,7 +53,8 @@ of three things tells it:
 - **Its name** is that of a shell (`_SHELL_NAMES`). Nothing in the schema clears it.
 - **Its description** says that it runs commands or scripts, or spawns processes.
 - **What it takes** is a text of the model's own as a command, or as the arguments or the script of a program it also
-  takes. `_COMMAND` has the names of a command, and `_TOGETHER` the pairs. Case, `_` and `-` tell no names apart. A list to
+  takes. `_COMMAND` has the names of a command, and `_TOGETHER` the pairs. Case and signs such as `_`, `-` and `.` tell no
+  names apart. A pattern is tried with `_`, `-` or nothing between the words of a name, and with no other sign. A list to
   choose from (`enum`, `const`) is no text of the model's own. It does name a program, though, whatever is on it: no list
   of interpreters is kept here, which would have to be complete.
 

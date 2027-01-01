@@ -531,7 +531,8 @@ program may take it by naming it.**
     and `line`, `string` or `text` after it, so `cmdLine`, `command_string` and `shell_command` are commands;
   - the `args`, `argv` or `arguments` of a `binary`, `command`, `executable`, `interpreter`, `program` or `shell` that it also takes;
   - the `script` or `stdin` of a program or a shell, or the `code`, `input` or `text` of a shell.
-- Case, `_` and `-` make no difference in a name. A choice from a list is no text of the model's own. A program counts in a pair
+- Case and signs such as `_`, `-` and `.` make no difference in a name. A pattern (`patternProperties`) is tried on each of these names
+  with `_`, `-` or nothing between its words, and with no other sign. A choice from a list is no text of the model's own. A program counts in a pair
   whether the model writes it or picks it from a list, and whatever is on the list: `bash` may be, and a list of the programs that run others
   would never be complete. So a tool that gives a linter any arguments is refused as well, until it is named.
 - A schema of more than 20,000 values, at all its depths together, is not read to the end, and its tool is refused until it is named. A

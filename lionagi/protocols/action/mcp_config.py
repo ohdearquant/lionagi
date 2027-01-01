@@ -92,9 +92,8 @@ _SPELLED = [
     for by in product(("_", "-", ""), repeat=key.count("_"))
 ]
 _SCALARS = frozenset({"boolean", "integer", "null", "number"})
-_MAX_VALUES = (
-    20_000  # the values of a schema that are read, at any depth; a tool of a server has some tens
-)
+# How many values of a schema are read, at any depth. A tool of a server has some tens.
+_MAX_VALUES = 20_000
 _A_PATTERN = 10  # how many values one of its patterns counts for, each being tried on every name
 
 

@@ -16,7 +16,6 @@ import pytest
 
 from lionagi import Branch, _class_registry
 from lionagi._class_registry import get_class
-from lionagi._errors import ValidationError
 from lionagi.ln import _utils
 from lionagi.protocols.generic.element import Element
 from lionagi.protocols.messages import Message

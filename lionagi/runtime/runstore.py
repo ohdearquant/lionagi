@@ -45,7 +45,7 @@ __all__ = (
     "StoreError",
     "RunStore",
     "message_row",
-    "MemoryStore",
+    "InMemoryRunStore",
     "SqliteStore",
 )
 
@@ -598,7 +598,7 @@ class _TableStore:
 
 
 class _MemoryRows:
-    def __init__(self, store: MemoryStore):
+    def __init__(self, store: InMemoryRunStore):
         self.s = store
 
     def run(self, run_id: str) -> dict | None:
@@ -677,7 +677,7 @@ class _MemoryRows:
             st["outcome"] = outcome
 
 
-class MemoryStore(_TableStore):
+class InMemoryRunStore(_TableStore):
     """The default store: a run's record in this process's memory, gone when the process ends. Every
     write checks before it changes anything, so a refused write leaves the tables as they were."""
 

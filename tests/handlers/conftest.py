@@ -2,10 +2,10 @@
 
 import pytest
 
-from lionagi.runtime import MemoryStore
+from lionagi.runtime import InMemoryRunStore
 
 
 @pytest.fixture
 def store():
     """A fresh store in memory for a test that builds an `Actor`."""
-    return MemoryStore()
+    return InMemoryRunStore()

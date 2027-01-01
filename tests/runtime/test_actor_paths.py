@@ -7,7 +7,7 @@ import asyncio
 
 import pytest
 
-from lionagi.runtime import Actor, Kind, MemoryStore, Profile, Reply, RunRequest, Success
+from lionagi.runtime import Actor, InMemoryRunStore, Kind, Profile, Reply, RunRequest, Success
 from lionagi.runtime.actor import SessionPlan
 from tests.runtime.test_actor import scripted
 
@@ -16,7 +16,7 @@ __all__ = ()
 DONE = 'OUT{result: "done"}'
 
 
-class Refusing(MemoryStore):
+class Refusing(InMemoryRunStore):
     """A memory store that refuses a run's `open` or its `close`."""
 
     def __init__(self, at: str):

@@ -44,7 +44,7 @@ from lionagi.handlers.web import (
     WebSearch,
     web,
 )
-from lionagi.runtime import Actor, Kind, MemoryStore, Profile, RunRequest
+from lionagi.runtime import Actor, InMemoryRunStore, Kind, Profile, RunRequest
 from lionagi.runtime.actor import DEFAULT_HANDLERS
 from lionagi.runtime.spec import render_guidance
 
@@ -927,7 +927,7 @@ class Canned:
 
 
 def web_actor(provider, **kw):
-    actor = Actor("w", store=MemoryStore())
+    actor = Actor("w", store=InMemoryRunStore())
     names = web_on(actor, provider, **kw)
     return actor, Profile(
         name="w", specs=frozenset(names | {h.name for h in DEFAULT_HANDLERS}), system="x"
