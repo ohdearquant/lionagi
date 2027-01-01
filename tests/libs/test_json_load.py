@@ -84,7 +84,32 @@ def test_it_is_read_as(given, text, value):
         # the escaped backslash ends its string, so the brackets after it count
         ('["\\\\",' + _nested(BOUND) + "]", 6 + BOUND - 1, "recursion depth"),
     ],
-    ids=range(24),
+    ids=[
+        "no value",
+        "no value on line 2",
+        "a wrong bracket",
+        "a code fence",
+        "NaN",
+        "Infinity",
+        "NaN beside its name",
+        "NaN after a quote",
+        "-Infinity",
+        "a float too large",
+        "an integer too large",
+        "UTF-16",
+        "UTF-32",
+        "a byte that is not UTF-8",
+        "a lone surrogate",
+        "an escaped surrogate",
+        "a low surrogate",
+        "a surrogate in a key",
+        "a BOM in bytes",
+        "a BOM in text",
+        "lists too deep",
+        "objects too deep",
+        "lists far too deep",
+        "too deep after a backslash",
+    ],
 )
 def test_it_is_refused_where_it_goes_wrong(data, pos, match):
     with pytest.raises(json.JSONDecodeError, match=match) as refused:
@@ -102,7 +127,7 @@ def test_it_is_refused_where_it_goes_wrong(data, pos, match):
         ('"\\"' + "[" * BOUND + '"', "["),
         ('"\\\\"', "["),
     ],
-    ids=range(5),
+    ids=["lists", "objects", "brackets", "after a quote", "a backslash"],
 )
 def test_it_may_be_nested_to_the_bound_and_brackets_in_a_string_do_not_count(inner, opener):
     assert _json_load._MAX_DEPTH == BOUND

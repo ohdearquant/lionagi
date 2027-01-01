@@ -402,7 +402,8 @@ async def opening(
         if not await feed.taken():  # the model is not asked
             text = _turns.words(instruction)
             return Prepared(inputs=(text,) if text else ())
-        progression = [uid for uid in branch.progression if uid != instruction.id]
+        shown = branch.progression if progression is None else progression
+        progression = [uid for uid in shown if uid != instruction.id]
     blocks = await _blocks(branch, instruction)
     # before the compile, so a handler that curates the view shapes the request it precedes
     notices.before()

@@ -1,7 +1,7 @@
 # Runs
 
 `branch.run` asks the model, calls the tools it asks for, tells it what they gave, and goes on until it answers. It
-gives each message once the Branch has it:
+gives each message, whole, once the Branch has it:
 
 <!-- the model answers: [{"call": "temperature", "arguments": {"city": "Oslo"}}, "It is 4 degrees in Oslo."] -->
 ```python
@@ -19,8 +19,11 @@ assert kinds[0] == "Instruction"
 assert kinds[-3:] == ["ActionRequest", "ActionResponse", "AssistantResponse"]
 ```
 
-`tools` names the tools to offer, or is `True` for all of them. Without it a run is one question and one answer, and
-the limits below are not read.
+An `ActionResponse` has the tool's name as `message.function` and what it gave as `message.output`. A model's turn that
+only calls a tool is an `AssistantResponse` with no text. An answer is not given in parts as it is written.
+
+`tools` names the tools to offer, or is `True` for all the Branch has. With none to offer a run is one question and one
+answer, and the limits below are not read.
 
 ## Limits
 
@@ -30,7 +33,8 @@ the limits below are not read.
 | `time_budget` | after that many seconds |
 | `cost_budget` | once its turns have cost that much, as far as the provider says what they cost |
 
-They are read between turns, and the model's `timeout` bounds each turn. A tool still at work when the `time_budget` is
+They are read between turns, the time and the cost also before a tool is called, and the model's `timeout` bounds each
+request. A tool still at work when the `time_budget` is
 over is cancelled, so let one that must not stop halfway handle `asyncio.CancelledError`. A tool that is not async
 ends first, and its result is kept, unless an async `after` hook is still at work on it. A model that does not say what a
 call cost, Codex or one on your own machine, is not held by `cost_budget`: the run logs a warning the first time.
@@ -69,7 +73,7 @@ is over; the model's `timeout`, an hour when left out, ends the turn itself.
 
 ## An answer in a form
 
-`operate` gives an object, after five turns at most. For work that takes more of them, give `run` the form, and read the
+`operate` gives an object, after five turns of its model at most. For work that takes more of them, give `run` the form, and read the
 last text with `parse`. The model is asked again only when that text does not have the form:
 
 <!-- the model answers: [{"call": "temperature", "arguments": {"city": "Oslo"}}, {"city": "Oslo", "celsius": 4}] -->
@@ -138,7 +142,20 @@ same Branch after a very long run.
 
 `chat`, a `run` without tools and the other operations send the whole conversation. When that is more than the model
 takes, the call is refused before it is sent. Go on with a `run` that has tools, or with a new Branch, and give it what it
-needs.
+needs. `progression=` of `run`, `chat`, `communicate` and `operate` takes the ids of the earlier messages to show, `[]` for
+none:
+
+<!-- the model answers: ["Noted.", "I do not know."] -->
+```python
+from lionagi import Branch
+
+branch = Branch(chat_model="openai/gpt-4.1-mini")
+await branch.communicate("The code is 7.")
+async for message in branch.run("What is the code?", progression=[]):
+    pass
+assert message.response == "I do not know."
+assert len(branch.messages) == 4
+```
 
 ## Read what was recorded
 

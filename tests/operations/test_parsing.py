@@ -123,6 +123,13 @@ async def test_a_model_that_repeats_what_is_refused_is_told_why_each_time():
     assert await branch.parse(REFUSED, **how) is None
 
 
+@pytest.mark.parametrize(("retries", "asked"), [(0, 1), (1, 2), (None, 4)])
+async def test_the_model_is_asked_once_and_again_as_often_as_the_program_says(retries, asked):
+    branch, sent = _branch(REFUSED)
+    await branch.parse(REFUSED, response_format=Transcript, max_retries=retries)
+    assert len(sent) == asked
+
+
 async def test_a_text_without_json_is_an_extraction_failure():
     got = await _branch(NO_JSON)[0].parse(NO_JSON, response_format=Transcript)
     assert type(got) is UnparsedResponse and got == NO_JSON

@@ -18,14 +18,16 @@ called:
 | `ReAct` | in rounds, up to `max_extensions` more | in each round | the last answer |
 | `run` | until it answers, within limits | in each turn | every message, as it comes |
 
-Without a `response_format` there is no form to have, and `communicate` and `operate` ask once.
+Without a form `communicate` and `operate` ask once. `response_format` gives one, and so do `reason=True` and
+`field_models` of `operate`. Five is what an operation does unless you say otherwise: see
+[Branch](api/branch.md#ask-and-keep-it).
 
 **Tool.** A Python function with named, annotated parameters. The model is shown its name, its docstring and its
 parameters. Tools on files and on the web are in `lionagi.handlers`, and an MCP server's come from
 `load_mcp_tools`.
 
-**Session.** Several Branches together, one of them the default. They share observers, hooks, a memory and a store,
-and can send each other messages that no model sees.
+**Session.** Several Branches together, one of them the default. They share observers, hooks, a memory and a store.
+What one is to know of another is given to it, as the `context` of a call or by a flow.
 
 **Flow.** Operations that wait for each other. `Session.flow` runs each once those it depends on are over, and as many at the same
 time as you allow.

@@ -37,8 +37,9 @@ program: hand its work to a thread.
 
 ## What a tool may do
 
-`function_handler` makes a tool that says more of itself. With `effect="read"` its calls are made together with
-other calls that only read. `requires` names privileges, and a Branch that does not have them cannot call it:
+`function_handler` makes a tool that says more of itself. With `effect="read"` a `run` makes its calls together with
+other calls that only read. `act`, `operate` and `ReAct` make all calls of a turn together unless you ask for
+`"sequential"`. `requires` names privileges, and a Branch that does not have them cannot call it:
 
 ```python
 from lionagi import Branch

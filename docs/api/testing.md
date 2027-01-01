@@ -65,7 +65,7 @@ assert said[-1].response == "It is 5."
 assert len(TestBranch.scripted(branch).calls) == 2
 ```
 
-`StructuredResponse(data={...})` answers with an object and `ErrorResponse(kind="rate_limit")` with an error. A
+`StructuredResponse(data={...})` answers with an object, as JSON, and `ErrorResponse(kind="rate_limit")` with an error. A
 script that has no answer left fails the call. `scripted_imodel` makes the model alone, and `scripted_env` gives a
 script file to a program your test starts.
 

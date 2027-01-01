@@ -718,6 +718,7 @@ class Branch(Element):
         context: JsonValue = None,
         sender: SenderRecipient | None = None,
         recipient: SenderRecipient | None = None,
+        progression: ID.IDSeq | None = None,
         images: list[Any] | None = None,
         image_detail: Literal["low", "high", "auto"] | None = None,
         response_format: type[BaseModel] | BaseModel | None = None,
@@ -741,6 +742,8 @@ class Branch(Element):
         Calls of tools that only read, as a `Handler` with `effect="read"` says of itself, are made together.
         Any other waits for the calls before it. In a long run the oldest results are taken out of what the
         model is shown, and it has commands to bring one back or to hide more.
+
+        `progression` are the earlier messages the model is shown, all of them when left out.
 
         The Branch is held until the last message is given or this is closed, and a call made on it meanwhile
         is part of the run. Closing this ends the run, and what was given stays. Any other keyword is an
@@ -812,7 +815,8 @@ class Branch(Element):
         `action_responses`, and all of it is recorded. When nothing is asked for but `actions`, the first turn
         that says something or calls a tool is the last.
 
-        `tools` are the tools the model is offered, every one of the Branch when left out. A call for any
+        `tools` are the tools the model is offered, every one of the Branch when left out and none for an
+        empty list. A call for any
         other is refused, and the refusal is its result. With `invoke_actions=False` no tool is run, and the
         calls are the program's to make. `reason` and the fields of the classes in `field_models` are asked
         for beside the fields of the format. An answer that does not have the form after the last turn is
