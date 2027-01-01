@@ -1,60 +1,39 @@
+"""`Tool`, what a model is told of a function, and `FunctionCalling`, the record of one call of it."""
+
 import pytest
 
+from lionagi.conversation._calling import FunctionCalling
 from lionagi.protocols.action.tool import Tool
+from lionagi.protocols.generic.event import EventStatus
 
 
-# Helper functions - not test cases
-def example_func(x: int, y: str = "default") -> str:
-    """Function with docstring.
+def find(title: str, count: int = 3) -> str:
+    """Finds a book.
 
     Args:
-        x: An integer parameter
-        y: A string parameter with default
-
-    Returns:
-        A string result
+        title: what to look for
     """
-    return f"{x}-{y}"
+    return f"{title} {count}"
 
 
-# Actual test cases
-def test_tool_initialization():
-    tool = Tool(func_callable=example_func)
-    assert callable(tool.func_callable)
-    assert tool.func_callable == example_func
-    assert tool.tool_schema is not None
-    assert "function" in tool.tool_schema
-    assert tool.tool_schema["function"]["name"] == "example_func"
+def test_a_tool_is_told_by_its_function():
+    tool = Tool(func_callable=find)
+    assert tool.function == "find" and tool.func_callable is find
+    function = tool.tool_schema["function"]
+    assert function["name"] == "find" and function["description"] == "Finds a book."
+    assert set(function["parameters"]["properties"]) == {"title", "count"}
+    assert tool.required_fields == tool.minimum_acceptable_fields == {"title"}
+    assert Tool(func_callable=lambda x: x).function == "<lambda>"
 
 
-def test_tool_validation():
-    # Test non-callable function
-    with pytest.raises(ValueError):
-        Tool(func_callable="not_callable")
-
-    # Test lambda function
-    lambda_func = lambda x: x
-    tool = Tool(func_callable=lambda_func)
-    assert tool.func_callable.__name__ == "<lambda>"
-
-
-def test_tool_function_name():
-    tool = Tool(func_callable=example_func)
-    assert tool.function == "example_func"
-
-
-def test_tool_str_representation():
-    tool = Tool(func_callable=example_func)
-    str_rep = str(tool)
-    assert "id" in str_rep
-    assert "created_at" in str_rep
-    assert "tool_schema" in str_rep
-
-
-def test_only_a_parameter_without_a_default_is_required():
-    tool = Tool(func_callable=example_func)
-    assert set(tool.tool_schema["function"]["parameters"]["properties"]) == {"x", "y"}
-    assert tool.required_fields == tool.minimum_acceptable_fields == {"x"}
+def test_a_tool_is_written_without_its_function_and_not_read_back():
+    tool = Tool(func_callable=find)
+    written = tool.to_dict()
+    assert written["function"] == "find" and written["tool_schema"] == tool.tool_schema
+    assert {"id", "created_at"} <= written.keys() and "func_callable" not in written
+    assert str(tool.id) in str(tool)
+    with pytest.raises(NotImplementedError):
+        Tool.from_dict(written)
 
 
 def test_the_rest_of_the_arguments_is_required_by_no_name():
@@ -68,55 +47,44 @@ def test_the_rest_of_the_arguments_is_required_by_no_name():
         Tool(func_callable=find)
 
 
-def test_tool_strict_func_call():
-
-    def sample_func(a: int) -> int:
-        return a + 1
-
-    tool = Tool(func_callable=sample_func, strict_func_call=True)
-    assert tool.strict_func_call is True, "strict_func_call should be set to True."
-
-    # Change strict_func_call
-    tool.strict_func_call = False
-    assert tool.strict_func_call is False, "strict_func_call should now be False."
-
-
-def test_tool_to_dict():
-
-    def sample_func(a: int, b: int = 0) -> int:
-        return a + b
-
-    tool = Tool(func_callable=sample_func)
-    serialized = tool.to_dict()
-
-    # Basic checks on the serialized dict
-    assert "function" in serialized, "Serialized dict should contain 'function' key."
-    assert serialized["function"] == "sample_func", (
-        f"Expected function name 'sample_func', got {serialized['function']}"
-    )
-    assert "id" in serialized, "The base Element fields (id, etc.) should be in the dict."
-    assert "created_at" in serialized, (
-        "The base Element fields (created_at, etc.) should be in the dict."
-    )
-    # Make sure excluded fields are not serialized
-    assert "func_callable" not in serialized, "func_callable should be excluded from the dict."
-
-
-def test_tool_from_dict_not_implemented():
-    with pytest.raises(NotImplementedError):
-        Tool.from_dict({"fake": "data"})
-
-
 @pytest.mark.parametrize("name", ["preprocessor", "postprocessor"])
 def test_a_function_run_around_the_call_is_refused_by_name(name):
-    def read(path: str) -> str:
-        """Reads."""
-        return path
-
     with pytest.raises(TypeError, match=f"no longer accepts '{name}': put what it does"):
-        Tool(func_callable=read, **{name: lambda given: given})
+        Tool(func_callable=find, **{name: lambda given: given})
 
 
-def test_a_servers_command_is_refused_by_name():
+def test_what_is_no_function_is_refused():
     with pytest.raises(TypeError, match="no longer accepts 'mcp_config': load_mcp_tools returns"):
         Tool(mcp_config={"read": {"command": "x"}})
+    with pytest.raises(ValueError, match="callable"):
+        Tool(func_callable="find")
+
+
+def test_a_call_that_has_not_run_is_pending():
+    tool = Tool(func_callable=find)
+    call = FunctionCalling(func_tool=tool, arguments={"title": "x"})
+    assert (call.func_tool, call.function, call.arguments) == (tool, "find", {"title": "x"})
+    assert call.status is EventStatus.PENDING
+    for text in (str(call), repr(call)):
+        assert "find" in text and "{'title': 'x'}" in text
+
+
+@pytest.mark.parametrize(
+    ("strict", "arguments", "why"),
+    [
+        (False, {"title": "x"}, None),
+        (False, {"title": "x", "at": 1}, None),  # refused when it runs, by what validates it
+        (False, {"count": 1}, "missing: title"),
+        (True, {"title": "x"}, None),
+        (True, {"title": "x", "count": 1}, None),
+        (True, {"at": 1}, "missing: title; unknown: at"),
+        (True, {"title": "x", "at": 1}, "unknown: at"),
+    ],
+)
+def test_the_names_of_the_arguments_are_checked_as_the_record_is_made(strict, arguments, why):
+    tool = Tool(func_callable=find, strict_func_call=strict)
+    if why is None:
+        assert FunctionCalling(func_tool=tool, arguments=arguments).arguments == arguments
+        return
+    with pytest.raises(ValueError, match=f"must match the function schema; {why}"):
+        FunctionCalling(func_tool=tool, arguments=arguments)

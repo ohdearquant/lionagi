@@ -97,7 +97,7 @@ class Tool(Element):
             a = {
                 k
                 for k, v in inspect.signature(self.func_callable).parameters.items()
-                if v.default == inspect.Parameter.empty
+                if v.default is inspect.Parameter.empty
                 and v.kind not in (v.VAR_POSITIONAL, v.VAR_KEYWORD)
             }
             for i in ("kw", "kwargs", "args"):

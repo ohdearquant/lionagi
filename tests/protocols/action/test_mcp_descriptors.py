@@ -8,6 +8,7 @@ import re
 
 import pytest
 
+from lionagi.conversation._mcp import load_mcp_tools, qualified_mcp_name
 from lionagi.protocols.action.mcp_config import (
     MCPSecurityConfig,
     _filter_env,
@@ -301,3 +302,20 @@ def test_a_file_that_is_not_there_is_named():
 def test_the_name_of_a_variable_is_text():
     with pytest.raises(ValueError, match="must be strings"):
         _filter_env({7: "x"}, MCPSecurityConfig())
+
+
+def test_the_name_of_a_servers_tool_says_which_server():
+    name = qualified_mcp_name("a" * 50, "request")
+    assert name == f"mcp__{'a' * 50}__request" and len(name) == 64  # as long as a provider takes
+    with pytest.raises(ValueError, match="non-empty server alias"):
+        qualified_mcp_name("", "request")
+
+
+async def test_tools_are_loaded_from_a_file_that_can_be_read(tmp_path):
+    with pytest.raises(ValueError, match="Either provide server_names or config_path"):
+        await load_mcp_tools()
+    config = tmp_path / ".mcp.json"
+    config.write_bytes(b'{"mcpServers": {"caf\xe9": {"command": "x"}}}')
+    with pytest.raises(ValueError, match=re.escape(str(config))) as raised:
+        await load_mcp_tools(config_path=str(config))
+    assert not isinstance(raised.value, UnicodeDecodeError)

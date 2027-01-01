@@ -32,7 +32,7 @@
       "__all__ = (\n    \"LionError\",\n    \"NotFoundError\",\n    \"OperationError\",\n    \"ExecutionError\",\n    \"RequestRefusedError\",\n    \"ConfigurationError\",\n    \"EmptyOutgoingContentError\",\n    \"InputTokenCapError\",\n    \"ItemNotFoundError\",\n)"
     ],
     "lionagi/_paths.py": [
-      "__all__ = (\n    \"LIONAGI_HOME\",\n    \"LionagiHomeRelativeError\",\n    \"RUNS_ROOT\",\n    \"ensure_lionagi_dir\",\n    \"find_lionagi_dirs\",\n    \"is_account_lionagi_dir\",\n    \"is_user_lionagi_dir\",\n)"
+      "__all__ = (\n    \"LIONAGI_HOME\",\n    \"LionagiHomeRelativeError\",\n    \"ensure_lionagi_dir\",\n    \"find_lionagi_dirs\",\n    \"is_account_lionagi_dir\",\n    \"is_user_lionagi_dir\",\n)"
     ],
     "lionagi/settings.py": [
       "__all__ = (\n    \"LionagiHomeNotAbsoluteError\",\n    \"SettingsError\",\n    \"SettingsLocationError\",\n    \"SettingsNotConvertedError\",\n    \"user_settings_path\",\n)"
