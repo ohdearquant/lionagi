@@ -403,7 +403,7 @@ class _Projected(_Plain):
         if isinstance(obj, Mapping):
             return self._dict(obj, depth)
         if asked >= _MAX_DEPTH:
-            raise TypeError("Circular reference: it gives itself")
+            raise TypeError("Recursion limit reached")
         return self.value(self._own(obj), depth, asked + 1)
 
     def _own(self, obj: Any) -> Any:
@@ -429,7 +429,7 @@ def _to_json_value(obj: Any) -> Any:
     try:
         return json_loads(_dumpb(obj, _Projected(default, check_non_finite=True)))
     except RecursionError:
-        raise TypeError("Circular reference, or nested too deep for JSON") from None
+        raise TypeError("Recursion limit reached") from None
 
 
 # dump helpers

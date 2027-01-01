@@ -351,7 +351,7 @@ def test_json_projection_rejects_cyclic_containers():
         value.to_dict(mode="json")
 
     value.payload = value  # asked through its own to_dict each time
-    with pytest.raises(TypeError, match="Circular reference"):
+    with pytest.raises(TypeError, match="^Recursion limit reached$"):
         value.to_dict(mode="json")
 
 
@@ -366,7 +366,7 @@ def test_json_projection_rejects_model_returning_itself():
         payload=SelfReturningModel(),
     )
 
-    with pytest.raises(TypeError, match="Circular reference"):
+    with pytest.raises(TypeError, match="^Recursion limit reached$"):
         value.to_dict(mode="json")
 
 
