@@ -8,7 +8,7 @@
   Python (Amendment 3); the logs of a Branch leave (Amendment 4); `httpx` is required (Amendment 5)
 - **Area**: core-data-model
 - **Date**: 2026-12-27
-- **Relations**: amends [ADR-0145](ADR-0145-lionagi-2-0-0-compatibility.md) D1 and
+- **Relations**: amends
   [ADR-0158](ADR-0158-branch-and-session-over-the-runtime.md) D3 and D8; extends
   [ADR-0161](ADR-0161-hooks-and-events-of-a-session.md)
 
@@ -23,7 +23,7 @@ Its readers are the hooks, the notification commands and the child processes of 
   warning names the file, once in a process, and says where a plugin is turned off now.
 - The project directories a user trusted in 1.x stay recorded. The converter carries the records over, and nothing deletes them.
 - `load_settings`, `settings_layers`, `load_project_settings_layer` and `find_project_settings_file` leave with the layer, and with
-  them the other names of `lionagi.settings` that served it. Each has a row in the guide, and 1.x warns of it before the final 2.0.0.
+  them the other names of `lionagi.settings` that served it. Each has a row in the guide.
 
 It also says when the second row of D7's table applies. 2.0 stops at a `settings.yaml` that is alone when it needs the file, which is
 when a plugin with a valid `plugin.toml` is installed. A program without one uses nothing in it, and would otherwise fail at its first tool call on every
@@ -49,7 +49,7 @@ D2's open rows are answered with form A. `Pile` and `Progression` leave lionagi 
   Session is found with `session.get_branch`.
 - What 1.x saved still loads: the saved form of a `Pile` is read by a function, without the class.
 - D3's `Messages` has form A's types, and D8's steps 2 and 3 may start.
-- The two rows in bold in D2's table each get a row in the guide and a warning in 1.x before the final 2.0.0, as D2 says.
+- The two rows in bold in D2's table each get a row in the guide, as D2 says.
 
 Required checks, besides D2's:
 
@@ -77,7 +77,7 @@ and so does one that nothing in lionagi calls now that `Pile` is gone.
 
 Required checks, besides D6's:
 
-- Each name has a row in the guide, and 1.x warns of it before the final 2.0.0.
+- Each name has a row in the guide.
 - A plugin trusted before the change is trusted after it.
 - A flow that is cancelled, paused, or stopped by its deadline ends as before. (ADR-0159 Amendment 13: a flow has no deadline
   of its own.)
@@ -108,7 +108,7 @@ The maintainer decided on 2026-12-31 that the record of runs takes its place.
 
 Required checks:
 
-- Each name has a row in the guide, and 1.x warns of it before the final 2.0.0.
+- Each name has a row in the guide.
 - A Branch saved by 1.x with logs loads, keeps its messages in order, and writes no logs.
 - For a model that answers and for one that fails, `store.calls(run)` gives one row each, with the status, and the error of the second.
 - Each argument that left is refused by its name.
@@ -157,8 +157,8 @@ counted without what ADR-0161 D5 removes:
   these packages it still needs. For the collections that is a choice between a smaller core and an edit in some programs.
   D2 sets out both forms and what each costs, and the choice is the maintainer's.
 
-The deprecation policy calls every name in a package's `__all__` public. So what leaves needs a decision, a row in the
-migration guide and a warning in a release of 1.x (ADR-0145 D3). This record is the decision.
+The deprecation policy calls every name in a package's `__all__` public. So what leaves needs a decision and a row in the
+migration guide. This record is the decision.
 
 | Concern | Decision |
 | --- | --- |
@@ -226,7 +226,7 @@ What each costs a program written for 1.x:
 | makes a `Pile` or a `Progression` | `ImportError` | unchanged |
 | loads what 1.x saved | unchanged: `from_dict` reads the saved form of a `Pile` | unchanged |
 
-The two rows in bold give another answer and no error at that line. Each gets its own row in the guide and a warning in 1.x.
+The two rows in bold give another answer and no error at that line. Each gets its own row in the guide.
 
 What each costs lionagi: B keeps most of 1,520 lines (`Pile` 1,056, `Progression` 464), with locks of their own for threads and for
 tasks. A takes them out, rewrites their uses in `Branch`, `Session`, the flow and `Graph`, and needs the reader for saved data. Of
@@ -303,7 +303,7 @@ that still imports it is told so by an `ImportError` and not by an object of ano
 
 ### D6: `ln` and `libs`
 
-- What P1 counted leaves. `lionagi.ln.to_uuid` stays through 2.0.0, as ADR-0145 D1 says. `nget`, `nset` and `npop` of
+- What P1 counted leaves. `lionagi.ln.to_uuid` stays. `nget`, `nset` and `npop` of
   `lionagi.libs.nested` stay, because the guide sends users of `Note` to them.
 - The eleven names `lionagi` itself exports from `ln` stay: `alcall`, `lcall`, `to_list`, `to_dict`, `json_dumps`, `DataClass`,
   `Operable`, `Params`, `Spec`, `Undefined`, `Unset`.
@@ -354,8 +354,7 @@ the function that records a trusted plugin gets a small writer for the shapes th
 
 D2 is answered (Amendment 2), so steps 2 and 3 may start. Step 4 may come before them.
 
-Each step is in a beta before the final 2.0.0. A release of 1.x warns of the names first, as ADR-0145 D3 asks; until it is out,
-the final 2.0.0 waits.
+Each step is in a beta before the final 2.0.0.
 
 ## Required checks
 

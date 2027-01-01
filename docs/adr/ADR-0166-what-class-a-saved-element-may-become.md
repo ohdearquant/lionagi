@@ -76,8 +76,8 @@ holds it now.
 - The class on which `from_dict` is called is a bound that a program sets by writing it down. No list has to be kept beside the code. The bound
   is as good as the subclasses the program has loaded, so it is no answer to data that is not trusted.
 - `from_dict` returns what its type says.
-- Broken by it: a call such as `Message.from_dict(data)` that was used to load whatever the data names. The program writes `Element` there. A
-  release of 1.x says so at that call before 2.0.0 is out, by ADR-0145 D3.
+- Broken by it: a call such as `Message.from_dict(data)` that was used to load whatever the data names. The program writes `Element` there.
+  The guide says so.
 - P1 stays for a program that calls a `from_dict` on data it does not trust: of `Element` for every class, of `Job` for those under `Job`. D3 is
   the answer to it, and it is a sentence in a guide, not a check.
 - To add a list later would be possible in a minor release, as something a program asks for.
