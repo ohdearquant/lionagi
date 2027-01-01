@@ -1,7 +1,7 @@
 # Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
-"""Which tools of an MCP server are admitted for what they declare, and what is read from a `.mcp.json` file."""
+"""Which tools of an MCP server are taken for what they declare, and what is read from a `.mcp.json` file."""
 
 import json
 
@@ -15,130 +15,112 @@ from lionagi.protocols.action.mcp_config import (
 )
 
 TEXT = {"type": "string"}
-COMMAND = {"type": "object", "properties": {"command": TEXT}}
-STATUS = {"const": "status"}
-CLOSED = {"type": "object", "properties": {"operation": STATUS}, "additionalProperties": False}
+TEXTS = {"type": "array", "items": TEXT}
+FIXED = {"type": "string", "enum": ["status", "restart"]}
 
 
 def _object(**properties):
     return {"type": "object", "properties": properties}
 
 
-def _deep(levels):
-    schema = dict(STATUS)
-    for _ in range(levels):
-        schema = {"allOf": [schema]}
-    return schema
+COMMAND = _object(command=TEXT)
+CLOSED = {**_object(operation=FIXED), "additionalProperties": False}
+
+
+def _refused(by, name="maintenance", schema=None, description=None):
+    with pytest.raises(PermissionError, match=rf"MCP tool '{name}' was not registered: by {by}"):
+        validate_mcp_tool_admission(name, schema, description)
+
+
+@pytest.mark.parametrize("name", ["bash", "exec", "run_command", "run-command", "runCommand", "SH"])
+@pytest.mark.parametrize("schema", [None, {}, CLOSED], ids=["no schema", "empty", "closed"])
+def test_a_tool_named_for_running_commands_is_refused(name, schema):
+    _refused("its name", name, schema)
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "Runs shell commands.",
+        "Execute an OS command",
+        "run a command on the host",
+        "Takes arbitrary commands",
+        "Execute scripts",
+        "spawns processes",
+        "A command-line runner",
+        "Run\na   Shell-Command",
+    ],
+)
+def test_a_tool_that_says_it_runs_commands_is_refused(said):
+    _refused("its description", schema=_object(payload=TEXT), description=said)
 
 
 @pytest.mark.parametrize(
     "schema",
     [
+        pytest.param(COMMAND, id="a command"),
+        pytest.param(_object(shellCommand=TEXT, cwd=TEXT), id="in other writing"),
+        pytest.param(_object(cmd=TEXTS), id="in parts"),
+        pytest.param(_object(command={"type": ["integer", "string"]}), id="a text or a number"),
+        pytest.param(_object(command={}), id="of no type"),
+        pytest.param(_object(command=True), id="anything"),
+        pytest.param(_object(command={"type": []}), id="of an empty list of types"),
+        pytest.param(_object(program=TEXT, argv=TEXTS), id="a program and its arguments"),
+        pytest.param(_object(script=TEXT, interpreter=FIXED), id="a script for a shell it names"),
         pytest.param(_object(options=COMMAND), id="in a nested object"),
-        pytest.param(
-            {
-                "type": "object",
-                "anyOf": [_object(target={"type": "string", "enum": ["a", "b"]}), COMMAND],
-            },
-            id="in one branch of anyOf",
-        ),
+        pytest.param({"anyOf": [_object(target=FIXED), COMMAND]}, id="in one branch"),
         pytest.param(
             {**_object(config={"$ref": "#/$defs/Config"}), "$defs": {"Config": COMMAND}},
-            id="behind a local reference",
+            id="behind a reference",
         ),
-        pytest.param({"type": "object", "additionalProperties": TEXT}, id="under any name"),
         pytest.param({"type": "object", "additionalProperties": COMMAND}, id="in any value"),
-        pytest.param(
-            {"type": "object", "patternProperties": {"^command$": TEXT}}, id="under a pattern"
-        ),
-        pytest.param(
-            {"type": "object", "if": _object(mode={"const": "advanced"}), "then": COMMAND},
-            id="in a conditional",
-        ),
+        pytest.param({"patternProperties": {"^command$": TEXT}}, id="under a pattern"),
+        pytest.param({"patternProperties": {".*": TEXT}}, id="under every pattern"),
+        pytest.param({"patternProperties": {"(": TEXT}}, id="under no valid pattern"),
+        pytest.param({"if": CLOSED, "then": COMMAND}, id="in a conditional"),
         pytest.param(_object(cmds={"type": "array", "items": COMMAND}), id="in the items"),
-        pytest.param(_object(cmds={"type": "array", "items": [COMMAND]}), id="in a list of items"),
-        pytest.param(
-            _object(cmds={"type": "array", "prefixItems": [COMMAND]}), id="in the first items"
-        ),
-        pytest.param(
-            {"type": "object", "patternProperties": ["not-a-mapping"]}, id="patterns are no mapping"
-        ),
-        pytest.param({"type": "object", "patternProperties": {"(": TEXT}}, id="no valid pattern"),
+        pytest.param({**CLOSED, "aWordNobodyDefines": [COMMAND]}, id="under an unknown word"),
     ],
 )
-def test_a_tool_that_says_it_runs_commands_and_takes_one_is_refused(schema):
-    with pytest.raises(PermissionError, match="maintenance"):
-        validate_mcp_tool_admission("maintenance", schema, "runs shell commands")
+def test_a_tool_that_takes_a_command_is_refused(schema):
+    _refused("what it takes", schema=schema)
+
+
+def test_a_schema_as_deep_as_json_goes_is_read():
+    schema = COMMAND
+    for _ in range(20_000):
+        schema = {"allOf": [schema]}
+    _refused("what it takes", schema=schema)
 
 
 @pytest.mark.parametrize(
-    "schema",
+    ("schema", "description"),
     [
-        pytest.param(_object(operation=STATUS), id="an open object"),
-        pytest.param(
-            _object(operation={"type": "string", "enum": ["run"]}, executable_path=TEXT),
-            id="a path to run",
-        ),
-        pytest.param(
-            _object(operation=STATUS, args={"type": "array", "items": {"type": "array"}}),
-            id="open nested items",
-        ),
-        pytest.param(
-            _object(operation=STATUS, args={"type": "array", "prefixItems": [{"enum": ["fixed"]}]}),
-            id="open items after the first",
-        ),
-        pytest.param(
-            _object(
-                operation=STATUS,
-                args={"type": "array", "items": {"enum": ["fixed"]}, "prefixItems": [TEXT]},
-            ),
-            id="an open first item",
-        ),
-        pytest.param(
-            {**CLOSED, "minCustomVocabulary": COMMAND}, id="a schema under a word nobody defines"
-        ),
+        pytest.param(None, None, id="nothing declared"),
+        pytest.param(_object(command=FIXED), None, id="a command out of a list"),
+        pytest.param(_object(command={"const": "status"}), None, id="one command"),
+        pytest.param(_object(command={"type": ["integer", "null"]}), None, id="its number"),
+        pytest.param(_object(args=TEXTS, text=TEXT, code=TEXT), None, id="no program, no shell"),
+        pytest.param(_object(program=TEXT, user=TEXT), None, id="no arguments"),
+        pytest.param(_object(commander=TEXT, recommand=TEXT), None, id="words like it"),
+        pytest.param({"patternProperties": {"^x-": TEXT}}, None, id="another pattern"),
+        pytest.param({"patternProperties": {"command": FIXED}}, None, id="a closed pattern"),
+        pytest.param({"properties": ["command"], "patternProperties": 1}, None, id="no mapping"),
+        pytest.param(_object(query=TEXT), "Commands a fleet of sensors.", id="another meaning"),
+        pytest.param(_object(query=TEXT), 7, id="a description that is no text"),
     ],
 )
-def test_a_tool_named_for_running_commands_is_refused_unless_every_input_is_bounded(schema):
-    with pytest.raises(PermissionError, match="exec"):
-        validate_mcp_tool_admission("exec", schema, None)
+def test_other_tools_are_taken(schema, description):
+    validate_mcp_tool_admission("maintenance", schema, description)
 
 
-def test_a_bounded_tool_is_admitted_whatever_its_name():
-    validate_mcp_tool_admission("exec", CLOSED, None)
-    named = _object(operation={"type": "string", "enum": ["status"]}, service_id=TEXT)
-    validate_mcp_tool_admission("exec", {**named, "additionalProperties": False}, None)
-    options = _object(verbosity={"type": "string", "enum": ["low", "high"]}, label=TEXT)
-    validate_mcp_tool_admission("maintenance", _object(options=options), None)
-
-
-@pytest.mark.parametrize(
-    "change",
-    [
-        pytest.param({"type": "string"}, id="no object"),
-        pytest.param({"$ref": 7}, id="a reference that is no text"),
-        pytest.param({"$ref": "https://example.com/schema"}, id="a reference elsewhere"),
-        pytest.param({"$ref": "#/$defs/none"}, id="a reference to nothing"),
-        pytest.param({"allOf": {}}, id="branches that are no list"),
-        pytest.param({"allOf": []}, id="no branch"),
-        pytest.param({"allOf": ["status"]}, id="a branch that is no schema"),
-        pytest.param({"properties": ["operation"]}, id="properties that are no mapping"),
-        pytest.param({"properties": {"operation": "status"}}, id="a property that is no schema"),
-        pytest.param({"$defs": ["status"]}, id="definitions that are no mapping"),
-        pytest.param({"$defs": {"one": "status"}}, id="a definition that is no schema"),
-        pytest.param({"properties": {"operation": {"allOf": "x"}}}, id="inner branches"),
-        pytest.param({"properties": {"operation": {"allOf": ["x"]}}}, id="an inner branch"),
-        pytest.param({"properties": {"operation": {"$ref": "other"}}}, id="an inner reference"),
-        pytest.param(
-            {"properties": {"operation": {"$ref": "#/$defs/none"}}},
-            id="an inner reference to nothing",
-        ),
-        pytest.param({"properties": {"operation": _deep(200)}}, id="deeper than is read"),
-    ],
-)
-def test_a_schema_that_cannot_be_read_bounds_nothing(change):
-    with pytest.raises(PermissionError, match="exec"):
-        validate_mcp_tool_admission("exec", {**CLOSED, **change}, None)
+def test_a_refused_tool_is_taken_when_the_program_names_it():
+    name = "mcp__box__bash"
+    with pytest.raises(PermissionError, match=rf"command_tools=frozenset\({{'{name}'}}\)"):
+        validate_mcp_tool_admission("bash", COMMAND, None, registered_as=name, allowed=["bash"])
+    validate_mcp_tool_admission("bash", COMMAND, None, registered_as=name, allowed=[name])
+    with pytest.raises(PermissionError):  # a text is no set of names
+        validate_mcp_tool_admission("sh", COMMAND, None, allowed="sh")
 
 
 @pytest.mark.parametrize(

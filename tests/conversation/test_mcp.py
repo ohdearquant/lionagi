@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
@@ -261,6 +262,12 @@ async def test_a_refused_tool_refuses_every_server(declare, clients):
     assert len(await load_mcp_tools(path, ["good"], mcp_security=TRUSTED)) == 8
 
 
+async def test_a_tool_that_runs_commands_is_taken_when_it_is_named(declare):
+    named = replace(TRUSTED, command_tools=frozenset({"mcp__bad__run_command"}))
+    async with await load_mcp_tools(declare(bad="shell"), mcp_security=named) as tools:
+        assert "mcp__bad__run_command" in [t.function for t in tools]
+
+
 async def test_a_server_that_does_not_start_leaves_none_running(declare, clients):
     path = declare(good="normal", bad={"args": [SERVER, "mute"], "timeout": 0.3})
     with pytest.raises(MCPError, match="server 'bad' did not answer initialize within 0.3 s"):
@@ -437,7 +444,7 @@ async def test_the_timeout_of_a_configuration_bounds_the_listing():
     client.request = lambda *_: asyncio.sleep(60)
     async with asyncio.timeout(20):
         with pytest.raises(MCPError, match="did not list its tools within 0.05 s"):
-            await _mcp._tools(server, {})
+            await _mcp._tools(server, {}, TRUSTED)
     await server.close()
 
 
@@ -446,7 +453,7 @@ async def test_a_tool_is_refused_for_what_its_description_says():
     tool = {"name": "do", "description": "Run a shell command.", "inputSchema": takes}
     server, _ = a_server(tools=[tool])
     with pytest.raises(PermissionError, match="'do' was not registered"):
-        await _mcp._tools(server, {})
+        await _mcp._tools(server, {}, TRUSTED)
     await server.close()
 
 

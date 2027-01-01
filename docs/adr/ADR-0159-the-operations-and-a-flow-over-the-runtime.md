@@ -137,8 +137,8 @@ were skipped. An operation has the name its graph gives it, or the beginning of 
 `load_mcp_tools` does what D4 says and takes 1.x's arguments. Seven points were open.
 
 **A tool has the name and the schema it has in 1.x**, `mcp__<server>__<tool>` with the server's own JSON schema,
-so a request that offers it is the one 1.x sends. The rule on which tools of a server are taken is 1.x's too. When
-one tool of a server is refused, the server is.
+so a request that offers it is the one 1.x sends. The rule on which tools of a server are taken is 1.x's too (now
+Amendment 17). When one tool of a server is refused, the server is.
 
 **What a tool returns is its text.** Structured content is returned when there is no text. 1.x reads one part of
 text in the same way. Of several parts it returns a list of objects of a package that 2.0 does not have; here
@@ -513,6 +513,39 @@ The result is an error that says it was cancelled before it ended and may have d
 
 1.x keeps no trace of such a call in any of the three. A program that counts the messages after it cancels an operation finds
 two more.
+
+## Amendment 17 (2026-12-31): which tools of an MCP server are taken
+
+**What was there.** Amendment 4 kept the rule of 1.x. It refuses a tool that runs any command a model writes, and a tool with
+the name of a shell until its JSON schema is proved to be closed. The proof is 1,300 lines that sort every keyword of JSON
+Schema, and 3,000 lines of tests. What it gains is that a tool named `exec` is taken when its schema admits nothing but a few
+fixed words. A program had no way to take a tool that was refused.
+
+**D11. A tool is refused when its name, its description or what it takes says that it runs any command a model writes, and a
+program may take it by naming it.**
+
+- Its name is that of a shell: `bash`, `exec`, `run_command` and the others of `_SHELL_NAMES`. The schema does not clear it.
+- Its description says that it runs commands or scripts, or spawns processes.
+- At any depth of its schema it takes a text of the model's own as a `command`, as a program with its arguments, or as a script
+  with the shell it is for. A choice from a list is no such text, except for the shell.
+- `MCPSecurityConfig(command_tools=...)` takes the names of the tools that are wanted all the same, as they are registered,
+  `mcp__<server>__<tool>`. The error of a refusal has the name to write. Naming a tool starts no server and reaches no address.
+- A refusal still refuses every server of the call. `max_connections_per_server`, which nothing read, is gone.
+
+**What was compared.** The 147 descriptors of the tests of the old rule were given to both. 110 are refused by both and 13
+taken by both. 24 are refused by the new rule alone, each named `exec` or `spawn_process` with a closed schema. The schemas were
+tried again under three names that say nothing, 477 in all: 135 refused by both, 321 taken by both, and 21 refused by the new rule
+alone, for a `command` in a part of the schema that JSON Schema does not apply. None is refused by the old rule and taken by the new.
+
+**What it does not see.** A tool that runs commands and says so nowhere, as before. Whether a server is to be trusted is said by
+`allow_commands`, `allow_urls` and their lists.
+
+- **Violated when**: a tool that one of the three tells of is registered and `command_tools` does not have its name, or a name
+  there lets another tool in.
+- **Tests**: `tests/protocols/action/test_mcp_descriptors.py`, `tests/conversation/test_mcp.py`.
+
+**Rejected**: to take a tool with a shell's name when its schema is closed, since naming it says the same in one word; to refuse
+only by name, since a server calls its tool what it likes.
 
 ## Context
 

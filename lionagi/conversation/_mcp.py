@@ -111,7 +111,9 @@ async def load_mcp_tools(
     failed: BaseException | None = None
     try:
         async with asyncio.TaskGroup() as group:
-            loading = [group.create_task(_tools(s, options.get(s.name) or {})) for s in servers]
+            loading = [
+                group.create_task(_tools(s, options.get(s.name) or {}, security)) for s in servers
+            ]
         for each in loading:
             loaded.extend(each.result())
     except BaseExceptionGroup as group_failed:
@@ -240,13 +242,21 @@ def _seconds(name: str, timeout: Any) -> float:
     return float(timeout)
 
 
-async def _tools(server: _Server, options: Mapping[str, type]) -> list[Tool]:
+async def _tools(
+    server: _Server, options: Mapping[str, type], security: MCPSecurityConfig
+) -> list[Tool]:
     """The tools the server lists, each under the name 1.x gives it, or none when one of them is refused."""
     listed: dict[str, Mapping[str, Any]] = {}
 
     def named(tool: Mapping[str, Any]) -> str:
-        validate_mcp_tool_admission(tool["name"], tool.get("inputSchema"), tool.get("description"))
         name = qualified_mcp_name(server.name, tool["name"])
+        validate_mcp_tool_admission(
+            tool["name"],
+            tool.get("inputSchema"),
+            tool.get("description"),
+            registered_as=name,
+            allowed=security.command_tools,
+        )
         listed[name] = tool
         return name
 
