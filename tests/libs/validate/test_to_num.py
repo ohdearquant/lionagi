@@ -16,6 +16,7 @@ from lionagi.libs.validate.to_num import (
     to_num,
     validate_num_type,
 )
+from lionagi.operations.fields import Reason
 
 
 def test_to_num_rejects_sequence():
@@ -329,3 +330,45 @@ class TestToNumProcessingErrorContext:
     def test_percentage_exceeds_bound_raises_with_context(self):
         with pytest.raises(ValueError, match="Error processing"):
             to_num("50%", upper_bound=0.3)
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("just 0.8", 0.8),
+        ("subject to change: 80%", 0.8),
+        ("information 0.8", 0.8),
+        ("finance 4/5", 0.8),
+        ("x3j 2", 3.0),
+        ("about -inf", float("-inf")),
+        ("z = -2j", -2j),
+    ],
+)
+def test_a_letter_inside_a_word_is_no_number(text, expected):
+    assert to_num(text) == expected
+
+
+@pytest.mark.parametrize("bound", ["upper_bound", "lower_bound"])
+def test_nan_is_within_no_bound(bound):
+    assert math.isnan(to_num("NaN"))
+    with pytest.raises(ValueError, match="bound"):
+        to_num("NaN", **{bound: 0})
+
+
+@pytest.mark.parametrize(
+    "said, score",
+    [
+        ("just 0.8", 0.8),
+        ("information: 75%", 0.75),
+        ("0.12345", 0.123),
+        (None, None),
+        ("NaN", -1),
+        (float("nan"), -1),
+        ("1+2j", -1),
+        (1 + 2j, -1),
+        ("8 of 10", -1),
+        ("high", -1),
+    ],
+)
+def test_the_confidence_of_a_reason_is_a_number_from_0_to_1_or_minus_1(said, score):
+    assert Reason(confidence_score=said).confidence_score == score
