@@ -110,6 +110,37 @@ def test_plain_content_is_shown_in_place_of_the_system_message():
     assert said[:2] == ["just this", "yes"] and "You are x." not in said[2]
 
 
+def test_a_message_keeps_its_turn_until_it_changes():
+    b, model = Branch(), SimpleNamespace(tool_result_max_chars=None)
+    first = _instruction_of(instruction="one", context=[{"notes": ["old"]}])
+    answer = AssistantResponse.from_response("yes")
+    b.msgs.add(first)
+    b.msgs.add(answer)
+    asked = _instruction_of(instruction="now")
+
+    def history():
+        return compile_chat(b, asked, model=model).history
+
+    kept = history()
+    assert all(a is c for a, c in zip(kept, history(), strict=True))
+
+    first.content.prompt_context[0]["notes"].append("new")  # deep inside, and seen
+    changed = history()
+    assert "new" in changed[0].content and changed[1] is kept[1]
+
+    answer.content = AssistantResponse.from_response(
+        "no"
+    ).content  # another content of the same age
+    assert history()[1].content == "no"
+
+    other = Branch()  # a shallow copy shares what was rendered, and is another message
+    other.msgs.add(copy := first.model_copy(update={"id": asked.id}))
+    (turn,) = compile_chat(
+        other, _instruction_of(instruction="then"), model=model, apart=True
+    ).history[:1]
+    assert turn.messages == (str(copy.id),) and turn.content == changed[0].content
+
+
 def test_an_empty_progression_shows_no_earlier_message():
     b = Branch()
     b.msgs.add(_instruction_of(instruction="before"))

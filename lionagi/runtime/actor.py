@@ -436,7 +436,8 @@ class Prepared:
     """The conversation a run opens with, as a request's `prepare` compiled it once the run's row was
     written (ADR-0158 D4)."""
 
-    history: tuple[Entry, ...] = ()  # as `RunRequest.history`
+    # as `RunRequest.history`, of entries made for this run, which keeps them
+    history: tuple[Entry, ...] = ()
     inputs: tuple[str | tuple[str | Image, ...], ...] = ()  # as `RunRequest.inputs`
     meta: dict[str, Any] = field(
         default_factory=dict
@@ -1083,7 +1084,7 @@ class Actor:
                 prepared = request.prepare(run)
                 if inspect.isawaitable(prepared):
                     prepared = await prepared
-                self._replay(run, prepared)
+                self._replay(run, prepared, made=True)
             while True:
                 spent = _spent(run)  # the turn's first act: every bound, as resolved or raised
                 if spent is not None:
@@ -1565,9 +1566,10 @@ class Actor:
 
     # pieces of a turn
 
-    def _replay(self, run: Run, given: Prepared) -> None:
+    def _replay(self, run: Run, given: Prepared, *, made: bool = False) -> None:
         """The conversation a run opens with, onto its record: the history whole and in order, then the
-        inputs. Everything is checked before the first entry lands."""
+        inputs. Everything is checked before the first entry lands. Entries `made` for this run are kept as
+        they are; those of a request are the caller's, so the record holds its own."""
         language, count = run.profile.language, len(given.history)
         for i, e in enumerate(given.history):
             # the replay numbers entries as it appends them, and a value, a result pointer or a
@@ -1595,7 +1597,8 @@ class Actor:
                     f"{given.replayed} entries replayed from run {given.replays}, of a history of {count}"
                 )
         for e in given.history:
-            replayed = run.record.append(e.kind, e.content, alias=e.alias, turn=e.turn, **e.meta)
+            replayed = e if made else dataclasses.replace(e, meta=dict(e.meta))
+            run.record.keep(replayed)
             if (
                 e.kind is Kind.TEXT and language == "core"
             ):  # the values that turn declared, admitted
