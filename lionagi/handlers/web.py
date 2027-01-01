@@ -940,7 +940,11 @@ class Perplexity:
         return urllib.request.Request(  # noqa: S310 (a fixed https address, or one checked as http or https)
             self.URL,
             data=json.dumps(body).encode(),
-            headers={"Content-Type": "application/json", "Authorization": f"Bearer {self._key}"},
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {self._key}",
+                "X-Pplx-Integration": "lionagi",
+            },
             method="POST",
         )
 

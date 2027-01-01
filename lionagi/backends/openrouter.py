@@ -665,6 +665,8 @@ def _post(
     if attribution:
         headers["HTTP-Referer"] = "https://github.com/ohdearquant/lionagi"
         headers["X-Title"] = "lionagi"
+    elif (urllib.parse.urlsplit(url).hostname or "").lower() == "api.perplexity.ai":
+        headers["X-Pplx-Integration"] = "lionagi"
     req = urllib.request.Request(  # noqa: S310 - https, or http to loopback, checked above
         url,
         data=payload,
