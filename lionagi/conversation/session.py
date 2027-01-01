@@ -147,9 +147,9 @@ class Session(Element):
     def store(self) -> RunStore:
         """The record of the flows here, and of the Branches that came with no store of their own."""
         if self._store is None:
-            from lionagi.runtime.runstore import MemoryStore
+            from lionagi.runtime.runstore import InMemoryRunStore
 
-            self._store = MemoryStore()
+            self._store = InMemoryRunStore()
         return self._store
 
     @property

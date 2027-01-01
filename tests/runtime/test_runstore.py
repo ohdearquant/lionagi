@@ -21,8 +21,8 @@ import pytest
 from lionagi.runtime import (
     Actor,
     Exhausted,
+    InMemoryRunStore,
     Kind,
-    MemoryStore,
     Profile,
     Reply,
     RunRequest,
@@ -44,7 +44,7 @@ TURNS = ("thinking about it", 'OUT{done: {summary: "read", files: []}}')
 @pytest.fixture(params=["memory", "sqlite"])
 def store(request, tmp_path):
     if request.param == "memory":
-        yield MemoryStore()
+        yield InMemoryRunStore()
         return
     with SqliteStore(tmp_path / "runs.db") as s:
         yield s
@@ -108,7 +108,7 @@ def test_the_two_stores_write_the_same_rows():
     between stores without changing what it records."""
     got = {}
     with SqliteStore(":memory:") as sqlite:
-        stores = {"memory": MemoryStore(), "sqlite": sqlite}
+        stores = {"memory": InMemoryRunStore(), "sqlite": sqlite}
         for name, s in stores.items():
             run = a_run(s)
             rows = asyncio.run(s.messages(run.id))
@@ -122,7 +122,7 @@ def test_the_two_stores_write_the_same_rows():
 
 def test_an_actor_built_without_a_store_keeps_its_runs_in_a_store_in_memory():
     actor = Actor("no-store")
-    assert isinstance(actor.store, MemoryStore)
+    assert isinstance(actor.store, InMemoryRunStore)
     req = RunRequest(inputs=("read the file",), emits=(Done,), max_turns=3)
     run = asyncio.run(actor.run(Profile("clerk"), req, scripted(*TURNS)))
     assert isinstance(run.outcome, Success)

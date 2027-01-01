@@ -5,9 +5,9 @@
       "from .bus import Bus, Event",
       "from .lndl import Lact, LNDLError, Lvar, Out, Pointer, Program, parse",
       "from .record import Directive, Entry, Image, Kind, Record, fold",
-      "from .runstore import MemoryStore, RunStore, SqliteStore, StoreError",
+      "from .runstore import InMemoryRunStore, RunStore, SqliteStore, StoreError",
       "from .spec import Operable, Spec, render_guidance, spec_name",
-      "__all__ = (\n    \"Actor\",\n    \"Backend\",\n    \"Bus\",\n    \"Context\",\n    \"Continue\",\n    \"Directive\",\n    \"Entry\",\n    \"Event\",\n    \"Exhausted\",\n    \"MemoryStore\",\n    \"RunStore\",\n    \"SqliteStore\",\n    \"StoreError\",\n    \"Handle\",\n    \"Handler\",\n    \"Image\",\n    \"Inbound\",\n    \"Kind\",\n    \"LNDLError\",\n    \"Lact\",\n    \"Lvar\",\n    \"Message\",\n    \"Out\",\n    \"Pointer\",\n    \"Prepared\",\n    \"Profile\",\n    \"ProfileError\",\n    \"Refused\",\n    \"Reply\",\n    \"Program\",\n    \"Operable\",\n    \"Record\",\n    \"Result\",\n    \"Run\",\n    \"RunRequest\",\n    \"Spec\",\n    \"Stopped\",\n    \"Success\",\n    \"fold\",\n    \"parse\",\n    \"render_guidance\",\n    \"spec_name\",\n)"
+      "__all__ = (\n    \"Actor\",\n    \"Backend\",\n    \"Bus\",\n    \"Context\",\n    \"Continue\",\n    \"Directive\",\n    \"Entry\",\n    \"Event\",\n    \"Exhausted\",\n    \"InMemoryRunStore\",\n    \"RunStore\",\n    \"SqliteStore\",\n    \"StoreError\",\n    \"Handle\",\n    \"Handler\",\n    \"Image\",\n    \"Inbound\",\n    \"Kind\",\n    \"LNDLError\",\n    \"Lact\",\n    \"Lvar\",\n    \"Message\",\n    \"Out\",\n    \"Pointer\",\n    \"Prepared\",\n    \"Profile\",\n    \"ProfileError\",\n    \"Refused\",\n    \"Reply\",\n    \"Program\",\n    \"Operable\",\n    \"Record\",\n    \"Result\",\n    \"Run\",\n    \"RunRequest\",\n    \"Spec\",\n    \"Stopped\",\n    \"Success\",\n    \"fold\",\n    \"parse\",\n    \"render_guidance\",\n    \"spec_name\",\n)"
     ],
     "lionagi/runtime/_child.py": [
       "__all__ = (\"Child\", \"start\")"
@@ -43,7 +43,7 @@
       "__all__ = (\n    \"Kind\",\n    \"Detail\",\n    \"IMAGE_TOKENS\",\n    \"Image\",\n    \"parts_of\",\n    \"parts_text\",\n    \"Entry\",\n    \"Op\",\n    \"Directive\",\n    \"Record\",\n    \"ViewEntry\",\n    \"directives\",\n    \"fold\",\n)"
     ],
     "lionagi/runtime/runstore.py": [
-      "__all__ = (\n    \"CallStatus\",\n    \"ErrorKind\",\n    \"StoreError\",\n    \"RunStore\",\n    \"message_row\",\n    \"MemoryStore\",\n    \"SqliteStore\",\n)"
+      "__all__ = (\n    \"CallStatus\",\n    \"ErrorKind\",\n    \"StoreError\",\n    \"RunStore\",\n    \"message_row\",\n    \"InMemoryRunStore\",\n    \"SqliteStore\",\n)"
     ],
     "lionagi/runtime/spec.py": [
       "__all__ = (\n    \"Spec\",\n    \"spec_name\",\n    \"field_key\",\n    \"field_keys\",\n    \"render_guidance\",\n    \"Operable\",\n)"
@@ -167,7 +167,7 @@
       "parts_text"
     ],
     "lionagi/runtime/runstore.py": [
-      "MemoryStore",
+      "InMemoryRunStore",
       "RunStore",
       "SqliteStore",
       "StoreError",

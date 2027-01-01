@@ -3,7 +3,9 @@
 
 """Tests for LionAGI error classes."""
 
+import ast
 import importlib
+from pathlib import Path
 
 import pytest
 
@@ -11,38 +13,23 @@ from lionagi._errors import (
     ConfigurationError,
     EmptyOutgoingContentError,
     ExecutionError,
-    ExistsError,
     InputTokenCapError,
-    ItemExistsError,
     ItemNotFoundError,
     LionError,
     NotFoundError,
-    ObservationError,
     OperationError,
-    RateLimitError,
-    ResourceError,
-    ValidationError,
 )
 
 _EXPECTED_ALL = (
     "LionError",
-    "ValidationError",
     "NotFoundError",
-    "ExistsError",
-    "ObservationError",
-    "ResourceError",
-    "RateLimitError",
     "OperationError",
     "ExecutionError",
-    "ProviderStreamError",
     "RequestRefusedError",
     "ConfigurationError",
-    "CredentialMissingError",
-    "TimeoutError",
     "EmptyOutgoingContentError",
     "InputTokenCapError",
     "ItemNotFoundError",
-    "ItemExistsError",
 )
 
 
@@ -101,50 +88,9 @@ class TestLionError:
         result = error.to_dict(include_cause=False)
         assert "cause" not in result
 
-    def test_from_value_basic(self):
-        error = LionError.from_value(42)
-        assert error.details["value"] == 42
-        assert error.details["type"] == "int"
-
-    def test_from_value_with_expected(self):
-        error = LionError.from_value(42, expected="str")
-        assert error.details["expected"] == "str"
-        assert error.details["value"] == 42
-
-    def test_from_value_with_message(self):
-        error = LionError.from_value(42, message="Invalid value")
-        assert error.message == "Invalid value"
-
-    def test_from_value_with_cause(self):
-        cause = TypeError("Type mismatch")
-        error = LionError.from_value(42, cause=cause)
-        assert error.get_cause() is cause
-
-    def test_from_value_with_extra_details(self):
-        error = LionError.from_value(42, field="age", min_value=0)
-        assert error.details["field"] == "age"
-        assert error.details["min_value"] == 0
-
     def test_get_cause_no_cause(self):
         error = LionError("Error")
         assert error.get_cause() is None
-
-
-class TestValidationError:
-    def test_default_message(self):
-        error = ValidationError()
-        assert error.message == "Validation failed"
-        assert error.status_code == 422
-
-    def test_custom_message(self):
-        error = ValidationError("Invalid input")
-        assert error.message == "Invalid input"
-
-    def test_inheritance(self):
-        error = ValidationError()
-        assert isinstance(error, LionError)
-        assert isinstance(error, ValueError)
-        assert isinstance(error, Exception)
 
 
 class TestNotFoundError:
@@ -159,63 +105,6 @@ class TestNotFoundError:
 
     def test_inheritance(self):
         error = NotFoundError()
-        assert isinstance(error, LionError)
-
-
-class TestExistsError:
-    def test_default_message(self):
-        error = ExistsError()
-        assert error.message == "Item already exists"
-        assert error.status_code == 409
-
-    def test_inheritance(self):
-        error = ExistsError()
-        assert isinstance(error, LionError)
-
-
-class TestObservationError:
-    def test_default_message(self):
-        error = ObservationError()
-        assert error.message == "Observation failed"
-        assert error.status_code == 500
-
-    def test_inheritance(self):
-        error = ObservationError()
-        assert isinstance(error, LionError)
-
-
-class TestResourceError:
-    def test_default_message(self):
-        error = ResourceError()
-        assert error.message == "Resource error"
-        assert error.status_code == 429
-
-    def test_inheritance(self):
-        error = ResourceError()
-        assert isinstance(error, LionError)
-
-
-class TestRateLimitError:
-    def test_initialization(self):
-        error = RateLimitError(retry_after=60.0)
-        assert error.retry_after == 60.0
-        assert error.message == "Rate limit exceeded"
-        assert error.status_code == 429
-
-    def test_with_message(self):
-        error = RateLimitError(retry_after=30.0, message="Too many requests")
-        assert error.message == "Too many requests"
-        assert error.retry_after == 30.0
-
-    def test_retry_after_value(self):
-        error = RateLimitError(retry_after=60.0)
-        assert error.retry_after == 60.0
-        # Retry after can be accessed but is set via __setattr__
-        error2 = RateLimitError(retry_after=120.5)
-        assert error2.retry_after == 120.5
-
-    def test_inheritance(self):
-        error = RateLimitError(retry_after=60.0)
         assert isinstance(error, LionError)
 
 
@@ -276,6 +165,20 @@ class TestPublicSurface:
         for name in mod.__all__:
             assert hasattr(mod, name), f"{name!r} declared in __all__ but not defined"
 
+    def test_each_error_is_raised_or_stood_on(self):
+        """An error nothing raises is one a program catches in vain (ADR-0147 Amendment 3)."""
+        mod = importlib.import_module("lionagi._errors")
+        package = Path(mod.__file__).parent
+        used = set()
+        for path in package.rglob("*.py"):
+            for node in ast.walk(ast.parse(path.read_text())):
+                if isinstance(node, ast.ClassDef):
+                    used |= {base.id for base in node.bases if isinstance(base, ast.Name)}
+                elif isinstance(node, ast.Raise):
+                    used |= {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
+        classes = {getattr(mod, name) for name in used if hasattr(mod, name)}
+        assert classes == {getattr(mod, name) for name in mod.__all__}
+
     def test_empty_outgoing_content_error_in_all(self):
         mod = importlib.import_module("lionagi._errors")
         assert "EmptyOutgoingContentError" in mod.__all__
@@ -302,14 +205,11 @@ class TestAliases:
     def test_item_not_found_alias(self):
         assert ItemNotFoundError is NotFoundError
 
-    def test_item_exists_alias(self):
-        assert ItemExistsError is ExistsError
-
 
 class TestErrorChaining:
     def test_chain_multiple_errors(self):
         original = ValueError("Original")
-        wrapped = ValidationError("Validation", cause=original)
+        wrapped = ConfigurationError("Settings", cause=original)
         final = OperationError("Operation", cause=wrapped)
 
         assert final.get_cause() is wrapped
@@ -332,31 +232,20 @@ class TestErrorSlots:
         assert "status_code" in LionError.__slots__
 
     def test_subclass_slots(self):
-        assert hasattr(ValidationError, "__slots__")
-        assert ValidationError.__slots__ == ()
-        assert hasattr(RateLimitError, "__slots__")
-        assert "retry_after" in RateLimitError.__slots__
+        assert ConfigurationError.__slots__ == ()
 
 
 @pytest.mark.parametrize(
     "error_class,expected_status",
     [
         (LionError, 500),
-        (ValidationError, 422),
         (NotFoundError, 404),
-        (ExistsError, 409),
-        (ObservationError, 500),
-        (ResourceError, 429),
-        (RateLimitError, 429),
         (OperationError, 500),
         (ExecutionError, 500),
     ],
 )
 def test_error_status_codes(error_class, expected_status):
-    if error_class == RateLimitError:
-        error = error_class(retry_after=60.0)
-    else:
-        error = error_class()
+    error = error_class()
     assert error.status_code == expected_status
 
 
@@ -364,20 +253,12 @@ def test_error_status_codes(error_class, expected_status):
     "error_class",
     [
         LionError,
-        ValidationError,
         NotFoundError,
-        ExistsError,
-        ObservationError,
-        ResourceError,
-        RateLimitError,
         OperationError,
         ExecutionError,
     ],
 )
 def test_all_errors_are_exceptions(error_class):
-    if error_class == RateLimitError:
-        error = error_class(retry_after=60.0)
-    else:
-        error = error_class()
+    error = error_class()
     assert isinstance(error, Exception)
     assert isinstance(error, LionError)

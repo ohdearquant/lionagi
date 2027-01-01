@@ -30,7 +30,7 @@
       "__all__ = (\"KEPT_USE_REMOVAL_RELEASE\", \"REMOVAL_RELEASE\")"
     ],
     "lionagi/_errors.py": [
-      "__all__ = (\n    \"LionError\",\n    \"ValidationError\",\n    \"NotFoundError\",\n    \"ExistsError\",\n    \"ObservationError\",\n    \"ResourceError\",\n    \"RateLimitError\",\n    \"OperationError\",\n    \"ExecutionError\",\n    \"ProviderStreamError\",\n    \"RequestRefusedError\",\n    \"ConfigurationError\",\n    \"CredentialMissingError\",\n    \"TimeoutError\",\n    \"EmptyOutgoingContentError\",\n    \"InputTokenCapError\",\n    \"ItemNotFoundError\",\n    \"ItemExistsError\",\n)"
+      "__all__ = (\n    \"LionError\",\n    \"NotFoundError\",\n    \"OperationError\",\n    \"ExecutionError\",\n    \"RequestRefusedError\",\n    \"ConfigurationError\",\n    \"EmptyOutgoingContentError\",\n    \"InputTokenCapError\",\n    \"ItemNotFoundError\",\n)"
     ],
     "lionagi/_paths.py": [
       "__all__ = (\n    \"LIONAGI_HOME\",\n    \"LionagiHomeRelativeError\",\n    \"RUNS_ROOT\",\n    \"ensure_lionagi_dir\",\n    \"find_lionagi_dirs\",\n    \"is_account_lionagi_dir\",\n    \"is_user_lionagi_dir\",\n)"
@@ -45,21 +45,13 @@
     ],
     "lionagi/_errors.py": [
       "ConfigurationError",
-      "CredentialMissingError",
       "EmptyOutgoingContentError",
       "ExecutionError",
-      "ExistsError",
       "InputTokenCapError",
       "LionError",
       "NotFoundError",
-      "ObservationError",
       "OperationError",
-      "ProviderStreamError",
-      "RateLimitError",
-      "RequestRefusedError",
-      "ResourceError",
-      "TimeoutError",
-      "ValidationError"
+      "RequestRefusedError"
     ],
     "lionagi/_paths.py": [
       "LionagiHomeRelativeError",
