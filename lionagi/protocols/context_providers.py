@@ -1,8 +1,8 @@
 # Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
-"""Pre-turn context injection: renders ephemeral knowledge into the
-first-message guidance fold, never the durable message record. See ADR-0008."""
+"""Pre-turn context injection: ephemeral knowledge that a model is shown right before the
+instruction, and that no message of the Branch keeps. See ADR-0008."""
 
 from __future__ import annotations
 
