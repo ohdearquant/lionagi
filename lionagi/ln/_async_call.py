@@ -105,15 +105,14 @@ async def _call_with_timeout(
     item: Any,
     is_coro: bool,
     timeout: float | None,
-    **kwargs,
 ) -> Any:
     """Invoke function with optional timeout, handling both sync and async."""
     scope = move_on_after(timeout) if timeout is not None else nullcontext()
     with scope as cancel_scope:
         if is_coro:
-            result = await func(item, **kwargs)
+            result = await func(item)
         else:
-            result = await run_sync(partial(func, item, **kwargs))
+            result = await run_sync(func, item)
     if cancel_scope is not None and cancel_scope.cancelled_caught:
         raise TimeoutError(f"Function call timed out after {timeout}s")
     return result
@@ -129,7 +128,6 @@ async def _execute_with_retry(
     backoff: float,
     max_attempts: int,
     default: Any,
-    **kwargs,
 ) -> Any:
     """Execute function with exponential backoff retry; returns the result or the
     default. Cancellation is never retried (respects structured concurrency)."""
@@ -138,7 +136,7 @@ async def _execute_with_retry(
 
     while True:
         try:
-            return await _call_with_timeout(func, item, is_coro, timeout, **kwargs)
+            return await _call_with_timeout(func, item, is_coro, timeout)
 
         except get_cancelled_exc_class():
             raise
@@ -202,6 +200,7 @@ async def alcall(
     semaphore = Semaphore(max_concurrent) if max_concurrent else None
     throttle_delay = throttle_period or 0
     is_coro = is_coro_func(func)
+    called = partial(func, **kwargs)  # bound here, so that no name of an argument is taken
     n_items = len(input_)
     out: list[Any] = [None] * n_items
 
@@ -210,7 +209,7 @@ async def alcall(
             ctx = semaphore if semaphore is not None else nullcontext()
             async with ctx:
                 result = await _execute_with_retry(
-                    func,
+                    called,
                     item,
                     is_coro=is_coro,
                     timeout=retry_timeout,
@@ -218,7 +217,6 @@ async def alcall(
                     backoff=retry_backoff,
                     max_attempts=retry_attempts,
                     default=retry_default,
-                    **kwargs,
                 )
             out[idx] = result
         except BaseException as exc:

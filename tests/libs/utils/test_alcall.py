@@ -74,8 +74,12 @@ class TestAlcallBasic:
 
     @pytest.mark.anyio
     @pytest.mark.parametrize("is_coro", [True, False])
-    @pytest.mark.parametrize("keyword", ["limiter", "abandon_on_cancel", "cancellable"])
-    async def test_alcall_preserves_offload_named_callable_keywords(self, is_coro, keyword):
+    @pytest.mark.parametrize(
+        "keyword",
+        ["limiter", "abandon_on_cancel", "cancellable", "item", "func", "is_coro", "timeout"]
+        + ["initial_delay", "backoff", "max_attempts", "default"],
+    )
+    async def test_alcall_passes_any_keyword_that_it_does_not_take_itself(self, is_coro, keyword):
         business_value = object()
         ordinary_value = object()
 
