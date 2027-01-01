@@ -59,14 +59,6 @@ class TestResponseFormatSerialization:
         assert serialized["guidance"] == "be brief"
         assert serialized["response_format"] == fmt
 
-    def test_structure_still_excluded(self):
-        """The structure field is still excluded even when response_format is a dict."""
-        fmt = {"x": "int"}
-        content = InstructionContent(instruction="test", response_format=fmt)
-        serialized = content.to_dict()
-        assert "structure" not in serialized
-        assert "_structure_instance" not in serialized
-
 
 # Observe by emitting agent role (RoleFilter)
 

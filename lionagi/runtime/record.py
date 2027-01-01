@@ -190,7 +190,8 @@ class Record:
         return entry
 
     def keep(self, entry: Entry) -> None:
-        """Appends an entry somebody made for this record, as it is: its `seq` is the record's next."""
+        """Appends an entry somebody made for this record, as it is. Its `seq` has to be the record's
+        next: the caller checks that, and this does not."""
         if (alias := entry.alias) is not None:
             if alias.startswith("_"):  # the record's namespace, present and future names
                 raise ValueError(

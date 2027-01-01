@@ -6,7 +6,6 @@ import pytest
 from pydantic import BaseModel, Field
 
 from lionagi.operations._matching import in_form
-from lionagi.operations.schema import JsonStructure
 from lionagi.operations.types import SchemaRejectedError
 
 
@@ -31,10 +30,9 @@ class AllDefaults(BaseModel):
 class TestAFieldTheReplyLeavesOut:
     """It keeps the default of the model, and no request is made to ask for it."""
 
-    def test_keeps_its_default_in_a_structure(self):
-        structure = JsonStructure(Settings)
-        assert structure.parse('{"name": "a"}').retries == 3
-        assert structure.parse('{"name": "a"}', fuzzy_match_params=True).level == "low"
+    def test_keeps_its_default(self):
+        got = in_form('{"name": "a"}', Settings, True)
+        assert (got.retries, got.level) == (3, "low")
 
     @pytest.mark.parametrize(
         "text, response_format",

@@ -163,7 +163,7 @@ async def ask(
     it."""
     asked = request.instruction
     if asked.content.response_format is not None:  # the run says what the form is
-        asked.content = asked.content.with_updates(response_format=None, structure=None)
+        asked.content = asked.content.with_updates(response_format=None)
     repairs = form is not None and parser is not None and parser is not request.model
     answer = await answer_in(
         form,

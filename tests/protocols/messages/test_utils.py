@@ -40,25 +40,6 @@ def test_systemcontent_from_dict_datetime_handling():
     assert content.system_datetime == custom_datetime
 
 
-def test_json_structure_format_response_format():
-    """Test JsonStructure._format_response_format static method"""
-    from lionagi.operations.schema import JsonStructure
-
-    response_format = {"name": "string", "age": "integer"}
-    result = JsonStructure._format_response_format(response_format)
-
-    assert "MUST RETURN JSON-PARSEABLE RESPONSE" in result
-    assert "```json" in result
-    assert "name" in result
-    assert "age" in result
-
-    result = JsonStructure._format_response_format(None)
-    assert result == ""
-
-    result = JsonStructure._format_response_format({})
-    assert result == ""
-
-
 def test_instructioncontent_format_image_item():
     """Test InstructionContent._format_image_item static method"""
     image_id = "test_image_base64"
@@ -106,13 +87,7 @@ def test_instructioncontent_from_dict_with_request_model():
     content = InstructionContent.from_dict(data)
 
     assert content.response_format == RequestModel
-    assert content._structure_instance is not None
-    assert content._structure_instance.base == RequestModel
-
-    schema = content._structure_instance.request_schema()
-    assert isinstance(schema, type)
-    assert "name" in schema.model_fields
-    assert "age" in schema.model_fields
+    assert "title: RequestModelRequest" in content.rendered
 
 
 def test_instructioncontent_from_dict_with_images():

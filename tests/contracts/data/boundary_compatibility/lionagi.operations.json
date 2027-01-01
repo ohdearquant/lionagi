@@ -53,9 +53,6 @@
     "lionagi/operations/run.py": [
       "__all__ = (\"run\",)"
     ],
-    "lionagi/operations/schema.py": [
-      "__all__ = (\"JsonStructure\",)"
-    ],
     "lionagi/operations/types.py": [
       "__all__ = (\n    \"ExtractionError\",\n    \"HandleValidation\",\n    \"ParseError\",\n    \"ParseFailureKind\",\n    \"SchemaRejectedError\",\n    \"UnparsedResponse\",\n)"
     ]
@@ -140,9 +137,6 @@
     "lionagi/operations/run.py": [
       "ToolError",
       "run"
-    ],
-    "lionagi/operations/schema.py": [
-      "JsonStructure"
     ],
     "lionagi/operations/types.py": [
       "ExtractionError",

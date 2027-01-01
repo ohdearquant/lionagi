@@ -106,11 +106,12 @@ def token_budget(branch: Branch) -> TokenBudget:
     for uid in branch.progression:
         if uid not in messages:
             continue
-        content = messages.get(uid).content
-        text = str(content)
-        for image in getattr(content, "images", None) or ():
-            text = text.replace(str(image), "")
-            used += IMAGE_TOKENS
+        message = messages.get(uid)
+        if images := getattr(message.content, "images", None):
+            used += IMAGE_TOKENS * len(images)
+            text = message.content._format_text_content()
+        else:
+            text = message.rendered
         used += len(encoding.encode(text, disallowed_special=()))
     model = branch.chat_model
     return TokenBudget(used, context_window(model), _text(model, "model"))

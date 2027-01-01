@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Kind**: Aspirational
-- **Implementation-status**: implemented; the branch `release/1.x` warns of the names in D7 and in Amendment 1
+- **Implementation-status**: implemented; the branch `release/1.x` warns of the names in D7 and in Amendments 1 and 3
 - **Area**: operations
 - **Date**: 2026-12-30
 - **Relations**: amends [ADR-0159](ADR-0159-the-operations-and-a-flow-over-the-runtime.md) D1, D2, D3, D10 and Amendment 11,
@@ -199,7 +199,7 @@ Each turn is told to `on_turn`. The hooks around a call and around a request, `b
 | `get_default_field` and the field constants of `lionagi.operations.fields` | the forms of the same module |
 | `lionagi.operations.operate.operative.Operative`, and `operative=` of `parse` | a pydantic class; `response_format=` |
 | `lionagi.operations.operate.step.Step` | `operate(reason=, actions=, field_models=)` |
-| `lionagi.operations.schema.Structure` | `JsonStructure`, which keeps the JSON form a chat shows and `parse` reads, and loses `specs=` and `with_specs` |
+| `lionagi.operations.schema.Structure` | a pydantic class as `response_format=`; `JsonStructure` leaves too (Amendment 3) |
 
 Amendment 1 adds to this list. Each has a row in the guide, and a release of 1.x warns of it before the final 2.0.0 (ADR-0145 D3). The prompt that asked a model to
 reformat a text leaves with D5.
@@ -336,7 +336,7 @@ out again. `ReAct` had a second version under it.
 | `lionagi/operations` | what a Branch can be asked to do, one module each: `run`, `communicate`, `operate`, `parse`, `react`, `act`, and `flow` for a Session |
 
 A method of `Branch` or `Session` passes its arguments on by name. In `operations` a module whose name starts with an
-underscore is for the others there. `fields`, `types`, `schema`, `node` and `builder` hold names a program uses.
+underscore is for the others there. `fields`, `types`, `node` and `builder` hold names a program uses.
 
 - **Violated when**: a module of `conversation` holds what only one operation does, or an operation has two implementations.
 - **Tests**: `tests/conversation/test_imports.py`, `tests/conversation/test_operations.py`.
@@ -429,3 +429,26 @@ With `skip_validation=True` nobody reads the keys, so a schema is shown to the m
 
 **Rejected**: a higher threshold, since no value separates the pairs above; reading a JSON schema into a class, which is a feature of its own and can
 be added without breaking this.
+
+## Amendment 3 (2026-12-31): `JsonStructure` leaves
+
+**What was there.** D7 kept `JsonStructure` of `lionagi.operations.schema` for two things: the JSON form a chat shows, and reading it for `parse`. Since
+Amendment 1 `parse` reads with a module of its own, and only the instruction of a chat made one, to write two entries of its text. For that,
+`lionagi.protocols` imported from `lionagi.operations`, which stands on it, and each message held a second object that had to be rebuilt whenever it
+was copied or loaded.
+
+**D11. The instruction writes the form itself.** `JsonStructure` leaves with the module `lionagi.operations.schema`, and so does `structure=` of
+`InstructionContent`. What a model is sent stays the same, byte for byte. The schema and the example of a class are made once for the class, where each
+message made them again. A form assigned to a message that was made already is the one shown, where the first one stayed.
+
+`Branch.token_budget` counted the fields of a message as Python prints them, the one for the structure included. It counts the text a model is shown, as
+its documentation said.
+
+| Name | Use instead |
+| --- | --- |
+| `JsonStructure`, `structure=` of `InstructionContent` | `response_format=` with a pydantic class; `message.rendered` has the text, and `Branch.parse` reads an answer |
+
+It has a row in the guide, and a release of 1.x warns of it before the final 2.0.0 (ADR-0145 D3).
+
+- **Violated when**: a module of `lionagi.protocols` imports from `lionagi.operations`, or the text shown for a form differs from that of 1.x.
+- **Tests**: `tests/conversation/test_imports.py`, `tests/protocols/messages/test_response_format_fence.py`, `tests/conversation/test_state.py`.

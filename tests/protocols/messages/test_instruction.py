@@ -236,17 +236,12 @@ def test_from_dict_images_default_detail():
 
 
 def test_from_dict_with_pydantic_model_class():
-    """Class input preserves its structure base and derives a model schema."""
+    """A class is kept as it is, and the model is shown its schema."""
     data = {"instruction": "Test", "response_format": SampleRequestModel}
     content = InstructionContent.from_dict(data)
 
     assert content.response_format == SampleRequestModel
-    assert content._structure_instance is not None
-    assert content._structure_instance.base == SampleRequestModel
-    schema = content._structure_instance.request_schema()
-    assert isinstance(schema, type)
-    assert "name" in schema.model_fields
-    assert "age" in schema.model_fields
+    assert "title: Name" in content.rendered and "title: Age" in content.rendered
 
 
 def test_from_dict_with_nested_pydantic_model():
@@ -255,9 +250,7 @@ def test_from_dict_with_nested_pydantic_model():
     content = InstructionContent.from_dict(data)
 
     assert content.response_format == NestedRequestModel
-    assert content._structure_instance is not None
-    schema = content._structure_instance.request_schema()
-    assert "user" in schema.model_fields
+    assert "user:" in content.rendered
 
 
 def test_from_dict_with_dict_response_schema():
@@ -405,10 +398,7 @@ def test_instruction_with_pydantic_response_schema():
     )
 
     assert instruction.content.response_format == SampleRequestModel
-    assert instruction.content._structure_instance is not None
-    schema = instruction.content._structure_instance.request_schema()
-    assert isinstance(schema, type)
-    assert "name" in schema.model_fields
+    assert "title: Name" in instruction.content.rendered
 
 
 def test_instruction_with_explicit_response_format():
@@ -699,7 +689,7 @@ def test_instruction_model_fields_immutable_slots():
 
 
 def test_with_updates_preserves_response_schema():
-    """Full-state updates preserve response schema, rendered structure, and tools."""
+    """Full-state updates preserve response schema and tools."""
     content = InstructionContent.from_dict(
         {
             "instruction": "do it",
@@ -707,11 +697,9 @@ def test_with_updates_preserves_response_schema():
             "response_format": SampleRequestModel,
         }
     )
-    assert content._structure_instance is not None
     assert "name" in content.rendered  # schema field rendered
 
     updated = content.with_updates(guidance="SYSTEM PREFIX")
-    assert updated._structure_instance is not None
     assert updated.response_format is SampleRequestModel
     assert "name" in updated.rendered  # schema survives the copy
     assert "reader" in updated.rendered  # tools survive too
@@ -723,6 +711,6 @@ def test_with_updates_explicit_response_format_none_clears_schema():
     content = InstructionContent.from_dict(
         {"instruction": "do it", "response_format": SampleRequestModel}
     )
-    assert content._structure_instance is not None
+    assert "ResponseFormat" in content.rendered
     cleared = content.with_updates(response_format=None)
-    assert cleared._structure_instance is None
+    assert "Response" not in cleared.rendered
