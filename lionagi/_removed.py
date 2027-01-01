@@ -608,6 +608,7 @@ METHODS: dict[str, str] = {
     "Branch.on_message_added": "give the Branch a function with on_turn=, which 2.0.0 has",
     "Message.is_broadcast": "leave it out; no message of 2.0.0 says how it is delivered, and its value is that of recipient is None",
     "Message.is_direct": "leave it out; no message of 2.0.0 says how it is delivered, and its value is that of recipient is not None",
+    "MessageContent.render": "read rendered, which it gives back",
     "Message.image_content": "take the parts of type image_url from its rendered, when that is a list",
     "ActionRequestContent.render_compact": _RENDERED,
     "ActionResponseContent.render_summary": _RENDERED,
@@ -898,6 +899,35 @@ LEFT["lionagi.libs"] = {
         "declare a pydantic field of that type",
     ),
     "MinimalDumper": "use a dumper of PyYAML",
+    "py_json_msp": "write a dict of your own",
+    **dict.fromkeys(
+        ("as_readable", "format_dict"),
+        "write it with json.dumps, or with minimal_yaml of lionagi.libs.schema.minimal_yaml",
+    ),
+    **dict.fromkeys(
+        ("DARK_THEME", "LIGHT_THEME", "RICH_AVAILABLE", "in_console", "in_notebook"),
+        "write one of your own",
+    ),
+    **dict.fromkeys(
+        (
+            "NUM_TYPES",
+            "NUM_TYPE_LITERAL",
+            "PATTERNS",
+            "TYPE_MAP",
+            "apply_bounds",
+            "apply_precision",
+            "convert_complex",
+            "convert_percentage",
+            "convert_special",
+            "convert_type",
+            "extract_numbers",
+            "infer_type",
+            "parse_number",
+            "to_num",
+            "validate_num_type",
+        ),
+        "find the number with a regular expression and give it to float",
+    ),
     "NumericType": "write a typing.TypeVar of your own",
 }
 # ADR-0163 D7: the ready-made fields, by the class of `lionagi.operations.fields` each one is a field of, and what

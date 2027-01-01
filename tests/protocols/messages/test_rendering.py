@@ -503,8 +503,8 @@ class TestPrepareMessagesForChatActionContext:
         )
 
         assert len(result) == 3
-        assert result[1].prompt_context == [resp1.content.render()]
-        assert result[2].prompt_context == [resp2.content.render()]
+        assert result[1].prompt_context == [resp1.content.rendered]
+        assert result[2].prompt_context == [resp2.content.rendered]
 
     def test_rendered_output_reaches_a_new_instruction_that_takes_the_system(self):
         from lionagi.protocols.generic.pile import Pile
@@ -520,4 +520,4 @@ class TestPrepareMessagesForChatActionContext:
 
         assert len(result) == 1
         assert "You are helpful." in result[0].instruction
-        assert result[0].prompt_context == [resp1.content.render()]
+        assert result[0].prompt_context == [resp1.content.rendered]
