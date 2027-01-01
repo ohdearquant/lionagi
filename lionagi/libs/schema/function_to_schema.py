@@ -92,7 +92,10 @@ def _parameters(f_: Any, said: dict[str, str]) -> dict[str, Any]:
 
 
 def _ask_for_all(schema: dict[str, Any]) -> None:
-    """Makes every field of the schema a required one, as the providers that hold a model to a schema want it."""
+    """Makes every field of the schema a required one, as the providers that hold a model to a schema want it.
+
+    They have no form for a mapping whose keys are not known, as `dict[str, int]`. It stays what it is: closed, it would
+    take an empty one alone."""
     for form in (schema, *schema.get("$defs", {}).values()):
         if "properties" in form:
             form |= {"required": [*form["properties"]], "additionalProperties": False}

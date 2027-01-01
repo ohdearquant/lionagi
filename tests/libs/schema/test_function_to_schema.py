@@ -103,6 +103,13 @@ def test_a_strict_schema_of_a_class_asks_for_every_field_and_a_given_one_stays()
             assert not any("default" in one for one in form["properties"].values())
     assert _told(Ask)["parameters"] == Ask.model_json_schema()
 
+    def count(by_name: dict[str, int]):
+        pass
+
+    told = _told(count, strict=True)["parameters"]
+    mapping = {"type": "object", "additionalProperties": {"type": "integer"}}
+    assert told["properties"] == {"by_name": mapping}  # closed, it would take an empty one alone
+
     own = {"type": "object", "properties": {"q": {"type": "string", "default": ""}}}
     assert _told(find, request_options=own, strict=True)["parameters"] == own
     assert own["properties"] == {"q": {"type": "string", "default": ""}} and "required" not in own

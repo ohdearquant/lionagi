@@ -29,7 +29,9 @@ name, and of a default nothing. A model that followed it had to make up a value 
   `request_options` given, nothing is read from the signature, as before.
 - With `strict=True`, what the providers that hold a model to a schema want is told: every field is required, at every level, no
   default is told, and `additionalProperties` is false. A field a call could leave out is then given with a value.
-  This holds for a pydantic class as well. A schema given as a `dict` is told as it was written.
+  This holds for a pydantic class as well. A schema given as a `dict` is told as it was written. A mapping whose keys are not known
+  (`dict[str, int]`) is told as a mapping: those providers have no form for it and refuse it, and closed it would take only an empty
+  one.
 - A pydantic class given as the function is told by its own schema.
 - `strict_func_call` refuses an argument the schema does not name and asks for each required one. It no longer asks for an optional
   one. A schema without `required` requires nothing.
