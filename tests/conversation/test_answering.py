@@ -8,11 +8,11 @@ import pytest
 from pydantic import BaseModel, SecretStr
 
 from lionagi._errors import ExecutionError
-from lionagi.backends import openrouter
 from lionagi.conversation import Branch
 from lionagi.conversation.model import iModel
 from lionagi.operations.types import ExtractionError, SchemaRejectedError, UnparsedResponse
 from lionagi.protocols.messages import ActionResponse, AssistantResponse
+from tests.wire import answer_with
 
 from ._programs import IMAGE, New, command, held, out, settle
 from .test_run import Served
@@ -112,7 +112,7 @@ async def test_a_call_of_the_providers_own_is_made_too(monkeypatch):
         {"content": None, "tool_calls": [{"id": "1", "type": "function", "function": asked}]},
         {"content": '{"total": 3}'},
     )
-    monkeypatch.setattr(openrouter._transport, "_open", served)
+    answer_with(monkeypatch, served)
     model = iModel(model="openai/m", api_key="a.made.up.key", native_tools=True)
     branch = Branch(chat_model=model, tools=[add])
     got = await branch.operate(instruction="one", response_format=Sum, actions=True)

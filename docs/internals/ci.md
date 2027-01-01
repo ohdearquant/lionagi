@@ -5,7 +5,8 @@ development, and pre-commit. Workflows select a command and set policy through
 environment variables.
 The main CI and release test matrices run pytest through it. Other steps
 call pytest directly, among them the documentation tests in the
-docs deploy, the serial performance tests and the scheduled `lionagi.runtime` jobs.
+docs deploy, the serial performance tests and the deep `lionagi.runtime` jobs, which
+are started by hand.
 
 ## Release
 

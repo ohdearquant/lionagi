@@ -2,26 +2,19 @@
 What it shares with every backend, the conformance suite holds."""
 
 import asyncio
-import io
 import json
 
+import httpx
 import pytest
 from pydantic import BaseModel
 
 from lionagi.backends import CATALOG, ChatCompletionsError, Gemini
 from lionagi.backends import openrouter as loop
 from lionagi.runtime import Message
+from tests.wire import answer_with
 
 KEY = "AIza.made.up.gemini.key.0123456789"
 HOME = "https://generativelanguage.googleapis.com/v1beta/models/"
-
-
-class _Response(io.BytesIO):
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc):
-        return False
 
 
 class _Clock:
@@ -47,11 +40,11 @@ def served(monkeypatch):
         sent = []
         it = iter(answers)
 
-        def send(req, timeout):
+        def send(req):
             sent.append(req)
-            return _Response(json.dumps(next(it)).encode())
+            return httpx.Response(200, content=json.dumps(next(it)).encode())
 
-        monkeypatch.setattr(loop._transport, "_open", send)
+        answer_with(monkeypatch, send)
         return sent
 
     return serve
@@ -91,10 +84,10 @@ def test_the_request_carries_the_view_and_the_key_rides_its_own_header(served):
     ]
     assert _call(backend, *view) == "fine"
     (req,) = sent
-    assert req.full_url == HOME + "gemini-3.8-flash:generateContent"
-    headers = {name.lower(): value for name, value in req.header_items()}
+    assert str(req.url) == HOME + "gemini-3.8-flash:generateContent"
+    headers = {name.lower(): value for name, value in req.headers.items()}
     assert headers["x-goog-api-key"] == KEY and "authorization" not in headers
-    assert json.loads(req.data) == {
+    assert json.loads(req.content) == {
         "systemInstruction": {"parts": [{"text": "the head"}]},
         # one content for each run of messages by the same side
         "contents": [
@@ -127,7 +120,7 @@ def test_a_model_name_cannot_change_the_address(served):
     backend = Gemini(model="../x?key=1#")
     backend.url = "https://api.example.com/"  # not where the key goes, wherever it is set
     _call(backend)
-    assert sent[0].full_url == HOME + "..%2Fx%3Fkey%3D1%23:generateContent"
+    assert str(sent[0].url) == HOME + "..%2Fx%3Fkey%3D1%23:generateContent"
 
 
 class Put(BaseModel):

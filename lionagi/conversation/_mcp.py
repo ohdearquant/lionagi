@@ -203,14 +203,7 @@ def _connection(name: str, config: Any, security: MCPSecurityConfig) -> Callable
     timeout = _seconds(name, config.get("timeout"))
     if "url" in config:
         _validate_url(config["url"], security)
-        try:
-            from lionagi.backends.mcp_http import MCPHTTPClient
-        except ModuleNotFoundError as e:
-            if e.name != "httpx":
-                raise
-            raise ImportError(
-                f"server {name!r} is at an address, which needs httpx: pip install 'lionagi[mcp-http]'"
-            ) from e
+        from lionagi.backends.mcp_http import MCPHTTPClient
 
         headers = config.get("headers")
         return partial(MCPHTTPClient, "server", config["url"], headers=headers, timeout=timeout)

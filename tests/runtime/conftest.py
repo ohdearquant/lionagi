@@ -52,7 +52,7 @@ _LEAKED = (
     ":pytest.PytestUnraisableExceptionWarning",
 )
 
-# The scheduled deep check names this profile. It drops the per-example deadline, which a loaded shared
+# The deep check, started by hand, names this profile. It drops the per-example deadline, which a loaded shared
 # runner can miss. A run that names none keeps the profile the rest of the suite uses.
 settings.register_profile("runtime-deep", max_examples=20_000, deadline=None, print_blob=True)
 
@@ -61,7 +61,7 @@ def pytest_collection_modifyitems(config, items):
     # Beside the rest of the suite, a garbage collection during a runtime test can finalize an event
     # loop, a socket, a connection or a child process another module leaked, and the warning lands on
     # that test. In such a run the runtime's tests ignore those and nothing else (`_LEAKED`); run
-    # alone, as the scheduled job runs them, they stay errors.
+    # alone, as the deep check runs them, they stay errors.
     shared = any(_HERE not in Path(item.path).resolve().parents for item in items)
     for item in items:
         if _HERE in Path(item.path).resolve().parents:

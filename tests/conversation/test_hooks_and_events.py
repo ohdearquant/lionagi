@@ -11,7 +11,6 @@ import pytest
 from pydantic import BaseModel
 
 from lionagi._errors import InputTokenCapError, RequestRefusedError
-from lionagi.backends import openrouter
 from lionagi.conversation import Branch, LoopDirective, Session, iModel
 from lionagi.conversation._messages import Messages
 from lionagi.operations.node import Operation
@@ -21,6 +20,7 @@ from lionagi.protocols.messages import ActionRequest
 from lionagi.runtime import Handler, Result
 from lionagi.runtime.record import Kind
 from lionagi.runtime.spec import spec_name
+from tests.wire import answer_with
 
 from ._programs import IMAGE, Kept, New, _as_sent, command, echo
 from .test_flow import asks, calls, graph
@@ -92,7 +92,7 @@ async def by_a_native_call(monkeypatch, tool):
         {"content": None, "tool_calls": [{"id": "1", "type": "function", "function": asked}]},
         {"content": "Done."},
     )
-    monkeypatch.setattr(openrouter._transport, "_open", served)
+    answer_with(monkeypatch, served)
     model = iModel(model="openai/m", api_key="a.made.up.key", native_tools=True)
     branch = Branch(chat_model=model, tools=[tool])
     return branch, lambda b: everything(b.run("tidy", tools=True)), lambda: served.bodies[1:]
@@ -425,7 +425,7 @@ async def test_parse_neither_repeats_nor_hides_a_request_over_the_models_tokens(
     monkeypatch, handling
 ):
     served = Served()
-    monkeypatch.setattr(openrouter._transport, "_open", served)
+    answer_with(monkeypatch, served)
     model = iModel(model="openai/m", api_key="a.made.up.key", max_input_tokens=5)
     session = Session(default_branch=Branch(parse_model=model))
     with pytest.raises(InputTokenCapError, match="the model was not asked"):
@@ -508,9 +508,7 @@ async def test_a_flow_asks_the_hook_and_the_operation_fails():
 
 
 async def test_a_hook_that_waits_holds_no_place_of_the_model(monkeypatch):
-    monkeypatch.setattr(
-        openrouter._transport, "_open", Served({"content": "second"}, {"content": "first"})
-    )
+    answer_with(monkeypatch, Served({"content": "second"}, {"content": "first"}))
     model = iModel(model="openai/m", api_key="a.made.up.key", concurrency_limit=1)
     slow, quick = Branch(chat_model=model), Branch(chat_model=model)
     asked, allowed = asyncio.Event(), asyncio.Event()

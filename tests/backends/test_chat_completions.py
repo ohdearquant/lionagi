@@ -3,11 +3,11 @@
 import asyncio
 import copy
 import dataclasses
-import io
 import json
 import os
 import types
 
+import httpx
 import pytest
 from pydantic import BaseModel, Field
 
@@ -15,14 +15,7 @@ from lionagi.backends import CATALOG, ChatCompletions, ChatCompletionsError
 from lionagi.backends import openrouter as mod
 from lionagi.backends.credentials import Environment
 from lionagi.runtime import Message
-
-
-class _Response(io.BytesIO):
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc):
-        return False
+from tests.wire import answer_with
 
 
 def _ok(text):
@@ -36,14 +29,14 @@ def _recording(monkeypatch, *answers):
     sent = []
     it = iter(answers)
 
-    def urlopen(req, timeout):
+    def urlopen(req):
         sent.append(req)
         answer = next(it)
         if isinstance(answer, Exception):
             raise answer
-        return _Response(json.dumps(answer).encode())
+        return httpx.Response(200, content=json.dumps(answer).encode())
 
-    monkeypatch.setattr(mod._transport, "_open", urlopen)
+    answer_with(monkeypatch, urlopen)
     return sent
 
 
@@ -128,7 +121,7 @@ def test_openrouters_key_never_rides_another_address_however_the_backend_got_the
     monkeypatch.setenv("EXAMPLE_API_KEY", "sk-made.up.example.key.0123456789")
     assert asyncio.run(mine([Message("user", "hi")])) == "sent"
     (req,) = sent
-    assert req.full_url == other
+    assert str(req.url) == other
 
 
 def test_openrouters_key_from_any_provider_is_refused_at_another_address(monkeypatch):
@@ -157,7 +150,7 @@ def test_openrouters_key_from_any_provider_is_refused_at_another_address(monkeyp
         model="m", routing=False, credentials=lambda: os.environ["OPENROUTER_API_KEY"]
     )
     assert asyncio.run(home([Message("user", "hi")])) == "sent"
-    assert [r.full_url for r in sent] == [other, mod.URL]
+    assert [str(r.url) for r in sent] == [other, mod.URL]
 
 
 @pytest.mark.parametrize("later", ["unset", "changed"])
@@ -179,7 +172,7 @@ def test_openrouters_key_kept_by_a_provider_is_refused_after_the_variable_moves(
     assert sent == [] and backend.calls[-1]["attempts"] == 0
     home = ChatCompletions(model="m", routing=False, credentials=provider)
     assert asyncio.run(home([Message("user", "hi")])) == "sent"
-    assert [r.full_url for r in sent] == [mod.URL]
+    assert [str(r.url) for r in sent] == [mod.URL]
 
 
 @pytest.mark.parametrize("platform", ["nt", "posix"])
@@ -202,7 +195,9 @@ def test_on_windows_the_variable_is_named_in_any_case(monkeypatch, platform):
 def test_an_address_is_checked_again_at_the_request():
     # the endpoint is a field anyone can set after construction
     with pytest.raises(ValueError, match="url is an https address"):
-        mod._post(b"{}", "sk-made.up", 5.0, "http://api.example.com/v1/chat/completions")
+        asyncio.run(
+            mod._post(b"{}", "sk-made.up", 5.0, "http://api.example.com/v1/chat/completions")
+        )
 
 
 def test_openrouters_own_fields_are_refused_without_routing():
@@ -223,12 +218,12 @@ def test_without_routing_the_request_carries_no_openrouter_field_or_header(monke
     backend = CATALOG.resolve("deepseek/deepseek-chat").backend
     assert asyncio.run(backend([Message("user", "hi")])) == "fine"
     (req,) = sent
-    assert req.full_url == "https://api.deepseek.com/v1/chat/completions"
-    body = json.loads(req.data)
+    assert str(req.url) == "https://api.deepseek.com/v1/chat/completions"
+    body = json.loads(req.content)
     assert body["model"] == "deepseek-chat"
     assert "usage" not in body and "provider" not in body and "reasoning" not in body
     assert body["max_tokens"] == 32768
-    headers = {k.lower(): v for k, v in req.header_items()}
+    headers = {k.lower(): v for k, v in req.headers.items()}
     assert headers["authorization"] == "Bearer sk-made.up.deepseek.key.0123456789"
     assert "http-referer" not in headers and "x-title" not in headers
 
@@ -238,9 +233,9 @@ def test_openrouter_still_sends_its_usage_field_and_attribution(monkeypatch):
     sent = _recording(monkeypatch, _ok("fine"))
     asyncio.run(CATALOG.resolve("openrouter/x/y").backend([Message("user", "hi")]))
     (req,) = sent
-    assert req.full_url == "https://openrouter.ai/api/v1/chat/completions"
-    assert json.loads(req.data)["usage"] == {"include": True}
-    headers = {k.lower(): v for k, v in req.header_items()}
+    assert str(req.url) == "https://openrouter.ai/api/v1/chat/completions"
+    assert json.loads(req.content)["usage"] == {"include": True}
+    headers = {k.lower(): v for k, v in req.headers.items()}
     assert headers["x-title"] == "lionagi" and "http-referer" in headers
 
 
@@ -248,7 +243,7 @@ def test_openai_is_sent_the_output_limit_under_its_newer_name(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "sk-made.up.openai.key.0123456789")
     sent = _recording(monkeypatch, _ok("fine"))
     asyncio.run(CATALOG.resolve("openai/gpt-6", max_tokens=1000).backend([Message("user", "hi")]))
-    body = json.loads(sent[0].data)
+    body = json.loads(sent[0].content)
     assert body["max_completion_tokens"] == 1000 and "max_tokens" not in body
 
 
@@ -261,22 +256,18 @@ def test_a_local_server_is_sent_no_key_and_its_text_is_not_rewritten(monkeypatch
     assert backend.credentials is None
     assert asyncio.run(backend([Message("user", "hi")])) == said
     (req,) = sent
-    assert req.full_url == "http://localhost:11434/v1/chat/completions"
-    assert "authorization" not in {k.lower() for k, _ in req.header_items()}
+    assert str(req.url) == "http://localhost:11434/v1/chat/completions"
+    assert "authorization" not in {k.lower() for k, _ in req.headers.items()}
     assert "key_redacted" not in backend.calls[-1]
 
 
 def test_a_refusal_from_a_local_server_keeps_its_text_whole(monkeypatch):
-    body = io.BytesIO(b"model 'llama3.3' not found, try pulling it first")
-    refusal = mod.urllib.error.HTTPError(
-        "http://localhost:11434/v1/chat/completions", 404, "Not Found", {}, body
-    )
-    _recording(monkeypatch, refusal)
+    said = "model 'llama3.3' not found, try pulling it first"
+    answer_with(monkeypatch, lambda request: httpx.Response(404, text=said))
     backend = CATALOG.resolve("ollama/llama3.3", retries=0).backend
     with pytest.raises(ChatCompletionsError) as e:
         asyncio.run(backend([Message("user", "hi")]))
-    assert str(e.value) == "HTTP 404: model 'llama3.3' not found, try pulling it first"
-    assert body.closed
+    assert str(e.value) == f"HTTP 404: {said}"
 
 
 @pytest.mark.parametrize(

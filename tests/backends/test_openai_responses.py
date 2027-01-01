@@ -2,9 +2,9 @@
 What it shares with every backend, the conformance suite holds."""
 
 import asyncio
-import io
 import json
 
+import httpx
 import pytest
 from pydantic import BaseModel
 
@@ -12,16 +12,9 @@ from lionagi.backends import CATALOG, ChatCompletionsError, OpenAIResponses
 from lionagi.backends import openai_responses as mod
 from lionagi.backends import openrouter as loop
 from lionagi.runtime import Message
+from tests.wire import answer_with
 
 KEY = "sk-proj-made.up.responses.key.0123456789"
-
-
-class _Response(io.BytesIO):
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc):
-        return False
 
 
 class _Clock:
@@ -47,11 +40,11 @@ def served(monkeypatch):
         sent = []
         it = iter(answers)
 
-        def send(req, timeout):
+        def send(req):
             sent.append(req)
-            return _Response(json.dumps(next(it)).encode())
+            return httpx.Response(200, content=json.dumps(next(it)).encode())
 
-        monkeypatch.setattr(loop._transport, "_open", send)
+        answer_with(monkeypatch, send)
         return sent
 
     return serve
@@ -85,9 +78,9 @@ def test_the_request_carries_the_whole_view_and_asks_for_no_stored_copy(served):
     ]
     assert _call(backend, *view) == "fine"
     (req,) = sent
-    assert req.full_url == "https://api.openai.com/v1/responses"
-    assert dict(req.header_items())["Authorization"] == f"Bearer {KEY}"
-    assert json.loads(req.data) == {
+    assert str(req.url) == "https://api.openai.com/v1/responses"
+    assert dict(req.headers.items())["authorization"] == f"Bearer {KEY}"
+    assert json.loads(req.content) == {
         "model": "gpt-6-luna",
         "input": [
             {"role": "system", "content": "the head"},
@@ -131,7 +124,7 @@ def test_the_key_goes_to_openai_alone_even_where_the_url_is_set_afterwards(serve
     backend = OpenAIResponses(model="m")
     backend.url = "https://api.example.com/v1/responses"
     _call(backend)
-    assert [r.full_url for r in sent] == [mod.URL]
+    assert [str(r.url) for r in sent] == [mod.URL]
 
 
 def test_the_text_is_every_messages_in_order_and_other_items_are_passed_over(served):

@@ -1,15 +1,15 @@
 """`Branch.run`: one chat, or with tools a run in which the model acts, message by message (ADR-0159 D5)."""
 
 import asyncio
-import io
 import json
 import time
 
+import httpx
 import pytest
 from pydantic import BaseModel
 
 from lionagi._errors import ExecutionError, InputTokenCapError
-from lionagi.backends import claude_code, codex, openrouter
+from lionagi.backends import claude_code, codex
 from lionagi.conversation import (
     Branch,
     LoopBreak,
@@ -32,6 +32,7 @@ from lionagi.runtime.actor import Actor, JobError, Reply
 from lionagi.runtime.record import Kind
 from lionagi.runtime.runstore import StoreError
 from lionagi.testing import TextResponse, ToolCallResponse, scripted_imodel
+from tests.wire import answer_with
 
 from ._programs import Gate, Kept, New, held, settle
 
@@ -698,11 +699,11 @@ class Served:
     def __init__(self, *messages):
         self.messages, self.bodies = list(messages), []
 
-    def __call__(self, request, *_, **__):
-        self.bodies.append(json.loads(request.data))
+    def __call__(self, request):
+        self.bodies.append(json.loads(request.content))
         said = {"choices": [{"message": self.messages.pop(0), "finish_reason": "stop"}]}
         said["usage"] = {"prompt_tokens": 9, "completion_tokens": 2}
-        return io.BytesIO(json.dumps(said).encode())
+        return httpx.Response(200, json=said)
 
 
 async def test_the_providers_own_tool_calls_are_made_the_same_way(monkeypatch):
@@ -715,7 +716,7 @@ async def test_the_providers_own_tool_calls_are_made_the_same_way(monkeypatch):
         {"content": "because"},
         {"content": "It is 5."},
     )
-    monkeypatch.setattr(openrouter._transport, "_open", served)
+    answer_with(monkeypatch, served)
     model = iModel(
         model="openai/m", api_key="a.made.up.key", native_tools=True, concurrency_limit=1, seed=3
     )
@@ -1040,7 +1041,7 @@ async def test_a_backend_that_answers_no_text_ends_the_run():
 
 async def test_a_conversation_over_the_models_tokens_is_not_sent(monkeypatch):
     served = Served()
-    monkeypatch.setattr(openrouter._transport, "_open", served)
+    answer_with(monkeypatch, served)
     model = iModel(model="openai/m", api_key="a.made.up.key", max_input_tokens=5)
     branch = Branch(chat_model=model, tools=[add])
     with pytest.raises(
@@ -1062,7 +1063,7 @@ async def test_a_run_the_backend_finds_over_the_models_tokens_says_so(monkeypatc
         return "word " * 1500
 
     served = Served({"content": "<lact a>look()</lact>"})
-    monkeypatch.setattr(openrouter._transport, "_open", served)
+    answer_with(monkeypatch, served)
     model = iModel(model="openai/m", api_key="a.made.up.key", max_input_tokens=1200)
     # what the run reckons is under the limit, and the request that would be sent is over it
     monkeypatch.setattr("lionagi.runtime.actor._over", lambda run: None)

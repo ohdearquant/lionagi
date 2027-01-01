@@ -22,20 +22,17 @@ from __future__ import annotations
 
 import asyncio
 import hmac
-import http.client
 import ipaddress
 import json
 import os
 import re
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 from asyncio import CancelledError  # by name: tests stand in for the module's `asyncio`
 from asyncio import timeout as _bounded
 from collections.abc import Callable
 from dataclasses import dataclass, field, fields
-from typing import Any, ClassVar
+from typing import ClassVar
 
 from pydantic import BaseModel
 
@@ -52,18 +49,13 @@ from ._transport import (
     _deadline,
     _extra,
     _input_estimate,
-    _left,
     _over_ceiling,
     _passed,
     _past,
-    _redact,
     _retries,
     _retry_after,
-    _scrubbed,
-    _sends_by,
     _wait,
     _why,
-    _windows,
 )
 from .credentials import CredentialError, CredentialProvider, Environment, ask, named
 from .markup import (
@@ -228,14 +220,11 @@ class ChatCompletions:
             body["tools"] = self._schemas
         return body | (self.extra or {})
 
-    def _send(
-        self, by: float | None, payload: bytes, key: str | None, timeout: float
-    ) -> dict | None:
-        """One request, on a worker thread: its answer as a chat completion, or None where the call's
-        deadline (`by`) passed before it was sent. A backend for another protocol sends its own request
-        here and has the answer read into this shape, so the retries, the deadline, the bill and the
-        redaction are one code for every such backend."""
-        return _post_by(by, payload, key, timeout, self.url, self.routing)
+    async def _send(self, payload: bytes, key: str | None) -> dict:
+        """One request: its answer as a chat completion. A backend for another protocol sends its own
+        request here and has the answer read into this shape, so the retries, the deadline, the bill and
+        the redaction are one code for every such backend."""
+        return await _post(payload, key, self.timeout, self.url, self.routing)
 
     async def __call__(self, messages: list[Message]) -> str:
         # cut at the deadline, the call's own cancellation lands its envelope, naming the deadline
@@ -313,9 +302,7 @@ class ChatCompletions:
                 try:
                     posting = True
                     sent += 1
-                    data = await asyncio.to_thread(
-                        self._send, _sends_by(limit), payload, key, _left(limit, self.timeout)
-                    )
+                    data = await self._send(payload, key)
                 except OpenRouterError as e:
                     posting = False
                     if str(e).startswith("request failed"):
@@ -328,11 +315,6 @@ class ChatCompletions:
                     self._bill_failure(spent, str(e), attempt + 1, t0, account)
                     raise
                 posting = False
-                if data is None:
-                    # the deadline passed while the request waited for a worker: it was not sent
-                    sent -= 1
-                    self._bill_failure(spent, _past(self.deadline), sent, t0, account)
-                    raise OpenRouterError(_past(self.deadline))
                 spent.append(data.get("usage") or {})
                 if data.get("error"):
                     # a 200 whose body is the provider's error, not a choice: named by its own code and
@@ -619,23 +601,7 @@ def _refuse_set(backend: ChatCompletions, names: tuple[str, ...]) -> None:
         raise ValueError(f"{type(backend).__name__} does not take {', '.join(given)}")
 
 
-def _post_by(
-    by: float | None,
-    payload: bytes,
-    key: str | None,
-    timeout: float,
-    url: str = URL,
-    attribution: bool = True,
-    **wire: Any,
-) -> dict | None:
-    """`_post` on a worker thread, unless the call's deadline (`by`, on `time.monotonic`) passed while
-    the request waited for that worker: then nothing is sent and None comes back (lionagi ADR-0029 D2)."""
-    if by is not None and time.monotonic() >= by:
-        return None
-    return _post(payload, key, timeout, url, attribution, **wire)
-
-
-def _post(
+async def _post(
     payload: bytes,
     key: str | None,
     timeout: float,
@@ -645,13 +611,11 @@ def _post(
     header: str | None = None,
     read: Callable[[object], dict | None] | None = None,
 ) -> dict:
-    """One request. The provider's text in an error or an answer is redacted of the key, as the Messages
-    backend redacts it (lion1 ADR-0009 S32), and an answer in a shape `__call__` cannot read is a failed attempt.
-    With no key there is nothing to redact, and no Authorization header is sent. `header` names the
-    header the key rides alone, where it is not `Authorization` as a bearer token; `read` turns another
-    protocol's answer into a chat completion, or gives None for one it cannot read."""
+    """One request. An answer in a shape `__call__` cannot read is a failed attempt. With no key, no
+    Authorization header is sent. `header` names the header the key rides alone, where it is not
+    `Authorization` as a bearer token; `read` turns another protocol's answer into a chat completion, or
+    gives None for one it cannot read."""
     _endpoint(url)
-    windows = _windows(key) if key else {}
     headers = {"Content-Type": "application/json"}
     if key and header:
         headers[header] = key
@@ -660,65 +624,17 @@ def _post(
     if attribution:
         headers["HTTP-Referer"] = "https://github.com/ohdearquant/lionagi"
         headers["X-Title"] = "lionagi"
-    req = urllib.request.Request(  # noqa: S310 - https, or http to loopback, checked above
-        url,
-        data=payload,
-        headers=headers,
-        method="POST",
-    )
 
-    def red(text: str) -> str:
-        # with no key sent there is nothing of it to find; an empty key would match everywhere
-        return _redact(text, key, windows) if key else text
+    def completion(data: object) -> dict | None:
+        data = data if read is None else read(data)
+        return data if _readable(data) else None
 
-    retry_after = status = None
-    ends = time.monotonic() + timeout  # the whole request, body included, within its timeout
-    try:
-        with _transport._open(req, timeout=timeout) as resp:
-            raw = _transport._read_by(resp, ends, timeout).decode(errors="replace")
-    except urllib.error.HTTPError as e:
-        # the status first: a refusal whose body is cut mid-read is still that refusal, and retried as one
-        retry_after = _retry_after({k.lower(): v for k, v in (e.headers or {}).items()})
-        try:
-            # redacted whole, then cut: cut first, an echo across the 500th character kept its start
-            detail = red(_transport._read_by(e, ends, timeout).decode(errors="replace"))[:500]
-        except (http.client.HTTPException, OSError) as cut:
-            detail = f"(the body could not be read: {type(cut).__name__})"
-        finally:
-            e.close()
-        status, error = e.code, f"HTTP {e.code}: {detail}"
-    except urllib.error.URLError as e:
-        # the transport's text can carry a proxy's or a server's line: redacted like a body
-        error = f"request failed: {red(str(e.reason))}"
-    except (http.client.HTTPException, OSError) as e:
-        # a response cut mid-body, a garbled status line, a socket that reset or a TLS stream ended
-        # early: transient, retried like a 503 (run-2 of the hard45 unaided arm lost two instances at
-        # their first call to an uncaught IncompleteRead; an SSLEOFError or a BadStatusLine escaped
-        # the same way, with no envelope)
-        error = f"request failed: {type(e).__name__}: {red(str(e))}"
-    else:
-        error = None
-    if error is not None:
-        # raised past the handler, so the error keeps no context: the exception it replaces, whose text
-        # or body the provider wrote, is unredacted (lion1 ADR-0009 S32)
-        raise OpenRouterError(error, retry_after=retry_after, status=status)
-    try:
-        data = json.loads(raw)
-    except (ValueError, RecursionError):
-        data = None  # not JSON, an integer past the parser's digit limit, or nested past its depth
-    if read is not None:
-        data = read(data)
-    if _readable(data):
-        try:
-            data, redacted = _scrubbed(data, key, windows) if key else (data, False)
-        except RecursionError:
-            data = None
-        else:
-            if redacted:
-                data["key_redacted"] = True
-            return data
-    # an answer nothing can read: transient like a cut body, and the billed attempts before it stay
-    raise OpenRouterError(f"request failed: unreadable response body: {red(raw)[:500]}")
+    answer = await _transport._post(url, headers, payload, key, timeout, completion)
+    if answer.data is None:
+        raise OpenRouterError(
+            answer.error, retry_after=_retry_after(answer.headers), status=answer.status
+        )
+    return answer.data
 
 
 _COUNTS = ("prompt_tokens", "completion_tokens")

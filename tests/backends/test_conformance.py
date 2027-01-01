@@ -2,7 +2,7 @@
 
 Each backend is one row of `BACKENDS`: how to build it, its key, and what an answer looks like in its
 provider's shape. Every case below runs against every row, through the backend's own transport: the
-recorded responses stand in for the one send, `_transport._open`, so the request is built, sent, read and
+recorded responses stand in for the connection, so the request is built, sent, read and
 redacted by the code that talks to the provider. Nothing here reaches the network or an account.
 
 What the suite holds, for every backend (ADR-0157 D2): the same recorded run writes the same record;
@@ -18,17 +18,13 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
-import email.message
-import io
 import json
-import threading
 import time
-import urllib.error
-import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
 from types import ModuleType
 
+import httpx
 import pytest
 from pydantic import BaseModel
 
@@ -50,6 +46,7 @@ from lionagi.runtime import Actor, Entry, Image, Kind, Message, Prepared, Profil
 from lionagi.runtime.actor import Reply
 from lionagi.runtime.checkpoint import entry_row
 from lionagi.runtime.runstore import InMemoryRunStore
+from tests.wire import answer_with
 
 
 @dataclass(frozen=True)
@@ -344,40 +341,18 @@ def test_every_provider_the_catalog_offers_has_a_row():
 
 def test_a_server_the_catalog_sends_no_key_reads_none_and_sends_none(monkeypatch):
     provider = Provider(Ok(_router_answer("fine", 10)))
-    monkeypatch.setattr(_transport, "_open", provider)
+    answer_with(monkeypatch, provider)
     monkeypatch.delenv("OLLAMA_API_KEY", raising=False)
     model = CATALOG.resolve("ollama", "m", retries=0).backend
     assert model.credentials is None
     assert _call(model) == "fine"  # nothing in the environment, and nothing refused for it
     (sent,) = provider.requests
-    assert sent.full_url == "http://localhost:11434/v1/chat/completions"
-    assert "authorization" not in {name.lower() for name, _ in sent.header_items()}
+    assert str(sent.url) == "http://localhost:11434/v1/chat/completions"
+    assert "authorization" not in {name.lower() for name, _ in sent.headers.items()}
     assert "account" not in model.calls[-1]
 
 
 # the recorded provider
-
-
-def _headers(values: dict | None) -> email.message.Message:
-    out = email.message.Message()
-    for k, v in (values or {}).items():
-        out[k] = v
-    return out
-
-
-class _Response:
-    def __init__(self, body: dict, headers: dict | None) -> None:
-        self._raw = io.BytesIO(json.dumps(body).encode())
-        self.headers = _headers(headers)
-
-    def read1(self, n: int = -1) -> bytes:
-        return self._raw.read1(n)
-
-    def __enter__(self) -> _Response:
-        return self
-
-    def __exit__(self, *exc) -> bool:
-        return False
 
 
 @dataclass(frozen=True)
@@ -399,31 +374,25 @@ class Down:
 
 
 class Provider:
-    """Stands in for the one send, `_transport._open`: answers each request with the next recorded outcome and
+    """The server at the other end: answers each request with the next recorded outcome and
     keeps what was sent."""
 
     def __init__(self, *outcomes) -> None:
         self._outcomes = list(outcomes)
-        self.requests: list[urllib.request.Request] = []
+        self.requests: list[httpx.Request] = []
 
-    def __call__(self, req, timeout=None):
+    def __call__(self, req: httpx.Request) -> httpx.Response:
         self.requests.append(req)
         outcome = self._outcomes.pop(0)
         if isinstance(outcome, Ok):
-            return _Response(outcome.body, outcome.headers)
+            return httpx.Response(200, headers=outcome.headers, json=outcome.body)
         if isinstance(outcome, Refused):
-            raise urllib.error.HTTPError(
-                req.full_url,
-                outcome.code,
-                "refused",
-                _headers(outcome.headers),
-                io.BytesIO(outcome.body.encode()),
-            )
-        raise urllib.error.URLError(outcome.reason)
+            return httpx.Response(outcome.code, headers=outcome.headers, content=outcome.body)
+        raise httpx.ConnectError(outcome.reason)
 
 
 class _Clock:
-    """The module's `asyncio` with the waits recorded instead of slept, and the request run in line."""
+    """The module's `asyncio` with the waits recorded instead of slept."""
 
     def __init__(self) -> None:
         self.waits: list[float] = []
@@ -439,7 +408,7 @@ class _Clock:
 def _serve(monkeypatch, b: Backend, *outcomes) -> tuple[Provider, _Clock]:
     provider = Provider(*outcomes)
     clock = _Clock()
-    monkeypatch.setattr(_transport, "_open", provider)
+    answer_with(monkeypatch, provider)
     monkeypatch.setattr(b.module, "asyncio", clock)
     return provider, clock
 
@@ -507,7 +476,7 @@ def test_a_plain_run_sends_the_conversation_alone_and_reads_no_command_in_the_re
     head = [Message("system", system)] if system else []
     view = [Message("user", "one"), Message("assistant", "<lvar w>1</lvar>"), Message("user", "go")]
     (sent,) = provider.requests
-    assert json.loads(sent.data) == json.loads(json.dumps(model.body([*head, *view])))
+    assert json.loads(sent.content) == json.loads(json.dumps(model.body([*head, *view])))
 
 
 # the prompt count
@@ -668,8 +637,8 @@ def test_the_key_rides_the_request_and_nothing_else(monkeypatch, backend, store)
     model = backend.make(retries=2)
     reply = _call(model)
     sent = provider.requests[0]
-    assert key in json.dumps(dict(sent.header_items()))  # it went out in the header
-    assert key not in sent.data.decode()  # and not in the body
+    assert key in json.dumps(dict(sent.headers.items()))  # it went out in the header
+    assert key not in sent.content.decode()  # and not in the body
 
     _serve(monkeypatch, backend, Refused(500, body=f"still {key}"))
     failing = backend.make(retries=0)
@@ -705,27 +674,21 @@ def test_the_key_rides_the_request_and_nothing_else(monkeypatch, backend, store)
 
 @pytest.mark.parametrize("deadline", [None, 5], ids=["no-deadline", "deadline-not-reached"])
 def test_a_cancelled_call_ends_and_lands_its_envelope(monkeypatch, backend, deadline):
-    entered, release = threading.Event(), threading.Event()
+    entered = asyncio.Event()
 
-    def hold(req, timeout=None):
+    async def hold(req):
         entered.set()
-        release.wait(10)
-        return _Response(backend.answer("late", 10), None)
+        await asyncio.Event().wait()
 
-    monkeypatch.setattr(_transport, "_open", hold)
+    answer_with(monkeypatch, hold)
     model = backend.make(retries=0, deadline=deadline)
 
     async def go():
-        try:
-            task = asyncio.ensure_future(model([Message("user", "hi")]))
-            while not entered.is_set():
-                await asyncio.sleep(0.01)
-            task.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await task
-        finally:
-            # inside the loop: asyncio.run joins the held worker thread before it returns
-            release.set()
+        task = asyncio.ensure_future(model([Message("user", "hi")]))
+        await entered.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
 
     asyncio.run(go())
     call = model.calls[-1]
@@ -743,30 +706,18 @@ _PAST_SENT = f"no answer within the call's deadline of {_SENT_BY:g} s"
 
 
 def test_a_request_still_out_at_the_deadline_ends_the_call_with_its_envelope(monkeypatch, backend):
-    sent, release = threading.Event(), threading.Event()
-    out_when_ended: list[bool] = []
+    sent = []
 
-    def hold(req, timeout=None):
-        sent.set()
-        release.wait(10)
-        return _Response(backend.answer("late", 10), None)
+    async def hold(req):
+        sent.append(req)
+        await asyncio.Event().wait()
 
-    monkeypatch.setattr(_transport, "_open", hold)
+    answer_with(monkeypatch, hold)
     model = backend.make(retries=0, deadline=_SENT_BY)
 
-    async def go():
-        try:
-            await model([Message("user", "hi")])
-        finally:
-            # whether the request had gone out when the deadline ended the call, read before the
-            # hold is let go
-            out_when_ended.append(sent.is_set())
-            # inside the loop: asyncio.run joins the held worker thread before it returns
-            release.set()
-
     with pytest.raises(backend.error, match=f"^{_PAST_SENT}$") as e:
-        asyncio.run(go())
-    assert out_when_ended == [True]
+        _call(model)
+    assert len(sent) == 1
     assert e.value.__context__ is None
     (call,) = model.calls
     assert call["error"] == _PAST_SENT and call["attempts"] == 1
@@ -777,7 +728,7 @@ def test_a_wait_between_attempts_is_cut_at_the_deadline_and_nothing_more_is_sent
     monkeypatch, backend
 ):
     recorded = Provider(Refused(429, headers={"Retry-After": "60"}), Ok(backend.answer("x", 10)))
-    monkeypatch.setattr(_transport, "_open", recorded)
+    answer_with(monkeypatch, recorded)
     model = backend.make(retries=1, deadline=_SENT_BY)
     with pytest.raises(backend.error, match=f"^{_PAST_SENT}$"):
         _call(model)
@@ -790,7 +741,7 @@ def test_a_key_still_being_asked_for_at_the_deadline_ends_the_call_with_nothing_
     monkeypatch, backend
 ):
     recorded = Provider()
-    monkeypatch.setattr(_transport, "_open", recorded)
+    answer_with(monkeypatch, recorded)
 
     async def slow():
         await asyncio.sleep(10)
@@ -806,7 +757,7 @@ def test_a_key_still_being_asked_for_at_the_deadline_ends_the_call_with_nothing_
 
 def test_a_key_answered_on_the_loop_past_the_deadline_sends_nothing(monkeypatch, backend):
     recorded = Provider()
-    monkeypatch.setattr(_transport, "_open", recorded)
+    answer_with(monkeypatch, recorded)
 
     def slow():  # answers on the loop thread, where the deadline's timer cannot cut it
         time.sleep(0.5)
@@ -823,7 +774,7 @@ def test_a_key_answered_on_the_loop_past_the_deadline_sends_nothing(monkeypatch,
 
 def test_a_request_serialized_on_the_loop_past_the_deadline_is_not_sent(monkeypatch, backend):
     recorded = Provider()
-    monkeypatch.setattr(_transport, "_open", recorded)
+    answer_with(monkeypatch, recorded)
     dumps = json.dumps
     first = [True]
 
@@ -843,48 +794,6 @@ def test_a_request_serialized_on_the_loop_past_the_deadline_is_not_sent(monkeypa
     (call,) = model.calls
     assert recorded.requests == [] and call["error"] == _PAST and call["attempts"] == 0
     assert call["total_cost_usd"] == 0.0 and call["cost_complete"] is True
-
-
-class _Late:
-    """`time` as a backend module reads it, with the monotonic clock a minute ahead: a worker that
-    takes the request up reads it as having waited that long for its thread."""
-
-    def monotonic(self) -> float:
-        return time.monotonic() + 60
-
-    def __getattr__(self, name: str):
-        return getattr(time, name)
-
-
-def test_a_request_whose_worker_starts_past_the_deadline_is_not_sent(monkeypatch, backend):
-    recorded = Provider()
-    monkeypatch.setattr(_transport, "_open", recorded)
-    for module in (anthropic_mod, openrouter_mod):
-        monkeypatch.setattr(module, "time", _Late())
-    model = backend.make(retries=0, deadline=5)
-    past = "no answer within the call's deadline of 5 s"
-    with pytest.raises(backend.error, match=f"^{past}$") as e:
-        _call(model)
-    assert e.value.__context__ is None
-    (call,) = model.calls
-    assert recorded.requests == [] and call["error"] == past and call["attempts"] == 0
-    assert call["total_cost_usd"] == 0.0 and call["cost_complete"] is True
-
-
-@pytest.mark.parametrize(("deadline", "most"), [(None, 300.0), (5, 5.0)], ids=["none", "five"])
-def test_each_request_waits_no_longer_than_the_deadline_leaves(
-    monkeypatch, backend, deadline, most
-):
-    given: list[float] = []
-
-    def answer(req, timeout=None):
-        given.append(timeout)
-        return _Response(backend.answer("fine", 10), None)
-
-    monkeypatch.setattr(_transport, "_open", answer)
-    assert _call(backend.make(retries=0, deadline=deadline)) == "fine"
-    (timeout,) = given
-    assert timeout == most if deadline is None else 0 < timeout <= most
 
 
 @pytest.mark.parametrize(
@@ -929,7 +838,7 @@ def test_the_provider_is_asked_once_per_call_and_its_account_names_each_envelope
         _call(model)
     assert len(asked) == 2
     assert [c["account"] for c in model.calls] == ["pool-a", "pool-a"]
-    assert all(backend.key in json.dumps(dict(r.header_items())) for r in recorded.requests)
+    assert all(backend.key in json.dumps(dict(r.headers.items())) for r in recorded.requests)
 
 
 def test_an_awaitable_provider_is_awaited_and_a_bare_string_names_no_account(monkeypatch, backend):
@@ -978,7 +887,7 @@ def test_a_call_cancelled_while_its_key_is_asked_for_lands_an_envelope_with_noth
     monkeypatch, backend
 ):
     recorded = Provider()
-    monkeypatch.setattr(_transport, "_open", recorded)
+    answer_with(monkeypatch, recorded)
 
     async def go():
         asked = asyncio.Event()
@@ -1085,7 +994,7 @@ def test_a_native_call_and_its_lndl_text_write_identical_records(monkeypatch, na
     assert run.values == reference.values
     assert ran == lndl_ran == [("put", "w1")]
     # the tools went out as the specs' own schemas, and nothing else was offered
-    sent = json.loads(provider.requests[0].data)
+    sent = json.loads(provider.requests[0].content)
     assert [t["function"]["name"] for t in sent["tools"]] == ["put", "drop"]
     assert sent["tools"][0]["function"]["parameters"] == Put.model_json_schema()
     assert sent["tools"][0]["function"]["description"] == "Store a value under a name."
@@ -1149,7 +1058,7 @@ def test_a_native_call_whose_arguments_do_not_read_runs_no_command(monkeypatch, 
 def test_a_backend_not_built_for_native_calling_offers_no_tools(monkeypatch, native):
     provider, _ = _serve(monkeypatch, native, Ok(_router_answer("<lvar v>x</lvar>", 40)))
     _call(native.make(retries=0))
-    assert "tools" not in json.loads(provider.requests[0].data)
+    assert "tools" not in json.loads(provider.requests[0].content)
 
 
 # the input ceiling (ADR-0157, lionagi ADR-0130): refused before any request, with none counted
@@ -1164,7 +1073,7 @@ def test_a_request_over_the_input_ceiling_is_refused_before_any_request_with_non
     monkeypatch, backend
 ):
     recorded = Provider()
-    monkeypatch.setattr(_transport, "_open", recorded)
+    answer_with(monkeypatch, recorded)
     asked: list[str] = []
 
     def provider():
@@ -1254,7 +1163,7 @@ def test_the_providers_count_of_a_request_with_an_image_leaves_the_estimate_as_i
     model = backend.make(retries=0, max_input_tokens=10 * counted)
     picture = Image("data:image/png;base64,iVBORw0KGgo=")
     assert asyncio.run(model([Message("user", text, parts=(text, picture))]))
-    assert "iVBORw0KGgo=" in provider.requests[0].data.decode()
+    assert "iVBORw0KGgo=" in provider.requests[0].content.decode()
     model.max_input_tokens = counted  # admitted only at the scale it started at
     assert _call(model, text)
 
@@ -1358,7 +1267,7 @@ def test_a_model_whose_ceiling_is_under_the_default_is_sent_its_own(monkeypatch,
     assert _call(model) == "fine"
     (sent,) = provider.requests
     # in the field the provider's protocol names for it
-    carried = json.loads(sent.data)
+    carried = json.loads(sent.content)
     for name in row.limit:
         carried = carried[name]
     assert carried == 4096

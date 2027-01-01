@@ -11,7 +11,7 @@ pip install "lionagi @ git+https://github.com/ohdearquant/lionagi@main"
 2.0 is in development and has no release yet, so it is installed from its source, which needs `git`.
 `pip install lionagi` installs 1.x, which has [its own docs](https://ohdearquant.github.io/lionagi/).
 
-The extras `rich`, `pandas` and `xml` add printing in color, data frames and XML, and `mcp-http` adds MCP servers at an address. Write `lionagi[all] @` in the line above to install them all.
+The extras `rich`, `pandas` and `xml` add printing in color, data frames and XML. Write `lionagi[all] @` in the line above to install them all.
 
 ## Give it a key
 

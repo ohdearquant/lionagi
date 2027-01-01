@@ -54,7 +54,6 @@ EXTRAS = {
 def test_the_package_requires_what_it_imports_and_nothing_else():
     assert len(IMPORTED) > len(REQUIRED)
     assert {name for name, needed in IMPORTED.items() if needed} - {
-        "httpx",
         "pandas",
         "pytest",
     } <= REQUIRED
@@ -85,7 +84,7 @@ def test_what_the_tests_and_scripts_import_is_declared(folder):
 
 
 # what 1.x installed and 2.0 does not, by the name it is imported by
-LEFT = "anyio dotenv httpx orjson packaging pydantic_settings sniffio yaml".split()
+LEFT = "anyio dotenv orjson packaging pydantic_settings sniffio yaml".split()
 PROGRAM = """
 import asyncio, sys
 
