@@ -28,7 +28,7 @@ and nowhere else. `from lionagi import Spec` fails, so that a program of 1.x lea
 
 ### D2: a field is declared with a pydantic class
 
-`field_models=` of `operate` takes pydantic classes, and the answer has the fields of each beside those of `response_format`:
+`field_models=` of `operate` takes pydantic classes, and the answer has the fields of each beside those of the class in `response_format`:
 
 ```python
 class Mood(BaseModel):
@@ -58,13 +58,16 @@ class then says plainly what a model may write.
 
 ### D4: a task is given as `instruction=`, `guidance=` and `context=`
 
-There is no other way. 1.x also took one object with the whole task, `Instruct`, so that a model could write its next step: two ways to say one thing, and where both were
-given, one of them was lost. `instruct=` is a `TypeError` that says what to give, and so is an object with an `instruction` in it as the first argument of `ReAct`. A model
-that plans the next step writes it in a class of the program's own, and the program passes the fields by name. In a run with tools the model starts the next step itself, as a command.
+1.x also took one object with the whole task, `Instruct`, so that a model could write its next step: two ways to say one thing, and where both were given, one of them was
+lost. `instruct=` has left, and is to an operation what any other word it does not declare is (D6). A message that is made already, an `Instruction`, can be given as
+`instruction=`, except to `ReAct`, which puts the instruction into the prompts of its rounds. There an `Instruction`, and a dict with an `instruction` in it, is a
+`TypeError` that says what to give: the first argument of 1.x was such an object. A model that plans the next step writes it in a class of the program's own, and the
+program passes the fields by name. In a run with tools the model starts the next step itself, as a command.
 
-`instruction` may be any JSON value, and one that is not text is shown to the model as YAML.
+`instruction` may be any JSON value, and one that is not text is shown to the model as YAML. To every operation but
+`ReAct`, an empty one, `0` and `False` are no instruction.
 
-- **Violated when**: an operation takes a task in an object, or hands one to a provider as an option.
+- **Violated when**: an operation declares an argument that holds a whole task, or `ReAct` takes one in its `instruction`.
 - **Tests**: `tests/conversation/test_rounds.py`, `tests/operations/test_arguments_of_react.py`, and the example in the
   [migration guide](../migration/1.x-to-2.0.0-code.md).
 
@@ -80,7 +83,8 @@ class. What follows from a turn:
 - *Neither.* Text that holds a JSON object of the form is the answer (`RunRequest.read`), since many models answer in JSON whatever they are told. Otherwise the model is
   told what is missing or wrong, and has another turn.
 
-**There are five turns at most**, those that call tools included: the one request and four repairs of 1.x. Work that takes many calls is for `run` and `ReAct`. After the
+**There are five turns at most**, those that call tools included: the one request and four repairs of 1.x. A `parse_model` has four of its own after them,
+to read the last answer. Work that takes many calls is for `run` and `ReAct`. After the
 last, `handle_validation` decides: the text as an `UnparsedResponse` with the reason, `None`, or the error. An answer that the model's output limit cut off is not asked
 for again. A conversation that is over what the model may hold is an `InputTokenCapError`.
 
@@ -97,39 +101,41 @@ What an argument means there:
 | `call_params` | the timeout, the retries and the concurrency of the calls |
 | `parse_model` | an answer that does not fit goes to `parse` with that model, in place of another turn |
 | `skip_validation` | one plain chat that is shown the form as JSON; its text is returned |
-| `actions` with no form, reason or field | the first turn is the last. It gives its calls and their results, or its text when it made none |
+| `actions` with no form, reason or field | the first turn that calls a tool or says something is the last. It gives its calls and their results, or its text when it made none |
 
 **The Branch records** what `run` records: the instruction, each turn's text, and a request and a response for each call. The form and the tools are in the system part of
 that one request and are not repeated in later ones. An answer is kept as the JSON of its class, so a later turn, on any model, reads a value and not the command
-language. What the model wrote is in the message's metadata, as `original_text`.
+language. Where the model wrote it otherwise, its own words are in the message's metadata, as `original_text`.
 
-- **Violated when**: a call beside an answer is cancelled, an answer that does not fit is returned as one that does, or a model is asked a sixth time.
-- **Tests**: `tests/conversation/test_answering.py`, `tests/runtime/test_form.py`, `tests/conversation/test_state.py`.
+- **Violated when**: a call beside an answer is cancelled, an answer that does not fit is returned as one that does, or the model that was asked has a sixth turn.
+- **Tests**: `tests/conversation/test_answering.py`, `tests/runtime/test_form.py`.
 
 ### D6: the other operations
 
-- **`communicate`** with a form is that run without tools, with `num_parse_retries` + 1 repairs at most. When none fits it raises a `ValueError`. Without a form it is a
-  chat.
+- **`communicate`** with a form is that run without tools, with `num_parse_retries` + 1 repairs at most. When none fits it raises a `ValueError`, or does
+  what the `handle_validation` in `fuzzy_match_kwargs` says. Without a form it is a chat, and `request_fields` picks the values of these keys out of its text.
 - **`parse`** reads the text first and asks no model when it fits. Else it is a run whose input is the text, of `max_retries` + 1 turns. It adds no message to the Branch.
 - **`ReAct`** keeps its rounds and gives the analysis between them, which programs read. Each round is an `operate`, and so is the last answer.
 - **`chat(response_format=...)`** shows the form as JSON and returns text. The instruction writes the form itself, and a class has its schema and example made once.
 
 **A number the program gives is the number used**: `num_parse_retries`, `max_retries` and `max_extensions` have defaults and no upper limit of lionagi's.
 
-`lionagi/conversation` holds what a Branch, a Session and an iModel are, and how one run is queued, opened and recorded. `lionagi/operations` holds what a Branch can be
-asked to do, one module each, and the flow of a Session. A method of `Branch` passes its arguments on by name.
+`lionagi/conversation` holds what a Branch, a Session and an iModel are, how one run is queued, opened and recorded, and `chat`.
+`lionagi/operations` holds what else a Branch can be asked to do, one module each, and the flow of a Session. A method of `Branch` passes its arguments on by name.
 
-A keyword that an operation does not declare is an option of its requests. One of 1.x that left, such as `middle=` or `interpret=`, is a `TypeError` that names it, and is
-never passed to a provider.
+A keyword that an operation does not declare is an option of its requests, whatever its name is, and lionagi has no list of those that left. So `middle=`, `interpret=` or
+`instruct=` of 1.x goes to the provider, which refuses it or ignores it, and the [migration guide](../migration/1.x-to-2.0.0-code.md) says so. `parse` and `act` take no
+options, and Python refuses what they do not declare.
 
-- **Violated when**: an operation has two implementations, a number given is lowered, or an argument that left reaches a provider.
-- **Tests**: `tests/conversation/test_operations.py`, `tests/conversation/test_rounds.py`, `tests/conversation/test_imports.py`,
+- **Violated when**: an operation has two implementations, a number given is lowered, or a word that an operation does not declare is
+  dropped without an error.
+- **Tests**: `tests/conversation/test_operations.py`, `tests/conversation/test_rounds.py`, `tests/test_imports.py`,
   `tests/operations/test_options_of_the_requests.py`, `tests/operations/test_parsing.py`, `tests/protocols/messages/test_response_format_fence.py`.
 
 ### D8: what was measured
 
-Eight tasks with an answer a program can check were each asked ten times, in the form of 1.x and in this one, of claude-haiku-5.5, gpt-6-luna and gemini-4-hydrogen through
-OpenRouter, on 2026-12-31:
+Eight tasks with an answer a program can check were each asked ten times, in the form of 1.x and in this one, of claude-haiku-5.5, gpt-6-luna and gemini-4-hydrogen
+through OpenRouter, on 2026-12-31:
 
 | | Form of 1.x | This form |
 | --- | --- | --- |
@@ -148,18 +154,21 @@ OpenRouter, on 2026-12-31:
 
 ### D9: a key of an answer is a field's by its words, not by its likeness
 
-1.x matched the keys of a JSON answer to the fields by likeness (Jaro-Winkler, 0.85). Names that say the opposite are often more alike than a name and a misspelling of it:
-`is_valid` got the value of `is_invalid`, `min_price` that of `max_price`, and no threshold separates these from `reponse` and `response`.
+1.x matched the keys of a JSON answer to the fields by likeness (Jaro-Winkler, 0.85). Names that say the opposite are often more alike than a name and a misspelling of
+it: `is_valid` got the value of `is_invalid`, `min_price` that of `max_price`, and no threshold separates these from `reponse` and `response`.
 
-A key is a field's when the two differ in case and separators only, a separator being a space, an underscore or a hyphen. `minPrice`, `Min Price` and `min-price` are
-`min_price`.
+In an answer given as JSON, a key is a field's when the two differ in case and separators only, a separator being white space, an underscore or a hyphen. `minPrice`,
+`Min Price` and `min-price` are `min_price`.
 
 - An answer does not fit when it leaves out a required field, or when it holds a key that is no field's and is like a field it leaves out (0.85), such as `can_shp` beside
   a `can_ship` with a default. The model is told both names and asked again, so a misspelling costs a turn.
-- A key that is like no field left out is ignored, and a class with `extra="allow"` keeps it. The keys inside a field's value are the business of its type.
+- A key that is like no field left out is ignored. The keys inside a field's value are the business of its type.
+- Two kinds of class read their keys by themselves: one with `extra="allow"` keeps every key it has no field for, also one that is like a field, and one with a field that
+  has an `alias` takes that and no other spelling. So does the answer of an `operate` that has declared fields or a reason and no `response_format`.
+- In `OUT{}` a key is the name or the alias of a field as the class has it ([ADR-0151](ADR-0151-the-language.md)).
 - `request_fields` of `communicate` is read by the same rule. That call is not repeated, so a key that fits no field is left out of what it returns.
 - A program that wants likeness asks for it: `similarity_threshold=` or `similarity_algo=` of `Branch.parse`, or the same in the `fuzzy_match_kwargs` of `communicate`.
-  `operate` and `ReAct` have no such argument. Their text comes with `skip_validation=True` and can go to `parse`.
+  `operate` and `ReAct` have no such argument. Their text comes with `skip_validation=True`, which `ReAct` takes in `response_kwargs`, and can go to `parse`.
 
 - **Violated when**: an operation called without these arguments gives a field the value of a key with other words, or takes an answer with a key like a field it leaves
   out.
@@ -167,18 +176,19 @@ A key is a field's when the two differ in case and separators only, a separator 
 
 ### D10: a JSON schema is refused as `response_format`
 
-A dict names the keys of the answer. So a schema would ask for an answer with the keys `type` and `properties`. It is refused before a model is asked, where the dict can
-hardly be anything else:
+A dict names the keys of the answer. So a schema would ask for an answer with the keys `type` and `properties`. `operate`, `communicate`, `parse` and `ReAct` refuse it
+before a model is asked, where the dict can hardly be anything else:
 
 - It has `$schema`, `$ref` or `$defs`, or a list under `allOf`, `anyOf` or `oneOf`.
 - Its `type` is `object` or `array`, alone or in a list of types, and it has another word of a schema for these, such as `required` or `items`, whose value is not a text.
 - It has no `type`, a dict under `properties` and a list under `required`.
 - Its `type` is `json_schema` and it has a `json_schema`, or a dict under `schema`.
-- Its `type` is `object`, `array` or `json_object`, and it has nothing else.
+- Its `type` is `object`, `array` or `json_object`, or a list with one of the first two, and it has nothing else.
 
-Any other dict names keys, also one with a key `type`. With `skip_validation=True` nobody reads the keys, and a schema is shown to the model as it is.
+Any other dict names keys, also one with a key `type`. With `skip_validation=True` of `operate` and `communicate`, in `chat` and in `run` nobody
+reads the keys, and a schema is shown to the model as it is.
 
-- **Violated when**: a model is asked with such a dict as its form, or another dict is refused as a schema.
+- **Violated when**: one of the four asks a model with such a dict as its form and reads the answer, or another dict is refused as a schema.
 - **Tests**: `tests/operations/test_keys_of_an_answer.py`.
 
 ## Consequences
@@ -189,8 +199,8 @@ Any other dict names keys, also one with a key `type`. With `skip_validation=Tru
 
 ## Alternatives considered
 
-- **Keep the pair of `ln.types` and drop the runtime's.** Programs of 1.x would keep their imports. Each class would be wrapped to give it a name it has, and there would be
-  two ways to write a form, one turned into the other before it is used.
+- **Keep the pair of `ln.types` and drop the runtime's.** Programs of 1.x would keep their imports. Each class would be wrapped to give it a name it has, and there would
+  be two ways to write a form, one turned into the other before it is used.
 - **Give `lionagi.Spec` the runtime's meaning.** The import would go on working, and the first call would fail with an error about something else.
 - **Leave `operate` with calls in its JSON.** Every change to calls, repairs or records is then made twice, and a model cannot see a result before it answers.
 - **Make `ReAct` one long run.** It would be the shorter code, and would give up the analysis of each round.
@@ -201,10 +211,12 @@ Any other dict names keys, also one with a key `type`. With `skip_validation=Tru
 
 This comes from the maintainer's request of 2027-01-01 to remove the constraints this project had set for itself. What takes their place is the project's own choice.
 
-- **Two limits have left.** `communicate` lowered a `num_parse_retries` over 5 to 5, and `ReAct` a `max_extensions` over 100 to 100. Both were of 1.x, and no failure or
-  outside rule stands behind either.
-- **`Meta` of `lionagi.ln.types` has left**, a key and a value for the fields of D1's other pair, which nothing uses any more.
-- **D7, D9 in its first meaning and the required checks have left**: the list of what goes, the order of the two changes and how they were to be compared with 1.x. The names
-  are in the [migration guide](../migration/1.x-to-2.0.0-code.md). D8 has the result without the bars it was held to, which it met.
-- **Amendments 1 to 4 are in the decisions**: 1 in D6, 2 in D9 and D10, 3 with its D11 in D6, and 4 with its D12 in D4. Their text, and that of the first record, is in the
-  [history of this file](https://github.com/ohdearquant/lionagi/commits/main/docs/adr/ADR-0163-one-spec-and-operable-and-the-operations-on-the-runtime.md).
+- **Two limits have left.** `communicate` lowered a `num_parse_retries` over 5 to 5, and `ReAct` a `max_extensions` over 100 to 100, each with a warning. Both were of
+  1.x, and no failure or outside rule stands behind either.
+- **`Meta` of `lionagi.ln` and `lionagi.ln.types` has left**, a key and a value for the fields of D1's other pair, which nothing uses any more.
+- **D7, D9 in its first meaning and the required checks have left**: the list of what goes, the order of the two changes and how they were to be compared with 1.x. The
+  names are in the [migration guide](../migration/1.x-to-2.0.0-code.md). D8 has the result without the bars it was held to, which it met.
+- **The `TypeError` for an argument that left has left before this amendment**, and with it the list of their names. Amendments 1 and 4 asked for it. A 2.0 that no
+  program has used yet does not carry the names of 1.x. What is lost is an early word to a program that was not changed.
+- **Amendments 1 to 4 are in the decisions**: 1 in D6, 2 in D9 and D10, 3 with its D11 in D6, and 4 with its D12 in D4. Their text, and that of the first record, is in
+  the [history of this file](https://github.com/ohdearquant/lionagi/commits/main/docs/adr/ADR-0163-one-spec-and-operable-and-the-operations-on-the-runtime.md).
