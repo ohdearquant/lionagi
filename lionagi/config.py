@@ -7,9 +7,8 @@ import os
 import re
 from collections.abc import Iterable
 from functools import cache
-from inspect import getattr_static
 from pathlib import Path
-from typing import Any, ClassVar, get_args
+from typing import Any, ClassVar
 
 from pydantic import BaseModel, ConfigDict, PrivateAttr, SecretStr
 
@@ -92,7 +91,7 @@ class AppSettings(BaseModel):
     A name is read in any case.
     """
 
-    model_config = ConfigDict(frozen=True, extra="ignore")
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
     # A later file overrides an earlier one and the environment overrides every file, so the
     # user-wide file under LIONAGI_HOME supplies defaults the working directory can replace.
@@ -116,7 +115,6 @@ class AppSettings(BaseModel):
     LIONAGI_CHAT_PROVIDER: str = "openai"
     LIONAGI_CHAT_MODEL: str = "gpt-4.1-mini"
 
-    _instance: ClassVar[Any] = None
     # The dotenv files this instance was built from, as absolute paths, so a later
     # chdir cannot change which file a credential is read from.
     _dotenv_files: tuple[Path, ...] = PrivateAttr(default=())
@@ -133,30 +131,5 @@ class AppSettings(BaseModel):
         """What the dotenv files hold under `name`, in any case, read now. None when none of them does."""
         return _read_dotenv(self._dotenv_files).get(name.lower())
 
-    def get_secret(self, key_name: str) -> str:
-        field = type(self).model_fields.get(key_name)
-        if field is None:
-            try:
-                getattr_static(self, key_name)
-            except AttributeError:
-                if "ollama" in key_name.lower():
-                    return "ollama"
-                raise AttributeError(f"Secret key '{key_name}' not found in settings") from None
-            raise TypeError(f"Setting '{key_name}' is not a secret")
-        if field.annotation is not SecretStr and SecretStr not in get_args(field.annotation):
-            raise TypeError(f"Setting '{key_name}' is not a secret")
-
-        secret = getattr(self, key_name)
-        if secret is None:
-            if "ollama" in key_name.lower():
-                return "ollama"
-            raise ValueError(f"Secret key '{key_name}' is not set")
-
-        if isinstance(secret, SecretStr):
-            return secret.get_secret_value()
-
-        return str(secret)
-
 
 settings = AppSettings()
-AppSettings._instance = settings
