@@ -79,7 +79,7 @@ async def test_a_tool_that_raises_a_settings_error_of_its_own_is_told_as_any_oth
     assert "the tool's own" in str(branch.messages[-1].to_dict())
 
 
-async def test_without_a_plugin_the_settings_are_not_read(plugin_home):
+async def test_without_a_plugin_settings_that_cannot_be_read_are_no_error(plugin_home):
     (plugin_home / ".lionagi").mkdir()
     (plugin_home / ".lionagi/settings.toml").write_text("hooks: {}\n")
     (answer,) = await Branch().act(CALL)

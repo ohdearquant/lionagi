@@ -88,7 +88,10 @@ write to its directory with everything the program may do.
 `enabled = false` under `[plugins.<name>]` turns it off for every program of the user, and its directory stays as it is. To remove a plugin is to delete its directory. Its trust
 stays recorded, and is for that content wherever it comes back.
 
-- **Violated when**: a tool of a plugin that is turned off runs.
+The table takes `enabled`, which is `true` or `false`, and nothing else. `enabled = "false"`, a misspelled name and `p = false` are a `SettingsError`: who wrote them meant to
+turn the plugin off, and it stayed on without a word.
+
+- **Violated when**: a tool of a plugin that is turned off runs, or a plugin stays on beside something in its table that is not understood.
 - **Test**: `tests/plugins/test_registry.py`.
 
 ## Alternatives considered
@@ -113,6 +116,7 @@ replaces the record of 2026-07-12 and its first three amendments.
 - **The first amendment** left the `.lionagi` of the account's home out of what belongs to a project, whatever `HOME` said. A test run with another `HOME` had read the profiles,
   settings and MCP servers of the real one. 2.0 reads none of these from a project, and a plugin there runs only if the user's settings trust it, so the rule is gone. The user's
   plugins are beside these settings now, and were in `~/.lionagi` whatever `LIONAGI_HOME` said.
+- **What its table in the settings held** was read as true when it was a text, and a name that is none was passed over. Now D5.
 - **A plugin had to be named** with at most 32 small letters, digits and hyphens, because the name was a prefix for agent profiles and playbooks. It had to give a `version` and a
   range for `lionagi`.
 - **A warning was written** when a Branch had a tool with the name of a plugin's. To know it, a call of the Branch's own tool read the plugins and started `git`.

@@ -12,6 +12,8 @@
 - Two plugins with a tool of one name were both refused. Only that tool is an error now.
 - A call of a tool the Branch has does not ask for plugins, and there is no warning when a plugin has a tool of its name.
 - A manifest needs `name` alone, which may be any text. One that names a tool twice is refused.
+- `[plugins.<name>]` in the user settings takes `enabled`, `true` or `false`, and nothing else. `enabled = "false"` and a misspelled name left
+  the plugin on without a word, and are a `SettingsError` now.
 
 ### Removed
 

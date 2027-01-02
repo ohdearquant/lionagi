@@ -17,6 +17,7 @@ from lionagi.plugins.registry import (
     PluginState,
     PluginToolCollisionError,
 )
+from lionagi.settings import SettingsError
 
 from ._bundles import FILES, SETTINGS, manifest, trust, turn_off, write
 
@@ -75,6 +76,24 @@ def test_what_another_program_writes_holds_though_the_file_looks_the_same(
     assert PluginRegistry.tool("greet")() == 1
     path.write_text(path.read_text().replace("true ", "false"))
     assert PluginRegistry.tool("greet") is None
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        '[plugins.p]\nenabled = "false"',
+        "[plugins.p]\nenabled = 0",
+        "[plugins.p]\nenabeld = false",
+        "[plugins]\np = false",
+        "plugins = false",
+    ],
+)
+def test_a_plugin_that_was_meant_to_be_off_does_not_stay_on(write_plugin, said):
+    trust(write(write_plugin))
+    path = user_settings_path()
+    path.write_text(f"{said}\n{path.read_text()}")
+    with pytest.raises(SettingsError, match=r"\[plugins\.p\].*true or false"):
+        PluginRegistry.tool("greet")
 
 
 def test_many_questions_read_the_plugins_once(write_plugin, monkeypatch):

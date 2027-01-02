@@ -14,7 +14,7 @@ from types import ModuleType
 from typing import Any, ClassVar
 
 from lionagi.ln.types import Enum
-from lionagi.settings import SettingsError
+from lionagi.settings import SettingsError, user_settings_path
 from lionagi.version import __version__
 
 from ._user_settings import read_user_settings, user_settings_bytes
@@ -79,6 +79,20 @@ def _table(settings: dict[str, Any], name: str) -> dict[str, Any]:
     return table if isinstance(table, dict) else {}
 
 
+def _is_on(settings: dict[str, Any], name: str) -> bool:
+    """What is written there and not understood was meant to turn the plugin off, so it is an error."""
+    plugins = settings.get("plugins", {})
+    table = plugins.get(name, {}) if isinstance(plugins, dict) else None
+    if isinstance(table, dict) and table.keys() <= {"enabled"}:
+        on = table.get("enabled", True)
+        if isinstance(on, bool):
+            return on
+    raise SettingsError(
+        f"[plugins.{name}] in the settings file {user_settings_path(check=False)} takes `enabled`, which is "
+        "true or false, and nothing else"
+    )
+
+
 def _record(found: DiscoveredPlugin, settings: dict[str, Any]) -> PluginRecord:
     manifest, error, files = found.manifest, found.error, {}
     if manifest is None:
@@ -86,7 +100,7 @@ def _record(found: DiscoveredPlugin, settings: dict[str, Any]) -> PluginRecord:
     elif not manifest.is_compatible(__version__):
         state = PluginState.INCOMPATIBLE
         error = f"requires lionagi {manifest.lionagi!r}, installed {__version__!r}"
-    elif not _table(_table(settings, "plugins"), manifest.name).get("enabled", True):
+    elif not _is_on(settings, manifest.name):
         state = PluginState.DISABLED
     else:
         hashes = compute_trust_hashes(found)
