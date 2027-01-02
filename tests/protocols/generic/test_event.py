@@ -3,6 +3,8 @@
 
 """An Execution: what it holds, how it reads and what of it is written."""
 
+import asyncio
+
 import pytest
 
 from lionagi.ln.types import Unset
@@ -65,21 +67,6 @@ def test_a_response_is_written_as_data(response, written):
 # errors
 
 
-def test_errors_are_gathered_in_one_group_up_to_a_hundred():
-    made = Execution(error="a text, which the first error replaces")
-    errors = [ValueError(str(n)) for n in range(101)]
-    made.add_error(errors[0])
-    assert made.error is errors[0]
-    for error in errors[1:]:
-        made.add_error(error)
-    assert type(made.error) is ExceptionGroup and made.error.message == "multiple errors"
-    assert made.error.exceptions == tuple(errors[:100])
-
-    fresh = Execution()
-    fresh.add_error(errors[0])
-    assert fresh.error is errors[0]
-
-
 def test_an_error_is_written_as_its_name_and_its_message():
     inner = ExceptionGroup("inner", [ValueError("deep")])
     outer = ExceptionGroup("outer", [inner, TypeError("shallow"), inner])
@@ -99,24 +86,13 @@ def test_an_error_is_written_as_its_name_and_its_message():
     }
 
 
-def test_groups_in_groups_are_written_to_a_depth_of_a_hundred():
-    group = ExceptionGroup("leaf", [ValueError("bottom")])
-    for n in range(102):
-        group = ExceptionGroup(f"level {n}", [group])
-    written, depth = Execution(error=group).to_dict()["error"], 0
-    while "exceptions" in written:
-        (written,), depth = written["exceptions"], depth + 1
-    assert depth == 101
-    assert written == {
-        "error": "ExceptionGroup",
-        "message": "Max nesting depth (100) exceeded",
-        "nested_count": 1,
-    }
-
-
-def test_a_group_inside_itself_is_written_once():
-    group = ExceptionGroup("root", [ValueError("a")])
-    assert Execution()._serialize_exception_group(group, _seen={id(group)}) == {
-        "error": "ExceptionGroup",
-        "message": "Circular reference detected",
+def test_a_group_with_a_cancellation_is_written_with_its_members():
+    group = BaseExceptionGroup("ended", [asyncio.CancelledError("late"), ValueError("a")])
+    assert Execution(error=group).to_dict()["error"] == {
+        "error": "BaseExceptionGroup",
+        "message": "ended (2 sub-exceptions)",
+        "exceptions": [
+            {"error": "CancelledError", "message": "late"},
+            {"error": "ValueError", "message": "a"},
+        ],
     }

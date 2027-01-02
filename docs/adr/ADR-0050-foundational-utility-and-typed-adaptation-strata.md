@@ -45,14 +45,16 @@ The names in `__all__` of `lionagi.ln` are public. A module whose name begins wi
 - **Order.** The results stand in the order of the items, whichever call ends first. What is asked for with `output_flatten`, `output_dropna` or
   `output_unique` is done to that list at the end.
 - **Errors.** The first error cancels the calls that are still at work and is raised as it is. Several that come together are raised as an
-  `ExceptionGroup`. With `return_exceptions=True` each stands in the place of its item and nothing is cancelled.
+  `ExceptionGroup`. With `return_exceptions=True` each stands in the place of its item and nothing is cancelled. A call that was cancelled while
+  `alcall` was not is such an error too.
+- **What is awaited.** A function may be async, or return something to await. Either is awaited, and `retry_timeout` and the tries hold for the whole.
 - **Tries.** A call is made once. `retry_attempts` counts the tries after the first. `retry_default`, when it is set, is the result of an item whose
   tries all failed. A cancellation is never tried again.
 - **Time.** `retry_timeout` is for each try and not for all of them. It cannot stop a function that is not async, which runs in a thread: the call
   then ends when the function does, with what it gave.
 - **How many at once.** `max_concurrent` is the limit. `None` and `0` are no limit.
 
-`lcall` is the same over a list for a function that is not async, one call after the other, without tries or limits.
+`lcall` is the same over a list for a function that is not async, one call after the other, without tries or limits. Any error ends it and is raised.
 
 - **Violated when**: a result stands at another item's place; an error is lost; or a cancelled call is made again.
 - **Tests**: `tests/libs/utils/test_calls_over_a_list.py`.
@@ -79,3 +81,14 @@ project's own choice.
 - **D6 had a table of every default.** A default is in the code and in the signature, and no decision hangs on it. One limit stays.
 - **D7 had a second set of functions** beside `alcall`: `gather`, `race`, `bounded_map`, `CompletionStream`, `bcall` and `retry`. The
   [migration guide](../migration/1.x-to-2.0.0-code.md) says what takes the place of each.
+
+## Amendment 2 (2027-01-02): a list of calls ends with every result or an error
+
+Each of these is a failure of D7 that was measured on `main` at 8958ae62. What takes its place is the project's own choice.
+
+- **`lcall` took an `InterruptedError` for the end of the list.** `lcall([1, 2, 3], f)` gave one result when the second call raised it, and nothing said that two
+  were missing.
+- **`alcall` gave cancellations as results.** When one call was cancelled by something else, the list held a `CancelledError` for it and one for each call that
+  `alcall` had then cancelled. `asyncio.gather` raises it, and so does `alcall` now.
+- **`alcall` awaited only what an async function returns.** `lambda x: f(x)` with an async `f` gave coroutines that nobody awaited.
+- **`AlcallParams` left an option out that was None,** so `retry_default=None` raised where `alcall(retry_default=None)` gives None.

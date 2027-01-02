@@ -1,6 +1,7 @@
 """`extract_json`: the JSON of a text that is JSON, or of its ```json blocks."""
 
 import json
+import time
 
 import pytest
 
@@ -104,3 +105,11 @@ def test_each_block_of_several_is_read_with_its_own_inner_fences():
     second = {"k": "v"}
     text = "```json\n" + json.dumps(first) + "\n```\nthen\n```json\n" + json.dumps(second) + "\n```"
     assert extract_json(text, return_one_if_single=False) == [first, second]
+
+
+@pytest.mark.parametrize("blank", [" ", "\n", " \n"])
+def test_a_fence_that_only_blanks_follow_is_read_in_the_time_its_length_takes(blank):
+    """The time grew with the cube of the length: ten seconds for 4,000 spaces."""
+    begun = time.process_time()
+    assert extract_json("```json" + blank * 50_000) == []
+    assert time.process_time() - begun < 5

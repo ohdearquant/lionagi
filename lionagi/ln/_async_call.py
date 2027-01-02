@@ -10,7 +10,8 @@ from collections.abc import Callable
 from contextlib import nullcontext
 from dataclasses import dataclass
 from functools import partial
-from typing import Any, ClassVar
+from inspect import isawaitable, iscoroutine
+from typing import Any
 
 from ._list_call import _as_answer, _as_items, _one_function
 from .concurrency import (
@@ -20,7 +21,7 @@ from .concurrency import (
     move_on_after,
     run_sync,
 )
-from .types import ModelConfig, Params, T, Unset, not_sentinel
+from .types import Params, T, Unset, not_sentinel
 
 __all__ = (
     "alcall",
@@ -34,7 +35,7 @@ async def _call_with_timeout(
     is_coro: bool,
     timeout: float | None,
 ) -> Any:
-    """Invoke function with optional timeout, handling both sync and async."""
+    """What the function gives for the item, within the timeout. What it returns to be awaited is awaited."""
     # What the thread did, also after the timeout.
     ended: list[tuple[Any, BaseException | None]] = []
 
@@ -48,13 +49,19 @@ async def _call_with_timeout(
         if is_coro:
             return await func(item)
         await run_sync(call)
+        result, error = ended[0]
+        if error is None and isawaitable(result):
+            return await result
     # The timeout cannot interrupt a thread. What it returned or raised late still counts, as alcall says.
-    if not ended:
-        raise TimeoutError(f"Function call timed out after {timeout}s")
-    result, error = ended.pop()
-    if error is not None:
-        raise error
-    return result
+    if ended:
+        result, error = ended.pop()
+        if error is not None:
+            raise error
+        if not isawaitable(result):
+            return result
+        if iscoroutine(result):
+            result.close()  # the thread gave it after the timeout, and nothing has awaited it
+    raise TimeoutError(f"Function call timed out after {timeout}s")
 
 
 async def _execute_with_retry(
@@ -118,6 +125,7 @@ async def alcall(
     ``retry_timeout`` ends a coroutine function's call when it expires. A synchronous
     ``func`` runs in a worker thread that the timeout cannot interrupt: the call ends
     when the thread returns, and returns that result or error even after the timeout.
+    A coroutine that it returned is awaited within the same timeout.
     """
     func = _one_function(func)
     output = {
@@ -142,6 +150,7 @@ async def alcall(
     is_coro = is_coro_func(func)
     called = partial(func, **kwargs)  # bound here, so that no name of an argument is taken
     out: list[Any] = [None] * len(input_)
+    failed: list[BaseException] = []
 
     async def task_wrapper(item: Any, idx: int) -> None:
         try:
@@ -153,14 +162,15 @@ async def alcall(
                     timeout=retry_timeout,
                     initial_delay=retry_initial_delay,
                     backoff=retry_backoff,
-                    max_attempts=retry_attempts,
+                    max_attempts=retry_attempts or 0,
                     default=retry_default,
                 )
             out[idx] = result
         except BaseException as exc:
-            out[idx] = exc
             if not return_exceptions:
+                failed.append(exc)
                 raise
+            out[idx] = exc
 
     try:
         async with create_task_group() as tg:
@@ -177,15 +187,14 @@ async def alcall(
         if len(rest.exceptions) == 1:
             raise rest.exceptions[0] from rest
         raise rest from eg
+    if failed:  # a call was cancelled and this one was not, which ends the group without an error
+        raise failed[0]
 
     return _as_answer(out, **output)
 
 
 @dataclass(slots=True, init=False, frozen=True, eq=False)
 class AlcallParams(Params):
-    # ClassVar attributes
-    _config: ClassVar[ModelConfig] = ModelConfig(none_as_sentinel=True)
-
     # input processing
     input_flatten: bool
     input_dropna: bool

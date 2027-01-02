@@ -78,10 +78,4 @@ def lcall(
         flatten_tuple_set=input_flatten_tuple_set,
         use_values=input_use_values,
     )
-    out: list[Any] = []
-    for item in items:
-        try:
-            out.append(func(item, *args, **kwargs))
-        except InterruptedError:
-            return out
-    return _as_answer(out, **output)
+    return _as_answer([func(item, *args, **kwargs) for item in items], **output)

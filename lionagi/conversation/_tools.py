@@ -236,12 +236,10 @@ class Tools:
             execution.status = EventStatus.COMPLETED
         except Exception as e:
             execution.status = EventStatus.FAILED
-            execution.add_error(e)
-            error = execution.error
+            execution.error = error = e
         except BaseException as e:
-            execution.add_error(e)
+            execution.error = error = e
             execution.status = EventStatus.CANCELLED
-            error = e
             raise
         finally:
             execution.duration = time.monotonic() - start
