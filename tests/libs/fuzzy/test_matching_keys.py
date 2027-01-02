@@ -134,25 +134,28 @@ def _fails(**_):
 
 
 @pytest.mark.parametrize(
-    ("given", "is_refused"),
+    "given",
     [
-        (42, False),
-        ("no JSON in here", False),
-        (object(), False),
-        (SimpleNamespace(to_dict=_fails), False),
-        ("[1, 2]", True),
+        42,
+        "no JSON in here",
+        '{"a": 1} {"a": 2}',
+        object(),
+        SimpleNamespace(to_dict=_fails),
+        "[1, 2]",
     ],
+    ids=["number", "text", "two-objects", "object", "failing-method", "list"],
 )
-def test_a_value_that_is_no_mapping_has_no_keys_or_is_refused(given, is_refused):
-    if is_refused:
-        with pytest.raises(ValueError, match="Failed to convert input to dictionary"):
-            fuzzy_validate_mapping(given, ["a"])
-    else:
-        assert fuzzy_validate_mapping(given, ["a"]) == {}
+def test_a_value_that_is_no_mapping_is_refused_or_has_no_keys(given):
+    with pytest.raises(ValueError, match="Failed to convert input to dictionary"):
+        fuzzy_validate_mapping(given, ["a"])
     found = fuzzy_validate_mapping(
         given, ["a"], suppress_conversion_errors=True, handle_unmatched="fill"
     )
     assert found == {"a": None}
+
+
+def test_an_empty_text_has_no_keys():
+    assert fuzzy_validate_mapping("", ["a"]) == {}
 
 
 def test_none_is_refused_whatever_is_suppressed():
