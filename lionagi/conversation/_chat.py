@@ -40,12 +40,13 @@ from lionagi.runtime.actor import (
     Message,
     Prepared,
     Profile,
+    Reply,
     Run,
     RunRequest,
     Stopped,
 )
 from lionagi.runtime.parts import AnswerPart
-from lionagi.runtime.record import Entry, Kind, is_head
+from lionagi.runtime.record import Entry, Kind, is_head, whole_text
 from lionagi.runtime.runstore import InMemoryRunStore, StoreError
 
 from . import _turns
@@ -333,6 +334,10 @@ class Watched:
                 reply = self.backend(messages)
             if inspect.isawaitable(reply):
                 reply = await reply
+            if isinstance(reply, str) and (whole := whole_text(reply)) is not reply:
+                limited = getattr(reply, "limited", False) is True
+                told = (getattr(reply, name, None) for name in ("prompt_tokens", "cost"))
+                reply = Reply(whole, *told, limited)
             self.reply = reply
             return reply
         except Exception as e:

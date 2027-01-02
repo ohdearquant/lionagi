@@ -7,19 +7,25 @@ sees is a view folded from context directives plus the defaults.
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Literal, get_args
 
+from pydantic import BaseModel
+
 __all__ = (
+    "whole_text",
     "Kind",
     "Detail",
     "IMAGE_TOKENS",
     "Image",
     "parts_of",
     "parts_text",
+    "jsonable",
+    "row_json",
     "Entry",
     "is_head",
     "Op",
@@ -29,6 +35,17 @@ __all__ = (
     "directives",
     "fold",
 )
+
+
+def whole_text(text: str) -> str:
+    """`text` as UTF-8 can hold it, which is what a request and a file take. JSON writes a character such as an
+    emoji as two halves, and a text cut between them holds one: two halves that stand together are joined, and a
+    half that stands alone is U+FFFD, the sign for a character that could not be read."""
+    try:
+        text.encode()
+    except UnicodeEncodeError:
+        return text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
+    return text
 
 
 class Kind(Enum):
@@ -103,6 +120,61 @@ def parts_of(content: Any) -> tuple[str | Image, ...] | None:
 def parts_text(parts: Iterable[str | Image]) -> str:
     """The text of an input's parts, its images left out."""
     return "\n\n".join(p for p in parts if isinstance(p, str) and p.strip())
+
+
+# what a row holds of a value json cannot write for its depth
+_DEPTH = 100
+_TOO_DEEP = "<nested too deeply to write>"
+
+
+def jsonable(value: Any) -> Any:
+    """The `default=` of every JSON write of a value: a pydantic model as its `model_dump(mode="json")`,
+    whatever that is (an object of its fields, computed ones included, a list or a scalar), so a model and
+    a replay read that JSON; anything else, or a model with a field JSON cannot hold, as its str, and an
+    object whose str raises as the name of its type."""
+    if isinstance(value, BaseModel):
+        try:
+            return value.model_dump(mode="json")
+        except ValueError:  # pydantic's serialization error: a field of a type it cannot write
+            pass
+    return _str(value)
+
+
+def _str(value: Any) -> str:
+    try:
+        return str(value)
+    except Exception:  # its own __str__ raised: the row is written all the same
+        return f"<{type(value).__name__}>"
+
+
+def row_json(value: Any, **kw: Any) -> str:
+    """`value` as JSON, for a row or for a model to read, `kw` passed to `json.dumps`: what JSON cannot
+    hold, `jsonable` writes as its str (ADR-0156 D2), and a key JSON cannot hold (one that is not a string
+    or a number) and a value that holds itself are written the same way, each as its str, so the run or the
+    chat goes on. A replay reads that part back as the str, as it reads anything else `jsonable` wrote.
+    Of a value nested too deeply to write, what lies under `_DEPTH` levels is written as `_TOO_DEEP`."""
+    try:
+        return json.dumps(value, default=jsonable, **kw)
+    except (TypeError, ValueError, RecursionError):  # ValueError: a value that holds itself
+        return json.dumps(_carried(value, frozenset()), default=jsonable, **kw)
+
+
+def _carried(value: Any, path: frozenset[int]) -> Any:
+    if not isinstance(value, dict | list | tuple):
+        return value
+    if id(value) in path:  # the value holds itself here
+        return _str(value)
+    if len(path) == _DEPTH:
+        return _TOO_DEEP
+    inner = path | {id(value)}
+    if isinstance(value, dict):
+        return {(k if _key(k) else str(k)): _carried(v, inner) for k, v in value.items()}
+    return [_carried(v, inner) for v in value]
+
+
+def _key(k: Any) -> bool:
+    """Whether JSON writes `k` as an object's key."""
+    return k is None or isinstance(k, str | int | float | bool)
 
 
 @dataclass(frozen=True)

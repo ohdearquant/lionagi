@@ -588,7 +588,7 @@ def test_the_header_shows_a_time_budget_in_minutes_or_hours(budget, shown, store
     assert shown in header and run.outcome == Exhausted(1)
 
 
-def test_a_result_json_cannot_carry_is_shown_by_its_repr():
+def test_a_result_json_cannot_carry_is_shown_as_its_row_keeps_it():
     store = fresh_store()
     actor = Actor("edge-repr", store=store)
 
@@ -597,7 +597,7 @@ def test_a_result_json_cannot_carry_is_shown_by_its_repr():
         return {(1, 2): "x"}
 
     run = once(actor, Profile("p"), "<lact a1>pairs()</lact>", "x")
-    assert "  a1 (_r3, pairs): dict[1] {(1, 2): 'x'}" in notices(run)[1]
+    assert '  a1 (_r3, pairs): dict[1] {"(1, 2)": "x"}' in notices(run)[1]
     # its row is written, the key JSON cannot hold as its str, and the run went on to its end
     (row,) = [e for e in asyncio.run(store.history(run.id)) if e.kind is Kind.RESULT]
     assert row.content.value == {"(1, 2)": "x"} and run.outcome == Exhausted(2)

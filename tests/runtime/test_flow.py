@@ -10,8 +10,8 @@ from contextlib import asynccontextmanager
 import pytest
 
 from lionagi.runtime import Actor, InMemoryRunStore, Profile, StoreError
-from lionagi.runtime.checkpoint import row_json
 from lionagi.runtime.flow import Flow, FlowError, Step, flow_from, read, render, run_flow
+from lionagi.runtime.record import row_json
 from tests.runtime.test_actor import scripted
 
 __all__ = ()

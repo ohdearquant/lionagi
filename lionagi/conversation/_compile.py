@@ -26,8 +26,7 @@ from lionagi.protocols.messages._context import _carries_context, _shown_once, _
 from lionagi.protocols.messages._result_render import _shortened
 from lionagi.protocols.messages.message import Message, _rendered_once
 from lionagi.runtime.actor import Result, captured
-from lionagi.runtime.checkpoint import row_json
-from lionagi.runtime.record import Image
+from lionagi.runtime.record import Image, row_json
 
 from ._turns import called
 

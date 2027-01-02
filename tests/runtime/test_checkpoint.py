@@ -19,20 +19,16 @@ from pydantic import (
 
 from lionagi.runtime.actor import Result
 from lionagi.runtime.checkpoint import (
-    _DEPTH,
-    _TOO_DEEP,
     KINDS,
     LAZY,
     WHYS,
     CheckpointError,
     Var,
     entry_of,
-    jsonable,
     listed,
-    row_json,
     take,
 )
-from lionagi.runtime.record import Directive, Entry, Kind
+from lionagi.runtime.record import _DEPTH, _TOO_DEEP, Directive, Entry, Kind, jsonable, row_json
 
 ACTOR = "actor:one"
 AT = datetime(2026, 9, 24, 10, 5, tzinfo=UTC)

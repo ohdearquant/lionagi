@@ -16,7 +16,7 @@ from lionagi.protocols.messages import (
     AssistantResponse,
     Instruction,
 )
-from lionagi.runtime.checkpoint import row_json
+from lionagi.runtime.record import row_json
 
 if TYPE_CHECKING:
     from ._chat import Admission

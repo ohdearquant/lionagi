@@ -19,8 +19,7 @@ from typing import Any
 
 from lionagi.runtime import Actor, Profile, Refused, RunRequest
 from lionagi.runtime.actor import ending_of, error_text
-from lionagi.runtime.checkpoint import row_json
-from lionagi.runtime.record import Kind
+from lionagi.runtime.record import Kind, row_json
 from lionagi.runtime.runstore import RunStore
 
 __all__ = ("Cast", "FlowError", "Step", "Flow", "Ended", "flow_from", "read", "render", "run_flow")
