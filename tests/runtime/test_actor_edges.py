@@ -497,7 +497,7 @@ def test_a_result_json_cannot_carry_is_shown_by_its_repr():
 
 
 def test_a_command_task_ending_in_neither_a_result_nor_a_cancel_aborts_the_run(store):
-    # ADR-0149/S5: the turn's settle raises it and never drops it
+    # ADR-0149/C4: the turn's settle raises it and never drops it
     actor = Actor("edge-halt", store=store)
     live = []
 
@@ -765,7 +765,7 @@ def test_an_out_literal_with_an_unhashable_key_is_a_retry_that_names_the_field(s
 )
 def test_a_value_nested_past_what_the_reader_walks_is_a_retry(turn, emits, store):
     # json.loads and ast.literal_eval raise RecursionError, or MemoryError, on text this deep: it is
-    # a value the output refuses, told to the model, never an end of the run (ADR-0149/S1)
+    # a value the output refuses, told to the model, never an end of the run (ADR-0149/C1)
     finish = (
         'OUT{done: {summary: "ok", files: ["a"]}}' if emits is Done else "OUT{tally: {value: 3}}"
     )

@@ -3055,9 +3055,9 @@ def _unasked(run: Run) -> None:
 
 async def _reap(run: Run) -> None:
     """At the run's end, whatever is still pending is cancelled and waited for, so its cancelled
-    RESULT is on the record when `run` returns and no command task outlives it (ADR-0149/C1); every
+    RESULT is on the record when `run` returns and no command task outlives it (ADR-0149/C4); every
     task no settle saw through is seen through here, so a defect in one `OUT{}` did not name is raised
-    before the run returns (ADR-0149/S5)."""
+    before the run returns (ADR-0149/C4)."""
     for task in run.pending.values():
         task.cancel()
     await _settle(run, list(run.tasks), by_deadline=False)

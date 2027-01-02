@@ -637,7 +637,7 @@ def test_a_late_launch_outliving_every_command_the_settle_began_with_is_cut_at_t
 def test_a_programs_output_waits_for_a_command_it_does_not_name_and_the_budget_bounds_the_wait(
     limits,
 ):
-    # ADR-0149 C1 and S4: a program's walk settles every command it launched before its OUT{} assembles,
+    # ADR-0149 C1: a program's walk settles every command it launched before its OUT{} assembles,
     # one the output does not name included; only the tag form's OUT{} waits for what it names alone
     turn = fenced("side = wait(seconds=60)", 'OUT{done: "yes"}')
     out = fenced("OUT{done: *lazy}")
@@ -750,7 +750,7 @@ def test_a_programs_output_waits_for_a_command_it_does_not_name_and_the_budget_b
     )
 
 
-# every OUT{} the deadline can find (ADR-0149 S6), by the turn it is in, the refusals in a row before it,
+# every OUT{} the deadline can find (ADR-0149 C1), by the turn it is in, the refusals in a row before it,
 # `max_refusals` (3 when unset) and what its field reads: a literal, a command settled earlier in its turn,
 # one settled in an earlier turn, or one still computing at the deadline
 _S6_CELLS = [
