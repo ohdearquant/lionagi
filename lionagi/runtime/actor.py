@@ -1317,23 +1317,7 @@ class Actor:
                     # going is idle whatever it held, and the limit note names why (ADR-0150)
                     run.idle_turns += 1
                     stray = lndl.stray_tags(text, subset.names())
-                    run.idle_note = (
-                        None
-                        if limited
-                        else (
-                            _unread(request, stray)
-                            + (
-                                f"; <{stray[0]}> is not a command call, write <lact a1>{stray[0]}(...)</lact>"
-                                if stray
-                                else ""
-                            )
-                        )
-                    )
-                    if run.idle_turns >= 2 and not limited and (request.read is None or subset):
-                        run.idle_note += (
-                            "; there is no tool-call API in this conversation, the tags are literal text "
-                            'in your reply, for example <lact a1>list_dir(path=".")</lact>'
-                        )
+                    run.idle_note = None if limited else _unread(run, stray, subset)
                 else:
                     run.idle_turns = 0
                 if failed is not None:
@@ -2212,7 +2196,7 @@ class Actor:
                 lines.append(
                     f"folded: the view was ~{used} of {run.request.view_budget} tokens{beyond}; "
                     f"{len(names)} older entries ({names[0]} to {names[-1]}, ~{freed} tokens) are "
-                    "placeholders now; *name or context.show reopens any"
+                    f"placeholders now; *{_reached_by(run)} reopens any"
                 )
             else:
                 lines.append(
@@ -2310,7 +2294,7 @@ class Actor:
         gone = [r.by_seq(seq) for seq in sorted(run.viewed - visible)]
         if gone:
             names = ", ".join(f"{e.alias} ({e.name})" for e in gone)
-            lines.append(f"out of view now, still addressable by name or context.show: {names}")
+            lines.append(f"out of view now, still addressable by {_reached_by(run)}: {names}")
         if run.refused:
             lines.append("not executed:")
             for alias, why in run.refused:
@@ -2380,12 +2364,27 @@ class Actor:
         return fold(run.record, protect_input=not run.request.fold_inputs, consumed=consumed)
 
 
-def _unread(request: RunRequest, stray: list[str]) -> str:
-    """What a model is told of a turn with nothing in it to run."""
-    if request.read is None or not request.emits or stray:
-        return "your last turn contained no LNDL, so nothing was executed"
-    output = spec_name(request.emits[0])
-    return f"your last turn gave no answer: write it as OUT{{{output}: {{field: value, ...}}}}"
+def _unread(run: Run, stray: list[str], commands: Operable) -> str:
+    """What a model is told of a turn with nothing in it to run, from the second in a row on with a call as an
+    example."""
+    request, program = run.request, run.profile.language == "program"
+    call = "r1 = {}(...)" if program else "<lact a1>{}(...)</lact>"
+    if request.read is not None and request.emits and not stray:
+        output = spec_name(request.emits[0])
+        note = f"your last turn gave no answer: write it as OUT{{{output}: {{field: value, ...}}}}"
+    else:
+        held = "held no program" if program else "contained no LNDL"
+        note = f"your last turn {held}, so nothing was executed"
+    if stray:
+        note += f"; <{stray[0]}> is not a command call, write {call.format(stray[0])}"
+    if run.idle_turns >= 2 and commands:
+        example = call.format([*commands][-1])  # the actor's own commands come first
+        note += "; there is no tool-call API in this conversation, " + (
+            f"a program is text in your reply, in one fenced block, for example\n```\n{example}\n```"
+            if program
+            else f"the tags are literal text in your reply, for example {example}"
+        )
+    return note
 
 
 def _unanswered(stray: list[str], doubted: bool) -> str:
@@ -3254,6 +3253,12 @@ def _messages(run: Run, view: list[ViewEntry]) -> list[Message]:
     return messages
 
 
+def _reached_by(run: Run) -> str:
+    """How the model of the run gets at an entry that is out of its view."""
+    specs = run.profile.specs
+    return "name or context.show" if specs is None or "context.show" in specs else "name"
+
+
 def _placeholder(run: Run, entries: list[Entry]) -> Message:
     """Hidden entries, named with their size, so the model knows what it can reopen."""
     parts = []
@@ -3271,7 +3276,7 @@ def _placeholder(run: Run, entries: list[Entry]) -> Message:
         parts.append(part)
     return Message(
         "user",
-        "[hidden; *name or context.show reopens: " + ", ".join(parts) + "]",
+        f"[hidden; *{_reached_by(run)} reopens: " + ", ".join(parts) + "]",
         name=entries[0].name,
         run=run.id,
         folded=True,
