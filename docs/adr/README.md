@@ -6,8 +6,7 @@ line are on the `release/1.x` branch, listed [below](#records-on-release1x), wit
 
 Each ADR follows `TEMPLATE.md` and is exactly one of two kinds:
 
-- **Retrospective** — records what the code does today, honestly, including a
-  current-vs-ideal delta table whose rows are phrased to lift directly into issues.
+- **Retrospective** — records what the code does today.
 - **Aspirational** — records a target state that is decided but not yet implemented.
 
 A gap between a retrospective truth and an aspirational target is an issue, never a blurred
@@ -17,6 +16,20 @@ Kind describes what the document is and never changes as code lands. How much of
 target has actually shipped is recorded in the separate, mutable `Implementation-status`
 header field (see `TEMPLATE.md`), updated as implementation progresses without a formal
 amendment.
+
+## Where a decision comes from
+
+A decision that has one of these origins names it where it stands, in the text or in the amendment
+that made it:
+
+- a request of the maintainer, with its date,
+- a failure that happened, with its issue, its commit or what was measured,
+- a contract from outside, such as a published format, a provider's documentation or a license.
+
+A decision that names none is the project's own choice. Many of these were taken over from lion1,
+the runtime that 2.0 grew out of. Nothing outside the project asks for such a decision, so it can be
+changed when it costs a program more than it gives, and a record says what it costs where that is
+known.
 
 ## Status lifecycle
 
