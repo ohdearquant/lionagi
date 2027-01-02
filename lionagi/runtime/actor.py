@@ -67,6 +67,8 @@ from .record import (
     is_head,
     parts_of,
     parts_text,
+    row_json,
+    whole_text,
 )
 from .spec import Operable, Spec, field_keys, read_keys, render_guidance, spec_name, unread, words
 
@@ -145,6 +147,10 @@ class Message:
     def __post_init__(self) -> None:
         if self.role not in _ROLES:
             raise ValueError(f"message role {self.role!r} is not one of {', '.join(_ROLES)}")
+        object.__setattr__(self, "content", whole_text(self.content))
+        if self.parts:
+            parts = tuple(whole_text(p) if isinstance(p, str) else p for p in self.parts)
+            object.__setattr__(self, "parts", parts)
 
 
 class Reply(str):
@@ -1171,9 +1177,8 @@ class Actor:
                 cost = getattr(text, "cost", None)
                 limited = run.limited = getattr(text, "limited", False) is True
                 if isinstance(text, str):
-                    text = str(
-                        text
-                    )  # a Reply's count and cost are read; the record keeps a plain str
+                    # a Reply's count and cost are read; the record keeps a plain str
+                    text = whole_text(str(text))
                 figure = None if cost is None else reported_cost(cost)
                 if figure is None:
                     budget = run.bounds["cost_budget"]
@@ -3199,11 +3204,10 @@ def _text(value: Any) -> str:
     if isinstance(value, str):
         return value
     if isinstance(value, BaseModel):
-        return value.model_dump_json()
-    try:
-        return json.dumps(value, ensure_ascii=False, default=str)
-    except (TypeError, ValueError):  # ValueError: a value that refers to itself
-        return str(value)
+        # ValueError: pydantic's serialization error, of a field JSON cannot hold
+        with contextlib.suppress(ValueError):
+            return value.model_dump_json()
+    return row_json(value, ensure_ascii=False)
 
 
 def _value(run: Run, key: str, spec: Spec | None, name: str) -> Any:

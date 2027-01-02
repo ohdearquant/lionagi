@@ -121,6 +121,8 @@ BITS = st.sampled_from(
         "`",
         "<",
         "lact",
+        "<lvar",
+        ">",
         " ",
         "word",
         "O",
@@ -144,6 +146,24 @@ def test_the_parts_joined_are_the_text_the_message_has(bits, cuts):
     said = lndl.prose(text)
     parts.end(said)
     assert "".join(p.text for p in got).strip() == said.strip()
+
+
+@pytest.mark.parametrize(
+    ("pieces", "given"),
+    [
+        (["Hi \ud83d", "\ude00."], ["Hi ", "\U0001f600."]),
+        (["Hi", "\ud83d", "\ude00"], ["Hi", "\U0001f600"]),
+        # its other half never comes
+        (["Hi \ud83d", " there"], ["Hi ", "\ufffd there"]),
+        (["Hi \ud83d"], ["Hi ", "\ufffd"]),
+        (["Hi \ud83d", "<", "lac"], ["Hi ", "\ufffd", "<lac"]),
+    ],
+)
+async def test_an_emoji_cut_between_two_pieces_is_given_whole(pieces, given):
+    branch = Branch(chat_model=Writes(pieces), tools=[add])
+    items = await all_of(branch.run("Tell me.", tools=True, parts=True))
+    assert texts(items) == ["Instruction", *given, "AssistantResponse"]
+    assert items[-1].response == "".join(given)
 
 
 async def test_an_attempt_that_is_made_again_has_the_next_number():

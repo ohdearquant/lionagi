@@ -519,3 +519,49 @@ def test_a_sqlite_file_that_ends_no_transaction_is_unavailable(tmp_path):
         s._conn = conn
         assert e.value.kind == "unavailable"
         assert isinstance(e.value.__cause__, StoreError) and e.value.__cause__.kind == "not_found"
+
+
+HALF = "cut \ud83d"  # a text that ends in the middle of an emoji
+
+
+def test_a_text_that_holds_half_a_character_is_kept_and_read_back(store):
+    actor, seen = Actor("clerk", store=store), []
+
+    def model(messages):
+        seen.append([m.content for m in messages])
+        return (
+            "\ud83d\ude00 " + HALF if len(seen) == 1 else 'OUT{done: {summary: "read", files: []}}'
+        )
+
+    request = RunRequest(inputs=(HALF,), emits=(Done,), max_turns=3)
+    run = asyncio.run(actor.run(Profile("clerk"), request, model))
+    assert isinstance(run.outcome, Success)
+    assert "[_in0] cut \ufffd" in seen[0] and "\U0001f600 cut \ufffd" in seen[1]
+    "".join(text for call in seen for text in call).encode()
+    rows = asyncio.run(store.messages(run.id))
+    assert [r["text"] for r in rows if r["role"] != "system"][:2] == [
+        "cut \ufffd",
+        "\U0001f600 cut \ufffd",
+    ]
+    run.store_flushed = 0  # the same write again
+    assert asyncio.run(store.flush(run)) == 0
+    history = asyncio.run(store.history(run.id))
+    assert [e.content for e in history] == [e.content for e in run.record]
+
+
+def test_an_error_that_holds_half_a_character_closes_its_call_its_run_and_its_flow(store):
+    def model(messages):
+        raise RuntimeError(HALF)
+
+    actor, opened = Actor("clerk", store=store), []
+    actor.bus.subscribe("run.started", lambda event: opened.append(event.payload["run"]))
+    with pytest.raises(RuntimeError):
+        asyncio.run(actor.run(Profile("clerk"), RunRequest(inputs=("go",), emits=(Done,)), model))
+    row = asyncio.run(store.result(opened[0]))
+    assert (row["outcome"], row["error"]) == ("failed", "RuntimeError: cut \ufffd")
+    (call,) = asyncio.run(store.calls(opened[0]))
+    assert (call["status"], call["error"]) == ("failed", "RuntimeError: cut \ufffd")
+    asyncio.run(store.open_flow("f", "flow", "clerk"))
+    for _ in range(2):  # and the same write again
+        asyncio.run(store.close_flow("f", "failed", None, error=HALF))
+    assert asyncio.run(store.result("f"))["error"] == "cut \ufffd"

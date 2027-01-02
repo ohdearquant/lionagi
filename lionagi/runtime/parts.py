@@ -6,6 +6,8 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from .record import whole_text
+
 __all__ = ("AnswerPart", "Parts")
 
 
@@ -40,16 +42,19 @@ class Parts:
         text = before + self._held + part.text
         found = self._begins.search(text, len(before))
         end = len(text) if found is None else found.start()
+        if len(before) < end == len(text) and "\ud800" <= text[-1] <= "\udbff":
+            end -= 1  # half a character, whose other half the next piece may begin with
         self._held = text[end:]
         self._hand(text[len(before) : end])
 
     def end(self, text: str) -> None:
         """Gives the rest of `text`. White space at the ends may differ from that of the pieces."""
-        given = "".join(self._given).lstrip()
+        text, given = whole_text(text), "".join(self._given).lstrip()
         whole = text.lstrip() if self._given else text
         self._hand(whole[len(given) :] if whole.startswith(given) else "")
 
     def _hand(self, text: str) -> None:
+        text = whole_text(text)
         if text or self._stale:
             self._stale = False
             self._give(AnswerPart(text, self._attempt))

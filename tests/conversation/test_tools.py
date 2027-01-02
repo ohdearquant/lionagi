@@ -807,3 +807,36 @@ async def test_the_actor_of_a_branch_is_one():
     b.actor.bus.subscribe("run.completed", lambda event: heard.append(event.payload["outcome"]))
     await b.chat("one")
     assert heard == ["Success"]
+
+
+class _Row(BaseModel):
+    name: str
+    of: object = None
+
+
+@pytest.mark.parametrize(
+    ("value", "shown"),
+    [
+        (_Row(name="a"), '_Row {"name":"a","of":null}'),
+        ([_Row(name="a")], 'list[1] [{"name": "a", "of": null}]'),
+        ({"k": _Row(name="a")}, 'dict[1] {"k": {"name": "a", "of": null}}'),
+        ({(1, 2): "v"}, 'dict[1] {"(1, 2)": "v"}'),
+        # a field JSON cannot hold: the conversation ended with the serializer's error
+        (_Row(name="a", of=int), "_Row \"name='a' of=<class 'int'>\""),
+        (_Row(name="cut \ud83d"), '_Row {"name": "cut \ufffd", "of": null}'),
+    ],
+)
+async def test_what_a_tool_returned_is_shown_as_json_whatever_it_holds(value, shown):
+    def look() -> object:
+        """Looks."""
+        return value
+
+    seen = []
+
+    def model(messages):
+        seen.append(messages[-1].content)
+        return "<lact a>look()</lact>" if len(seen) == 1 else "done"
+
+    branch = Branch(chat_model=model, tools=[look])
+    assert [m async for m in branch.run("Look.", tools=True)][-1].response == "done"
+    assert f"look): {shown}\n" in seen[1]

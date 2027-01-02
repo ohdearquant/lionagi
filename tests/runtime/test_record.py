@@ -6,7 +6,16 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from lionagi.runtime.checkpoint import entry_of, entry_row
-from lionagi.runtime.record import Directive, Entry, Kind, Record, ViewEntry, directives, fold
+from lionagi.runtime.record import (
+    Directive,
+    Entry,
+    Kind,
+    Record,
+    ViewEntry,
+    directives,
+    fold,
+    whole_text,
+)
 
 # The record's own names, spelled out here so the tests do not borrow the module's table (ADR-0154/C1).
 PREFIX = {Kind.INPUT: "_in", Kind.SYSTEM: "_sys", Kind.TEXT: "_m", Kind.RESULT: "_r"}
@@ -545,3 +554,27 @@ def test_a_summarized_span_puts_its_summary_in_front_of_its_first_entry(plan, pr
         if v.summary is not None:
             got.setdefault(v.entry.seq, []).append(v.summary)
     assert got == standing_summaries(plan, protect_input)
+
+
+@pytest.mark.parametrize(
+    ("text", "whole"),
+    [
+        ("plain \u00e9 \U0001f600", "plain \u00e9 \U0001f600"),
+        ("a\ud83d", "a\ufffd"),
+        ("\ude00 b", "\ufffd b"),
+        ("\ud83d\ude00", "\U0001f600"),
+        ("\ud83d\ud83d\ude00", "\ufffd\U0001f600"),
+        ("\ude00\ud83d", "\ufffd\ufffd"),
+        ("\ufeff\ud83d", "\ufeff\ufffd"),
+    ],
+)
+def test_half_a_character_is_joined_with_its_other_half_or_marked_as_unread(text, whole):
+    assert whole_text(text) == whole
+
+
+@given(st.text(st.characters(codec=None), max_size=20))
+def test_a_text_is_whole_afterwards_and_one_that_was_is_the_same(text):
+    whole = whole_text(text)
+    assert whole.encode().decode() == whole and whole_text(whole) == whole
+    if not any("\ud800" <= c <= "\udfff" for c in text):
+        assert whole is text

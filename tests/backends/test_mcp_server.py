@@ -242,6 +242,25 @@ def test_each_call_lands_on_the_record_once_with_how_it_ended():
     assert w.run.pending == {}
 
 
+def test_a_result_is_json_that_any_client_can_read():
+    w = _world()
+
+    async def main():
+        async with ToolServer(w.actor, w.run.id, 1) as server:
+            client, _ = await _Client.connect(server)
+            got = [
+                await client.call(1, "note", {"text": "cut \ud83d"}),
+                await client.call(2, "notes_add", {"text": "caf\u00e9"}),
+            ]
+            await client.close()
+            return got
+
+    assert [g["content"][0]["text"] for g in _go(main)] == [
+        "noted cut \ufffd",
+        '{"added": "caf\u00e9"}',
+    ]
+
+
 def test_calls_that_arrive_together_run_together_and_each_lands_once():
     w = _world()
 

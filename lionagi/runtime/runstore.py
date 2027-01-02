@@ -36,8 +36,8 @@ from itertools import islice
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol, TypeVar, get_args, runtime_checkable
 
-from .checkpoint import entry_of, entry_row, row_json
-from .record import Entry, Kind, ViewEntry, parts_of, parts_text
+from .checkpoint import entry_of, entry_row
+from .record import Entry, Kind, ViewEntry, parts_of, parts_text, row_json, whole_text
 
 __all__ = (
     "CallStatus",
@@ -154,7 +154,7 @@ def message_row(e: Entry) -> dict:
         "seq": e.seq,
         "role": _ROLE[e.kind],
         "kind": e.kind.value,
-        "text": text,
+        "text": whole_text(text),
         "raw": row_json(row),
         "turn": e.turn,
         "alias": e.alias,
@@ -442,7 +442,7 @@ class _TableStore:
             "reply_seq": reply_seq,
             "tokens_in": tokens_in,
             "cost": cost,
-            "error": error,
+            "error": error and whole_text(error),
         }
         ms = int((time.monotonic() - run.store_call_started) * 1000)
         now = _now()
@@ -471,7 +471,7 @@ class _TableStore:
         priced = math.isfinite(run.cost) and (run.cost > 0 or not run.unpriced)
         closing = {
             "outcome": ended or "stopped",
-            "error": run.error,
+            "error": run.error and whole_text(run.error),
             "cost": run.cost if priced else None,
             "turns": run.turn,
             "output": row_json(run.output) if run.output is not None else None,
@@ -534,7 +534,7 @@ class _TableStore:
         """The flow's outcome and output, no cost and no turn of its own: those are its steps' rows."""
         closing = {
             "outcome": outcome,
-            "error": error,
+            "error": error and whole_text(error),
             "cost": None,
             "turns": 0,
             "output": row_json(output) if output is not None else None,

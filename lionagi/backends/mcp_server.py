@@ -43,9 +43,8 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel
-
-from lionagi.runtime.actor import Actor
+from lionagi.runtime.actor import Actor, _text
+from lionagi.runtime.record import whole_text
 from lionagi.version import __version__
 
 __all__ = ("BRIDGE", "PROTOCOL_VERSIONS", "ToolServer", "ToolServerError")
@@ -370,16 +369,6 @@ def _error(ident: Any, code: int, message: str) -> dict[str, Any]:
 
 
 def _tool(ident: Any, text: str, *, error: bool = False) -> dict[str, Any]:
-    return _answer(ident, {"content": [{"type": "text", "text": text}], "isError": error})
-
-
-def _text(value: Any) -> str:
-    """A handler's return as the text of a tool result."""
-    if isinstance(value, str):
-        return value
-    if isinstance(value, BaseModel):
-        return value.model_dump_json()
-    try:
-        return json.dumps(value, default=str)
-    except (TypeError, ValueError):  # ValueError: a value that refers to itself
-        return str(value)
+    return _answer(
+        ident, {"content": [{"type": "text", "text": whole_text(text)}], "isError": error}
+    )

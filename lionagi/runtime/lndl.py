@@ -775,7 +775,7 @@ _FIRST = re.compile(
 )  # its first word, which names the field if it is for one
 # where one may begin in a text that is still coming: an opener, or an end that more may make one
 _BEGINS = re.compile(
-    r"<(?:\Z|l(?:\Z|v(?:\Z|a(?:\Z|r(?:\Z|\s)))|a(?:\Z|c(?:\Z|t(?:\Z|\s)))))"
+    r"<(?:\Z|l(?:\Z|v(?:\Z|a(?:\Z|r(?:\Z|[\s<>])))|a(?:\Z|c(?:\Z|t(?:\Z|[\s<>])))))"
     r"|\bO(?:\Z|U(?:\Z|T\s*(?:\Z|\{)))"
 )
 
