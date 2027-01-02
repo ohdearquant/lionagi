@@ -17,18 +17,18 @@ driver that runs a file of named steps. A terminal, the commands that start a ru
 
 ### D1: a conversation is one run that waits
 
-`chat` in `lionagi/runtime/chat.py` runs the actor once. The first message is the input of the run, and each later one reaches the same record through the inbox
-of the actor, under the name of who sent it, `console` by default. A turn with no command is the reply, and the run waits for the next message. A turn with
-commands runs them, and the model reads the results before it replies.
+`chat` in `lionagi/runtime/chat.py` runs the actor once. The first message is the input of the run, and each later one is put on the same record, under the name
+of who sent it, `console` by default. A turn with no command is the reply, and the run waits for the next message. A turn with commands runs them, and the model
+reads the results before it replies.
 
 The other side ends the conversation, with no message or with `/quit`, `/exit` or `/q`. An `OUT{}` of the model is refused, and it is told so. If the
 conversation ends before the first message, no run starts and `chat` returns `None`. A `notice` is something the caller knows and the model has to hear. It
-reaches the model in the first turn. A conversation has 200 turns unless another number is given.
+reaches the model in the first turn. A conversation has the turns the caller names, else those of its profile, else 200.
 
 `say` is handed each entry of the record once and in order, those of an earlier conversation included, as the run grows and once more when it ends, however it
-ends.
+ends. An actor may have several conversations and other runs at once, and each `say` is handed the entries of its own.
 
-- **Violated when**: an entry is said twice or not at all, or the model ends the conversation.
+- **Violated when**: an entry is said twice or not at all, one of another run is said, or the model ends the conversation.
 - **Tests**: `tests/runtime/test_chat.py`.
 
 ### D2: a log has one JSON object for each entry
@@ -74,7 +74,7 @@ one the caller wants whole. What is handed in is copied.
 
 The file is `flows.toml` in the directory the caller names, and it is read at every call. `[flow.<name>]` has an array of `step`, each with a `name`, a `profile`,
 a template `say` and, for a fanout, `each`. It may have `output`, the step whose output is the flow's (the last by default), `parallel`, how many runs of a fanout
-go at once (4 by default), and `items`, how many items a fanout may have (64 by default, and at most).
+go at once (4 by default), and `items`, how many items a fanout may have (any number by default). A `Flow` made in code is held to the same.
 
 A name in braces in a template is a variable of the call, the `.text` or `.output` of an earlier step or, in a fanout, `item`. `each` is a variable that holds a
 list, the output of an earlier fanout, or one field of a step's output, as in `plan.output.items`. The flow is checked whole before anything is written. A key
@@ -84,7 +84,7 @@ the file does not have, a name that is nothing, or an `each` that can never be a
 place, and the steps it read. A fanout is one run for each item, and its output is the list of theirs, in order. An empty list runs nothing and the flow goes on.
 The first step that does not end in success stops the flow. Its row then says `stopped`, with the step, its outcome and the error.
 
-A step whose output a later `each` reads is held to it: a field that is missing, is no list, or has more than `items` is refused in the run of that step, so the
+A step whose output a later `each` reads is held to it: a field that is missing, is no list, or has more items than the flow names is refused in the run of that step, so the
 model that wrote it is told and can write it again. A text is never read as a list, and a list is never cut, because the flow would then end in success over a
 part of its work.
 
@@ -114,3 +114,14 @@ choice.
 - **Amendments 1 to 3 are in D3 and D5.** Number 1 (2026-12-22) let `each` name a field and brought `items`. Number 2 (2026-12-22) told the step that wrote no
   list. Number 3 (2027-01-01) named the run that is replayed in one place. Their text, and that of the first record, is in the
   [history of this file](https://github.com/ohdearquant/lionagi/commits/main/docs/adr/ADR-0156-the-chat-loop-the-restore-and-the-flow-driver.md).
+
+## Amendment 5 (2027-01-02): runs at once on one actor, and no limit on a fanout that its flow does not name
+
+- **A conversation says and hears its own (D1).** `chat` listened to every run of its actor. With two conversations at once on one actor, each was handed entries of
+  the other in place of its own, and a `notice` waited in the inbox of the actor, which the next turn of any run takes. This was a fault. Messages and the notice
+  are now put on the record of the conversation. In the same way `run_flow` told each run of a fanout as a run of every item that shared its actor.
+- **The turns are those of the profile (D1)** when the caller names none. The 200 of `chat` stood before them.
+- **`items` has no number of its own (D5).** A fanout had 64 items at most, and a flow could only name fewer. No failure, request or provider asked for it, and a
+  flow over 65 files could not be written. This comes from the maintainer's request of 2027-01-01 to remove the constraints this project had set for itself. What
+  it gives up: when a model writes the list and the flow names no `items`, nothing in lionagi bounds how many runs it starts. `parallel` holds how many go at
+  once, and the author of the flow, or the program that starts it, names the limit.

@@ -82,9 +82,8 @@ def test_a_flows_output_is_its_last_step_and_its_width_four_unless_it_says(tmp_p
         ("[flow.f]\nparallel = true\n" + STEP, r"parallel True: a whole number, 1 or more$"),
         ("[flow.f]\nparallel = 0\n" + STEP, r"parallel 0: a whole number, 1 or more$"),
         ('[flow.f]\nparallel = "2"\n' + STEP, r"parallel '2': a whole number, 1 or more$"),
-        ("[flow.f]\nitems = 0\n" + STEP, r"\[flow\.f\] items 0: a whole number, 1 to 64$"),
-        ("[flow.f]\nitems = 65\n" + STEP, r"\[flow\.f\] items 65: a whole number, 1 to 64$"),
-        ("[flow.f]\nitems = true\n" + STEP, r"\[flow\.f\] items True: a whole number, 1 to 64$"),
+        ("[flow.f]\nitems = 0\n" + STEP, r"\[flow\.f\] items 0: a whole number, 1 or more$"),
+        ("[flow.f]\nitems = true\n" + STEP, r"\[flow\.f\] items True: a whole number, 1 or more$"),
     ],
 )
 def test_a_flow_file_that_cannot_be_read_whole_refuses_naming_what_is_wrong(tmp_path, text, said):
@@ -183,16 +182,18 @@ def test_each_step_reads_the_earlier_steps_its_text_and_its_each_name_in_flow_or
             r"step b: each a\.output\.result is never a list: a fanout's output is the list of its runs' "
             r"outputs and has no fields; name it whole, a\.output$",
         ),
-        (
-            (Step("a", "p", "x", "xs"),),
-            {"xs": json.dumps(list(range(65)))},
-            r"step a: each xs has 65 items, over the flow's 64$",
-        ),
     ],
 )
 def test_a_name_that_resolves_to_nothing_refuses_the_flow_naming_the_step(steps, variables, said):
     with pytest.raises(FlowError, match=said):
         read(flow_of(*steps), variables)
+
+
+def test_a_given_list_is_held_to_what_the_flow_names_and_to_nothing_else():
+    step, xs = Step("a", "p", "{item}", "xs"), {"xs": json.dumps(list(range(300)))}
+    assert read(flow_of(step), xs) == [()]
+    with pytest.raises(FlowError, match=r"step a: each xs has 300 items, over the flow's 299$"):
+        read(Flow("f", (step,), "a", items=299), xs)
 
 
 def test_a_template_fills_variables_texts_outputs_and_the_item():
@@ -238,7 +239,11 @@ def test_a_flow_names_each_run_as_it_opens_and_closes_with_its_output_steps_outp
 
 
 def planned(
-    replies: str | tuple[str, ...], *each: str, items: int = 64, parallel: int = 4, store=None
+    replies: str | tuple[str, ...],
+    *each: str,
+    items: int | None = None,
+    parallel: int = 4,
+    store=None,
 ):
     """A flow whose first step, `a`, gives `replies` in turn, one reply at every turn when it is one, and
     whose later steps, `b` and on, each fan out over one of `each`: how it ended, the names of the runs it
@@ -323,15 +328,15 @@ def test_a_step_no_fanout_reads_a_field_of_is_held_to_no_list():
     assert (ended.outcome, ended.output) == ("success", [{"result": "done"}])
 
 
-@pytest.mark.parametrize(("most", "n"), [(64, 64), (2, 2)])
+@pytest.mark.parametrize(("most", "n"), [(None, 100), (2, 2)])
 def test_a_written_list_as_long_as_the_flow_allows_runs_whole(most, n):
     ended, runs, _ = planned(f"OUT{{items: {list(range(n))}}}", "a.output.items", items=most)
     assert ended.outcome == "success" and len(ended.output) == n
     assert sorted(runs) == sorted(["a", *(f"b[{k}]" for k in range(n))])
 
 
-@pytest.mark.parametrize(("most", "n"), [(64, 65), (2, 3)])
-def test_a_written_list_over_what_the_flow_allows_is_refused_and_never_cut(most, n):
+def test_a_written_list_over_what_the_flow_allows_is_refused_and_never_cut():
+    most, n = 2, 3
     long, fits = (f"OUT{{items: {list(range(k))}}}" for k in (n, most))
     why = f"items has {n} items, over the flow's {most}, and a later step runs once for each"
     ended, runs, _ = planned(long, "a.output.items", items=most)
@@ -347,9 +352,33 @@ def test_an_empty_list_runs_nothing_and_the_flow_goes_on():
     assert (ended.outcome, ended.output, runs) == ("success", [], ["a"])
 
 
-def test_a_flow_built_in_code_holds_the_same_ceiling():
-    with pytest.raises(FlowError, match=r"^items 65: a whole number, 1 to 64$"):
-        Flow("f", (Step("a", "p", "x"),), "a", items=65)
+@pytest.mark.parametrize(
+    ("wrong", "said"),
+    [
+        ({"items": 0}, "items 0: a whole number, 1 or more"),
+        ({"parallel": 0}, "parallel 0: a whole number, 1 or more"),
+        ({"output": "b"}, "output 'b' names no step"),
+    ],
+)
+def test_a_flow_built_in_code_is_refused_for_what_a_file_is(wrong, said):
+    with pytest.raises(FlowError, match=f"^{said}$"):
+        Flow(**{"name": "f", "steps": (Step("a", "p", "x"),), "output": "a"} | wrong)
+
+
+def test_the_items_of_a_fanout_on_one_actor_are_told_each_as_its_own_run():
+    store, told = InMemoryRunStore(), []
+    actor = Actor("flow-clerk", store=store)
+
+    @asynccontextmanager
+    async def cast(profile):
+        yield actor, Profile(profile), scripted(DONE)
+
+    flow = Flow("f", (Step("a", "w", "{item}", "xs"),), "a")
+    ended = asyncio.run(
+        run_flow(store, flow, {"xs": "[1, 2, 3]"}, cast, opened=lambda *t: told.append(t))
+    )
+    rows = asyncio.run(store.steps(ended.id))
+    assert sorted(told[1:]) == sorted((f"step {s['name']}", s["run_id"]) for s in rows)
 
 
 def test_a_step_whose_box_fails_stops_the_flow_and_no_later_step_opens():
