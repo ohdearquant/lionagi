@@ -25,7 +25,8 @@ class DiscoveredPlugin:
     """One ``.lionagi/plugins/<dir_name>/`` bundle found during a scan."""
 
     dir_name: str
-    """The plugin's directory name — used for diagnostics before a manifest is known to parse."""
+    """The plugin's directory name — used for diagnostics before a manifest is known to parse. Of a directory of
+    plugins that cannot be read it is the whole path, and not ``plugins``, which a plugin may be called."""
     bundle_dir: Path
     manifest_path: Path
     manifest: PluginManifest | None = None
@@ -100,13 +101,13 @@ def _users_plugins() -> Path:
 
 
 def _may_be_a_plugin(directory: Path) -> bool:
-    """Whether it has a manifest, or may have one: what the process may not look into is told of as it is read."""
+    """Whether it has a manifest, or may have one: what cannot be looked into is told of as it is read."""
     try:
         return stat.S_ISREG((directory / "plugin.toml").stat().st_mode)
-    except PermissionError:
-        return True
-    except OSError:
+    except (FileNotFoundError, NotADirectoryError):
         return False
+    except OSError:
+        return True
 
 
 def discover_plugins() -> list[DiscoveredPlugin]:
@@ -122,18 +123,20 @@ def discover_plugins() -> list[DiscoveredPlugin]:
     closed: dict[str, DiscoveredPlugin] = {}
     for plugins in (*places, users):
         try:
-            bundles = sorted(plugins.iterdir())
+            with os.scandir(plugins) as entries:
+                # a file is told from a directory here, where its path may not be open to the process
+                files = {e.name: e.is_file(follow_symlinks=False) for e in entries}
         except (FileNotFoundError, NotADirectoryError):
             continue
         except OSError as exc:
             closed[os.path.realpath(plugins)] = DiscoveredPlugin(
-                dir_name=plugins.name,
+                dir_name=str(plugins),
                 bundle_dir=plugins,
                 manifest_path=plugins / "plugin.toml",
                 error=f"cannot read the plugins in {plugins}: {exc}",
             )
             continue
-        for bundle in bundles:
+        for bundle in sorted(plugins / name for name, is_file in files.items() if not is_file):
             if _may_be_a_plugin(bundle):
                 at = os.path.realpath(bundle)
                 # the user's are the last, by the name they have as the user's, where they are a project's too

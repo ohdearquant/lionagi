@@ -97,9 +97,9 @@ def test_a_plugin_that_goes_away_while_they_are_read_takes_no_other_with_it(
 @pytest.mark.parametrize(
     ("closed", "mode", "named"),
     [
-        (".lionagi", 0o000, "plugins"),
-        (".lionagi/plugins", 0o000, "plugins"),
-        (".lionagi/plugins", 0o300, "plugins"),  # it may be entered and not listed
+        (".lionagi", 0o000, ".lionagi/plugins"),
+        (".lionagi/plugins", 0o000, ".lionagi/plugins"),
+        (".lionagi/plugins", 0o300, ".lionagi/plugins"),  # it may be entered and not listed
         (".lionagi/plugins", 0o600, "a"),  # it may be listed and not entered
         (".lionagi/plugins/a", 0o000, "a"),
     ],
@@ -109,6 +109,7 @@ def test_what_may_not_be_read_is_told_and_the_others_are_read(
 ):
     above = plugin_home / "shared"
     _plugin(above / ".lionagi", "a")
+    (above / ".lionagi/plugins/notes.txt").write_text("no plugin")
     _plugin(plugin_home / ".lionagi", "z")
     (above / "work").mkdir()
     monkeypatch.chdir(above / "work")
@@ -117,8 +118,23 @@ def test_what_may_not_be_read_is_told_and_the_others_are_read(
         found = {p.dir_name: p for p in discover_plugins()}
     finally:
         (above / closed).chmod(0o700)
+    if named != "a":
+        named = str(above / named)
     assert set(found) == {"z", named} and found["z"].error is None
     assert found[named].manifest is None and "Permission denied" in found[named].error
+
+
+@pytest.mark.parametrize("broken", ["a", "a/plugin.toml"])
+def test_what_cannot_be_read_for_another_reason_is_told_too(plugin_home, broken):
+    """A link to itself, here. One to what is not there is no plugin."""
+    plugins = plugin_home / ".lionagi/plugins"
+    _plugin(plugin_home / ".lionagi", "z")
+    (plugins / broken).parent.mkdir(exist_ok=True)
+    (plugins / broken).symlink_to(plugins / broken)
+    (plugins / "gone").symlink_to(plugins / "nowhere")
+    a, z = discover_plugins()
+    assert (a.dir_name, a.manifest, z.error) == ("a", None, None)
+    assert "symbolic links" in a.error
 
 
 def test_plugins_are_told_apart_where_no_file_has_a_number(plugin_home, monkeypatch):
