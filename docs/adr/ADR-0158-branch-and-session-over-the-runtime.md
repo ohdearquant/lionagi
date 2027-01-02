@@ -131,10 +131,12 @@ backend. Left out, the model is the one the settings name.
   environment and then in the dotenv files the settings are read from. One that is set to nothing in the environment hides the file. It is read at each call, so
   a key that changes is used from the next call on. A text that is the name of a setting, or of a variable that is set, is never sent as a key: one without a
   value fails before a request is made and the error names it. A key is never shown or written.
-- **`base_url`** is another server that speaks the provider's protocol: an https address, or plain http to this machine, with no query, fragment or user in it. It
-  is sent the provider's requests, and the key given, or else the provider's own when its variable is set. OpenRouter's key goes to no other address. A provider the
+- **`base_url`** is another server that speaks the provider's protocol: an https or a plain http address, with no query, fragment or user in it. It
+  is sent the provider's requests, and the key given, or else the provider's own when its variable is set. Over plain http to another machine the provider's own is
+  not sent: when its variable is set and no key is given, the model is refused. The same holds for the model's backend when its `url` is changed later. OpenRouter's key goes to no other address. A provider the
   catalog does not hold needs `openai_compatible=True`, and is asked in the OpenAI chat protocol. An address read from stored data is sent no key unless the caller
-  gives one. A backend that is built directly with another `url` has no such default: it is given `credentials`, or None for a server that takes no key.
+  gives one. A backend that is built directly or by the catalog has no such default for another `url`, one it is copied with or that is set later included: it
+  is given `credentials`, or None for a server that takes no key.
   Its `url` is the whole address of a request and may have a query. Gemini's is where the models are, whose names follow it, so it has none.
 - **`ANTHROPIC_ACCOUNTS`** spreads the calls of 1.x over accounts with budgets, and 2.0 has no such thing. While it is set, a model of Anthropic without an
   `api_key` is refused. It would spend on an account the program did not choose.
@@ -153,7 +155,8 @@ backend. Left out, the model is the one the settings name.
 - A call has one time limit, `timeout`: 600 seconds, and 3,600 for a command-line agent, as in 1.x.
 
 - **Violated when**: a model with a wrong name is made without an error, a key or the value of a header is in a representation or a saved model, a key or a
-  header's value of eight characters or more is in an error as it was sent, or more calls of a model are under way than its `concurrency_limit`.
+  header's value of eight characters or more is in an error as it was sent, a provider's own key goes over plain http to another machine without being given, or
+  more calls of a model are under way than its `concurrency_limit`.
 - **Tests**: `tests/conversation/test_model.py`, `tests/conversation/test_slots.py`, `tests/backends/test_another_server.py`,
   `tests/backends/test_given_headers.py`.
 
@@ -276,3 +279,17 @@ A value is taken out of an error whole, and so are the word after a scheme, as i
 and each value it names, as in `token=<value>`. Any other part of one is not, as it is of a key: it is often an ordinary word. One that is encoded twice, or split, is not found.
 
 What is given up: a saved model that had headers is not made again without the program's help, also where no value of them was a secret.
+
+## Amendment 10 (2027-01-02): a model may be on the local network
+
+D6 took plain http to this machine alone. No failure and no contract stood behind that: it was this project's own caution. It cost every program whose model is
+served on another machine of its network or in another container, where a server mostly has no certificate. Such a program could not name its server at all.
+
+What takes its place is in D6 now, and its origin is a proposal of this project. The address is taken. The one thing still refused is that the key of a provider,
+which stands in a variable and was not given for that server, goes out where it can be read. What that refusal costs: a program with `OPENAI_API_KEY` set that asks
+a server of its own network as `openai` has to give an `api_key`. Where the server looks at none, that is a word of eight characters or more, which every key has to
+have, and not the name of a variable, whose value would be sent in its place. The refusal holds for a copy of a backend, and for one whose `url` is set later.
+
+What is given up: a key that a program does give, and every question and answer, can be read on the way over plain http. An `http://` that is written by mistake for
+a public address was an error, and is taken now without a word. The guide to the models says so beside the
+example. An MCP server at an address is ADR-0157 D12.

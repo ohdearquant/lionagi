@@ -103,13 +103,17 @@ def test_a_server_that_wants_no_key_is_sent_none(ran, monkeypatch):
     assert "authorization" not in request.headers and KEY not in str(request.headers.items())
 
 
-@pytest.mark.parametrize(
-    "address",
-    ["http://models.example/v1", "http://10.0.0.7:8000/v1", "http://127.0.0.1@models.example/v1"],
-)
-def test_no_key_leaves_this_machine_over_plain_http(ran, address):
+def test_over_plain_http_only_the_key_that_is_given_leaves_this_machine(ran, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "the.providers.own")
+    there = ("--model", "m", "--base-url", "http://10.0.0.7:8000/v1")
+    assert ran(*there, "one")[0] == 0 and ran(*there, "--key-file", str(ran.key), "one")[0] == 0
+    without, given = ran.sent
+    assert "authorization" not in without.headers
+    assert given.headers["authorization"] == f"Bearer {KEY}"
+    ran.sent.clear()
+    address = "http://127.0.0.1@models.example/v1"  # a user in it, and the host is the other one
     code, out, err = ran("--model", "m", "--base-url", address, "--key-file", str(ran.key), "one")
-    assert (code, out, ran.sent) == (1, "", []) and "http to a loopback address" in err
+    assert (code, out, ran.sent) == (1, "", []) and "with no user in it" in err
 
 
 def test_an_error_does_not_show_the_key(ran):

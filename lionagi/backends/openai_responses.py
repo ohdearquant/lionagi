@@ -18,7 +18,7 @@ from lionagi.runtime.actor import Message
 from lionagi.runtime.record import Image
 
 from ._transport import _extra, _Stream
-from .credentials import CredentialProvider, Environment
+from .credentials import CredentialProvider, _Default
 from .openrouter import ChatCompletions, _post, _refuse_set, _roled
 
 __all__ = ("URL", "OpenAIResponses")
@@ -39,7 +39,7 @@ class OpenAIResponses(ChatCompletions):
     _streamed: ClassVar[dict] = {"stream": True}
     _path: ClassVar[str] = "/responses"
 
-    credentials: CredentialProvider | None = Environment("OPENAI_API_KEY")
+    credentials: CredentialProvider | None = _Default("OPENAI_API_KEY", URL)
     url: str = URL
     routing: bool = False
 

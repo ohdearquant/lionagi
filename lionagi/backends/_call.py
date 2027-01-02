@@ -40,7 +40,7 @@ from ._transport import (
     _wait,
     _why,
 )
-from .credentials import CredentialError, CredentialProvider, Key, ask, named
+from .credentials import CredentialError, CredentialProvider, Key, _Default, ask, named
 from .markup import (
     _COMMAND,
     _MARKED,
@@ -153,7 +153,7 @@ class HTTPBackend:
     _input_scale: float = field(default=1.0, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
-        _endpoint(self.url)
+        _endpoint(self.url, anywhere=True)
         if self._strays():
             raise ValueError(
                 "credentials are given for any url but the provider's own: a provider, or None for a "
@@ -232,10 +232,9 @@ class HTTPBackend:
         return given
 
     def _strays(self) -> bool:
-        """Whether the key the backend reads when it is given none would go to another address. It is for the
-        slip of a url without credentials: the same provider given on purpose is sent."""
-        own = type(self)
-        return self.credentials is own.credentials is not None and self.url != own.url
+        """Whether the key the backend reads when it is given none would go where it is not for. It is for the
+        slip of a url without credentials: the same variable given on purpose is sent."""
+        return isinstance(self.credentials, _Default) and self.credentials.strays(self.url)
 
     def _check_key(self, key: Key) -> None:
         """Refuses a key that is not for this backend's address."""

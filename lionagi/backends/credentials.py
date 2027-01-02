@@ -114,6 +114,17 @@ class Environment:
 
 
 @dataclass(frozen=True)
+class _Default(Environment):
+    """A provider's own variable, for a backend that was given no credentials. Its key is for *home*, the
+    provider's address: a url set or copied in afterwards is another."""
+
+    home: str
+
+    def strays(self, url: str) -> bool:
+        return url != self.home
+
+
+@dataclass(frozen=True)
 class Keychain:
     """The macOS keychain item of *service* under *account*, read with the system tool at its absolute
     path. Both names are checked against the label form when the provider is made, before either can

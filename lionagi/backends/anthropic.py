@@ -27,7 +27,7 @@ from . import _transport
 from ._call import BackendError, HTTPBackend, Said, _n, _table
 from ._headers import WRITTEN
 from ._transport import _endpoint, _extra, _retry_after, _Stream
-from .credentials import CredentialProvider, Environment
+from .credentials import CredentialProvider, _Default
 
 __all__ = (
     "URL",
@@ -100,7 +100,7 @@ class Anthropic(HTTPBackend):
     # the cache life on every breakpoint: 5m, or 1h for calls spaced past five minutes. None marks none,
     # so nothing is written to the provider's cache
     ttl: str | None = "5m"
-    credentials: CredentialProvider | None = Environment(ENV)
+    credentials: CredentialProvider | None = _Default(ENV, URL)
     url: str = URL
     # the previous call's tail, by entry name
     _tail: str | None = field(default=None, init=False, repr=False)
@@ -484,7 +484,7 @@ async def _post(
 ) -> dict:
     """One request under the key, if there is one: the parsed body, redacted of the key. `heard` takes the
     response's headers, lowercased and redacted too, as soon as they are read."""
-    _endpoint(url)
+    _endpoint(url, anywhere=True)
     sent = {"anthropic-version": VERSION, "content-type": "application/json"}
     if key:
         sent["x-api-key"] = key
