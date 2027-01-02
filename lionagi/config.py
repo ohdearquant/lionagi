@@ -44,7 +44,7 @@ def _bindings(path: Path) -> Iterable[tuple[str, str | None]]:
     try:
         text = path.read_text(encoding="utf-8-sig")
     except UnicodeDecodeError as e:
-        line = e.object.count(b"\n", 0, e.start) + 1
+        line = len((e.object[: e.start] + b".").splitlines())
     if line:  # raised here, for the other error holds all of the file, and with it the secrets
         raise ConfigurationError(f"{path}, line {line} is not UTF-8. Save the file as UTF-8")
     at = 0

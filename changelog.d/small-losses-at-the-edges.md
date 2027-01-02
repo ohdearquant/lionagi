@@ -8,5 +8,6 @@
   It is read.
 - A dotenv file that is not UTF-8 is refused with a `ConfigurationError` that names the file and the line. It was a
   `UnicodeDecodeError` that named neither.
-- `import lionagi` no longer sets the level of the logger `lionagi` to `INFO`. A program that turns its logging to `DEBUG` sees the
-  debug lines of lionagi too, one of which holds the arguments of each tool call.
+- `import lionagi` no longer sets the level of the logger `lionagi` to `INFO`, which hid all it logs at `DEBUG`: with
+  `verbose_action=True` the lines that tell of each tool call were written nowhere, also in a program that had turned its logging to
+  `DEBUG`.

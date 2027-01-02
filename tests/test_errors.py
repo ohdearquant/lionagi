@@ -78,7 +78,7 @@ def test_each_is_caught_as_what_it_stands_on(name, kinds, status, text):
     ids=lambda error: type(error).__name__,
 )
 def test_a_copy_and_what_a_process_sends_hold_the_same(error, again):
-    error.add_note("a note")
+    error.__notes__ = ["a note"]
     made = again(error)
     assert made is not error and type(made) is type(error)
     assert (str(made), made.args, vars(made)) == (str(error), error.args, vars(error))
