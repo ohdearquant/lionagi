@@ -43,13 +43,13 @@ Then the model is asked once, and the first row that fits its message holds:
 | the message | what runs | the run |
 | --- | --- | --- |
 | is that of a plain chat ([ADR-0158](ADR-0158-branch-and-session-over-the-runtime.md) D2) | nothing, for nothing in it is read | ends as `Success` with the text. In a conversation it goes on: this was the reply |
-| holds the notification's own frame (`<system turn=`), two `OUT{}`, or a call or a program that cannot be read, or the backend refused it | nothing | goes on, a retry |
+| holds the notification's own frame (`<system turn=`), two `OUT{}`, or a call or a program that cannot be read | nothing | goes on, a retry |
 | has no command and no `OUT{}`, in a conversation | nothing; the values it declares are kept | goes on: it was the reply, and `wait` is asked next |
 | is text with no command, in a run that asks for an `answer` | nothing | ends as `Success` with the text. One that may have been meant as a command is asked about once first ([ADR-0159](ADR-0159-the-operations-and-a-flow-over-the-runtime.md) D5) |
 | has no command and no `OUT{}`, in any other run | nothing; the values it declares are kept | goes on. When it declares nothing the turn was idle, and the model is told |
 | has commands and no `OUT{}` | every command | goes on once they have ended. In a conversation with `reply_on_commands` it was the reply when all succeeded |
 | has an `OUT{}` that does not fit its form | every command | goes on, a retry |
-| has an `OUT{}` that a hook or `accept` refuses | every command | goes on, a retry. After `max_refusals` of these in a row it ends as `Refused` |
+| has an `OUT{}` that a hook or `accept` refuses | every command | goes on, a retry. After `max_refusals` of these in a row it ends as `Refused`. One that is refused because the time or the cost is spent counts too |
 | has an `OUT{}` that is accepted | every command | ends as `Success` |
 
 - **Every command runs, beside an `OUT{}` or not**: "edit, then done" means both. In a program these are the commands its control flow reaches.
@@ -61,8 +61,9 @@ Then the model is asked once, and the first row that fits its message holds:
 - **A turn is over before the next begins.** Whatever its row, its commands have ended when the model is asked again.
 - **Only the second row refuses a message whole.** Anything else that cannot be read is left out and named, and the rest runs (ADR-0151).
 - **A retry costs a turn.** The message stays on the record, the reason is in the next notification, and the bus has a `turn.retry`.
-  After the last turn there is no such notification, and only `run.retry_error` and the event say it. A reason the backend gave is also kept with the message.
-- **A reply that the model's output limit cut off** and that set nothing going counts as an idle turn.
+  After the last turn there is no such notification, and only `run.retry_error` and the event say it.
+- **A reply that the model's output limit cut off** and that set nothing going counts as an idle turn. Two rows take it as it is: a plain chat has the text like any other, and in
+  a run that asks for an `answer` the text is the answer, unless it may have been meant as a command.
 - **`Run.interrupt` cuts the call to the model that is under way.** No message comes of that turn and the run goes on, in a conversation with `wait`. A plain chat outside a
   conversation has nothing to go on with and ends as `Stopped`.
 - A request can also read an output from a text that holds no `OUT{}` ([ADR-0163](ADR-0163-one-spec-and-operable-and-the-operations-on-the-runtime.md) D5).
@@ -74,7 +75,9 @@ Then the model is asked once, and the first row that fits its message holds:
 ### C2: a command's alias is given once, and a value's may be given again
 
 Within a turn the first use of an alias holds and the second is named. Over the run, a value declared again takes the place of the earlier one. A command whose alias is taken is
-refused and named, and so is a value whose alias a command has. A native tool call has an alias the runtime made up, since the model chose none, and it is changed until it is free.
+refused and named, and so is a value whose alias a command has. A native tool call of an offered tool has the
+provider's id of the call as its alias, when that has the form of one and is free in the message. Any other has one that is made up and begins with `auto_`, and the runtime
+changes that one until it is free in the run.
 
 - **Violated when**: one alias names two things at a time, or the model is not told that an alias was taken.
 - **Tests**: `tests/runtime/test_actor.py`, `tests/runtime/test_actor_edges.py`.
@@ -96,10 +99,13 @@ refusal of `accept` counts as such an error.
 | `Refused(why, times)` | the output was refused `max_refusals` times in a row |
 | `Stopped(turn)` | `stop` or `wait` ended it before that turn ran, or an interrupt cut that turn of a plain chat outside a conversation (C1) |
 
-While it goes on the value is `Continue`. What the loop does not catch is raised to the caller, such as a backend's error, a store that cannot be written, or a cancel. The
+Until then the value is None, or `Continue` once a turn has ended and the run goes on. What the loop does not catch is raised to the caller, such as a backend's error, a store that cannot be written, or a cancel. The
 run then has no outcome, and `run.ending` and `run.error` say how it ended ([ADR-0158](ADR-0158-branch-and-session-over-the-runtime.md) D4).
+Two ends are outside of this, for they come as the row is written. When the store cannot open or close the row, its error is raised and told as `run.failed`, and
+`run.ending` stays empty. A cancel that comes as the row is closed is raised once it is, and the run keeps the outcome it had.
 
-**Nothing outlives the run.** However it ends, a command still pending is cancelled and waited for, so that its result is on the record before `run` returns or raises. An
+**Nothing outlives the run.** However it ends, a command still pending is cancelled and waited for, so that its result is on the record before `run` returns or raises. That
+holds for one that `Actor.call` makes from another task as well, as for a command-line agent. An
 answer another actor still owes is no longer waited for. A second cancel does not cut this short, and the run then ends as cancelled with
 the first error as its cause. A command's task that ends with neither a result nor a cancel is a fault of
 the runtime, and is raised.
@@ -126,6 +132,9 @@ opens its runs this way (ADR-0158 D4).
 
 This comes from the maintainer's request of 2027-01-01 to remove the constraints this project had set for itself. What takes their place is the project's own choice.
 
-- **D1, D2 and S1 to S6 have left as sections.** D1 told the loop over in words, and D2 how the name `Retry` left. What was in S1 and S6 is in C1, and what was in S4 and S5
-  in C4. S2 repeated ADR-0150, and S3 was about a name of before 2.0.
+- **D1, D2 and S1 to S6 have left as sections.** D1 told the loop over in words, and D2 how the name `Retry` left. What was in S1 and S6 is in C1. Of S4 the wait of
+  `OUT{}` is in C1 and the end of what is pending in C4, and S5 is in C4. S2 repeated ADR-0150, and S3 was about a name of before 2.0.
+- **A call that was made on the run from outside is waited for** (C4). It was cancelled and not waited for, so a tool could be at work after the run was over, and its result was
+  not in the store.
+- **The refusal of a turn by a backend has left.** No backend gives one since a native call is read beside the text ([ADR-0151](ADR-0151-the-language.md) C4).
 - **Three things are written down that the code did already**: the interrupt in C1, `run.ending` in C4, and C5.
