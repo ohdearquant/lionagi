@@ -107,6 +107,25 @@ def test_a_relative_home_is_refused_though_its_file_is_there(homes, monkeypatch,
     assert homes[1].read_bytes() == before
 
 
+def test_a_relative_home_directory_makes_no_file_of_a_project_the_users(homes, monkeypatch):
+    monkeypatch.setenv("HOME", ".")
+    monkeypatch.delenv("LIONAGI_HOME")
+    monkeypatch.chdir(homes[0].parent.parent)
+    _write(homes[0], {"trusted_plugins": {"theirs": {}}})
+    before = homes[0].read_bytes()
+    for read in EACH_WAY:
+        with pytest.raises(
+            LionagiHomeNotAbsoluteError, match=r"\(HOME\) is set to '\.'"
+        ) as refused:
+            read()
+        assert refused.value.path == refused.value.home_path == Path(".lionagi/settings.toml")
+    assert homes[0].read_bytes() == before
+
+    monkeypatch.setenv("LIONAGI_HOME", str(homes[1].parent))  # an absolute one is enough
+    _write(homes[1], {"from": "chosen"})
+    assert read_user_settings() == {"from": "chosen"}
+
+
 @pytest.mark.parametrize("raw", [b"plugins: {}\n", b"a = 1\na = 2\n", b"a = '\xff'\n"])
 def test_a_file_that_is_not_toml_is_refused_by_name_and_kept(homes, raw):
     homes[1].write_bytes(raw)
