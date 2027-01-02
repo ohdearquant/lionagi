@@ -37,13 +37,17 @@ where the hooks are, and how a program can watch.
 | the handler runs                                                  | `failed`                 |
 | the after hooks see the result (C5)                               |                          |
 
+An argument that no field of the Spec reads is refused, and the model is told which arguments there are. Otherwise a misspelled name would leave the default in
+place, and the command would run with it. A Spec decides this for itself when it sets `extra`, or has a validator that is given the arguments before the fields
+are read. Inside an argument that is a class of its own, that class decides.
+
 A command that is stopped while it waits or runs ends as `cancelled`. One whose turn comes when a budget is already spent is `refused`.
 
 A failure is a result too. The model reads it in the next turn and the run goes on. The entry also says how far the command came: `not executed`, `started`, or
 `completion unknown` when it was cancelled after its handler had begun. The loop writes this. A handler or a hook cannot.
 
-- **Violated when**: a step is left out, a failure has no reason, or an exception of a handler ends the run.
-- **Tests**: `tests/runtime/test_actor.py`, `tests/runtime/test_actor_execution.py`.
+- **Violated when**: a step is left out, a failure has no reason, an argument is left out without a word, or an exception of a handler ends the run.
+- **Tests**: `tests/runtime/test_actor.py`, `tests/runtime/test_actor_execution.py`, `tests/runtime/test_arguments.py`.
 
 ### C2: a command is a task of its own, and the bus waits for nobody
 
@@ -134,3 +138,9 @@ choice.
   was in S8 and S10 is in C4.
 - **`Actor.gate` has left the public names.** It was the privilege check and the before hooks by themselves, for a kind of backend that 2.0 does not have, and
   only the loop called it.
+
+## Amendment 2 (2027-01-02): an argument the Spec does not read is refused
+
+C1 and C4. Found by running it: a command `look` with the fields `path` and `limit`, asked for as `look(path="x", limt=3)`, ran with the default `limit`, and
+neither the model nor the program was told. A function that is a tool has refused such a call all along. The same holds for the dict a before hook gives in
+place of the arguments.

@@ -68,7 +68,7 @@ from .record import (
     parts_of,
     parts_text,
 )
-from .spec import Operable, Spec, field_keys, read_keys, render_guidance, spec_name
+from .spec import Operable, Spec, field_keys, read_keys, render_guidance, spec_name, unread
 
 __all__ = (
     "Role",
@@ -1860,7 +1860,7 @@ class Actor:
         try:
             # copied: a field validation passes through would hand the handler the record's own value
             args = captured(await self._deref(run, la))
-            request = handler.spec.model_validate(args)
+            request = _request(handler.spec, args)
         except KeyError as e:
             return Result(
                 la.name, False, error=f"pointer *{e.args[0]} names nothing", reason="invalid"
@@ -1987,8 +1987,10 @@ class Actor:
                     verdict = await verdict
                 # a class is no receipt: a replacement is rebuilt from its fields by the Spec itself
                 if isinstance(verdict, dict | spec):
-                    fields = verdict if isinstance(verdict, dict) else _fields(verdict)
-                    request = spec.model_validate(fields)
+                    if isinstance(verdict, dict):
+                        request = _request(spec, verdict)
+                    else:
+                        request = spec.model_validate(_fields(verdict))
             except Exception as e:
                 _hook_failed(provenance, hook, e)
                 why = f"refused: {_hook_name(hook)} failed, {type(e).__name__}"
@@ -2882,6 +2884,17 @@ def _validate_whole(spec: Spec, value: Any) -> BaseModel:
     else:
         value = _by_key(spec, value)
     return spec.model_validate(value)
+
+
+def _request(spec: Spec, args: dict[str, Any]) -> BaseModel:
+    """The request of a command, from its arguments. One that the Spec does not read is refused: the command would run
+    as if it had not been written."""
+    if stray := unread(spec, args):
+        takes = ", ".join(str(key[0]) for key in field_keys(spec).values()) or "none"
+        raise lndl.LNDLError(
+            f"invalid arguments: {spec_name(spec)} has no {', '.join(map(repr, stray))}. It takes {takes}"
+        )
+    return spec.model_validate(args)
 
 
 def _by_key(spec: Spec, fields: dict[Any, Any]) -> dict[Any, Any]:

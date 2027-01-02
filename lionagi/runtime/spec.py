@@ -30,6 +30,7 @@ __all__ = (
     "words",
     "misspelled",
     "read_keys",
+    "unread",
     "render_guidance",
     "Operable",
 )
@@ -171,6 +172,18 @@ def read_keys(spec: Spec, written: Iterable[object]) -> dict[object, object]:
         if why := _of_two(found, map(str, read)) or misspelled(strays, left_out):
             raise ValueError(why)
     return found
+
+
+def unread(spec: Spec, written: Iterable[str]) -> list[str]:
+    """The keys that no field of `spec` reads, which pydantic leaves out without a word. None are where the spec says
+    itself what becomes of them, by its `extra` or a validator that is given them before the fields are read."""
+    if spec.model_config.get("extra") is not None or issubclass(spec, RootModel):
+        return []
+    own = spec.__pydantic_decorators__.model_validators.values()
+    if any(one.info.mode != "after" for one in own):
+        return []
+    read = {path[0] for name in spec.model_fields for path in _paths(spec, name)}
+    return [key for key in written if key not in read]
 
 
 def _index(paths: dict[str, list[list[str | int]]]) -> Callable[[list[str | int]], set[str]]:
