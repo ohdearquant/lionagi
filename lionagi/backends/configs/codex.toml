@@ -1,0 +1,62 @@
+# The Codex program, a command-line agent: `iModel(provider="codex")`.
+
+protocol = "command_line"
+aliases = ["openai-codex"]
+
+# What a character costs that is sent outside the provider's cache, in reads of one inside it: the published prices
+# put cached input at a tenth of fresh input and charge nothing more to write. A subscription bills neither, and the
+# ratio only weighs when a thread is begun again. Assumed, not measured.
+fresh_over_cached = 10
+# Seconds the provider's cache lives from its last read: 5 to 10 minutes idle by its documentation, the low end taken.
+cache_life = 300.0
+
+# The words of a failure that may pass.
+transient = ["429", "500", "502", "503", "504", "timed out", "timeout", "overloaded"]
+
+# The features that let the model act, each turned off in every call. `codex features list` names them.
+disabled = [
+    "plugins",  # the plugin catalog and their skills would ride into every prompt
+    "hooks",
+    "shell_tool",
+    "unified_exec",
+    "skill_search",
+    "tool_suggest",
+    "sleep_tool",
+    "apps",
+    "browser_use",
+    "browser_use_external",
+    "computer_use",
+    "multi_agent",  # spawn_agent worked with only the shell off
+    "image_generation",
+    "view_image",
+    "goals",  # get_goal, create_goal, update_goal
+]
+
+# The functions the program offers its model whenever a server is named, which no flag removes. They read a server's
+# resources, and the turn's server has none (measured on 0.177.1).
+resource_functions = ["list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource"]
+
+# What a chat needs of the program's catalogue entry for a model: its name, its window, how it reasons, how its
+# request is shaped. Nothing else of an entry is handed back, so a field that gives a model a tool (its tool mode, its
+# sub-agent version, its patch and search tools, any a later release adds) is never among them.
+entry_fields = [
+    "slug",
+    "display_name",
+    "visibility",
+    "supported_in_api",
+    "priority",
+    "supported_reasoning_levels",
+    "default_reasoning_level",
+    "default_reasoning_summary",
+    "support_verbosity",
+    "default_verbosity",
+    "context_window",
+    "max_context_window",
+    "effective_context_window_percent",
+    "truncation_policy",
+    "use_responses_lite",
+]
+
+# The models of another file, each with this text before its name.
+[models_of]
+openai = ""

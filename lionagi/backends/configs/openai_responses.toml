@@ -1,0 +1,14 @@
+# OpenAI's Responses endpoint.
+
+protocol = "responses"
+url = "https://api.openai.com/v1/responses"
+key_variable = "OPENAI_API_KEY"
+
+# The models of another file, each with this text before its name.
+[models_of]
+openai = ""
+
+# The failures a response names in words that a second attempt can pass, as the HTTP status each is.
+[error_status]
+server_error = 500
+rate_limit_exceeded = 429

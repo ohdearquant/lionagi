@@ -1,0 +1,47 @@
+# The Claude Code program, a command-line agent: `iModel(provider="claude_code")`.
+
+protocol = "command_line"
+aliases = ["claude-code", "claude"]
+
+login_variable = "CLAUDE_CODE_OAUTH_TOKEN"   # holds a login's token (`claude setup-token`)
+home_variable = "CLAUDE_CONFIG_DIR"          # names the program's configuration directory
+# Seconds the provider's cache lives that the program writes for (`ephemeral_1h`), from its last read.
+cache_life = 3600.0
+
+# The flags of every call: the program's own tools off, no settings read, no MCP server but the turn's, no skill.
+flags = ["--tools", "", "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands"]
+
+# Set for every call over whatever environment the program is given: what the flags leave on, off. The last two would
+# let words of a conversation have a file read into it or its effort raised.
+[environment]
+CLAUDE_CODE_DISABLE_ADVISOR_TOOL = "1"
+ENABLE_TOOL_SEARCH = "false"
+CLAUDE_CODE_DISABLE_ATTACHMENTS = "1"
+CLAUDE_CODE_DISABLE_ULTRATHINK = "1"
+
+# What the program runs for the name of a family, unless ANTHROPIC_DEFAULT_<FAMILY>_MODEL names another: the model
+# Claude Code 2.1.287 reported serving for each, 2026-10-02.
+[families]
+opus = "claude-opus-5-5"
+fable = "claude-fable-5-1"
+sonnet = "claude-sonnet-5-5"
+haiku = "claude-haiku-4-5"
+
+# What a character written to the hour-long cache costs in reads of one, by model. A write is 2 times the model's input
+# price and a read 0.1 times, which is 20 for a model that is not here; a read is 0.05 times on Opus 5.5 and 0.025 on
+# Fable 5.1 and Mythos 5.1 (Anthropic's published prices).
+[write_over_read]
+claude-opus-5-5 = 40
+claude-fable-5-1 = 80
+claude-mythos-5-1 = 80
+
+# The models of another file, each with this text before its name.
+[models_of]
+anthropic = ""
+
+# The input tokens the model of each family takes.
+[models]
+fable = { context_window = 1_000_000 }
+opus = { context_window = 1_000_000 }
+sonnet = { context_window = 1_000_000 }
+haiku = { context_window = 200_000 }

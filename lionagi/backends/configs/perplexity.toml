@@ -1,0 +1,7 @@
+protocol = "chat_completions"
+url = "https://api.perplexity.ai/chat/completions"
+key_variable = "PERPLEXITY_API_KEY"
+
+# The input tokens each model takes, carried from lionagi 1.x. A model reads the longest name its own contains.
+[models]
+sonar-pro = { context_window = 200_000 }

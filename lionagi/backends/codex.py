@@ -98,7 +98,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from lionagi.backends import _agent, _kept
+from lionagi.backends import _agent, _configs, _kept
 from lionagi.backends._stand_in import StandIn
 from lionagi.backends._transport import _retries
 from lionagi.backends.mcp_server import ToolServer, ToolServerError
@@ -118,59 +118,17 @@ __all__ = (
     "CodexSession",
 )
 
-TRANSIENT = ("429", "500", "502", "503", "504", "timed out", "timeout", "overloaded")
+_CONFIG = _configs.of("codex")
+TRANSIENT = tuple(_CONFIG["transient"])
 # never retried, whatever else the message says ("401 Unauthorized: request timeout" is an auth failure)
 AUTH = re.compile(r"\b40[13]\b|unauthori[sz]ed|forbidden", re.IGNORECASE)
 _UNSTARTED = "could not be started"  # how a failure to start the CLI begins
-DISABLED = (  # codex features that let the model act; `codex features list` names them
-    "plugins",  # the plugin catalog and their skills would ride into every prompt
-    "hooks",
-    "shell_tool",
-    "unified_exec",
-    "skill_search",
-    "tool_suggest",
-    "sleep_tool",
-    "apps",
-    "browser_use",
-    "browser_use_external",
-    "computer_use",
-    "multi_agent",  # spawn_agent worked with only the shell off
-    "image_generation",
-    "view_image",
-    "goals",  # get_goal, create_goal, update_goal
-)
-# the functions the CLI offers its model whenever a server is named, which no flag removes. They read a
-# server's resources, and the turn's server has none (measured on 0.177.1)
-_RESOURCES = {"list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource"}
-# what a chat needs of the CLI's catalogue entry for a model: its name, its window, how it reasons,
-# how its request is shaped. Nothing else of an entry is handed back, so a field that gives a model
-# a tool (its tool mode, its sub-agent version, its patch and search tools, any a later release adds)
-# is never among them
-KEPT = (
-    "slug",
-    "display_name",
-    "visibility",
-    "supported_in_api",
-    "priority",
-    "supported_reasoning_levels",
-    "default_reasoning_level",
-    "default_reasoning_summary",
-    "support_verbosity",
-    "default_verbosity",
-    "context_window",
-    "max_context_window",
-    "effective_context_window_percent",
-    "truncation_policy",
-    "use_responses_lite",
-)
+DISABLED = tuple(_CONFIG["disabled"])  # the program's features that let the model act
+_RESOURCES = {*_CONFIG["resource_functions"]}
+KEPT = tuple(_CONFIG["entry_fields"])  # what a chat needs of the CLI's catalogue entry for a model
 _CATALOG_S = 60.0  # how long the CLI has to print its catalogue: it reads a file, 0.13 s measured
-# a restart's price, a character sent outside the provider's cache in reads of one inside it: the
-# provider's published prices put cached input at a tenth of fresh input and charge nothing more
-# to write. A subscription bills neither; the ratio only weighs a restart. Assumed, not measured
-_FRESH_OVER_CACHED = 10
-# the provider's cache life from its last read: 5 to 10 minutes idle by its documentation, the low
-# end taken
-_CACHE_TTL_S = 300.0
+_FRESH_OVER_CACHED = _CONFIG["fresh_over_cached"]
+_CACHE_TTL_S = _CONFIG["cache_life"]
 _TAIL = 65536  # the most of a thread's session file read for its last token count
 _THREAD = re.compile(
     r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"

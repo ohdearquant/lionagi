@@ -1,0 +1,56 @@
+# Anthropic's Messages endpoint.
+
+protocol = "messages"
+url = "https://api.anthropic.com/v1/messages"
+key_variable = "ANTHROPIC_API_KEY"
+key_header = "x-api-key"
+version = "2023-06-01"       # of the protocol, sent as `anthropic-version`
+cache_lives = ["5m", "1h"]
+limit_required = true        # a request that names no output limit is refused
+prices_dated = "2026-10-09"
+
+# The input tokens each model takes, as Anthropic's table of models gives them. A model reads the longest name here
+# that its own contains, so a dated release reads its family's row. One that reads none is sent as it is written.
+[models]
+claude-fable-5 = { context_window = 1_000_000 }
+claude-mythos-5 = { context_window = 1_000_000 }
+claude-opus-5 = { context_window = 1_000_000 }
+claude-sonnet-5 = { context_window = 1_000_000 }
+claude-haiku-5 = { context_window = 1_000_000 }
+claude-opus-4-8 = { context_window = 1_000_000 }
+claude-opus-4-7 = { context_window = 1_000_000 }
+claude-opus-4-6 = { context_window = 1_000_000 }
+claude-opus-4 = { context_window = 200_000 }
+claude-sonnet-4-6 = { context_window = 1_000_000 }
+claude-sonnet-4 = { context_window = 200_000 }
+claude-haiku-4 = { context_window = 200_000 }
+claude-3 = { context_window = 200_000 }
+
+# Dollars per million tokens, by the model the response names. Where the price depends on the length of the prompt
+# there is a row for each length, and the last has no `up_to`. A model that is not here has no known cost.
+[prices]
+claude-haiku-5-5 = [
+    { up_to = 100_000, input = 0.10, write_5m = 0.125, write_1h = 0.20, read = 0.01, output = 0.50 },
+    { input = 0.50, write_5m = 0.625, write_1h = 1.00, read = 0.05, output = 2.50 },
+]
+claude-haiku-4-5 = [{ input = 1.00, write_5m = 1.25, write_1h = 2.00, read = 0.10, output = 5.00 }]
+claude-sonnet-5-5 = [{ input = 2.00, write_5m = 2.50, write_1h = 4.00, read = 0.10, output = 10.00 }]
+claude-sonnet-5 = [{ input = 2.00, write_5m = 2.50, write_1h = 4.00, read = 0.20, output = 10.00 }]
+claude-opus-5-5 = [{ input = 4.00, write_5m = 5.00, write_1h = 8.00, read = 0.20, output = 20.00 }]
+claude-opus-5 = [{ input = 5.00, write_5m = 6.25, write_1h = 10.00, read = 0.50, output = 25.00 }]
+
+# How each reason for the end of an answer reads as a chat completion's.
+[stop_reasons]
+end_turn = "stop"
+stop_sequence = "stop"
+max_tokens = "length"
+model_context_window_exceeded = "length"
+server_timeout = "length"
+tool_use = "tool_calls"
+
+# The errors a stream names in words, as the HTTP status each has when it is the answer itself.
+[error_status]
+rate_limit_error = 429
+api_error = 500
+timeout_error = 504
+overloaded_error = 529
