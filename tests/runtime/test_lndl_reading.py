@@ -211,6 +211,7 @@ def test_an_argument_is_named_as_its_schema_names_it(written, name):
     [
         ('f("x"=1, x=2)', "keyword argument repeated: x"),
         ("f(class=1, class=2)", "keyword argument repeated: class"),
+        ("f(x=1, x=2)", "keyword argument repeated: x"),
         ('f(b"x"=1)', "expression cannot contain assignment"),
         (r'f("\x"=1)', "truncated"),
         ("f(class=)", "cannot read the call"),
@@ -908,3 +909,24 @@ def test_a_quoted_out_is_text():
 @pytest.mark.parametrize("call", ["f(class=1, __arg_0=2)", "f(__arg_0=2, class=1)"])
 def test_an_argument_named_like_the_readers_own_name_keeps_its_name(call):
     assert parse_call(call) == ("f", {"class": 1, "__arg_0": 2})
+
+
+@pytest.mark.parametrize("kind", ["lact", "lvar"])
+def test_a_tag_without_an_alias_is_named(kind):
+    p = parse(f'<{kind}>save(path="a")</{kind}>')
+    assert p.lacts == [] and p.lvars == []
+    assert p.problems == [f"<{kind}> has no alias, so it was read as prose: write <{kind} a1>"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["A <lact> asks for a call.", "Write `<lact>f()</lact>` for it.", "</lact> ends a <lact>"],
+)
+def test_a_word_about_the_tag_costs_nothing(text):
+    assert parse(text).problems == []
+
+
+def test_a_tag_without_an_alias_hides_no_call_after_it():
+    p = parse("<lact>f()</lact> <lact a>g()</lact>")
+    assert [(c.alias, c.name) for c in p.lacts] == [("a", "g")]
+    assert len(p.problems) == 1
