@@ -68,7 +68,7 @@ from .record import (
     parts_of,
     parts_text,
 )
-from .spec import Operable, Spec, field_keys, render_guidance, spec_name
+from .spec import Operable, Spec, field_keys, read_keys, render_guidance, spec_name
 
 __all__ = (
     "Role",
@@ -2061,10 +2061,7 @@ class Actor:
                 required = [n for n, f in spec.model_fields.items() if f.is_required()]
                 try:
                     if isinstance(value, dict):  # a pointed-at lvar is text; the field decides
-                        keys = field_keys(spec)
-                        out[key] = spec.model_validate(
-                            {k: _coerce(spec, _field_named(keys, k), v) for k, v in value.items()}
-                        )
+                        out[key] = _filled(spec, value)
                     elif len(spec.model_fields) == 1 or len(required) == 1:
                         out[key] = spec.model_validate(
                             _keyed(spec, {(required or list(spec.model_fields))[0]: value})
@@ -2079,19 +2076,13 @@ class Actor:
                 continue
             fields: dict[str, Any] = {}
             whole: list[Any] = []
-            keys: dict[str, list[str | int]] | None = (
-                None  # taken when a field's alias first needs it
-            )
             for alias in value:
                 if alias not in run.values and run.record.get(alias) is None:
                     raise lndl.LNDLError(f"OUT{{{key}: ...}}: {alias!r} was never declared")
                 fld = run.fields.get(alias)
                 resolved = run.resolve(alias)
-                if fld is not None and spec is None:
+                if fld is not None:
                     fields[fld] = resolved
-                elif fld is not None:
-                    keys = keys if keys is not None else field_keys(spec)
-                    fields[fld] = _coerce(spec, _field_named(keys, fld), resolved)
                 else:
                     whole.append(resolved)
             if spec is None:
@@ -2099,7 +2090,7 @@ class Actor:
                 continue
             try:
                 if fields:
-                    out[key] = spec.model_validate(fields)
+                    out[key] = _filled(spec, fields)
                 elif len(whole) == 1:
                     out[key] = _validate_whole(spec, whole[0])
                 elif len(whole) == len(spec.model_fields):
@@ -2888,13 +2879,33 @@ def _validate_whole(spec: Spec, value: Any) -> BaseModel:
                 f"OUT{{{name}: [the aliases]}}, or one alias holding a JSON object"
             )
         value = _keyed(spec, {fields[0]: _coerce(spec, fields[0], value)})
+    else:
+        value = _by_key(spec, value)
     return spec.model_validate(value)
 
 
-def _field_named(keys: dict[str, list[str | int]], key: str) -> str:
-    """The field a key the model wrote fills: the one whose key (`field_keys`) it is, else the field of
-    that name."""
-    return next((n for n, k in keys.items() if k == [key]), key)
+def _by_key(spec: Spec, fields: dict[Any, Any]) -> dict[Any, Any]:
+    """`fields`, as the model wrote their keys, under the keys the Spec reads (`read_keys`)."""
+    try:
+        keys = read_keys(spec, fields)
+    except ValueError as e:
+        raise lndl.LNDLError(f"{spec_name(spec)}: {e}") from None
+    return {keys[key]: value for key, value in fields.items()}
+
+
+def _filled(spec: Spec, fields: dict[Any, Any]) -> Any:
+    """The Spec filled from `fields`, as the model wrote their keys. A key fills the field whose key
+    (`field_keys`) it is, else the field of that name. Text under a key that fields are read from
+    inside of is read as a literal."""
+    keys = field_keys(spec)
+    named = {key[0]: name for name, key in keys.items() if len(key) == 1}
+    around = {key[0] for key in keys.values() if len(key) > 1} - named.keys()
+    return spec.model_validate(
+        {
+            k: _literal(v) if k in around else _coerce(spec, named.get(k, k), v)
+            for k, v in _by_key(spec, fields).items()
+        }
+    )
 
 
 def _coerce(spec: Spec, fld: str, value: Any) -> Any:
@@ -2913,6 +2924,13 @@ def _coerce(spec: Spec, fld: str, value: Any) -> Any:
             pass
         else:
             return value
+    return _literal(value)
+
+
+def _literal(value: Any) -> Any:
+    """Text that is a JSON or a Python literal as what it says, anything else as it is."""
+    if not isinstance(value, str):
+        return value
     for reader in (json.loads, ast.literal_eval):
         try:
             return reader(value)

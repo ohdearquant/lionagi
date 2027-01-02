@@ -219,6 +219,15 @@ def test_a_streamed_answer_is_the_whole_one_given_in_parts(served, case):
     assert "stream" not in str(sent[0].url)
 
 
+def test_an_answer_in_parts_is_asked_for_as_a_stream_whatever_extra_says(served):
+    backend, serve, sent = served
+    model = backend.make(retries=0, extra={"stream": False})
+    serve(stream(written(events(backend, backend.answer(TEXT, 40)))))
+    parts = []
+    assert ask(model, on_part=parts.append) == TEXT == joined(parts)
+    assert json.loads(sent[0].content)["stream"] is ("stream" in model._streamed)
+
+
 def test_every_way_the_bytes_are_cut_reads_the_same(served):
     backend, serve, _ = served
     whole = b"".join(written(events(backend, backend.answer(TEXT, 40))))

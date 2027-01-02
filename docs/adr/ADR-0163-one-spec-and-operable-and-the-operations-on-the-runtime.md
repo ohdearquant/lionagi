@@ -42,6 +42,8 @@ await branch.operate(
 # a Report, with .mood and .sure beside its own fields
 ```
 
+- The form may be a dict in place of a class. Its keys are the fields, each of any value, and what stands under a key tells the model what belongs there. The answer is
+  then one dict, with the keys of the program and what was asked for beside them.
 - The validators of an added class run on its fields.
 - A field that `response_format` has itself stays as it is there, and the settings (`model_config`) of the answer are its own. With plain inheritance, an added class
   that forbids unknown keys would make the whole answer refuse them.
@@ -157,15 +159,16 @@ through OpenRouter, on 2026-12-31:
 1.x matched the keys of a JSON answer to the fields by likeness (Jaro-Winkler, 0.85). Names that say the opposite are often more alike than a name and a misspelling of
 it: `is_valid` got the value of `is_invalid`, `min_price` that of `max_price`, and no threshold separates these from `reponse` and `response`.
 
-In an answer given as JSON, a key is a field's when the two differ in case and separators only, a separator being white space, an underscore or a hyphen. `minPrice`,
-`Min Price` and `min-price` are `min_price`.
+In an answer, given as JSON or in `OUT{}`, a key is a field's when the two differ in case and separators only, a separator being white space, an underscore or a hyphen.
+`minPrice`, `Min Price` and `min-price` are `min_price`. A field with an `alias` goes by its alias, and one that is read from inside a key, by an
+`AliasPath`, goes by that key. What is inside is not matched. Where the keys of two fields differ in no more than that, each has only its own.
 
 - An answer does not fit when it leaves out a required field, or when it holds a key that is no field's and is like a field it leaves out (0.85), such as `can_shp` beside
   a `can_ship` with a default. The model is told both names and asked again, so a misspelling costs a turn.
+- The same holds for two keys that are both one field's while neither is its name, such as `CAN_SHIP` and `canShip`. Beside the name itself, such a key is ignored.
+- It holds for a key that may be either of two fields', such as `UserId` for `user_id` and `userid`, unless the answer has both of them.
 - A key that is like no field left out is ignored. The keys inside a field's value are the business of its type.
-- Two kinds of class read their keys by themselves: one with `extra="allow"` keeps every key it has no field for, also one that is like a field, and one with a field that
-  has an `alias` takes that and no other spelling. So does the answer of an `operate` that has declared fields or a reason and no `response_format`.
-- In `OUT{}` a key is the name or the alias of a field as the class has it ([ADR-0151](ADR-0151-the-language.md)).
+- A class with `extra="allow"` keeps every key it has no field for, also one that is like a field.
 - `request_fields` of `communicate` is read by the same rule. That call is not repeated, so a key that fits no field is left out of what it returns.
 - A program that wants likeness asks for it: `similarity_threshold=` or `similarity_algo=` of `Branch.parse`, or the same in the `fuzzy_match_kwargs` of `communicate`.
   `operate` and `ReAct` have no such argument. Their text comes with `skip_validation=True`, which `ReAct` takes in `response_kwargs`, and can go to `parse`.
@@ -220,3 +223,10 @@ This comes from the maintainer's request of 2027-01-01 to remove the constraints
   program has used yet does not carry the names of 1.x. What is lost is an early word to a program that was not changed.
 - **Amendments 1 to 4 are in the decisions**: 1 in D6, 2 in D9 and D10, 3 with its D11 in D6, and 4 with its D12 in D4. Their text, and that of the first record, is in
   the [history of this file](https://github.com/ohdearquant/lionagi/commits/main/docs/adr/ADR-0163-one-spec-and-operable-and-the-operations-on-the-runtime.md).
+
+## Amendment 6 (2027-01-01): one rule for the keys, however the answer is written
+
+This answers a failure, which showed when the record was compared with the code. In D9 the rule was that of JSON alone. `OUT{}` and a class with an `alias` took a key as it was
+written, so `canShip` or `can_shp` left `can_ship` at its default and no one was told. In D2 a dict as the form lost its keys when a reason, calls or declared fields were asked
+for beside it. A key that may be either of two fields', and another writing of the key that a field is read from inside of, were lost in the same way. The price is a turn for a
+misspelled key in `OUT{}`, as in JSON.

@@ -230,6 +230,10 @@ class HTTPBackend:
             body = self.body(messages)
             if on_part is not None:
                 body = {**self._streamed, **body}
+                if (
+                    "stream" in self._streamed
+                ):  # whatever `extra` says: the parts are read off a stream
+                    body["stream"] = True
             if self.max_input_tokens is not None:
                 # off the loop: a long body takes a while to count, and the encoding's first use reads its file
                 counted, estimate = await asyncio.to_thread(
