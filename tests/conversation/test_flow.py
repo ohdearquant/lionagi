@@ -501,7 +501,7 @@ async def test_a_flow_the_store_does_not_take_raises(write, monkeypatch):
     assert await session.default_branch.chat("again") == "re: again"
 
 
-async def test_a_store_that_fails_as_a_flow_ends_does_not_hide_why_it_did(monkeypatch):
+async def test_a_store_that_fails_as_a_flow_ends_does_not_hide_why_it_did(monkeypatch, caplog):
     session, store = a_session()
 
     async def full(*args, **given):
@@ -511,6 +511,7 @@ async def test_a_store_that_fails_as_a_flow_ends_does_not_hide_why_it_did(monkey
     no_clone(monkeypatch, RuntimeError("stop"))
     with pytest.raises(RuntimeError, match="stop"):
         await session.flow(graph(**TWO))
+    assert "how flow " in caplog.text and "StoreError: the disk is full" in caplog.text
 
 
 # --- a stream --------------------------------------------------------------------------------------

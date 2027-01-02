@@ -1170,6 +1170,27 @@ def test_a_run_that_is_told_to_start_is_told_how_it_failed(at, raises, ending, t
     }
 
 
+@pytest.mark.parametrize(
+    ("kind", "logged"),
+    [("unavailable", ["call", "run"]), ("conflict", []), ("not_found", [])],
+)
+def test_an_end_the_store_does_not_take_is_logged_and_hides_no_error(caplog, kind, logged):
+    class Full(InMemoryRunStore):
+        async def call_close(self, *args, **how):
+            raise StoreError("the disk is full", kind)
+
+        async def close(self, run):
+            raise StoreError("the disk is full", kind)
+
+    def backend(messages):
+        raise RuntimeError("no route")
+
+    with pytest.raises(RuntimeError, match="no route"):
+        asyncio.run(Actor("a", store=Full()).run(Profile("p"), RunRequest(inputs=("go",)), backend))
+    assert [record.args[0].split()[0] for record in caplog.records] == logged
+    assert caplog.text.count("StoreError: the disk is full") == len(logged)
+
+
 def test_a_run_is_told_how_it_failed_when_a_command_raises_as_it_is_ended():
     actor = Actor("told", store=fresh_store())
 

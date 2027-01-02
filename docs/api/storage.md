@@ -75,7 +75,7 @@ makes among them, and of a Branch you give it that has no store of its own and h
 a Branch with a store of its own, in memory, until it joins a Session.
 
 When a run cannot be recorded, the operation fails rather than go on without a record, and a flow stops. The error is
-a `StoreError`.
+a `StoreError`. Where another error had ended it already you get that one, and the store's is logged as a warning.
 
 A store of your own has the methods of `lionagi.runtime.RunStore`, which `runs` is not one of, and raises `StoreError` for what it cannot keep. It
 also limits how long it waits, and raises that error when the time has passed: a run that is cancelled ends only once

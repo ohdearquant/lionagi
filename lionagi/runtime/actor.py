@@ -33,7 +33,7 @@ from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 from lionagi.ln.fuzzy._string_similarity import levenshtein_distance
 
 from . import lndl
-from ._waits import finished, seen_through
+from ._waits import finished, loss_logged, seen_through
 from .bus import Bus
 from .lndl import (
     LIMIT,
@@ -1510,14 +1510,13 @@ class Actor:
         )
 
     async def _close_broken(self, run: Run, error: BaseException, call: str | None) -> None:
-        """The open call and the run close as what they are (C2, C5). A store that fails here does not hide
-        what ended the run, and one that refuses the call, which a cancel met as it was closed, still closes
-        the run."""
+        """The open call and the run close as what they are. A store that fails here does not hide what ended
+        the run, and one that refuses the call, which a cancel met as it was closed, still closes the run."""
         if call is not None:
             why = f"{type(error).__name__}: {error}"
-            with contextlib.suppress(Exception):
+            with loss_logged(f"call {call}"):
                 await self.store.call_close(run, call, status="failed", error=why)
-        with contextlib.suppress(Exception):
+        with loss_logged(f"run {run.id}"):
             await self.store.close(run)
 
     async def _completed(self, run: Run) -> None:

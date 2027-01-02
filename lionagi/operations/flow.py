@@ -14,7 +14,7 @@ import logging
 import time
 from collections import defaultdict, deque
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Iterable, Mapping
-from contextlib import AbstractAsyncContextManager, asynccontextmanager, nullcontext, suppress
+from contextlib import AbstractAsyncContextManager, asynccontextmanager, nullcontext
 from graphlib import CycleError, TopologicalSorter
 from inspect import isawaitable
 from typing import TYPE_CHECKING, Any
@@ -31,7 +31,7 @@ from lionagi.ln.concurrency import CapacityLimiter, Lock
 from lionagi.protocols.flow_requests import EscalationRequest, SpawnRequest
 from lionagi.protocols.generic.event import EventStatus
 from lionagi.protocols.messages import System
-from lionagi.runtime._waits import finished, seen_through
+from lionagi.runtime._waits import finished, loss_logged, seen_through
 from lionagi.runtime.actor import ending_of, error_text
 
 from .act import unrecorded_in
@@ -269,7 +269,7 @@ class Flow:
             await finished(store.close_flow(flow, "success", self._outline()))
 
     async def _closed_with(self, error: BaseException, store: RunStore, flow: str) -> None:
-        with suppress(Exception):  # the error that ended the flow is the one its caller hears
+        with loss_logged(f"flow {flow}"):
             await store.close_flow(flow, ending_of(error), self._outline(), error=error_text(error))
 
     @asynccontextmanager
