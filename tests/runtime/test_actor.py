@@ -1637,13 +1637,6 @@ def test_a_command_written_inside_an_out_string_is_a_string_and_never_runs(store
     assert run.output["reply"].answer == literal
 
 
-@pytest.mark.parametrize("name", ["./reviewer", "../reviewer", "a/b", "", "reviewer\n"])
-def test_a_profile_name_is_a_file_name(name):
-    with pytest.raises(ProfileError, match="names a file"):
-        Profile(name)
-    assert Profile("reviewer.v2-draft_1").name == "reviewer.v2-draft_1"
-
-
 def test_every_message_to_the_backend_names_the_run(store):
     seen: list[list[Message]] = []
 

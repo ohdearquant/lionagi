@@ -607,11 +607,9 @@ class Branch(Element):
     async def _registered(
         self, name: str, call: Callable[..., Awaitable[Any]], /, *args: Any, **kwargs: Any
     ) -> Any:
-        from ._operation import named_operation
+        from ._operation import operation
 
-        return await named_operation(
-            self, name, kwargs or args or None, lambda: call(*args, **kwargs)
-        )
+        return await operation(self, name, kwargs or args or None, lambda: call(*args, **kwargs))
 
     async def chat_and_record(
         self, instruction: Instruction | JsonValue = None, **kwargs: Any

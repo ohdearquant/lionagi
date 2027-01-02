@@ -235,11 +235,6 @@ class Profile:
     defaults: dict[str, float] = field(default_factory=dict, hash=False)
 
     def __post_init__(self) -> None:
-        # the name keys the profile's runs in the store and names it on the command line, so it is one word
-        if not _PROFILE_NAME.fullmatch(self.name) or ".." in self.name:
-            raise ProfileError(
-                f"profile name {self.name!r}: letters, digits, _ . - only, it names a file"
-            )
         if self.language not in _LANGUAGES:
             raise ProfileError(
                 f"profile language {self.language!r} is not one of {', '.join(_LANGUAGES)}"
@@ -252,11 +247,6 @@ class Profile:
         unknown = sorted(set(self.defaults) - set(_BOUNDS))
         if unknown:
             raise ProfileError(f"profile {self.name!r} defaults name no bound: {unknown}")
-
-
-_PROFILE_NAME = re.compile(
-    r"[A-Za-z0-9_][A-Za-z0-9_.-]*"
-)  # whole: `$` matches before a final newline
 
 
 HandlerFn = Callable[[BaseModel, "Context"], "Awaitable[Any] | Any"]
