@@ -29,8 +29,9 @@ def project_at(folder):
     profile(folder, "none")
     profile(folder, "plan", 'OUT{items: ["x", "y"]}')
     profile(folder, "work", "OUT{r: 1}", "OUT{r: 2}")
+    # One item at a time: both take the next answer of one script.
     (folder / ".lionagi/flows.toml").write_text(
-        "[flow.f]\n[[flow.f.step]]\nname = 'plan'\nprofile = 'plan'\nsay = 'plan {topic}'\n"
+        "[flow.f]\nparallel = 1\n[[flow.f.step]]\nname = 'plan'\nprofile = 'plan'\nsay = 'plan {topic}'\n"
         "[[flow.f.step]]\nname = 'work'\nprofile = 'work'\neach = 'plan.output.items'\nsay = 'do {item}'\n"
     )
     return folder
