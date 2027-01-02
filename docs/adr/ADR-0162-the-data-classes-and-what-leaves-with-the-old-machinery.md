@@ -181,7 +181,8 @@ replaces the record of 2026-12-27 and its six amendments.
 
 ## Amendment 2 (2027-01-02): the package `lionagi.protocols` leaves
 
-This comes from the maintainer's request of 2027-01-02 that the package go and that its old import paths not be kept. Where each class goes is the project's own choice.
+On 2027-01-02 the maintainer asked whether the package is still needed, and said that its old import paths need not be kept. That it leaves, and where each class goes, is the
+project's own choice.
 
 - **Changed in D2**: the classes that stay are in `lionagi/conversation`, the one part that makes and reads them, and the two requests of a flow are beside `Operation`. 24 files
   became six and two additions to files that were there. The classes a program is handed most are imported from `lionagi`.

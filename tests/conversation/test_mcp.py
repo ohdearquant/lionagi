@@ -417,9 +417,15 @@ def test_a_server_at_an_address_is_sent_its_headers():
     assert (client._headers, client.timeout) == ({"X-Key": "a.made.up.key"}, 5.0)
 
 
-@pytest.mark.parametrize("url", ["http://localhost:3000/mcp", "http://10.0.0.7:3000/mcp"])
-def test_a_server_may_be_at_an_http_address_where_addresses_are_allowed(url):
-    assert str(_mcp._connection("near", {"url": url}, TRUSTED)()._url) == url
+@pytest.mark.parametrize("host", ["localhost", "10.0.0.7"])
+def test_a_server_may_be_at_an_http_address_where_addresses_are_allowed(host):
+    url = f"http://{host}:3000/mcp"
+    allowed = TRUSTED
+    if host != "localhost":  # another machine: the program says that plain http reaches it
+        with pytest.raises(ValueError, match=f"add 'http://{host}' to url_allowlist"):
+            _mcp._connection("near", {"url": url}, TRUSTED)
+        allowed = MCPSecurityConfig(allow_urls=True, url_allowlist=frozenset({f"http://{host}"}))
+    assert str(_mcp._connection("near", {"url": url}, allowed)()._url) == url
     with pytest.raises(PermissionError, match="allow_urls=False"):
         _mcp._connection("near", {"url": url}, MCPSecurityConfig())
     elsewhere = MCPSecurityConfig(allow_urls=True, url_allowlist=frozenset({"mcp.example"}))
