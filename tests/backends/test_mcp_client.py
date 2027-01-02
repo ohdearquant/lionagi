@@ -1,4 +1,4 @@
-"""An MCP server's tools as the runtime's handlers (lionagi ADR-0157 D9, ADR-0112).
+"""An MCP server's tools as the runtime's handlers (lionagi ADR-0157 D12, ADR-0112).
 
 Each case starts the fake server beside this file as a child process and speaks MCP to it over its
 standard streams, as the client does with any server; the server writes each message it receives to

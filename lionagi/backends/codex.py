@@ -154,7 +154,7 @@ DISABLED = (  # codex features that let the model act; `codex features list` nam
 # run's handlers: as a chat it listed no tool and could run none (lion1 ADR-0009 A2, S19); acting, it
 # had the turn's tools and the CLI's three resource tools, which reached only the turn's server and
 # were declined there. 0.177.1 was measured by use on 2026-12-22 (`scripts/measure_cli_release.py`,
-# lionagi ADR-0157 Amendments 4 and 7): its own tools took effect in the control and none did here.
+# lionagi ADR-0157 D11): its own tools took effect in the control and none did here.
 # On any other release the claim is unmeasured and the backend refuses
 MEASURED: tuple[str, ...] = ("0.177.1",)
 # what a chat needs of the CLI's catalogue entry for a model: its name, its window, how it reasons,

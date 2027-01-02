@@ -1,4 +1,4 @@
-"""The tools of an MCP server as the runtime's handlers (lionagi ADR-0157 D9, ADR-0112).
+"""The tools of an MCP server as the runtime's handlers (lionagi ADR-0157 D12, ADR-0112).
 
 A server is started as a child process and spoken to over its standard streams, one JSON-RPC message
 a line (MCP's stdio transport); `mcp_http` speaks to one at an address. Each tool it advertises

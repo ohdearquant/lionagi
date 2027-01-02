@@ -340,7 +340,7 @@ def _compatible(url: str, variable: str | None, **settings: Any) -> Callable[...
     return partial(ChatCompletions, url=url, routing=False, credentials=credentials, **settings)
 
 
-# the backends offered (ADR-0157 D7, D9): Anthropic's Messages endpoint, OpenAI's Responses endpoint,
+# the backends offered (ADR-0157 D9): Anthropic's Messages endpoint, OpenAI's Responses endpoint,
 # Google's Gemini endpoint, and one chat-completions server per other provider, at the endpoint and key
 # variable lionagi 1.x used for it
 CATALOG = Catalog(

@@ -1,4 +1,4 @@
-"""An MCP server at an address (lionagi ADR-0157 Amendment 8).
+"""An MCP server at an address (lionagi ADR-0157 D12).
 
 Each case talks to a small HTTP server in the same process. It listens on a local socket the client's
 connections are pointed at, so nothing here needs a port; the last case takes a loopback port, and is

@@ -1,4 +1,4 @@
-"""The coding tools over a tree (lionagi ADR-0157 D9 and Amendment 3): a file whole or by line
+"""The coding tools over a tree (lionagi ADR-0157 D13): a file whole or by line
 number, a directory's names, a search, and an edit that lands only where its text occurs once.
 
 They work through a `Tree`. `LocalTree` is a directory on this machine, so an edit is a write there;

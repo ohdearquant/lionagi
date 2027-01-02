@@ -1,4 +1,4 @@
-"""The web, read-only (lionagi ADR-0157 D9 and Amendment 3): `web_search` returns titles, links and snippets from one search provider and
+"""The web, read-only (lionagi ADR-0157 D13): `web_search` returns titles, links and snippets from one search provider and
 `web_fetch` reads one page as text. Everything either returns is text written by strangers: it enters
 the record as a command's result, never as instructions.
 

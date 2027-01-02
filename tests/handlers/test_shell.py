@@ -1,4 +1,4 @@
-"""`bash` (lionagi ADR-0157 D9 and Amendment 3): one line under pipefail from the tree's root, its
+"""`bash` (lionagi ADR-0157 D13): one line under pipefail from the tree's root, its
 result returned with each stream bounded, the child given the kept environment names only, and the
 line's process group ended when it ends, when its deadline passes, or when the call is cancelled."""
 

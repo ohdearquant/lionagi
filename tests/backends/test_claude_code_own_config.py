@@ -1,4 +1,4 @@
-"""The configuration directory a backend given a login's token starts Claude Code in (ADR-0157 Amendment 12).
+"""The configuration directory a backend given a login's token starts Claude Code in (ADR-0157 D10).
 The program is a stand-in that does with an account what Claude Code does: it puts the address its
 configuration names in front of every prompt, keeps its sessions there, and writes down its requests when
 told to."""

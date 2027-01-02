@@ -10,7 +10,7 @@
 
 **What was there.** P2 names three readings of one signature: the schema a model is given, the check of a call's argument names, and
 what the function takes. In 2.0 a fourth one decides. A Branch validates each call against the handler of the function (ADR-0157
-Amendment 3, ADR-0159 D4), whose spec has a field for each parameter. The schema was still made apart from it, by 200 lines that read
+D13, ADR-0159 D4), whose spec has a field for each parameter. The schema was still made apart from it, by 200 lines that read
 annotations by their spelling. It said of every parameter that it is required, of an `int` that it is a `number`, of a class only its
 name, and of a default nothing. A model that followed it had to make up a value for a parameter it could have left out.
 
