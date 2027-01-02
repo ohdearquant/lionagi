@@ -170,6 +170,30 @@ async def test_a_request_that_gives_no_new_operation_is_dropped_with_the_reason(
     assert dropped == {"assignee": "ghost", "emitter_id": ran.op.id, **told}
 
 
+async def test_requests_are_found_in_their_order_however_deep_a_result_holds_them():
+    """A result may hold itself."""
+    one, two, three = (SpawnRequest(instruction=word) for word in ("one", "two", "three"))
+    deep = one
+    for _ in range(2000):
+        deep = {"field": [deep]}
+    held = [deep, EscalationRequest(reason="why", urgency="fyi"), (two,)]
+    held += [held, {"last": three}]
+    session, asked = Ran().session, []
+
+    @session.operation()
+    async def holds(**_):
+        return held
+
+    def made(request, by):
+        asked.append(request.instruction)
+        return Operation(operation="works", depends_on=())
+
+    result = await session.flow([Operation(operation="holds")], reactive=True, node_builder=made)
+
+    assert asked == ["one", "two", "three"] and result["dropped_spawns"] == []
+    assert len(session.bus.events("flow.operation.escalated")) == 1
+
+
 async def test_a_request_that_is_given_twice_is_taken_once():
     request = SpawnRequest(instruction="more", independent=True)
     ran = Ran(request, request)
