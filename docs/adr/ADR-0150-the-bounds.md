@@ -230,7 +230,7 @@ refuse, and the caller receives the value it judged.
   pending command, held by the turn's wait or left out by `OUT{}`, is refused if its handler has not
   started. Behind a synchronous grant that held the loop past the deadline, it would otherwise find
   room at the C2 re-read. A running handler is not reached: the turn's wait or the run's end settles
-  it. A program's commands also answer to their walk's limits (ADR-0155/S15).
+  it. A program's commands also answer to their walk's limits (ADR-0155/D5).
   `test_a_command_queued_behind_a_held_grant_in_a_tag_turn_never_enters_its_handler` and
   `test_a_command_an_out_turn_leaves_out_of_its_wait_is_refused_after_a_late_grant` pin it.
 - **S6**: S5's refusal is checked beside the C2 re-read, after the command's arguments are evaluated
