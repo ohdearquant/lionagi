@@ -65,7 +65,8 @@ The model providers, the command-line agents, MCP, and the tools for files, the 
 A key comes from a credential provider, and by default that reads the environment. The budget of an account, and how many command-line agents may run, are
 the host's to limit.
 
-The `li` command, the server, the scheduler, the state database and Studio are in 1.x and are no part of 2.0.
+The `li` command, the server, the scheduler, the state database and Studio are in 1.x and are no part of 2.0. A command line and an MCP server of 2.0 are packages
+beside the library ([ADR-0167](ADR-0167-the-command-line-and-the-mcp-server-are-packages-of-their-own.md)).
 
 ### D7: 1.x has its own branch
 
@@ -102,7 +103,7 @@ The deadline of a turn is an `asyncio.Timeout`, which Python has since 3.11.
 
 - An actor moves from one provider to another, or to a local model, by changing its model.
 - A run is kept without any service: in memory, or in a file.
-- A user of the command line, the scheduler or Studio stays on 1.x.
+- A user of `li`, the scheduler or Studio stays on 1.x.
 - Two lines are kept for a time.
 
 ## Alternatives considered

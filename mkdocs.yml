@@ -177,6 +177,8 @@ nav:
       - Flows: api/flow.md
       - Stores: api/storage.md
       - Hooks: reference/agent-hooks.md
+      - Command line: api/cli.md
+      - MCP server: api/mcp.md
       - Testing: api/testing.md
       - Troubleshooting: reference/troubleshooting.md
 

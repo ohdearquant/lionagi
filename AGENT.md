@@ -34,6 +34,8 @@ CI tests Python 3.11-3.14 on PRs into `main` and on `main`/`develop` pushes; oth
 - `lionagi/handlers/` — the tools that ship with lionagi: files, search, shell, web
 - `lionagi/operations/` — what a Branch can be asked to do, one file each: run, communicate, operate, parse, ReAct, act; the builder and `flow`
 - `lionagi/protocols/` — core types: messages, generic, action
+- `lionagi/project.py` — a directory with profiles, flows and the store of what ran; what the two apps are built on
+- `apps/cli/`, `apps/mcp/` — the packages `lionagi-cli` (`lion`) and `lionagi-mcp`, released with lionagi under its version; tests in `tests/apps/`
 - `lionagi/plugins/` — discovery and trust of plugins
 - `lionagi/ln/` — concurrency utils (alcall), fuzzy JSON, sentinels
 - `lionagi/testing/` — scripted models for tests without a provider
@@ -43,7 +45,7 @@ CI tests Python 3.11-3.14 on PRs into `main` and on `main`/`develop` pushes; oth
 
 ## Architecture Invariants
 
-- No part of lionagi imports another in a circle, and only `conversation`, `operations` and `testing` import `conversation` or `operations` when they are loaded. `tests/test_imports.py` holds both.
+- No part of lionagi imports another in a circle, and only `conversation`, `operations`, `project` and `testing` import `conversation` or `operations` when they are loaded. `tests/test_imports.py` holds both.
 - `import lionagi` loads names on first use; `tests/test_imports.py` pins what it may load.
 - `Session.flow()`: multiple ops with the same `branch=` reference reuse the Branch without cloning.
 

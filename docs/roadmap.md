@@ -8,7 +8,7 @@
 | Now | the default | in development, no release yet |
 | From 2.0.0, planned for March 2027 | `pip install "lionagi<2"` | the default, `pip install lionagi` |
 
-**2.x** is the core library on the `lionagi.runtime` package, developed on `main`. New features go here. A name
+**2.x** is the core library on the `lionagi.runtime` package, developed on `main`, with the packages `lionagi-cli` and `lionagi-mcp` beside it. New features go here. A name
 or an argument may still change before 2.0.0.
 [ADR-0147](adr/ADR-0147-lionagi-2-on-the-lion1-kernel.md) records why.
 

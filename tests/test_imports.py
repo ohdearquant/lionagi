@@ -74,7 +74,7 @@ def test_no_part_imports_in_a_circle_or_upward():
         loaded = _loaded(path.read_text(), ".".join(("lionagi", *inner[:-1])))
         parts.setdefault(inner[0], set()).update(loaded - {inner[0]})
     list(graphlib.TopologicalSorter(parts).static_order())  # a circle is an error that names it
-    upper = {"conversation", "operations"}
+    upper = {"conversation", "operations", "project"}
     assert {part for part, loaded in parts.items() if loaded & upper} <= {
         *upper,
         "testing",
