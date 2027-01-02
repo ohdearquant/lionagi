@@ -84,7 +84,14 @@ class OpenAIResponses(ChatCompletions):
     ) -> dict:
         stream = None if say is None else _Events(say)
         return await _post(
-            payload, key, self.timeout, self.url, False, read=_completion, stream=stream
+            payload,
+            key,
+            self.timeout,
+            self.url,
+            False,
+            read=_completion,
+            stream=stream,
+            given=self._given(),
         )
 
     def _broken(self, finish: str | None, message: dict) -> bool:

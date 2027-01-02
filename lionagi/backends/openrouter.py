@@ -32,6 +32,7 @@ from lionagi.runtime.record import Image
 
 from . import _transport
 from ._call import BackendError, HTTPBackend, Said, _n, _table, _told_of
+from ._headers import merged
 from ._transport import _endpoint, _extra, _retry_after, _Stream
 from .credentials import CredentialProvider, Environment, Key
 
@@ -156,7 +157,15 @@ class ChatCompletions(HTTPBackend):
         """One request: its answer as a chat completion. A backend for another protocol sends its own
         request here and has the answer read into this shape."""
         stream = None if say is None else _Chunks(say)
-        return await _post(payload, key, self.timeout, self.url, self.routing, stream=stream)
+        return await _post(
+            payload,
+            key,
+            self.timeout,
+            self.url,
+            self.routing,
+            stream=stream,
+            given=self._given(),
+        )
 
     def _spend(self, data: dict) -> dict:
         return _figures(data.get("usage"))
@@ -369,6 +378,7 @@ async def _post(
     header: str | None = None,
     read: Callable[[object], dict | None] | None = None,
     stream: _Stream | None = None,
+    given: dict[str, str] | None = None,
 ) -> dict:
     """One request. An answer in a shape `__call__` cannot read is a failed attempt. With no key, no
     Authorization header is sent. `header` names the header the key rides alone, where it is not
@@ -380,15 +390,17 @@ async def _post(
         headers[header] = key
     elif key:
         headers["Authorization"] = f"Bearer {key}"
-    if attribution:
-        headers["HTTP-Referer"] = "https://github.com/ohdearquant/lionagi"
-        headers["X-Title"] = "lionagi"
+    if attribution:  # unless the program gives its own
+        own = {"HTTP-Referer": "https://github.com/ohdearquant/lionagi", "X-Title": "lionagi"}
+        headers = {**merged(own, given or {}), **headers}
 
     def completion(data: object) -> dict | None:
         data = data if read is None else read(data)
         return data if _readable(data) else None
 
-    answer = await _transport._post(url, headers, payload, key, timeout, completion, stream=stream)
+    answer = await _transport._post(
+        url, headers, payload, key, timeout, completion, stream=stream, given=given
+    )
     if answer.data is None:
         raise OpenRouterError(
             answer.error, retry_after=_retry_after(answer.headers), status=answer.status

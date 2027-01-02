@@ -19,6 +19,7 @@ from typing import Any, Self
 
 import httpx
 
+from lionagi.backends._headers import WRITTEN, checked, sendable
 from lionagi.backends._transport import _endpoint, _loopback
 from lionagi.backends.mcp_client import _GRACE, _LIMIT, MCPConnection, MCPError
 from lionagi.ln import _http
@@ -26,12 +27,8 @@ from lionagi.ln import _http
 __all__ = ("MCPHTTPClient",)
 
 _ERROR = 2048  # how much of a refusal's body is read to say why
-_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")  # a header's name (RFC 9110)
 # the headers this client writes itself, or that the connection does
-_OURS = frozenset({
-    "accept", "accept-encoding", "connection", "content-length", "content-type", "host",
-    "mcp-protocol-version", "mcp-session-id", "transfer-encoding",
-})  # fmt: skip
+_OURS = WRITTEN | {"accept", "mcp-protocol-version", "mcp-session-id"}
 _DIGITS = (
     string.ascii_uppercase + string.ascii_lowercase + string.digits + "+/"
 )  # base64's, in order
@@ -91,18 +88,10 @@ class MCPHTTPClient(MCPConnection):
             _endpoint(str(self._url))  # as it will be connected to, should the two readings differ
         except (httpx.InvalidURL, ValueError):
             raise ValueError(f"server {name!r}: url is not an address") from None
-        self._headers = dict(headers or {})
-        for header, value in self._headers.items():
-            if not isinstance(header, str) or not _NAME.fullmatch(header):
-                raise ValueError(f"server {name!r}: a header's name is not one HTTP takes")
-            if header.lower() in _OURS:
-                raise ValueError(f"server {name!r}: the client writes the header {header!r} itself")
-            if not (isinstance(value, str) and _sendable(value)):
-                # the value is not shown: it may be a credential
-                raise ValueError(
-                    f"server {name!r}: the value of header {header!r} is not printable ASCII "
-                    "with no space at either end"
-                )
+        try:
+            self._headers = checked(dict(headers or {}), _OURS)
+        except ValueError as e:
+            raise ValueError(f"server {name!r}: {e}") from None
         # what no error shows, and the most characters one of them takes
         self._hidden, self._coded, self._longest = _shown(self._headers.values())
         self._http: httpx.AsyncClient | None = None
@@ -195,7 +184,7 @@ class MCPHTTPClient(MCPConnection):
         async with self._post(message) as response:
             if method == "initialize":
                 session = response.headers.get("mcp-session-id")
-                if session is not None and not (_sendable(session) and len(session) <= 4096):
+                if session is not None and not (sendable(session) and len(session) <= 4096):
                     raise MCPError(f"server {self.name!r} named a session that cannot be sent back")
                 self._session = session
             kind = response.headers.get("content-type", "").partition(";")[0].strip().lower()
@@ -415,8 +404,3 @@ def _spelled(char: str) -> str:
     code = f"(?i:{ord(char):02x})"
     other = {" ": r"|\+", "/": r"|\\/", "-": "|_"}.get(char, "")
     return rf"(?:%{code}|\\u00{code}{other}|{re.escape(char)})"
-
-
-def _sendable(value: str) -> bool:
-    """Whether a header may hold `value`: printable ASCII, with no space at either end."""
-    return bool(value) and value.isascii() and value.isprintable() and value == value.strip()

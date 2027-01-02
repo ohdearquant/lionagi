@@ -15,7 +15,7 @@ import json
 import math
 import re
 import urllib.parse
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Mapping
 from contextlib import aclosing
 from dataclasses import dataclass
 
@@ -24,6 +24,8 @@ import httpx
 from lionagi.ln import _http
 from lionagi.ln._tokens import count_tokens
 from lionagi.runtime.record import IMAGE_TOKENS
+
+from ._headers import merged, secrets, small, without
 
 # what a header value takes: one line of printable ASCII, no space, and a length no key form approaches;
 # at least the eight characters `_redact` matches by, so a shorter value cannot turn ordinary text into
@@ -106,6 +108,7 @@ async def _post(
     read: Callable[[object], dict | None],
     heard: Callable[[dict[str, str]], None] | None = None,
     stream: _Stream | None = None,
+    given: Mapping[str, str] | None = None,
 ) -> _Answer:
     """One request, sent and answered within `timeout` as a whole. `read` gives the parsed body in the
     shape its backend reads, or None for one it cannot. Everything the provider sent back, the body, the
@@ -113,15 +116,20 @@ async def _post(
     it says so (`key_redacted`). `heard` takes the headers as soon as they are read, so a call cancelled
     while the body is still coming names its response. An error is returned and not raised, so none
     carries the exception it came from, whose text the provider wrote. `stream` reads an
-    answer that comes as an event stream; one that comes whole all the same is read as without it."""
+    answer that comes as an event stream; one that comes whole all the same is read as without it. `given`
+    are the program's own headers, sent where `headers` has none of the name; their values are taken out of
+    the errors and of the response's headers, and not out of an answer, whose words they may be."""
+    given = given or {}
     windows = _windows(key) if key else {}
+    theirs = _hidden(given, key, windows)
     # a header's name is case-insensitive and kept lowered, so it is matched in any case in one pass:
     # a hop may hand the key in it case-folded, and lowering only after redacting would let it through
     folded = {w: frozenset(f.lower() for f in fs) for w, fs in windows.items()}
 
     def red(text: str) -> str:
         # with no key sent there is nothing of it to find; an empty key would match everywhere
-        return _redact(text, key, windows) if key else text
+        # the key goes first: a header's value may be a run of its characters, and would break it up
+        return without(_redact(text, key, windows) if key else text, theirs)
 
     def unreadable(raw: str) -> _Answer:
         # an answer nothing can read: transient like a cut body, and the billed attempts before it stay
@@ -136,7 +144,7 @@ async def _post(
     try:
         async with (
             asyncio.timeout(timeout),
-            client.stream("POST", url, content=payload, headers=headers) as response,
+            client.stream("POST", url, content=payload, headers=merged(given, headers)) as response,
         ):
             # the status and headers first: a refusal whose body is cut mid-read is still that refusal,
             # and an answer's cut body still names its response
@@ -246,6 +254,21 @@ def _redact(text: str, key: str, windows: dict[int, frozenset[str]] | None = Non
         out += [text[at:start], "[key]"]
         at = end
     return "".join(out) + text[at:]
+
+
+def _hidden(
+    given: Mapping[str, str], key: str | None, windows: dict[int, frozenset[str]] | None = None
+) -> frozenset[str]:
+    """How what `secrets` finds in these headers would stand in a text the key was taken out of, for
+    `without`: each whole, in the forms a key is looked for in (`_forms`), and one that holds the key as
+    `_redact` leaves it. No run of its characters is looked for: it is often an ordinary word."""
+    found: set[str] = set()
+    for word in secrets(given.values()):
+        forms = {f for fs in _forms(word).values() for f in fs if len(f) >= 8}
+        if key and _redact(word, key, windows) != word:
+            forms |= {_redact(f, key, windows) for f in forms} - {"[key]"}
+        found |= forms
+    return frozenset(map(small, found))
 
 
 def _spans(text: str, windows: dict[int, frozenset[str]]) -> list[list[int]]:

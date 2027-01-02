@@ -12,7 +12,7 @@ import time
 from asyncio import CancelledError  # by name: tests stand in for the module's `asyncio`
 from asyncio import timeout as _bounded
 from collections.abc import Callable
-from dataclasses import KW_ONLY, dataclass, field
+from dataclasses import KW_ONLY, dataclass, field, replace
 from typing import Any, ClassVar
 
 from pydantic import BaseModel
@@ -21,6 +21,7 @@ from lionagi.runtime.actor import Message, Reply
 from lionagi.runtime.parts import AnswerPart, Parts
 from lionagi.runtime.spec import Spec, spec_name
 
+from ._headers import WRITTEN, checked, through, without
 from ._transport import (
     _KEY,
     _KEY_FORM,
@@ -29,6 +30,7 @@ from ._transport import (
     _deadline,
     _endpoint,
     _extra,
+    _hidden,
     _input_estimate,
     _over_ceiling,
     _passed,
@@ -106,6 +108,8 @@ class HTTPBackend:
     # the fields that ask for an answer as it is written
     _streamed: ClassVar[dict] = {"stream": True}
     _path: ClassVar[str] = ""  # what `url` has after the address of the server
+    _key_header: ClassVar[str] = "Authorization"  # the one the key rides
+    _written: ClassVar[frozenset[str]] = WRITTEN  # the names of those the backend writes itself
 
     model: str
     _: KW_ONLY
@@ -135,6 +139,9 @@ class HTTPBackend:
     # request fields the backend has no setting for, sent as written, e.g. {"top_p": 0.9}; one it writes
     # itself is refused (lionagi ADR-0158 D6)
     extra: dict | None = None
+    # headers that go with every request, such as one a gateway asks for; one the backend writes itself is
+    # refused, and no error shows a value (lionagi ADR-0158 D6)
+    headers: dict[str, str] | None = field(default=None, repr=False)
     # the input the model accepts, in tokens (lionagi ADR-0130): a request estimated over it is refused
     # before it is sent, with nothing counted. None checks nothing
     max_input_tokens: int | None = None
@@ -154,6 +161,7 @@ class HTTPBackend:
         _ceiling(self.max_input_tokens)
         _deadline(self.deadline)
         _retries(self.retries)
+        self.headers = self._given() or None  # a copy, which the caller's table does not change
         self.tools = tuple(self.tools)
         self._offered, self._names = _offer(self.tools)
         self._check_protocol()
@@ -217,6 +225,14 @@ class HTTPBackend:
     def _told(self, headers: dict) -> dict:
         """What the envelope keeps of the last response's headers."""
         return {}
+
+    def _given(self) -> dict[str, str]:
+        given = checked({} if self.headers is None else self.headers, self._written)
+        if self.credentials is not None and self._key_header.lower() in map(str.lower, given):
+            raise ValueError(
+                f"the key is sent in the header {self._key_header!r}: give the key, or the header and no key"
+            )
+        return given
 
     def _strays(self) -> bool:
         """Whether the key the backend reads when it is given none would go to another address. It is for the
@@ -288,6 +304,8 @@ class HTTPBackend:
                     )
             key, account = await self._asked()
             payload = json.dumps(body).encode()
+            # what is taken out of all that is told of an answer, and not out of the answer
+            hidden = _hidden(self._given(), key)
         except CancelledError:
             # cancelled while the provider was asked: nothing was sent, and the envelope says so
             self._bill_failure([], _why(limit, self.deadline), 0, t0)
@@ -316,7 +334,7 @@ class HTTPBackend:
             headers = got
 
         def paid(got: dict) -> None:
-            spent.append(self._spend(got))
+            spent.append(through(self._spend(got), hidden))
 
         def failed(error: str, attempts: int, message: Any = None) -> None:
             self._bill_failure(spent, error, attempts, t0, headers, account, message)
@@ -355,7 +373,7 @@ class HTTPBackend:
                         if isinstance(data["error"], dict)
                         else {"message": data["error"]}
                     )
-                    error = _told_of(err)
+                    error = without(_told_of(err), hidden)
                     if attempt < self.retries and _transient(f"HTTP {err.get('code')}"):
                         await asyncio.sleep(2.0 * 2**attempt)
                         continue
@@ -363,6 +381,8 @@ class HTTPBackend:
                     code = str(err.get("code"))  # a number, or its digits as a text
                     raise self._error(error, status=int(code) if code.isdecimal() else None)
                 said = self._said(data)
+                if said.fault:
+                    said = replace(said, fault=without(said.fault, hidden))
                 if said.fault and not said.again:
                     failed(said.fault, attempt + 1, said.message)
                     raise self._error(said.fault, declined=said.declined)
@@ -396,13 +416,13 @@ class HTTPBackend:
                     continue
                 came = "no whole" if text.strip() else "empty"
                 why = said.fault or f"finish_reason={said.finish}"
-                error = f"{came} answer after {attempt + 1} attempts, {why}"
+                error = f"{came} answer after {attempt + 1} attempts, {without(why, hidden)}"
                 failed(error, attempt + 1, said.message)
                 raise self._error(error)
             envelope = {
-                **said.kept,
-                "finish_reason": said.finish,
-                "native_finish_reason": said.native_finish,
+                **through(said.kept, hidden),
+                "finish_reason": through(said.finish, hidden),
+                "native_finish_reason": through(said.native_finish, hidden),
                 "attempts": attempt + 1,
                 "duration_api_ms": int((time.monotonic() - t0) * 1000),  # retries and backoff too
                 **self._bill(spent, spent[-1]),

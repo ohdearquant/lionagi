@@ -355,7 +355,9 @@ def test_prompt_caching_is_on_for_anthropic_unless_it_is_turned_off():
             "liveness_timeout is not .* the `timeout` of the model",
         ),
         ({"idle_timeout": 5}, TypeError, "idle_timeout is not .* the `timeout` of the model"),
-        ({"default_headers": {"a": "b"}}, TypeError, "a setting of a 1.x connection"),
+        ({"auth_type": "bearer"}, TypeError, "a setting of a 1.x connection"),
+        ({"headers": [("a", "b")]}, TypeError, "headers are a mapping of names to values"),
+        ({"headers": {"Host": "b"}}, ValueError, "the client writes the header 'Host' itself"),
         ({"url": "https://x"}, TypeError, "url is not an option of a request"),
         ({"cache_control": True}, TypeError, "lionagi 2 keeps none"),
     ],
@@ -368,8 +370,60 @@ def test_an_option_that_cannot_be_sent_is_refused_when_the_model_is_named(option
 
 
 def test_a_1x_argument_left_at_none_is_no_option():
-    made = iModel(model="openai/m", hook_registry=None, limit_requests=None, headers=None)
+    made = iModel(model="openai/m", hook_registry=None, limit_requests=None, auth_type=None)
     assert made.options == {}
+
+
+@pytest.mark.parametrize("name", ["headers", "extra_headers", "default_headers"])
+def test_headers_go_with_the_requests_of_a_model_and_a_call_adds_its_own(name):
+    made = iModel(model="openai/m", **{name: {"X-Team": "blue", "X-Trace": "1"}})
+    assert made.backend().headers == {"X-Team": "blue", "X-Trace": "1"}
+    assert "headers" not in body(made) and name not in body(made)
+    of_a_call = made.backend({"extra_headers": {"x-trace": "2"}}).headers
+    assert of_a_call == {"X-Team": "blue", "x-trace": "2"}
+    assert made.backend({name: None}).headers is None
+    assert made.backend({name: {}}).headers == made.options["headers"]
+    assert made.backend().headers == made.copy().backend().headers == made.options["headers"]
+    both = iModel(model="openai/m", default_headers={"a": "1", "b": "1"}, extra_headers={"B": "2"})
+    assert both.backend().headers == {"a": "1", "B": "2"}
+
+
+@pytest.mark.parametrize(
+    "name, other, value",
+    [("headers", "extra_headers", {"X-Trace": "2"}), ("max_tokens", "max_completion_tokens", 5)],
+)
+def test_a_none_under_another_name_takes_nothing_from_what_was_given(name, other, value):
+    for options in (
+        {name: value, other: None},
+        {other: None, name: value},
+        {other: value, name: None},
+    ):
+        assert getattr(iModel(model="openai/m", **options).backend(), name) == value
+        assert getattr(iModel(model="openai/m").backend(options), name) == value
+
+
+def test_a_description_holds_the_names_of_the_headers_and_is_refused_without_their_values():
+    given = {"X-Gateway-Auth": "a.made.up.word", "X-Team": "blue"}
+    data = iModel(model="openai/m", headers=given, temperature=0.5).to_dict()
+    assert data["options"] == {"temperature": 0.5, "headers": ["X-Gateway-Auth", "X-Team"]}
+    kept = json.loads(json.dumps(data))
+    with pytest.raises(ValueError, match="give headers= with X-Gateway-Auth, X-Team"):
+        iModel.from_dict(data)
+    assert data == kept  # what was read is left as it was
+    assert iModel.from_dict(data, headers=given).backend().headers == given
+    assert iModel.from_dict(data, headers={}).backend().headers is None  # asked for without them
+    plain = iModel(model="openai/m").to_dict()
+    assert iModel.from_dict(plain, headers=given).backend().headers == given
+    # no value is taken from a description, under any name
+    for name in ("headers", "extra_headers", "default_headers"):
+        with pytest.raises(ValueError, match=name) as refused:
+            iModel.from_dict({**plain, "options": {name: {"X-A": "a.made.up.word"}}})
+        assert "made.up" not in str(refused.value)
+
+
+def test_a_command_line_agent_takes_no_headers():
+    with pytest.raises(TypeError, match="Codex does not take headers; it takes"):
+        iModel(model="codex/m", headers={"X-Team": "blue"})
 
 
 def test_numbers_that_bound_something_are_checked():
