@@ -87,7 +87,8 @@ is asked.
 The run sums the `cost` of each reply. A backend that knows none gives None, and then the call is not counted: a `cost_budget` holds only a run whose model says what it costs.
 That shows only in the reply, so the run starts, and its first such reply is logged as a warning.
 
-- **A cost is a finite int or float of zero or more.** Anything else counts as spent and never as room, for a negative one would hand back what was spent.
+- **A cost is exactly an `int` or a `float`, finite, and zero or more.** Anything else counts as spent and never as room. `True`, a `Decimal` or a subclass of the two is not the
+  figure that is owed, and a negative one would hand back what was spent.
 - **A call that fails gives no reply**, and what it was billed is not in the sum.
 - **The row of the run keeps the cost that is known**, and none when the sum is zero and a call did not say. Zero would read as free. The rows of the calls say which did not.
 
