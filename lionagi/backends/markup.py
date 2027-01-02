@@ -87,6 +87,12 @@ def _end(call: re.Match) -> int:
     return call.end() if call.group(4) else _DSML_HELD.match(call.string, *call.span(3)).end()
 
 
+def _next_call(text: str, start: int) -> tuple[int, int] | None:
+    """Where the next native call from `start` on begins and ends."""
+    call = _DSML_INVOKE.search(text, start)
+    return (call.start(), _end(call)) if call else None
+
+
 def _dsml_call(m: re.Match, seen: dict[str, int]) -> str:
     """A whole native tool call, `invoke name="run"` with `parameter` children, as one <lact>. One whose tags are not closed, or
     with text that is no parameter, is refused: some of its arguments may be in what was not read."""
@@ -138,18 +144,18 @@ def normalize(text: str) -> str:
     # text between such constructs, which is where a wrapped tag stands. A construct that stands
     # inside a whole native call is that call's argument text, not a construct of its own: the call
     # owns it and converts it as data.
-    call = _DSML_INVOKE.search(text)
+    call = _next_call(text, 0)
     seen: dict[str, int] = {}
     out, i = [], 0
     for what, _, (start, end) in _constructs(text):
         if what == "problem" or start < i:
             continue
-        while call and _end(call) <= start:
-            call = _DSML_INVOKE.search(text, _end(call))
-        if call and call.start() < start:
+        while call and call[1] <= start:
+            call = _next_call(text, call[1])
+        if call and call[0] < start:
             continue
-        if call and call.start() < end:
-            call = _DSML_INVOKE.search(text, end)
+        if call and call[0] < end:
+            call = _next_call(text, end)
         out.append(_normalize_gap(text[i:start], seen))
         out.append(text[start:end])
         i = end
