@@ -40,7 +40,8 @@ OUT{spec: [alias, ...], other: literal}          finish with the output
   takes a literal, or one result in a list, and any output takes a dict literal of its fields.
 - **An output loses nothing that was written for it.** The model is told, and writes `OUT{}` again, when the message gives a field a value and the output has none, when two
   aliases in a list are for the same field, when one is for no field beside others that are, and when a command that is named has failed. A command beside fields is
-  named to be waited for (ADR-0149 C1): when every field is given and it succeeded, the output is taken.
+  named to be waited for (ADR-0149 C1): when every field is given and it succeeded, the output is taken. In a run that declares no output the value is handed on as it is, a failed
+  command's result too.
 - **Each construct owns its span.** The text is read once from the start, and whichever construct opens first holds all up to its end. So `OUT{answer: "<lact a>x()</lact>"}`
   is a string, and a tag that stands whole inside a value is part of the value. In the prose a tag in backticks on one line, or in a fence of
   three, is quoted, and is none.
