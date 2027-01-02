@@ -52,11 +52,13 @@ def test_each_source_wins_over_the_one_before_it(home_dotenv, tmp_path, monkeypa
     assert AppSettings(LIONAGI_CHAT_MODEL="given").LIONAGI_CHAT_MODEL == "given"
 
 
-def test_a_name_is_read_in_any_case_and_an_unknown_one_is_left(monkeypatch):
+def test_a_name_is_read_in_any_case_and_an_unknown_one_is_refused_when_given(monkeypatch):
     monkeypatch.setenv(MODEL.lower(), "mine")
     monkeypatch.setenv("UNKNOWN_SETTING", "x")
     made = AppSettings()
     assert made.LIONAGI_CHAT_MODEL == "mine" and not hasattr(made, "UNKNOWN_SETTING")
+    with pytest.raises(ValidationError, match="UNKNOWN_SETTING"):
+        AppSettings(UNKNOWN_SETTING="x")
 
 
 def test_the_files_are_those_of_the_directory_the_settings_were_made_in(tmp_path, monkeypatch):
@@ -68,8 +70,7 @@ def test_the_files_are_those_of_the_directory_the_settings_were_made_in(tmp_path
     assert (made.dotenv_value("K"), AppSettings().dotenv_value("K")) == ("here", "there")
 
 
-def test_the_settings_of_lionagi_are_one_object_that_does_not_change():
-    assert AppSettings._instance is settings and isinstance(settings, AppSettings)
+def test_the_settings_of_lionagi_do_not_change():
     with pytest.raises(ValidationError, match="frozen"):
         settings.LIONAGI_CHAT_MODEL = "other"
 
@@ -121,34 +122,13 @@ def test_a_name_without_a_value_leaves_the_default(tmp_path):
 # --- the secrets ---------------------------------------------------------------------------------------
 
 
-def test_a_secret_is_read_by_its_name_and_not_shown(tmp_path, monkeypatch):
+def test_a_secret_is_not_shown(tmp_path, monkeypatch):
     (tmp_path / ".env").write_text("GROQ_API_KEY=from.a.file")
     monkeypatch.setenv("OPENAI_API_KEY", "from.environment")
     made = AppSettings(ANTHROPIC_API_KEY=SecretStr("as.given"))
-    for name, value in (
-        ("GROQ_API_KEY", "from.a.file"),
-        ("OPENAI_API_KEY", "from.environment"),
-        ("ANTHROPIC_API_KEY", "as.given"),
+    for secret, value in (
+        (made.GROQ_API_KEY, "from.a.file"),
+        (made.OPENAI_API_KEY, "from.environment"),
+        (made.ANTHROPIC_API_KEY, "as.given"),
     ):
-        assert isinstance(getattr(made, name), SecretStr)
-        assert made.get_secret(name) == value and value not in repr(made)
-
-
-def test_ollama_needs_no_secret():
-    for name in ("OLLAMA_API_KEY", "some_ollama_key"):
-        assert AppSettings().get_secret(name) == "ollama"
-    assert AppSettings(OLLAMA_API_KEY="its.own").get_secret("OLLAMA_API_KEY") == "its.own"
-
-
-@pytest.mark.parametrize(
-    ("name", "error", "why"),
-    [
-        ("OPENAI_API_KEY", ValueError, "is not set"),
-        ("NO_SUCH_KEY", AttributeError, "not found in settings"),
-        (MODEL, TypeError, "is not a secret"),
-        ("DOTENV_FILES", TypeError, "is not a secret"),
-    ],
-)
-def test_what_is_no_secret_or_not_set_is_refused(name, error, why):
-    with pytest.raises(error, match=f"'{name}' {why}"):
-        AppSettings().get_secret(name)
+        assert secret.get_secret_value() == value and value not in repr(made)

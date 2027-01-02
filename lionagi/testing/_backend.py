@@ -71,9 +71,6 @@ class ScriptPlayer:
         script.reset()
         self._script, self._missing = script, False
 
-    def clear_calls(self) -> None:
-        self.calls.clear()
-
     def take(self, payload: dict[str, Any]) -> tuple[ResponseEntry, RecordedCall]:
         """The script's answer to a request, and the record of the call."""
         with self._lock:
