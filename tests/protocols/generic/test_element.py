@@ -95,6 +95,26 @@ def test_metadata_is_a_dict_of_what_it_is_given():
     assert Element(metadata=MappingProxyType({"a": 1})).metadata == {"a": 1}
 
 
+class Row:
+    """An object with a field that can also be looped over."""
+
+    def __init__(self):
+        self.a = 1
+
+    def __iter__(self):
+        return iter((self.a,))
+
+
+class Written(Row):
+    def to_dict(self):
+        return {"b": 2}
+
+
+def test_an_object_with_fields_is_metadata_though_it_can_be_looped_over():
+    assert Element(metadata=Row()).metadata == {"a": 1}
+    assert Element(metadata=Written()).metadata == {"b": 2}
+
+
 @pytest.mark.parametrize(
     "given", [5, 0, "", "text", "5", "[1]", b"{}", [], [1], ("a",), {"a"}, Item]
 )

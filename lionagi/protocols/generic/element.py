@@ -255,13 +255,9 @@ def _lion_class_type(lion_class: Any, asked: type[Element]) -> type[Element]:
 
 
 def _as_mapping(given: Any) -> dict[str, Any]:
-    """`given` as a dict. `to_dict` numbers the values of a list, which is no mapping, so none is asked of it."""
+    """`given` as a dict, by `to_dict` where that reads fields of it."""
     read, why = None, None
-    if isinstance(given, str):
-        listed = not given  # `to_dict` makes an empty dict of an empty text
-    else:
-        listed = isinstance(given, Iterable) and not isinstance(given, Mapping | BaseModel)
-    if not listed:
+    if _has_fields(given):
         try:
             read = to_dict(given, recursive=True)
         except Exception as e:  # noqa: BLE001 - a method of the object may raise anything
@@ -269,6 +265,18 @@ def _as_mapping(given: Any) -> dict[str, Any]:
     if not isinstance(read, dict):
         raise ValueError(f"metadata must be a mapping, got {_cut(type(given).__name__)}") from why
     return read
+
+
+def _has_fields(given: Any) -> bool:
+    """Whether `to_dict` reads fields of it. It numbers the values of a list, and makes an empty dict of an empty text."""
+    if isinstance(given, str):
+        return bool(given)
+    if isinstance(given, Mapping) or not isinstance(given, Iterable):
+        return True
+    if isinstance(given, Sequence | set):
+        return False
+    methods = ("model_dump", "to_dict", "dict", "to_json", "json")
+    return any(hasattr(given, name) for name in methods) or bool(getattr(given, "__dict__", None))
 
 
 def _mapping(metadata: Any) -> dict[str, Any]:
