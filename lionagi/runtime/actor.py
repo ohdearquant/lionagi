@@ -402,7 +402,7 @@ _BOUNDS: dict[str, float | None] = {
     "max_idle": 3,
     "time_budget": None,
     "cost_budget": None,
-    "context_budget": 200_000,
+    "context_budget": None,
     "max_refusals": 3,
 }
 
@@ -1601,7 +1601,7 @@ class Actor:
         if folded is not None:  # the fold event rides its own notification, at its seq
             carried["directive"] = dataclasses.replace(folded, at=run.record.seq)
         run.record.append(Kind.SYSTEM, text, turn=run.turn, **carried, **_hooks_failed(run))
-        if run.turn == 1 and run.context_figure > run.bounds["context_budget"]:
+        if run.turn == 1 and _crowded(run):
             # over before any backend call: the job is the caller's error, not a run that ended
             raise JobError(
                 f"the job's view is ~{run.context_figure} tokens before any call, over its "
@@ -2254,7 +2254,8 @@ class Actor:
                 )
                 run.frees_told = plan.frees
         run.context_figure = shown  # what the next turn's start checks against the budget
-        lines[context_line] = f"context: ~{shown} / {run.bounds['context_budget']} tokens"
+        budget = run.bounds["context_budget"]
+        lines[context_line] = f"context: ~{shown}{'' if budget is None else f' / {budget}'} tokens"
         if run.retry_error:
             again = (
                 f" (the same error {run.same_errors + 1} turns running)" if run.same_errors else ""
@@ -2495,7 +2496,13 @@ def _spent(run: Run) -> Spent | None:
         return "turns"
     if run.idle_turns >= run.bounds["max_idle"]:
         return "idle"
-    return "context" if run.context_figure > run.bounds["context_budget"] else None
+    return "context" if _crowded(run) else None
+
+
+def _crowded(run: Run) -> bool:
+    """Whether the request the last notification told of is over the context the run is given."""
+    budget = run.bounds["context_budget"]
+    return budget is not None and run.context_figure > budget
 
 
 def _over(run: Run) -> Spent | None:

@@ -529,7 +529,7 @@ def test_the_context_line_measures_the_view_it_will_stand_in_not_the_pre_fold_on
     content = folded[0].content
     pre_fold = int(re.search(r"the view was ~(\d+) of", content).group(1))
     freed = int(re.search(r"~(\d+) tokens\) are placeholders now", content).group(1))
-    post_fold = int(re.search(r"context: ~(\d+) /", content).group(1))
+    post_fold = int(re.search(r"context: ~(\d+)", content).group(1))
     assert post_fold == pre_fold - freed, (post_fold, pre_fold, freed)
     assert post_fold < pre_fold
 
@@ -546,7 +546,7 @@ def _counting(*turns: str, seen: list[tuple[int, int, int]]):
     it = iter(turns)
 
     async def backend(messages: list[Message]) -> str:
-        figure = int(re.search(r"context: ~(\d+) /", messages[-1].content).group(1))
+        figure = int(re.search(r"context: ~(\d+)", messages[-1].content).group(1))
         view = sum(len(m.content) for m in messages[1:-1]) // 4
         reply = _Counted(next(it))
         reply.prompt_tokens = round(1.25 * sum(len(m.content) for m in messages) / 4) + 30_000
@@ -626,7 +626,7 @@ def test_a_backend_that_reports_nothing_sees_the_view_estimate_every_turn():
     it = iter([f"<lact a{i}>big()</lact>" for i in range(1, 4)])
 
     async def plain(messages: list[Message]) -> str:
-        figure = int(re.search(r"context: ~(\d+) /", messages[-1].content).group(1))
+        figure = int(re.search(r"context: ~(\d+)", messages[-1].content).group(1))
         seen.append((figure, sum(len(m.content) for m in messages[1:-1]) // 4))
         return next(it)
 
@@ -640,7 +640,7 @@ def test_a_boolean_is_not_a_prompt_count():
     it = iter([f"<lact a{i}>big()</lact>" for i in range(1, 4)])
 
     async def flagged(messages: list[Message]) -> str:
-        figure = int(re.search(r"context: ~(\d+) /", messages[-1].content).group(1))
+        figure = int(re.search(r"context: ~(\d+)", messages[-1].content).group(1))
         seen.append((figure, sum(len(m.content) for m in messages[1:-1]) // 4))
         reply = _Counted(next(it))
         reply.prompt_tokens = True
@@ -1812,7 +1812,7 @@ def test_every_bound_resolves_once_at_run_start_the_job_over_the_profile_over_th
         "max_idle": 4,
         "time_budget": 60,
         "cost_budget": None,
-        "context_budget": 200_000,
+        "context_budget": None,
         "max_refusals": 3,
     }
     assert run.outcome == Exhausted(2)
@@ -2024,6 +2024,18 @@ def test_the_context_figure_the_last_notification_told_ends_the_run_over_its_bud
     assert run.outcome == Exhausted(2, "context")
     second = [e.content for e in run.record if e.kind is Kind.SYSTEM][1]
     assert re.search(r"^context: ~2\d\d / 100 tokens$", second, re.M)
+
+
+def test_a_context_nothing_bounds_is_told_by_its_size_alone():
+    more = '<lact m>run.more(bound="context_budget", amount=5, reason="room")</lact>'
+    request = RunRequest(inputs=("word " * 300_000,))
+    run = asyncio.run(
+        _echo_actor("b-open").run(Profile("p"), request, scripted(more, 'OUT{answer: "done"}'))
+    )
+    first = next(e.content for e in run.record if e.kind is Kind.SYSTEM)
+    assert int(re.search(r"^context: ~(\d+) tokens$", first, re.M).group(1)) > 300_000
+    assert type(run.outcome) is Success
+    assert "not bounded" in run.record.get("m").content.error
 
 
 def test_a_job_over_its_context_budget_before_any_call_is_refused_as_a_job_error():

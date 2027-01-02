@@ -144,7 +144,7 @@ all operations take alike (ADR-0011 D3), the model takes one turn after the othe
   taken when it may have been meant as a call and the model's output limit cut it off, since it may be the beginning of one. An answer in plain text that was cut off is taken.
 - **A run that ends without an answer raises**, and `details["reason"]` of the error names why: `max_turns` turns, 100 when left out; three turns in a row that
   make no call and are no answer; `time_budget` seconds; `cost_budget`, as
-  far as the model says what it cost; or a conversation over the model's `max_input_tokens`, 200,000 when it names none. That last count is an estimate, and a
+  far as the model says what it cost; or a conversation over the model's `max_input_tokens`, where it has one. That last count is an estimate, and a
   conversation that is over it from the start is refused before the model is asked. The bounds are read between turns. `time_budget` and `cost_budget` are also
   read before each call, and `time_budget` ends the calls that are under way. A reply under way is bounded by the model's `timeout`.
 - `max_turns` with `tools=` and a command-line agent is a `ValueError`. Such an agent calls the tools as often as it likes inside one turn: with `max_turns=1`
@@ -328,3 +328,11 @@ This too comes from the maintainer's request of 2027-01-01 to remove the constra
   back: who wrote the file had named the variable, and a command that may be started can read more than its environment. What is inherited is filtered as before.
 - **`${VAR}` was sent as it stood** (D4). A server answered that the credential was wrong, and nothing said why. Which variables are not sent to an address comes
   from the same format, which has Claude Code's own, those of cloud providers and others such as `NPM_TOKEN`.
+
+## Amendment 22 (2027-01-02): a model that names no limit has none
+
+This too comes from the maintainer's request of 2027-01-01 to remove the constraints this project had set for itself.
+
+- **200,000 tokens stood for the limit of a model that names none** (D5), from the default of [ADR-0150](ADR-0150-the-bounds.md) C1, which has left. It held
+  `operate` with a form, `parse`, `ReAct` and a `run` with tools, and no chat: a text of 300,000 tokens went to the model by `communicate` and was refused by
+  `parse`.

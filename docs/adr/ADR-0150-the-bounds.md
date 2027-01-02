@@ -27,7 +27,7 @@ A **bound** is a limit a run is held to. What the caller hands to a run is its `
 | `max_refusals` | outputs in a row that a hook or `accept` refused | 3 |
 | `time_budget` | seconds since the run began | no bound |
 | `cost_budget` | what its calls cost (C5) | no bound |
-| `context_budget` | the tokens of the request, as the last notification told them ([ADR-0153](ADR-0153-the-notification.md) C4) | 200,000 |
+| `context_budget` | the tokens of the request, as the last notification told them ([ADR-0153](ADR-0153-the-notification.md) C4) | no bound |
 
 The request's value holds, else the one in the profile's `defaults`, else the one in the table. They are put on the run as `run.bounds` before its first turn, and nothing
 reads the profile again. The caller knows how large the task is, and the profile what is usual for the role. A run whose commands a program makes itself has none of them set.
@@ -105,7 +105,9 @@ That shows only in the reply, so such a run starts, and a warning is logged once
 - **A low limit on turns as the main one.** Turns differ a hundredfold in what they cost, so time and money are the limits that mean something.
 - **Put the bounds on the profile alone.** It does not know how large the task is.
 - **Ask a person for each extension.** Nobody waits for the hundredth turn of a run. A program that has somebody to ask passes an `extend` that does.
-- **Report the context and let the provider refuse.** Its error comes in the middle of the work.
+- **Report the context and let the provider refuse, where the window is known.** Its error comes in the middle of the work. A program that knows the window sets the bound.
+- **A number for the context when nothing sets one.** It is a guess at a window the runtime does not know. Models take from a few thousand tokens to millions, so it ends work that
+  would have gone on, and stops none that is over a smaller window.
 
 ## Amendment 1 (2027-01-01): the record holds what is true of 2.0 and no more
 
@@ -117,3 +119,12 @@ This comes from the maintainer's request of 2027-01-01 to remove the constraints
   function and cannot tell who is behind it.
 - **The two assumptions have left.** One was that a model asks for more in good faith, and the default that says yes goes by it still. The other was that it seldom asks. Nobody
   has measured either.
+
+## Amendment 2 (2027-01-02): no bound on the context when nothing sets one
+
+This too comes from the maintainer's request of 2027-01-01 to remove the constraints this project had set for itself. That the bound is unset is the project's own choice.
+
+- **`context_budget` was 200,000 when neither the request nor the profile set it** (C1). No record said where the number is from. A run on a model that takes a million tokens was
+  refused before its first call, or ended in the middle, at a fifth of that.
+- **The notification names the size of the context alone then**, `context: ~5200 tokens`, and `run.more` has nothing to raise. Old results still fold past `view_budget`.
+- **What it gives up.** A run on a model with a window near 200,000 and no bound set ends with the provider's error and not as `Exhausted`. With a smaller window it always did.
