@@ -484,6 +484,16 @@ def _passed(limit: asyncio.Timeout) -> bool:
     return when is not None and when <= asyncio.get_running_loop().time()
 
 
+def _limits(headers: dict) -> dict:
+    """The rate limits a response tells of, and the id to name the request by to its provider."""
+    return {
+        k: v
+        for k, v in headers.items()
+        if k.startswith(("anthropic-ratelimit-", "x-ratelimit-"))
+        or k in ("request-id", "x-request-id")
+    }
+
+
 def _retry_after(headers: dict) -> float | None:
     """`Retry-After` in seconds, or as an HTTP date read against now; None when absent or unreadable."""
     v = headers.get("retry-after")

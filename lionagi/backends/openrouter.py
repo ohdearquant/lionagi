@@ -163,6 +163,7 @@ class ChatCompletions(HTTPBackend):
             self.timeout,
             self.url,
             self.routing,
+            heard=heard,
             stream=stream,
             given=self._given(),
         )
@@ -375,6 +376,7 @@ async def _post(
     url: str = URL,
     attribution: bool = True,
     *,
+    heard: Callable[[dict], None] | None = None,
     header: str | None = None,
     read: Callable[[object], dict | None] | None = None,
     stream: _Stream | None = None,
@@ -399,11 +401,14 @@ async def _post(
         return data if _readable(data) else None
 
     answer = await _transport._post(
-        url, headers, payload, key, timeout, completion, stream=stream, given=given
+        url, headers, payload, key, timeout, completion, heard, stream, given
     )
     if answer.data is None:
         raise OpenRouterError(
-            answer.error, retry_after=_retry_after(answer.headers), status=answer.status
+            answer.error,
+            status=answer.status,
+            retry_after=_retry_after(answer.headers),
+            headers=answer.headers,
         )
     return answer.data
 

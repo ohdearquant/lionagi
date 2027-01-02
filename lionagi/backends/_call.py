@@ -32,6 +32,7 @@ from ._transport import (
     _extra,
     _hidden,
     _input_estimate,
+    _limits,
     _over_ceiling,
     _passed,
     _past,
@@ -121,7 +122,7 @@ class HTTPBackend:
     temperature: float | None = None
     # sequences that end the completion; the text before them is the answer
     stop: list[str] | None = None
-    # on a transient failure (429, 5xx, a transport failure, an empty or errored answer), with backoff
+    # on a failure that may pass (`_transient`, and an empty or errored answer), with backoff
     retries: int = 4
     # asked for the key once per call (ADR-0157 D5); the account it names rides the call's envelope
     credentials: CredentialProvider | None = None
@@ -221,10 +222,6 @@ class HTTPBackend:
         in `spent`; an empty one is an attempt that may have been billed and reported nothing. `last` is
         the answering attempt's. With no attempt the cost is a known zero."""
         raise NotImplementedError
-
-    def _told(self, headers: dict) -> dict:
-        """What the envelope keeps of the last response's headers."""
-        return {}
 
     def _given(self) -> dict[str, str]:
         given = checked({} if self.headers is None else self.headers, self._written)
@@ -358,7 +355,7 @@ class HTTPBackend:
                     if str(e).startswith("request failed"):
                         # it went out and no readable answer came back: billed or not is unknown
                         spent.append({})
-                    if attempt < self.retries and _transient(str(e)):
+                    if attempt < self.retries and _transient(str(e), e.headers):
                         await asyncio.sleep(_wait(attempt, e.retry_after))
                         continue
                     failed(str(e), attempt + 1)
@@ -374,7 +371,7 @@ class HTTPBackend:
                         else {"message": data["error"]}
                     )
                     error = without(_told_of(err), hidden)
-                    if attempt < self.retries and _transient(f"HTTP {err.get('code')}"):
+                    if attempt < self.retries and _transient(f"HTTP {err.get('code')}", headers):
                         await asyncio.sleep(2.0 * 2**attempt)
                         continue
                     failed(error, attempt + 1)
@@ -426,7 +423,7 @@ class HTTPBackend:
                 "attempts": attempt + 1,
                 "duration_api_ms": int((time.monotonic() - t0) * 1000),  # retries and backoff too
                 **self._bill(spent, spent[-1]),
-                **self._told(headers),
+                "limits": _limits(headers),
             }
             if said.calls:
                 envelope["tool_calls"] = said.calls
@@ -492,7 +489,7 @@ class HTTPBackend:
                 "attempts": attempts,
                 "duration_api_ms": int((time.monotonic() - t0) * 1000),
                 **self._bill(spent, {}),
-                **self._told(headers or {}),
+                "limits": _limits(headers or {}),
                 "attempt_usage": spent,
                 # the account as the provider named it, checked again: a name outside the label form
                 # is recorded nowhere
@@ -530,8 +527,13 @@ def _told_of(error: object) -> str:
     return f"{told} {json.dumps(err['metadata'])}" if err.get("metadata") else told
 
 
-def _transient(message: str) -> bool:
-    return message.startswith(("HTTP 429", "HTTP 5", "request failed"))
+def _transient(message: str, headers: dict) -> bool:
+    """Whether the same request may succeed later: as the provider says itself, where it does."""
+    if (said := headers.get("x-should-retry")) in ("true", "false"):
+        return said == "true"
+    if message.startswith("HTTP 402"):
+        return "retry-after" in headers  # the credit is held by other requests, and not used up
+    return message.startswith(("HTTP 408", "HTTP 409", "HTTP 429", "HTTP 5", "request failed"))
 
 
 # the names every protocol takes for a tool: the chat-completions one is the narrowest
