@@ -70,7 +70,7 @@ project's own choice.
 - **The table of imports is gone** (D9). It had to be changed with every import, and nobody had asked for it. Two rules stay.
 - **D1 to D6 and D8 have left this copy.** None was for 2.0. They are in the record on `release/1.x`.
   One sentence of D5 holds for 2.0 too, that a secret stays out of errors and of what is printed, and it is kept where it is done. A backend takes
-  the key out of all that a provider sends back, its errors included ([ADR-0157](ADR-0157-backends-and-integrations-on-the-runtime.md) D1,
+  the key out of all that a provider sends back, its errors included ([ADR-0157](ADR-0157-backends-and-integrations-on-the-runtime.md) D2,
   `test_an_echo_of_the_key_on_any_route_reaches_neither_the_error_nor_the_envelope` in `tests/backends/test_openrouter.py`), and the settings show
   no key (`test_a_secret_is_read_by_its_name_and_not_shown` in `tests/test_config.py`).
 - **D7 has lost its seven conditions** for a split. They were for the package of 1.x.

@@ -1,4 +1,4 @@
-"""Built-in tools are turned on by name (lionagi ADR-0157 D9 and Amendment 3): exactly the names given
+"""Built-in tools are turned on by name (lionagi ADR-0157 D13): exactly the names given
 are registered, none for an empty list, and a name that is no tool registers nothing at all."""
 
 import inspect

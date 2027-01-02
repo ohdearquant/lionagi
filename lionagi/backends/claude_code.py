@@ -11,7 +11,7 @@ call lands on the run's record through `Actor.call`, checked as any command is.
 
 Both start the program with its built-in tools off (`--tools ''`), `--setting-sources ''`,
 `--strict-mcp-config` and `--disable-slash-commands`, so the turn's server is the only tool channel it
-has and none of its skills is offered (ADR-0157 Amendment 10). Without the second the
+has and none of its skills is offered (ADR-0157 D10). Without the second the
 CLI loads every CLAUDE.md and settings file it can find, measured at 34k cached input tokens per call
 against 3.9k without. Without the third the account's claude.ai-connected MCP servers stay in the
 request even under `--tools ''`, and a model given any tool can emit a tool call (measured: Sonnet
@@ -19,24 +19,24 @@ invented a `grep` tool it was never given). The program's pre-tool hook is not u
 built-in tools off, every tool call reaches the turn's server and is checked where the handler runs.
 The flags leave four things on, which `_SWITCHES` turns off in the child's environment: the advisor, a
 second model the first may hand the whole conversation to, and tool search, which holds tools back from
-the request until the model searches for them (ADR-0157 Amendment 5); the reading of a file a prompt
-names after an `@`, and the word that raises the effort of the prompt it stands in (Amendment 10).
+the request until the model searches for them (ADR-0157 D10); the reading of a file a prompt
+names after an `@`, and the word that raises the effort of the prompt it stands in.
 
 A conversation is text for the model, and none of it is a command to the program. Under every flag here
 the program still takes a prompt whose first character is a slash for a command of its own and answers it
 with no call to the model (measured on 2.1.358), so such a prompt goes as a transcript, which begins with
-the role of its first entry, in a new session and a resumed one (`_plain`, ADR-0157 Amendment 10).
+the role of its first entry, in a new session and a resumed one (`_plain`, ADR-0157 D10).
 
 The system prompt goes in a file only this user can read, gone when the call ends: a command line is
-shown to every user of the machine, and is limited in length (ADR-0157 Amendment 10).
+shown to every user of the machine, and is limited in length (ADR-0157 D10).
 
 Before any prompt goes out a backend reads the program's release. One `MEASURED` names goes on. Any
-other is checked first (ADR-0157 Amendment 9): the program is asked for one short answer, started as an
+other is checked first (ADR-0157 D10): the program is asked for one short answer, started as an
 acting call starts it with one tool of the turn's server to offer, and told to write down each request
 it sends. It is refused unless that tool, and no other, stands in those requests, and unless the check's
 own prompt, which begins with a command and names a file, stands there whole and the file's text does
-not (Amendment 10), and, in a directory of the backend's own, unless no email address stands there and the
-program wrote no account into that directory (Amendment 12). The answer costs one small call on the login the backend runs on, which lands on `calls` marked `release_check`; what it
+not, and, in a directory of the backend's own, unless no email address stands there and the
+program wrote no account into that directory. The answer costs one small call on the login the backend runs on, which lands on `calls` marked `release_check`; what it
 found is kept a day for every process of this user (`_kept`). The record is the program's own word on
 what it sent: the check finds a release that came to offer more, never one built to deceive, against
 which only a sandbox holds.
@@ -54,7 +54,7 @@ parent's other variables would reach the program (ADR-0157 D6, ADR-0142). `_SWIT
 The program puts the email address of the account its configuration directory names in every request it
 sends, and has no switch against it (measured on 2.1.358). Given a login's token in its environment it
 needs nothing of that directory, so a backend given one, and no directory by name, starts it in an empty
-one of its own, which goes with the backend (`_Config`, ADR-0157 Amendment 12).
+one of its own, which goes with the backend (`_Config`, ADR-0157 D10).
 
 A call that asks its program to start and fails lands on `calls` as a failed envelope before the
 error is raised: the CLI's own result envelope when it printed one (a refused turn carries its cost),
@@ -101,9 +101,8 @@ _logger = logging.getLogger(__name__)
 
 # the program's releases whose tools were measured through this backend as built: the model offered
 # only the turn's server tools, called by name with no tool search between. Every other release is
-# checked by its own record of one request before any prompt (`_offers`, ADR-0157 Amendment 9).
-# None stands here: 2.1.353 was measured by use (2026-12-22, `scripts/measure_cli_release.py`,
-# ADR-0157 Amendments 4 and 7) with other fixed flags than `_FIXED` now holds (Amendment 10)
+# checked by its own record of one request before any prompt (`_offers`, ADR-0157 D10).
+# None stands here
 MEASURED: tuple[str, ...] = ()
 
 
@@ -324,7 +323,7 @@ class ClaudeCodeSession:
     home: each prompt and reply, one file per session and so one per fork. This backend removes the file
     of a session it opened once it can no longer go on from it: when the point is dropped, and otherwise
     when the backend is let go or the interpreter exits. `keep_sessions` leaves them all, and the session
-    of an id a caller gave as `session_id` always stays (ADR-0157 Amendment 11). Neither has a place in a
+    of an id a caller gave as `session_id` always stays (ADR-0157 D10). Neither has a place in a
     configuration directory of the backend's own, so with a token both ask for one by name."""
 
     model: str | None = None
@@ -1132,7 +1131,7 @@ async def _exec(
         if path is not None:
             argv += ["--system-prompt-file", path]
         # the program's own tools off, no settings or CLAUDE.md read, no MCP server but one the call
-        # names, and no skill of the program's (ADR-0157 D6 and Amendment 10): in one place and
+        # names, and no skill of the program's (ADR-0157 D6 and D10): in one place and
         # last, so no caller's arguments can leave any of them out or name them again after them
         argv += _FIXED
         try:

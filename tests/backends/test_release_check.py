@@ -1,4 +1,4 @@
-"""The check a release of Claude Code goes through before its first prompt (ADR-0157 Amendment 9), and
+"""The check a release of Claude Code goes through before its first prompt (ADR-0157 D10), and
 the day its result is kept for every process of this user."""
 
 import asyncio

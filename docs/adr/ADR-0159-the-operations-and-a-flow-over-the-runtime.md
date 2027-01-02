@@ -219,7 +219,7 @@ names for a search provider made as an `iModel`.
 
 Both functions now take a Branch as well: `builtin(branch, "src", enable=["read", "search"])` and
 `web(branch, Brave(key))` put on it the tools they would put on an actor. They return the names, which `run` and
-`operate` take as `tools=`. The rules of ADR-0157 D9 and its Amendment 3 hold there too: a Branch has exactly the
+`operate` take as `tools=`. The rules of ADR-0157 D13 hold there too: a Branch has exactly the
 tools that are named, there is no default set and no wildcard, and `bash` comes only by its name.
 
 A name that another tool of the program holds is refused, and then nothing is registered. `builtin` did this on an

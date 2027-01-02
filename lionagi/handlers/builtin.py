@@ -1,4 +1,4 @@
-"""The tools lionagi ships, turned on by name (lionagi ADR-0157 D9 and Amendment 3).
+"""The tools lionagi ships, turned on by name (lionagi ADR-0157 D13).
 
 `builtin` registers on an actor or a Branch exactly the tools it is given by name and nothing else. There is no
 default set and no wildcard, so a tool the model may use is one the application named.
