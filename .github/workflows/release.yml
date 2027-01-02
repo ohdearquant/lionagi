@@ -127,11 +127,28 @@ jobs:
         uv venv
         uv pip install twine
     
-    - name: Build package
-      run: uv build
-    
-    - name: Publish package to PyPI
+    - name: Build the packages
+      run: |
+        uv build --package lionagi-cli --out-dir dist/cli
+        uv build --package lionagi-mcp --out-dir dist/mcp
+        uv build --out-dir dist/lionagi
+
+    # The library goes last: its extras name the other two at this version.
+    # --skip-existing lets a run be repeated when a later upload failed.
+    - name: Publish lionagi-cli to PyPI
       env:
         TWINE_USERNAME: __token__
         TWINE_PASSWORD: ${{ secrets.PYPI_API_KEY }}
-      run: uv run twine upload dist/*
+      run: uv run twine upload --skip-existing dist/cli/*
+
+    - name: Publish lionagi-mcp to PyPI
+      env:
+        TWINE_USERNAME: __token__
+        TWINE_PASSWORD: ${{ secrets.PYPI_API_KEY }}
+      run: uv run twine upload --skip-existing dist/mcp/*
+
+    - name: Publish lionagi to PyPI
+      env:
+        TWINE_USERNAME: __token__
+        TWINE_PASSWORD: ${{ secrets.PYPI_API_KEY }}
+      run: uv run twine upload dist/lionagi/*
