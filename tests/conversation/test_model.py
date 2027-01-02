@@ -567,6 +567,27 @@ def test_a_stored_address_is_sent_no_key_it_was_not_given(monkeypatch):
     assert moved.backend().credentials.variable == "OPENAI_API_KEY"
 
 
+@pytest.mark.parametrize("empty", [None, "", SecretStr("")])
+@pytest.mark.parametrize(
+    "provider, variable",
+    [
+        ("openai", "OPENAI_API_KEY"),
+        ("openai_responses", "OPENAI_API_KEY"),
+        ("anthropic", "ANTHROPIC_API_KEY"),
+        ("gemini", "GEMINI_API_KEY"),
+    ],
+)
+def test_an_empty_key_is_none_given_to_a_stored_address(monkeypatch, provider, variable, empty):
+    monkeypatch.setenv(variable, "a.made.up.key")
+    data = iModel(provider=provider, base_url="https://gateway.example/v1", model="m").to_dict()
+    read = iModel.from_dict(data, api_key=empty)
+    for model in (read, read.copy()):
+        assert model.base_url == "https://gateway.example/v1"
+        assert model.backend().credentials is None
+    at_home = iModel.from_dict({"provider": provider, "model": "m"}, api_key=empty)
+    assert at_home.backend().credentials.variable == variable
+
+
 @pytest.mark.parametrize(
     "data",
     [

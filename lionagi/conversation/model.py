@@ -306,8 +306,8 @@ class iModel:  # noqa: N801
         api_key: str | SecretStr | CredentialProvider | None = None,
     ) -> iModel:
         """The model `to_dict` described, here or in lionagi 1.x. `data` chooses no key and no program:
-        without `api_key` the provider's own variable is read for the provider's own address, and a stored
-        `base_url` is sent none."""
+        without `api_key`, or with an empty one, the provider's own variable is read for the provider's own
+        address, and a stored `base_url` is sent none."""
         known = _from_1x(data) if isinstance(data.get("endpoint"), Mapping) else dict(data)
         options = known.pop("options", None) or {}
         wrong = {*known} - _DESCRIBED | {*options} & (_DESCRIBED | _LOCAL | {"api_key"})
@@ -315,7 +315,7 @@ class iModel:  # noqa: N801
             raise ValueError(f"not an iModel's description: it holds {', '.join(sorted(wrong))}")
         if base_url is not None:
             known["base_url"] = base_url
-        elif known.get("base_url") and api_key is None:
+        elif known.get("base_url") and _credentials(api_key) is None:
             api_key = _WITHHELD
         return cls(**{**options, **known}, api_key=api_key)
 

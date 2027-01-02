@@ -219,7 +219,8 @@ class HTTPBackend:
         return {}
 
     def _strays(self) -> bool:
-        """Whether the key the backend reads when it is given none would go to another address."""
+        """Whether the key the backend reads when it is given none would go to another address. It is for the
+        slip of a url without credentials: the same provider given on purpose is sent."""
         own = type(self)
         return self.credentials is own.credentials is not None and self.url != own.url
 
