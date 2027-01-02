@@ -73,8 +73,8 @@ Then the model is asked once, and the first row that fits its message holds:
 
 ### C2: a command's alias is given once, and a value's may be given again
 
-Within a turn the first use of an alias holds and the second is named. Over the run, a value declared again takes the place of the earlier one, and a command whose alias is
-taken is refused and named. A native tool call has an alias the runtime made up, since the model chose none, and it is changed until it is free.
+Within a turn the first use of an alias holds and the second is named. Over the run, a value declared again takes the place of the earlier one. A command whose alias is taken is
+refused and named, and so is a value whose alias a command has. A native tool call has an alias the runtime made up, since the model chose none, and it is changed until it is free.
 
 - **Violated when**: one alias names two things at a time, or the model is not told that an alias was taken.
 - **Tests**: `tests/runtime/test_actor.py`, `tests/runtime/test_actor_edges.py`.
@@ -94,7 +94,7 @@ refusal of `accept` counts as such an error.
 | `Success(output)` | an output was accepted, or the text that was asked for came |
 | `Exhausted(turns, reason)` | a bound was spent: `turns`, `idle`, `time`, `cost` or `context` |
 | `Refused(why, times)` | the output was refused `max_refusals` times in a row |
-| `Stopped(turn)` | `stop` or `wait` ended it before that turn ran, or an interrupt within it |
+| `Stopped(turn)` | `stop` or `wait` ended it before that turn ran, or an interrupt cut that turn of a plain chat outside a conversation (C1) |
 
 While it goes on the value is `Continue`. What the loop does not catch is raised to the caller, such as a backend's error, a store that cannot be written, or a cancel. The
 run then has no outcome, and `run.ending` and `run.error` say how it ended ([ADR-0158](ADR-0158-branch-and-session-over-the-runtime.md) D4).
