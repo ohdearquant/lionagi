@@ -104,21 +104,26 @@ def _function_name(given: Any) -> str:
 def _arguments_of(given: Any) -> dict[str, Any]:
     """The arguments of one call: a dict, an object with fields, or the JSON text of an object. A list of one of
     these is that one, and an empty one is no argument."""
-    read = given
+    why = None
     try:
+        read = _one_of(given)
         if isinstance(read, str):
-            read = to_dict(read, fuzzy_parse=True)
-        if isinstance(read, list | tuple) and len(read) < 2:
-            read = read[0] if read else None
+            read = _one_of(to_dict(read, fuzzy_parse=True))
         if read is None:
             return {}
         if isinstance(read, Mapping | BaseModel) or not isinstance(read, Iterable):
             read = read if isinstance(read, dict) else to_dict(read)
-    except Exception:  # noqa: BLE001  what is no JSON, and an object that does not say what it holds
-        read = None
+    except Exception as e:  # noqa: BLE001  what is no JSON, and an object that does not say what it holds
+        read, why = None, e
     if not isinstance(read, dict):
-        raise ValueError("Arguments must be a dictionary")
+        raise ValueError("Arguments must be a dictionary") from why
     return read
+
+
+def _one_of(given: Any) -> Any:
+    if isinstance(given, list | tuple) and len(given) < 2:
+        return given[0] if given else None
+    return given
 
 
 # File: lionagi/protocols/messages/base.py

@@ -93,7 +93,7 @@ def test_arguments_are_a_copy():
 
 @pytest.mark.parametrize("content", [ActionRequestContent, ActionResponseContent])
 def test_arguments_are_those_of_one_call(content):
-    for one in ({"a": 1}, _A(), '{"a": 1}', '[{"a": 1}]', [{"a": 1}], [_A()]):
+    for one in ({"a": 1}, _A(), '{"a": 1}', '[{"a": 1}]', [{"a": 1}], [_A()], ['{"a": 1}']):
         assert content.from_dict({"arguments": one}).arguments == {"a": 1}
     for none in (None, "", [], (), "[]", "{}"):
         assert content.from_dict({"arguments": none}).arguments == {}
