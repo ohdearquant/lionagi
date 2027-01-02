@@ -513,6 +513,26 @@ def test_an_answer_is_the_turn_whatever_its_bill_looks_like(served, write, way):
     assert call["total_cost_usd"] is None and call["usage"]["output_tokens"] is None
 
 
+@pytest.mark.parametrize(
+    ("cached", "fresh"),
+    [({"cached_tokens": 30}, 10), ({}, 40), ({"cached_tokens": None}, 40)]
+    + [({"cached_tokens": "30"}, None)],
+)
+@pytest.mark.parametrize("name", ["groq", "openai_responses"])
+def test_a_cached_part_that_cannot_be_read_is_not_a_zero(monkeypatch, name, cached, fresh):
+    (backend,) = (b for b in BACKENDS if b.name == name)
+    monkeypatch.setenv(backend.env, backend.key)
+    body = backend.answer(TEXT, 40)
+    part = "prompt_tokens_details" if name == "groq" else "input_tokens_details"
+    body["usage"][part] = cached
+    answer_with(monkeypatch, lambda _: httpx.Response(200, json=body))
+    model = backend.make(retries=0)
+    assert ask(model).prompt_tokens == 40
+    usage = model.calls[-1]["usage"]
+    assert usage["input_tokens"] == fresh
+    assert usage["cache_read_input_tokens"] == (30 if fresh == 10 else None)
+
+
 @pytest.mark.parametrize("way", ["whole", "streamed"])
 def test_a_cost_given_in_parts_is_their_sum(monkeypatch, way):
     (backend,) = (b for b in BACKENDS if b.name == "perplexity")

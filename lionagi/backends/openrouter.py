@@ -239,12 +239,13 @@ class _Chunks(_Stream):
             told = {k: v for k, v in choice.items() if k not in ("delta", "message")}
             self._choice |= {k: v for k, v in told.items() if v is not None}
             delta = choice.get("delta") or {}
-            said += _text(delta.get("content"))
+            piece = _text(delta.get("content"))
+            said += piece
             for k, v in delta.items():
                 if k == "tool_calls":
                     self._call(v or [])
                 elif k == "content" and isinstance(v, list):
-                    self._texts.setdefault(k, []).append(_text(v))
+                    self._texts.setdefault(k, []).append(piece)
                     if rest := [part for part in v if part.get("type") != "text"]:
                         self._message[_REASONS] = [*(self._message.get(_REASONS) or []), *rest]
                 elif isinstance(v, str) and k != "role":
@@ -325,12 +326,22 @@ def _usage(spent: list[dict], last: dict) -> dict:
         **last,
         "prompt_tokens": prompt,
         "completion_tokens": completion,
-        "input_tokens": None if prompt is None else prompt - (cached or 0),
+        "input_tokens": _total(_fresh(s) for s in spent),
         "cache_read_input_tokens": cached,
         "cache_creation_input_tokens": 0,
         "output_tokens": completion,
         "reasoning_output_tokens": reasoning,
     }
+
+
+def _fresh(s: dict) -> int | None:
+    """The part of an attempt's prompt that no cache held: all of it where the provider names no cached
+    part, and None where it names one that is no count."""
+    prompt, cached = (
+        s.get("prompt_tokens"),
+        (s.get("prompt_tokens_details") or {}).get("cached_tokens", 0),
+    )
+    return None if prompt is None or cached is None else prompt - cached
 
 
 def _total(figures) -> int | None:
@@ -430,8 +441,9 @@ _REASONS = "reasoning_details"  # where a message holds what the model thought, 
 
 def _figures(usage: object) -> dict:
     """The usage as the provider wrote it, but for the figures read here: one that is no count, or no cost,
-    is None. The answer is the turn whatever its bill looks like, and a figure not understood is unknown."""
-    read = dict(_table(usage))
+    is None, and one given as null is left out. The answer is the turn whatever its bill looks like, and a
+    figure not understood is unknown."""
+    read = {k: v for k, v in _table(usage).items() if v is not None}
     for name in read.keys() & {*_COUNTS, "cached_tokens", "reasoning_tokens"}:
         read[name] = _n(read, name)
     for name in read.keys() & {"prompt_tokens_details", "completion_tokens_details"}:
