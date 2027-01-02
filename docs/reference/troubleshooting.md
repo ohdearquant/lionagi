@@ -7,7 +7,8 @@ ExecutionError: API call failed: OPENAI_API_KEY: not in the environment, nor in 
 ```
 
 Set the variable, or write it in a file `.env` in the directory the program starts in, or pass `api_key=` to the
-`iModel`. The key is looked for when the model is first asked, not when it is made.
+`iModel`. The key is looked for when the model is first asked, not when it is made. A line of the file that cannot be read, such as
+one whose quote is not closed, is skipped with a warning that names the file and the line.
 
 ## `asyncio.run()` cannot be called from a running event loop
 
