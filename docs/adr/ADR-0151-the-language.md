@@ -6,8 +6,7 @@
 - **Area**: utilities
 - **Date**: 2026-09-23
 - **Relations**: taken over from lion1 by [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md); depends on [ADR-0148](ADR-0148-the-actor-and-its-privileges.md) and
-  [ADR-0149](ADR-0149-the-run.md); the full text of 2026 is on
-  [`release/1.x`](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0151-the-language.md)
+  [ADR-0149](ADR-0149-the-run.md); the full text of 2026 is on [`release/1.x`](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0151-the-language.md)
 
 ## Context
 
@@ -17,8 +16,8 @@ in it run over several lines, hold quotes and look like JSON, because that is ho
 LNDL is the notation for it. This record is its tag form, which a profile has unless it says otherwise. Two other languages have records of their own:
 
 - `program`: the same requests written as a script ([ADR-0155](ADR-0155-the-program.md)).
-- `plain`: the model is told of no command, and nothing in its text is read for one. None of what follows holds under it
-  ([ADR-0158](ADR-0158-branch-and-session-over-the-runtime.md) D2).
+- `plain`: the model is told of no command, and nothing in its text is read for one ([ADR-0158](ADR-0158-branch-and-session-over-the-runtime.md) D2). Of what
+  follows only one thing holds under it: a native call is part of the text (C4).
 
 What a message sets going once it is read is ADR-0149, and what a command goes through is [ADR-0152](ADR-0152-command-handling-the-bus-and-hooks.md).
 
@@ -37,27 +36,33 @@ What a message sets going once it is read is ADR-0149, and what a command goes t
 OUT{spec: [alias, ...], other: literal}          finish with the output
 ```
 
-- **In `OUT{}`** a bare name is an alias and anything else a literal. An output of one field takes a literal, or one result in a list, and any output takes a dict literal of
-  its fields.
+- **In `OUT{}`** a bare name is an alias, but for `True`, `False` and `None`, and a list of bare names is a list of aliases. Anything else is a literal. An output of one field
+  takes a literal, or one result in a list, and any output takes a dict literal of its fields.
 - **Each construct owns its span.** The text is read once from the start, and whichever construct opens first holds all up to its end. So `OUT{answer: "<lact a>x()</lact>"}`
-  is a string, and a tag that stands whole inside a value is part of the value. A tag in backticks in the prose is quoted, and is none.
+  is a string, and a tag that stands whole inside a value is part of the value. In the prose a tag in backticks on one line, or in a fence of
+  three, is quoted, and is none.
 - **A quoted string means the string.** In a dict literal a field that takes text gets it as written, and only a field that cannot take text reads it as a literal.
+  A field typed `Any` does not say which, and there a text that is a literal is read as one.
 - **A pointer stands where a value stands**, never as a key or as a member of a set.
-- **What cannot be read is left out and named**, and the rest runs: a header that is none, a tag without its end, an `OUT{}`, a second use of an alias. A
-  message is refused whole for a call that cannot be read, for a second `OUT{}` (ADR-0149 C1) and for the frame of C4.
+- **What cannot be read is left out and named**, and the rest runs: a header that is none, a tag without its end, an `OUT{}`, a second use of an alias in
+  the message, whose first use holds. An `OUT{` that is never closed is prose. A message is refused whole for a call that cannot be read, for a second `OUT{}` (ADR-0149 C1)
+  and for the frame of C4.
 
 - **Violated when**: text outside of the three is acted on, or a form that the guidance shows the model is not read.
 - **Tests**: `tests/runtime/test_lndl.py`, `tests/runtime/test_lndl_reading.py`, `tests/runtime/test_lndl_properties.py`.
 
 ### C2: a long value is written as it is
 
-`field=<<TAG`, then the lines, then a line that starts with `TAG`: nothing between is read or needs escaping, so a script or a code block can be copied in. After `TAG` the
-closing line may hold a comma, a closing parenthesis, the next `name=` or the end of the call, and a longer word is not `TAG`. The lines end in LF also when they came with
-CRLF. Without a closing line the value ends at the first closing tag of its call. In prose and in a string the opening is text.
+In the arguments of a `<lact>`: `field=<<TAG`, then the lines, then a line that starts with `TAG`. Nothing between is read or needs escaping, so a script or a code block can be
+copied in. On the closing line `TAG` is followed by a comma, a closing parenthesis, the next `name=` or the end of the call. A line
+with anything else after it is part of the value, and so is one with a longer word. Before a name with a hyphen or in quotes (C3) the comma has to be there. The lines end in LF
+also when they came with CRLF. Without a closing line the value ends at the first closing tag of its call, and loses the blanks at its end. In prose and in a string the opening
+is text.
 
-The guidance shows this form first for a value of several lines or with quotes in it, and an `<lvar>` with a pointer to it second.
+The guidance shows this form first for a value of several lines or with quotes in it, and an `<lvar>` with a pointer to it second. Where all that is wanted is one output
+([ADR-0163](ADR-0163-one-spec-and-operable-and-the-operations-on-the-runtime.md) D5), it shows this form alone.
 
-- **Violated when**: a line of the value is changed beyond its ending, or a closing line in one of these places is not seen.
+- **Violated when**: a line of a value that was closed is changed beyond its ending, or a closing line in one of these places is not seen.
 - **Tests**: `tests/runtime/test_lndl.py`, `tests/runtime/test_lndl_reading.py`, `tests/runtime/test_lndl_guidance.py`.
 
 ### C3: a call is read leniently, and the model is told what was supplied
@@ -65,7 +70,7 @@ The guidance shows this form first for a value of several lines or with quotes i
 The first of these readings that parses is the call:
 
 1. as it is written
-2. with the line breaks inside its strings escaped
+2. with the line breaks inside its strings escaped, those of a triple-quoted string left as they are
 3. with the closers that are missing at its end
 4. with both
 5. any of these with the comma that is missing between two arguments
@@ -73,14 +78,15 @@ The first of these readings that parses is the call:
 The next notification names a closer or a comma that was supplied and asks for the call again if it was meant otherwise. An escaped line break changes nothing the model meant,
 so it is counted and not told.
 
-- **An argument has the name its Spec gives it.** Where Python does not take the name before `=`, as with `from` or `page-url`, it is read bare or in quotes,
-  `"page-url"="x"`. That is no repair.
-- **A `<lact>` that holds no call is kept as a value** under its alias, and the model is told. It is a shell line or a script, and a later command can point at it.
-- **A call that no reading reads** is a retry, and the reason names the form of C2 where that would have helped.
+- **An argument has the name its Spec gives it.** Python does not take every such name before `=`. A keyword as `from` and a name with a hyphen as `page-url` are read bare,
+  and any name is read in quotes, `"page-url"="x"`. That is no repair.
+- **A `<lact>` that does not begin like a call**, with a name and a parenthesis, is kept as a value under its alias, and the model is told. It is a shell line or a script, and
+  a later command can point at it.
+- **A call that no reading reads** is a retry, and the reason names the form of C2 when the call has several lines or a string or a bracket was left open.
 
 A repaired call can be another than the one that was meant. The model is told and can write it again, and the record keeps the text as it came.
 
-- **Violated when**: a closer or a comma is supplied without the model being told, or a body that is no call is dropped.
+- **Violated when**: a closer or a comma is supplied without the model being told, a later reading is taken where an earlier one parses, or a body that is no call is dropped.
 - **Tests**: `tests/runtime/test_lndl_reading.py`, `tests/runtime/test_lndl_properties.py`.
 
 ### C4: a native call is part of the text, and the runtime's own frame is refused
@@ -89,38 +95,42 @@ A repaired call can be another than the one that was meant. The model is told an
 at times. A backend offers them when it is built for it ([ADR-0157](ADR-0157-backends-and-integrations-on-the-runtime.md) D3).
 
 - A call of an offered tool is written as the `<lact>` of its command.
-- With none offered, a call named `lact...` or `lvar...` is the tag the model meant, and any other becomes a `<lact>` with an alias made up for it. One that names no command of
-  the profile ends as an unknown command, and the model is told.
-- Each backend does this for its provider (`lionagi/backends/markup.py`), and so it is there that DeepSeek's markup around a tag is read and a closing tag that it
-  swallowed is supplied. The reader of LNDL knows no provider.
+- With none offered, a call whose name is a tag as the model meant to write it, `lact a1`, `lvar x` or anything with a `>` in it, is written as that tag. Any other becomes a
+  `<lact>` with an alias made up for it, which begins with `auto_`. One that names no command of the profile ends as an unknown command, and the model is told. In a plain chat
+  the call stands in the answer, after the text.
+- The backends that ask a provider over HTTP share this (`lionagi/backends/markup.py`), and so it is there that DeepSeek's markup around a tag is read and a closing tag that
+  the markup swallowed is supplied. The reader of LNDL knows no provider.
 
 **A message that holds `<system turn=` is refused whole.** Only the runtime writes that frame. A model that writes one goes on as if the results in it were real, which 9 of 50
-runs without thinking did. Any case and spacing counts, as do `&lt;` and zero-width characters, and a mention in backticks is refused as well: no rule on the syntax tells a mention from a frame
-that is made to look like one. The reason names the line, and asks the model to call it the notice.
+runs without thinking did. It is found in any case, with any blanks after `system`, with `&lt;` for the `<`, and with the format characters of Unicode (`Cf`, as the zero-width
+space) taken out: each of these had passed a match of the exact text. A mention in backticks is refused as well, since no rule on the syntax tells a mention from a frame that is
+made to look like one. The reason names the line and quotes it, and asks the model to call it the notice and never to write its tag.
 
-This finds the spellings that a model makes when it copies the frame. One that is built to pass, with a letter from another alphabet, does. Results that are made up without the
-frame are refused by nothing, and the guidance says that they arrive in the next message.
+This finds the spellings that a model makes when it copies the frame. One that is built to pass, with a letter from another alphabet or a numeric entity, does. Results that are
+made up without the frame are refused by nothing. The guidance says that results arrive in the next message.
 
-- **Violated when**: a part of the turn is dropped because the provider put it into a field of its own, or a message with the frame has something run.
+- **Violated when**: a part of the turn is dropped, or the turn refused or asked for again, because the provider put a call into a field of its own; or a message with the frame
+  has something run.
 - **Tests**: `tests/backends/test_markup.py`, `tests/backends/test_openrouter.py`, `tests/runtime/test_actor.py`.
 
 ### C5: a message without a construct is legal, and the model is told
 
-It ends nothing by itself (ADR-0149 C1 has the runs in which it is the reply or the answer). Otherwise the next notification says that the turn did nothing, and the second time
-in a row it shows a call as an example. `<edit>` for a command `edit` is named as no call. An `<lvar>` that holds `edit(...)` runs nothing, and is named too.
+It ends nothing by itself (ADR-0149 C1 has the runs in which it is the reply or the answer). Otherwise the next notification says that the turn did nothing, or
+gave no answer where one output is all that is wanted, and the second time in a row it shows a call as an example when the run has commands. `<edit>` for a command `edit` is named
+as no call. When the reply was cut off at the output limit the notification says that in the place of all this. An `<lvar>` that holds `edit(...)` runs nothing, and is named too.
 
-- **Violated when**: such a message ends a run that waits for an output, or a call inside an `<lvar>` runs.
+- **Violated when**: such a message ends a run that has not asked for its text, other than by `max_idle`, or a call inside an `<lvar>` runs.
 - **Tests**: `tests/runtime/test_actor.py`, `tests/runtime/test_lndl.py`.
 
 ## What was measured
 
 On 50 tasks of SWE-bench 52 of 952 messages could not be read while the values inside the tags were plain Python strings: 21 native calls, 16 with quotes or line breaks in a
-string, 7 bare shell lines, 4 values written as `<lact>`, 3 faulty `OUT{}` and one other. With the readings of C3 it was 0.9% of the messages instead of 5.5%, with 25
-repairs told. This was lion1, before 2.0, and has not been measured again.
+string, 7 bare shell lines, 4 values written as `<lact>`, 3 faulty `OUT{}` and one other. With C2, C3 and C4 in place it was 0.9% of the messages instead of 5.5%, with
+25 repairs told. This was lion1, before 2.0, and has not been measured again.
 
 ## Alternatives considered
 
-- **Refuse each message that does not read.** A turn is lost each time, and in all 7 calls that lacked their closers the text was otherwise complete.
+- **Refuse each message that does not read.** A turn is lost each time, and in all 7 calls that lacked their closers the provider said that the model had finished.
 - **Let the tag's body be the value of a command.** A command has a name and fields that are checked, and a bare body has neither.
 - **Use native calls and nothing else.** They are a provider's own format, and have no form for a pointer from one call to another in the same message.
 - **Copy a value into each command that uses its alias.** The same text would stand in the message several times.
@@ -131,5 +141,6 @@ This comes from the maintainer's request of 2027-01-01 to remove the constraints
 
 - **A native call beside text is read.** With no tools offered such a turn used to be refused, or to fail in a plain chat, so that no message would be read by halves. Both
   halves are at hand, and C4 reads them.
-- **D1 to D4 have left as sections.** They named functions. What they decided is in C3, C4, C2 and C4, in this order.
+- **D1 to D4 have left as sections.** They named functions. C3 has what D1 decided, C4 what D2 and D4 did, and C2 what D3 did. That an alias holds for the whole run is
+  ADR-0149 C2.
 - **The name of an argument** (C3) was an amendment of 2026-12-26 and is now part of the claim.
