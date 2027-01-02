@@ -123,6 +123,7 @@ async def test_what_cannot_be_done_is_said(tmp_path):
             (b"[]\n", None, -32600),
             (b'{"jsonrpc": "2.0", "id": "a"}\n', "a", -32600),
             (b'{"jsonrpc": "2.0", "id": true, "method": "ping"}\n', None, -32600),
+            (b'{"jsonrpc": "2.0", "id": null, "method": "ping"}\n', None, -32600),
         ):
             client.came.pop(ident, None)
             answer = client.came.setdefault(ident, asyncio.Future())

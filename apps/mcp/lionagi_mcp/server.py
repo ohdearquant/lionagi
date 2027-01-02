@@ -129,7 +129,7 @@ class Server:
         if method is None and not message.keys() & {"result", "error"}:
             ident = ident if _is_id(ident) else None
             return self._write(_error(ident, -32600, "the message names no method"))
-        if ident is None or method is None:  # a notification, or an answer nobody waits for
+        if "id" not in message or method is None:  # a notification, or an answer nobody waits for
             given_up = params.get("requestId")
             if method == "notifications/cancelled" and _is_id(given_up):
                 if (waiting := self._requests.get(given_up)) is not None:

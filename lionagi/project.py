@@ -85,7 +85,7 @@ class Project:
     def store(self) -> SqliteStore:
         """The store in `runs.db`, which is made when it is first asked for."""
         if self._store is None:
-            self.folder.mkdir(parents=True, exist_ok=True)
+            self.folder.mkdir(mode=0o700, parents=True, exist_ok=True)
             ignored = self.folder / ".gitignore"
             if self.folder.parent == self.directory and not ignored.exists():
                 ignored.write_text("runs.db*\n")  # the conversations are not the repository's

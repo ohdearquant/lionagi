@@ -5,7 +5,9 @@ a flow's steps are rows of their own; and the SQLite store's rows outlive the st
 
 import asyncio
 import json
+import os
 import sqlite3
+import stat
 from contextlib import asynccontextmanager, closing
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -565,3 +567,31 @@ def test_an_error_that_holds_half_a_character_closes_its_call_its_run_and_its_fl
     for _ in range(2):  # and the same write again
         asyncio.run(store.close_flow("f", "failed", None, error=HALF))
     assert asyncio.run(store.result("f"))["error"] == "cut \ufffd"
+
+
+@pytest.fixture
+def open_to_all():
+    """A process whose new files every user may read and write."""
+    before = os.umask(0)
+    yield
+    os.umask(before)
+
+
+async def test_a_file_the_store_makes_is_its_owners_alone(tmp_path, open_to_all):
+    with SqliteStore(tmp_path / "runs.db") as s:
+        await s.open_flow("f", "f", "flow")
+        modes = {p.name: stat.S_IMODE(p.stat().st_mode) for p in tmp_path.iterdir()}
+    assert modes == dict.fromkeys(("runs.db", "runs.db-wal", "runs.db-shm"), 0o600)
+
+
+def test_a_file_that_is_there_keeps_its_permissions(tmp_path):
+    path = tmp_path / "runs.db"
+    path.touch()
+    path.chmod(0o640)
+    with SqliteStore(path):
+        assert stat.S_IMODE(path.stat().st_mode) == 0o640
+
+
+def test_a_place_that_can_hold_no_file_is_refused_by_sqlite(tmp_path):
+    with pytest.raises(sqlite3.OperationalError, match="unable to open"):
+        SqliteStore(tmp_path / "missing" / "runs.db")

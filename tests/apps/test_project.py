@@ -144,3 +144,11 @@ def test_the_files_the_guide_shows_are_read(tmp_path):
         assert project.cast("reviewer")
     (row,) = [line for line in page.splitlines() if line.startswith("| `tools` ")]
     assert set(re.findall(r"`(\w+)`", row)) - {"tools"} == set(TOOLS)
+
+
+async def test_the_folder_it_makes_at_home_is_its_owners_alone(tmp_path, monkeypatch):
+    monkeypatch.setattr(_paths, "LIONAGI_HOME", tmp_path / "home")
+    (tmp_path / "work").mkdir()
+    with Project(tmp_path / "work") as project:
+        assert await project.runs() == []
+    assert (tmp_path / "home").stat().st_mode & 0o777 == 0o700

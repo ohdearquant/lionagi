@@ -88,8 +88,8 @@ The answer goes to standard output, and what the run does on the way to standard
 git diff | lion run - -p reviewer > review.md
 ```
 
-`--json` prints the whole row of the run. The command ends with 0 when the run succeeded, with 1 when it did not, and with
-130 after Ctrl-C.
+`--json` prints the whole row of the run. `run` and `flow` end with 0 when the run succeeded, with 1 when it did not, and
+with 130 after Ctrl-C. `show` ends with 0 when it finds the run, however that run ended.
 
 ## From Python
 
