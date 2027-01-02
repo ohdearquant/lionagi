@@ -341,6 +341,33 @@ def test_no_part_holds_the_key(served):
     assert model.calls[-1]["key_redacted"] is True
 
 
+@pytest.mark.parametrize("streamed", [False, True])
+def test_what_is_kept_of_an_answer_that_was_broken_off_holds_no_key(served, streamed):
+    backend, serve, _ = served
+    said = f"I was sent {backend.key} and {backend.key.encode().hex()}, no more."
+    body = backend.answer(said, 40)
+    if backend.name == "anthropic":
+        body |= {"stop_reason": "refusal", "stop_details": {"explanation": said}}
+    elif backend.name == "gemini":
+        body["candidates"][0] |= {"finishReason": "SAFETY", "finishMessage": said}
+    elif backend.name == "openai_responses":
+        refusal = {"type": "refusal", "refusal": said, "text": ""}
+        next(i for i in body["output"] if i.get("content"))["content"].append(refusal)
+    else:
+        body["choices"][0] |= {"finish_reason": "content_filter", "error": {"message": said}}
+    serve(stream(written(events(backend, body))) if streamed else httpx.Response(200, json=body))
+    model = backend.make(retries=0)
+    with pytest.raises(backend.error) as raised:
+        ask(model, **({"on_part": lambda part: None} if streamed else {}))
+    for kept in (
+        json.dumps(model.calls[-1]["message"]),
+        model.calls[-1]["error"],
+        str(raised.value),
+    ):
+        assert kept == _redact(kept, backend.key) and backend.key[-8:] not in kept
+    assert "[key]" in json.dumps(model.calls[-1]["message"])
+
+
 def test_a_call_that_is_cancelled_ends_the_request(served):
     backend, serve, _ = served
     begun = written(events(backend, backend.answer(TEXT, 40)))[:5]

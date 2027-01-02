@@ -140,11 +140,11 @@ class Gemini(ChatCompletions):
         )
 
     def _broken(self, finish: str | None, message: dict) -> bool:
-        # every other reason Google lists says that the answer was stopped. A call it did not expect is the
+        # every other reason Google lists says that the answer was stopped, and none that it is not over. A call it did not expect is the
         # model's turn where it is there
         if finish == "unexpected_tool_call" and message.get("tool_calls"):
             return False
-        return finish not in ("stop", "length", "finish_reason_unspecified", None)
+        return finish not in ("stop", "length")
 
 
 class _Pieces(_Stream):

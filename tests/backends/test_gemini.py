@@ -213,6 +213,8 @@ def test_why_the_answer_ended_is_kept_in_both_names(served, native, finish, limi
         ("OTHER", "other"),
         ("UNEXPECTED_TOOL_CALL", "unexpected_tool_call"),
         ("SOMETHING_NEW", "something_new"),
+        ("FINISH_REASON_UNSPECIFIED", "finish_reason_unspecified"),
+        (None, "None"),
     ],
 )
 def test_an_answer_google_broke_off_is_sampled_again_and_never_taken_for_the_whole(
