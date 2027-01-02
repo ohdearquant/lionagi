@@ -51,23 +51,28 @@ async def everything(run):
 
 
 class Work:
-    """Handlers whose calls say when they begin and end."""
+    """Handlers whose calls say when they begin and end. `backwards` has each of the three end after the next."""
 
-    def __init__(self):
+    def __init__(self, backwards=False):
         self.said, self.under_way, self.most = [], 0, 0
+        self.may_end = [asyncio.Event() for _ in range(3)]
+        for event in self.may_end[2:] if backwards else self.may_end:
+            event.set()
 
     async def __call__(self, request, _):
         self.under_way += 1
         self.most = max(self.most, self.under_way)
         self.said.append(("begun", request.n))
-        await asyncio.sleep(0.03 * (3 - request.n))  # the first asked for ends last
+        await asyncio.sleep(0.01)
+        await self.may_end[request.n].wait()
+        self.may_end[request.n - 1].set()
         self.said.append(("ended", request.n))
         self.under_way -= 1
         return request.n
 
 
 async def test_calls_that_only_read_are_made_together_and_told_of_in_their_order():
-    work, turns = Work(), []
+    work, turns = Work(backwards=True), []
     model = Model(calls("look(n=0)", "look(n=1)", "look(n=2)"), "done")
     branch = Branch(
         chat_model=model, tools=[Handler(Look, work, effect="read")], on_turn=turns.append
