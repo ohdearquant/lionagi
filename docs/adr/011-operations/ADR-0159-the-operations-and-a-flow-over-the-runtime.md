@@ -123,7 +123,7 @@ again without knowing.
   Code leaves the text as it is and shows a warning in a list this library does not have.
 - In `url` and `headers` a key of a model provider or of AWS, or a token of a well-known service, is an error that names the variable. To send one, copy it
   into a variable with a name of your own. Claude Code reads such a variable as empty there, and the server says that the credential is wrong.
-- An address is https or http (ADR-0157 D12) and speaks streamable HTTP. A server that is refused is shown as it was written, and one whose kind `mcp_security` does not allow is
+- An address is https, or http (ADR-0157 D12) on this machine or as `url_allowlist` has it, and speaks streamable HTTP. A server that is refused is shown as it was written, and one whose kind `mcp_security` does not allow is
   refused before a variable is looked up.
 - A server runs until the list is closed, or the event loop it was started in ends. One that ended by itself is started again by the next call. The call that
   was under way fails and is not sent again, because it may have run.
@@ -358,8 +358,9 @@ D4 asked for an https address, and 1.x did as well. No reason was written down. 
 `"url": "http://localhost:3000/mcp"`, while the client below took it. The page of the [format](https://code.claude.com/docs/en/mcp) states no such rule for a server's
 address.
 
-That an http address is taken is a proposal of this project. Whether any address is reached is still said by `allow_urls` and `url_allowlist`. A host in that list meant
-https, and still does: for plain http to another machine the list has it as `http://<host>`. What is given up: a header or an address that was filled from the environment
-can be read on the way to another machine, and without a list an `http://` that is written by mistake for a public address was an error and is taken now without a word.
+That an http address is taken is a proposal of this project. Whether any address is reached is still said by `allow_urls` and `url_allowlist`. Plain http reaches this
+machine alone, with a list and without one. For another machine the list has it as `http://<host>`, and the error says so, because the address can come from a file that
+the program did not write and a header can hold a credential. What is given up: with that entry, a header or an address that was filled from the environment can be read
+on the way. And a program that had no list needs one for it, which then has every host it reaches.
 
 Which variables are not sent to an address is as before, but for `OLLAMA_API_KEY`. lionagi sends that key to a provider too, and it was missing among them.

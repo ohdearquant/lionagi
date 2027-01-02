@@ -40,9 +40,7 @@ class Observable(Protocol):
 
     Admission is structural, not nominal: any object exposing ``id`` satisfies
     ``isinstance(obj, Observable)``, whether or not it inherits this class.
-    This is intentional (see CLAUDE.md, "Key Design Patterns") and guarded by
-    ``tests/conversation/test_observable_protocol.py`` -- do not narrow it to
-    inheritance-only admission.
+    ``tests/conversation/test_observable_protocol.py`` holds it.
     """
 
     @property
