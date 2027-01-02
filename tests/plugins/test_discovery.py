@@ -4,6 +4,10 @@
 
 from __future__ import annotations
 
+import os
+import shutil
+from pathlib import Path
+
 import pytest
 
 from lionagi.plugins.discovery import discover_plugins
@@ -69,6 +73,38 @@ def test_a_plugin_that_several_projects_have_is_the_nearest_ones(plugin_home, mo
     users = plugin_home / ".lionagi/plugins/mine"
     users.symlink_to(inner / "plugins/b", target_is_directory=True)
     assert [p.dir_name for p in discover_plugins()] == ["c", "a", "mine"]
+
+
+def test_a_plugin_that_goes_away_while_they_are_read_takes_no_other_with_it(
+    plugin_home, monkeypatch
+):
+    for name in ("a", "gone", "z"):
+        _plugin(plugin_home / ".lionagi", name)
+    there = Path.is_file
+
+    def and_gone(path):
+        answer = there(path)
+        if path.parent.name == "gone":
+            shutil.rmtree(path.parent, ignore_errors=True)
+        return answer
+
+    monkeypatch.setattr(Path, "is_file", and_gone)
+    found = {p.dir_name: p.error for p in discover_plugins()}
+    assert (found["a"], found["z"]) == (None, None) and found["gone"]
+
+
+def test_plugins_are_told_apart_where_no_file_has_a_number(plugin_home, monkeypatch):
+    """Some file systems give 0 for the inode of everything."""
+    for name in ("a", "b"):
+        _plugin(plugin_home / ".lionagi", name)
+    stat = Path.stat
+
+    def unnumbered(path, **given):
+        mode, _, *rest = stat(path, **given)
+        return os.stat_result((mode, 0, *rest))
+
+    monkeypatch.setattr(Path, "stat", unnumbered)
+    assert [p.dir_name for p in discover_plugins()] == ["a", "b"]
 
 
 @pytest.mark.parametrize(

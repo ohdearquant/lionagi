@@ -68,7 +68,7 @@ write to its directory with everything the program may do.
   before the plugins are read again.
 - **A file is a module by itself.** It can import what is installed, and no other file of its plugin.
 - **A file that fails, or does not have the function,** is a `PluginActivationError` that names the plugin, the manifest and the error. It is run again when the
-  tool is asked for again, as Python does with an import.
+  tool is asked for again, as Python does with an import, unless another tool of the file is in use.
 - **Settings that cannot be read** end the operation that asks for a plugin's tool with a `SettingsError`, since nobody knows then what is trusted. Where there is no plugin it is
   no error.
 
@@ -131,7 +131,7 @@ replaces the record of 2026-07-12 and its first three amendments.
   (D7); and the trust of a project's directory in the second amendment. They are in 1.x.
 - **Left without another place**: the plan for packages (D8), which is an alternative above, the consequences, the implementation status and the notes.
 
-## Amendment 5 (2027-01-02): four cases the text above did not hold in
+## Amendment 5 (2027-01-02): cases the text above did not hold in
 
 Each was found by reading the code against this record, and has a test that fails on the code before.
 

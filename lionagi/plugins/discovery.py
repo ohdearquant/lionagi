@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -106,13 +107,13 @@ def discover_plugins() -> list[DiscoveredPlugin]:
     cwd = Path.cwd()
     places = [parent / ".lionagi/plugins" for parent in (cwd, *cwd.parents)]
     users = _users_plugins()
-    found: dict[tuple[int, int], Path] = {}
+    found: dict[str, Path] = {}
     for plugins in (*places, users):
         for bundle in sorted(plugins.iterdir()) if plugins.is_dir() else ():
             if (bundle / "plugin.toml").is_file():
-                at = bundle.stat()
+                at = os.path.realpath(bundle)
                 # the user's are the last, by the name they have as the user's, where they are a project's too
                 if plugins is users:
-                    found.pop((at.st_dev, at.st_ino), None)
-                found.setdefault((at.st_dev, at.st_ino), bundle)
+                    found.pop(at, None)
+                found.setdefault(at, bundle)
     return [_scan_one(bundle) for bundle in found.values()]
