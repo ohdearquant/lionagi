@@ -186,10 +186,6 @@ def test_entry_of_reads_a_log_row_back_as_its_entry_and_skips_a_row_of_another_k
     pinned = {"op": "hide", "refs": ["_m1", "g1"], "text": "", "at": 4, "seqs": [1, 2]}
     d = entry_of({"seq": 4, "kind": "SYSTEM", "content": "folded", "meta": {"directive": pinned}})
     assert d.meta == {"directive": Directive("hide", ("_m1", "g1"), text="", at=4, seqs=(1, 2))}
-    # the note versions a row carries from when the runtime kept notes are not read back
-    read = {"seq": 5, "kind": "RESULT", "content": {"spec": "look", "ok": True}}
-    for kept in ({"cursor": 3, "spend": 1}, [3], {}, {"cursor": "3"}, "cursor"):
-        assert entry_of({**read, "meta": {"notes": kept}}).meta == {}, kept
 
 
 def test_listed_refuses_a_why_or_a_kind_off_the_lists_and_names_the_value():

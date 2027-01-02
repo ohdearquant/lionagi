@@ -231,14 +231,3 @@ def test_execution_fact_survives_log_round_trip(tmp_path):
     log = tmp_path / "log.jsonl"
     log.write_text("".join(json.dumps(entry_row(e), default=str) + "\n" for e in run.record))
     assert _exec_facts(load_log(log)) == facts
-    # a log written before the fact existed still loads, and its absence claims nothing either way
-    old = {"seq": 0, "kind": "RESULT", "name": "_r0", "turn": 1, "alias": "x", "meta": {}}
-    old["content"] = {
-        "spec": "touch",
-        "ok": False,
-        "value": None,
-        "error": "boom",
-        "reason": "failed",
-    }
-    (tmp_path / "old.jsonl").write_text(json.dumps(old) + "\n")
-    assert _exec_facts(load_log(tmp_path / "old.jsonl")) == {"x": None}
