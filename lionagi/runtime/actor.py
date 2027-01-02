@@ -2284,12 +2284,12 @@ class Actor:
                     f"folded: the view was ~{used} of {run.request.view_budget} tokens{beyond} with "
                     "nothing older to fold; the conversation starts over from this view"
                 )
-        # context: measures the view it will stand in (ADR-0153/D1); a fold just decided
+        # context: measures the view it will stand in (ADR-0153/C4); a fold just decided
         # changed that view, so the post-fold size is the one measured; folded: keeps the pre-fold
         # figure, where it reads as past tense. With a count the backend reported, the figure is that
         # count plus the view added since; a shrink takes off what left at the rate this run's reported
         # growth has measured per estimated token, so a backend's fixed context is never scaled with
-        # the view (ADR-0153/C4, lion1 ADR-0009/C3).
+        # the view (ADR-0153/C4).
         run.view_est = keep
         shown = keep
         if run.anchor is not None:

@@ -2,166 +2,100 @@
 
 - **Status**: Accepted
 - **Kind**: Retrospective
-- **Implementation-status**: implemented; lion1 recorded it as operating
+- **Implementation-status**: implemented
 - **Area**: messages-context
 - **Date**: 2026-09-23
-- **Relations**: migrated whole from lion1's record 0006 by [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) Amendment 1 A7; depends on [ADR-0150](ADR-0150-the-bounds.md), [ADR-0149](ADR-0149-the-run.md), [ADR-0152](ADR-0152-command-handling-the-bus-and-hooks.md)
-
-> **Superseded in part by [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) D3.** The runtime keeps no notes; a host offers them as a tool. The `notes written:` line and turn one's `notes kept:` line are lion1's notification; the runtime writes neither.
+- **Relations**: taken over from lion1 by [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md); depends on [ADR-0149](ADR-0149-the-run.md),
+  [ADR-0150](ADR-0150-the-bounds.md) and [ADR-0152](ADR-0152-command-handling-the-bus-and-hooks.md); the full text of 2026 is on
+  [`release/1.x`](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0153-the-notification.md)
 
 ## Context
 
-With nothing awaited inline, the model needs one place to learn what settled, what was refused and
-why, what it can no longer see, how much context it is using, and the state of the thing it is
-working on. Without that place a model re-reads results, repeats a wrong message, and declares done
-on an unchanged tree. This record fixes that place: one notification per turn, its contents, and who
-may write into it.
+A model that acts has to learn what came of its commands, what was refused and why, what has left its view, and how much of its budget is spent. Without one
+place for this it reads results again, repeats a wrong message, and says it is done when nothing has changed. This record says what the runtime tells the model
+each turn, and how a program can add to it.
 
-Once per turn, before the backend call, the runtime appends one SYSTEM entry to the record
-([ADR-0154](ADR-0154-the-record-the-view-and-the-notes.md)). The turn is [ADR-0149](ADR-0149-the-run.md); the bounds the entry
-reports are [ADR-0150](ADR-0150-the-bounds.md); the hook failures it lists come from
-[ADR-0152](ADR-0152-command-handling-the-bus-and-hooks.md). Source: `Actor._notify` and `Actor.section` in
-`lionagi/runtime/actor.py`.
+A model that is told of no command gets no notification ([ADR-0158](ADR-0158-branch-and-session-over-the-runtime.md) D2).
 
-## Definitions
+## Decision
 
-- **notification**: the one SYSTEM entry the runtime appends each turn, before the backend call.
-- **closure**: the one SYSTEM entry the runtime appends when the run ends by an outcome, after the
-  cleanup; no backend in this run reads it.
-- **frame**: the notification's envelope, from the header `<system turn=n/N time=elapsed[/budget]
-  [cost=spent/budget] [idle=n/N] [refusals=n/N] seq=k>` to `</system>`.
-- **section**: a function registered with `actor.section`; a contributor to the notification.
-- **view estimate**: the view's size at four characters per token.
-- **context figure**: the runtime's number for what the model's context holds: anchored on the last
-  prompt count a backend reported, grown by the estimate since.
+### C1: one notification a turn, and one entry when the run ends
 
-## Assumptions
+Before each request to the model the runtime puts one SYSTEM entry on the record. It begins with a line such as
 
-| #  | statement                                                                             | source                                                                                            | if false                                   |
-| -- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- | ------------------------------------------ |
-| A1 | A settled value is read once, in full, in its RESULT; the notification only names it. | the view keeps a new RESULT in full for the turn it arrives (ADR-0154)                          | C2 must carry values, and the view doubles |
-| A2 | The state of the thing being worked on is what a long run needs most from the system. | on the bench, the watch's line turned settled-wrong misses into resolved runs (lion1 ADR-0011 and lion1 ADR-0012, the box and the bench) | C3's sections are decoration               |
-| A3 | Four characters per token is a good enough estimate for what the view added since the last call. | measured on 4,240 bench calls: the provider's prompt count read 1.20 times the view estimate plus 1,695, so the anchored figure's median error is 0.7% against 24.6% unanchored | C4 needs a tokenizer |
+```text
+<system turn=3/20 time=1m05s/10m00s cost=0.12/1 seq=12>
+```
 
-## Claims
+and ends with `</system>`. It has a name like every entry (`_sys12`), so it can be read again after it has left the view. Only the runtime writes this frame, and
+a turn of the model that has one is refused ([ADR-0151](ADR-0151-the-language.md) C4).
 
-### C1: One SYSTEM entry per turn, numbered by its sequence _(enforced: mechanical)_ ^c1
+A run that ends with an outcome gets one more entry after its last turn. It has the outcome, the commands that were cancelled since the last notification, and
+what a program left for a conversation that is taken up again ([ADR-0155](ADR-0155-the-program.md)). No model reads it in that run. A run that an exception ends
+gets none.
 
-- **Subject**: every turn.
-- **Violated when**: a turn starts without a fresh notification, two are appended in one turn, or a
-  run ends by an outcome without its closure.
+- **Violated when**: a turn begins without its notification, or a run ends with an outcome and without its last entry.
+- **Tests**: `test_a_run_that_ends_by_an_outcome_closes_its_record_with_the_outcome`, `test_a_run_that_aborts_appends_no_closure`,
+  `test_a_replay_binds_and_hides_what_a_last_turn_left_on_the_closure`.
 
-The frame opens with the header, which ends in the entry's sequence, and is closed by `</system>`. The entry's
-record name (`_sys12`) lets an old notification be pointed at after it has left the view. A model
-that writes the frame itself is refused whole ([ADR-0151/C4](ADR-0151-the-language.md)).
+### C2: it says what the runtime knows and the model does not
 
-A run that ends by an outcome appends the closure after its last turn and the reap: it carries the
-outcome, the cancelled aliases and the directives no notification follows
-([ADR-0155/D3](ADR-0155-the-program.md)). It is not a turn and calls no backend; an abort appends
-none.
+In this order, and each line only when there is something to say:
 
-### C2: The contents are what the runtime knows and the model does not _(enforced: mechanical)_ ^c2
+1. the first line: turns, time and cost against their bounds, and the idle turns and refusals once one is counted ([ADR-0150](ADR-0150-the-bounds.md));
+2. `context:`, the size of what the model is shown (C4), which is always there;
+3. `folded:`, what was just hidden to keep the view in its budget ([ADR-0154](ADR-0154-the-record-the-view-and-the-notes.md));
+4. `session:`, when a command-line agent starts its session over, or still holds what the view has hidden;
+5. that the last turn could not be read, was cut at the output limit, did nothing, or was the same as the one before it;
+6. `settled:`, each command that succeeded, by name, with the type and the first characters of its value;
+7. `failed after starting:` and `completion unknown:`, each with the reason ([ADR-0152](ADR-0152-command-handling-the-bus-and-hooks.md) C1);
+8. what has left the view since the last notification;
+9. `not executed:`, with the reason;
+10. `hooks failed`;
+11. `inbound:`, what reached the run from elsewhere, with who sent it;
+12. the text of each section (C3).
 
-- **Subject**: every notification.
-- **Violated when**: a settled command is missing, a value repeats in full, a refusal carries no
-  reason, or a line outside this list appears.
+A value is not repeated here. Its entry has it whole. Each thing is told once.
 
-In order:
+- **Violated when**: a command ends and no notification names it, or one that failed is named without its reason.
+- **Tests**: `tests/runtime/test_actor.py`, `tests/runtime/test_actor_execution.py`.
 
-- the header: turn against `max_turns`, time against `time_budget`, cost against `cost_budget`, idle
-  turns and refusals against theirs when they count ([ADR-0150/C3](ADR-0150-the-bounds.md)), sequence;
-- `context:`, C4's figure against `context_budget`;
-- `folded:`, the fold event against `view_budget` (ADR-0154);
-- `session:`, a restart or excess (lion1 ADR-0009/C4);
-- "your last turn could not be read", the error and its repeat count;
-- the idle note, the note of a reply stopped at the output limit and the identical-turn note;
-- `settled:` with alias, record name, Spec, type and preview;
-- `failed after starting:` and `completion unknown:`, by `execution` mark (ADR-0152/C1);
-- `out of view now`, what left the view;
-- `not executed:` with alias and reason, a repair's note among them
-  ([ADR-0151/C3](ADR-0151-the-language.md));
-- `notes written:`;
-- turn one's `notes kept:` (ADR-0154/C8);
-- `hooks failed` (ADR-0152/C5);
-- `inbound:` with origin and handle;
-- each section's text, or `section failed:` with the exception.
+### C3: a program adds a section
 
-Per-turn lists clear once told.
+`actor.section(fn)` registers a function of the run. It is called each turn, may be a coroutine, and what it returns goes at the end of the notification. This is
+where a program says how the thing that is worked on stands. Sections are called before `stop` is asked ([ADR-0149](ADR-0149-the-run.md) C3), so what one saw can
+end the run. One that raises is told as `section failed:`, and the turn goes on. There is no time limit: a section that hangs holds up its turn.
 
-### C3: Every section runs every turn, before stop is asked, and writes only here _(enforced: mechanical)_ ^c3
+- **Violated when**: a section is left out in a turn.
+- **Tests**: `test_an_awaited_section_lands_in_every_notification`, `test_a_section_that_raises_is_a_line_in_the_notice_not_the_end_of_the_run`,
+  `test_a_stop_is_asked_after_the_notification_so_what_a_section_saw_can_end_the_run`.
 
-- **Subject**: every function registered with `actor.section`.
-- **Violated when**: a section is skipped in a turn, or its text lands anywhere but the
-  notification.
+### C4: the size of the context starts from what the provider counted
 
-A section is called every turn and awaited when it must look somewhere. It is where the system says
-the state of the thing being worked on, not only the state of the conversation. Sections run before
-`stop` is asked ([ADR-0149/C3](ADR-0149-the-run.md)), so what they saw can end the run. A section
-that raises is told as `section failed:` and the turn goes on.
+The runtime estimates a text at four characters a token. Once a backend has said how many tokens a request had, the figure is that count and the estimate of what
+the view has gained since. When the view gets smaller, the figure goes down by what left, at the rate that this run's own counts have shown. It is never below
+the estimate of the view. A backend that keeps a session of its own says itself what the next request will stand in.
 
-### C4: The context figure anchors on the prompt count a backend reports _(enforced: mechanical)_ ^c4
+The figure is of the view as the model is about to get it, after anything that was just hidden. In 4,240 measured requests its median error was 0.7%. The
+estimate alone was off by 24.6%.
 
-- **Subject**: the `context:` line of every notification.
-- **Violated when**: a reported prompt count is ignored, or the figure is the bare view estimate
-  while a count for this run exists.
+- **Violated when**: a provider's count is there and the figure does not use it.
+- **Tests**: `test_the_context_figure_is_the_last_reported_prompt_count_plus_the_view_added_since`,
+  `test_a_fold_takes_off_what_left_at_the_runs_measured_rate_not_the_whole_counts_ratio`,
+  `test_the_context_line_measures_the_view_it_will_stand_in_not_the_pre_fold_one`.
 
-A backend may hand back a `Reply` carrying the provider's prompt count for the call (fresh input,
-cache read and cache write together; lion1 ADR-0009/C2). The runtime pairs that
-count with the view estimate it sent. While the view grows, the figure is the last count plus the
-estimated growth since.
+## Alternatives considered
 
-When the view shrinks (a fold or a `context.hide`), the figure takes off what left at the run's
-measured rate, the reported growth over the estimated growth summed across the run's calls, and
-never below the estimate. A backend that reports nothing leaves the figure at the view estimate; the
-fold measures the estimate plus the reported context above the run's floor
-(lion1 ADR-0009/C3). A session backend's plan gives the figure (lion1 ADR-0009/C4).
+- **Repeat each value in the notification.** The view would be twice as long, and the entry has the value.
+- **Sections as messages of their own.** They would stand between the results. One frame a turn is easy to find.
+- **A tokenizer for the figure.** Each provider has its own, and the provider's count is exact where it matters.
+- **Scale the whole count when the view gets smaller.** It would also scale what the backend always sends, which does not get smaller.
 
-## Decisions
+## Amendment 1 (2027-01-01): the record holds what is true of 2.0 and no more
 
-### D1: `_notify` builds the notification and clears the per-turn lists ^d1
+This comes from the maintainer's request of 2027-01-01 to remove the constraints this project had set for itself. What takes their place is the project's own
+choice.
 
-Serves C1 to C4. The view is folded once for the size estimate and the out-of-view diff, then the
-lines are joined; the context line is written after the fold has settled the view; `settled`,
-`refused`, `failed`, `unknown`, `notes_written` and `hook_errors` are emptied in the same call. The
-entry is on the record before the backend is called, so a backend that raises ends the run with the
-diagnostics on the record (ADR-0149/C4).
-
-- **Landing evidence**: `tests/runtime/test_actor.py`; `test_an_awaited_section_lands_in_every_notification`
-  pins C3; the anchored-figure and fold-rate tests pin C4 against a stand-in backend whose count
-  follows a law the estimate does not know.
-
-## Alternatives
-
-| approach                                     | rejected because                                                                              |
-| -------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| Repeating settled values in the notification | doubles the view; the RESULT already carries the value and a pointer reaches it later         |
-| Sections as extra user messages              | one frame per turn is what the model learns to read; scattered messages compete with results |
-| A tokenizer for the context figure           | a dependency per provider for a figure that is a reference for the model; the anchor is exact where it matters and estimates only the delta |
-| Scaling the count by the view's ratio on a shrink | it also scales a backend's fixed context, which never shrinks: up to 96% off at a fold in simulation, 5% by the measured rate |
-
-## Consequences
-
-- **S1**: A name is told once when it leaves the view, and the model can bring it back by name.
-- **S2**: The notification is the one place a section can steer the model; the bench's settle and
-  criteria lines live there (lion1 ADR-0012, the bench).
-- **S3**: On a backend keeping its own conversation the figure is the count its plan expects, a
-  change not yet started over for still counted (lion1 ADR-0009/C4). A new
-  session with no count yet keeps the view's estimate. After a restart it is an estimate for one
-  turn; the next reported count corrects it.
-- **S4**: A section has no timeout: one that hangs holds the turn, as a hook that is a function does.
-- **S5**: A `still running:` line, for a command pending at the notification, was in this list and
-  went with the code that wrote it. None is ever pending: each turn gathers every command it
-  dispatched before the next notification ([ADR-0152/C2](ADR-0152-command-handling-the-bus-and-hooks.md)), and a
-  command leaves `pending` on every exit ([ADR-0152/C1](ADR-0152-command-handling-the-bus-and-hooks.md)), the one
-  cancelled before it entered included ([ADR-0149/C1](ADR-0149-the-run.md)).
-  `test_a_reused_alias_is_refused_and_never_reads_as_still_running` pins the absence. Only a path
-  carrying a command into the next turn, which no record decides, would need the line back.
-- **S6**: The closure entry of C1 is appended by `Actor.run` after the reap
-  ([ADR-0149](ADR-0149-the-run.md) S4): `<system closure seq=k>`, the outcome, and the aliases whose
-  RESULT landed `cancelled` since the last notification, the deadline's and the reap's alike. Its
-  `meta` carries what a program's last turn left for a replay: the hides of what it consumed, and the
-  values it computed or bound (ADR-0155/D3, D4). Amended 2026-12-31: before, those were lost with the
-  run, and a resumed chat saw a consumed RESULT whole and could not name a value of that turn.
-  `test_a_run_that_ends_by_an_outcome_closes_its_record_with_the_outcome`, one per outcome, and
-  `test_a_run_that_aborts_appends_no_closure` pin it;
-  `test_a_replay_binds_and_hides_what_a_last_turn_left_on_the_closure` pins what a resumed run reads of it.
+- **The lines about notes have left**, because the runtime keeps none ([ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) D3).
+- **The assumptions, D1 and S1 to S6 have left.** A3 and what D1 said of the figure are in C4, S4 is in C3 and S6 is in C1. The others repeated C1 to C4 or held
+  the history of the change.
