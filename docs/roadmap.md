@@ -19,8 +19,6 @@ that is to stay on 1.x should require `lionagi<2`.
 
 ## After 2.0.0
 
-- `base_url` for Anthropic, Gemini and OpenAI's Responses endpoint, so that a gateway speaking their own protocols
-  can be used ([#5934](https://github.com/ohdearquant/lionagi/issues/5934)).
 - `lionhub` moves to the 2.x core, as a distribution of its own.
 
 ## Compatibility

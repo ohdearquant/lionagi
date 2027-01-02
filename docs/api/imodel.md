@@ -25,7 +25,7 @@ its program.
 
 | Provider | Key |
 |---|---|
-| `openai` | `OPENAI_API_KEY` |
+| `openai`, `openai_responses` | `OPENAI_API_KEY` |
 | `anthropic` | `ANTHROPIC_API_KEY` |
 | `gemini` | `GEMINI_API_KEY` |
 | `openrouter` | `OPENROUTER_API_KEY` |
@@ -57,6 +57,41 @@ model = iModel(
     openai_compatible=True,
 )
 assert model.model_name == "my-model"
+```
+
+A provider of the table is asked at another address in the same way, such as a company's gateway that speaks its
+protocol:
+
+```python
+from lionagi import iModel
+
+model = iModel(
+    provider="anthropic",
+    model="claude-haiku-5-5",
+    base_url="https://gateway.example/v1",
+    api_key="GATEWAY_KEY",
+)
+assert model.base_url == "https://gateway.example/v1"
+```
+
+The server is sent that provider's requests, at the path the provider has for them: `/messages` for Anthropic,
+`/responses` for OpenAI's Responses, and `/models/...` for Gemini, where the address ends in `/v1beta` as Google's does.
+
+**Without `api_key=` the key in the provider's own variable is sent there, when it is set.** Give the gateway's own key
+where it has one. OpenRouter's key goes to no other server, so there `api_key=` is required. What a call cost is unknown
+at a gateway of Anthropic, since the prices lionagi has are Anthropic's own, and a `cost_budget` does not count it.
+
+Perplexity documents that its Agent API takes the requests of OpenAI's Responses. lionagi has not been run against it:
+
+```python
+from lionagi import iModel
+
+model = iModel(
+    provider="openai_responses",
+    model="perplexity/sonar",
+    base_url="https://api.perplexity.ai/v1",
+    api_key="PERPLEXITY_API_KEY",
+)
 ```
 
 ## A function as the model

@@ -27,6 +27,7 @@ from ._transport import (
     _calibrated,
     _ceiling,
     _deadline,
+    _endpoint,
     _extra,
     _input_estimate,
     _over_ceiling,
@@ -104,6 +105,7 @@ class HTTPBackend:
     _error: ClassVar[type[BackendError]] = BackendError
     # the fields that ask for an answer as it is written
     _streamed: ClassVar[dict] = {"stream": True}
+    _path: ClassVar[str] = ""  # what `url` has after the address of the server
 
     model: str
     _: KW_ONLY
@@ -119,6 +121,9 @@ class HTTPBackend:
     retries: int = 4
     # asked for the key once per call (ADR-0157 D5); the account it names rides the call's envelope
     credentials: CredentialProvider | None = None
+    url: str = (
+        ""  # where the requests go; one that is not the provider's own needs `credentials`, or None
+    )
     # the specs offered as the provider's own tools, for a run that uses native tool calling (lionagi
     # ADR-0157 D3): built with the specs of the profile the backend serves; empty sends none
     tools: tuple[Spec, ...] = ()
@@ -140,6 +145,12 @@ class HTTPBackend:
     _input_scale: float = field(default=1.0, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
+        _endpoint(self.url)
+        if self._strays():
+            raise ValueError(
+                "credentials are given for any url but the provider's own: a provider, or None for a "
+                "server that takes no key"
+            )
         _ceiling(self.max_input_tokens)
         _deadline(self.deadline)
         _retries(self.retries)
@@ -207,11 +218,24 @@ class HTTPBackend:
         """What the envelope keeps of the last response's headers."""
         return {}
 
+    def _strays(self) -> bool:
+        """Whether the key the backend reads when it is given none would go to another address. It is for the
+        slip of a url without credentials: the same provider given on purpose is sent."""
+        own = type(self)
+        return self.credentials is own.credentials is not None and self.url != own.url
+
     def _check_key(self, key: Key) -> None:
         """Refuses a key that is not for this backend's address."""
 
     async def _asked(self) -> tuple[str | None, str | None]:
         """The key for this call, and the account it is of."""
+        if self._strays():  # `url` was set afterwards
+            raise self._error(
+                "the credentials are for the provider's own address, and url is another: give the "
+                "backend credentials for it"
+            )
+        if self.credentials is None:
+            return None, None
         got = await ask(self.credentials)
         if not _KEY.fullmatch(got.value):
             # a trailing newline would fail inside the request, which would count it as sent

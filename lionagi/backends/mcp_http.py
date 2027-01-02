@@ -19,8 +19,8 @@ from typing import Any, Self
 
 import httpx
 
+from lionagi.backends._transport import _endpoint, _loopback
 from lionagi.backends.mcp_client import _GRACE, _LIMIT, MCPConnection, MCPError
-from lionagi.backends.openrouter import _endpoint, _loopback
 from lionagi.ln import _http
 
 __all__ = ("MCPHTTPClient",)

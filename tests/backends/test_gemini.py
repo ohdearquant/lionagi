@@ -117,7 +117,6 @@ def test_a_request_always_holds_contents_and_never_an_empty_system():
 def test_a_model_name_cannot_change_the_address(served):
     sent = served(_answer({"text": "fine"}))
     backend = Gemini(model="../x?key=1#")
-    backend.url = "https://api.example.com/"  # not where the key goes, wherever it is set
     _call(backend)
     assert str(sent[0].url) == HOME + "..%2Fx%3Fkey%3D1%23:generateContent"
 
@@ -126,7 +125,6 @@ def test_a_model_name_cannot_change_the_address(served):
     "setting",
     [
         {"provider": {"order": ["DeepSeek"]}},
-        {"url": "https://api.example.com/v1beta/models"},
         {"routing": True},
         {"limit_field": "max_completion_tokens"},
     ],
