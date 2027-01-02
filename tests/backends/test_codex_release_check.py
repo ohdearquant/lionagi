@@ -21,6 +21,8 @@ READS = [
     {"type": "function", "name": name}
     for name in ("list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource")
 ]
+# the group a request of the other form (`use_responses_lite`) holds the CLI's own functions in
+FUNCTIONS = {"type": "namespace", "name": "functions", "tools": READS}
 
 # A program that answers, and one that is told another address for its provider tries a web socket there,
 # then posts the bodies the file `requests` beside it holds, as Codex does. What it was started with and what
@@ -147,7 +149,7 @@ def test_an_unknown_release_is_checked_once_on_this_machine_and_then_started(tmp
     [
         {"tools": [GROUP]},
         {"tools": [*READS, {**MINE, "name": "mcp__lionagi__release_check"}]},
-        {"tools": None, "input": [{"type": "additional_tools", "tools": [*READS, GROUP]}]},
+        {"tools": None, "input": [{"type": "additional_tools", "tools": [FUNCTIONS, GROUP]}]},
     ],
     ids=["in-a-group", "by-its-whole-name", "in-the-input"],
 )
@@ -165,6 +167,7 @@ def test_a_release_that_offers_the_turns_tool_and_no_other_is_started(tmp_path, 
         ([{"tools": [GROUP, "shell"]}], "did not: shell$"),
         ([{"tools": [GROUP], "extra": {"tools": {"name": "exec"}}}], "did not: exec$"),
         ([{"tools": [GROUP, {**GROUP, "name": "web"}]}], r"did not: web\.release_check$"),
+        ([{"tools": [GROUP, {**FUNCTIONS, "tools": [{"name": "exec"}]}]}], "did not: exec$"),
         ([{"tools": [GROUP], "input": [{"tools": [{"name": "exec"}]}]}], "did not: exec$"),
         ([{"tools": [MINE]}], "did not: release_check$"),
         ([{"tools": READS}], "did not offer its model the turn's tool$"),

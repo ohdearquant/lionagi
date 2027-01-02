@@ -1172,7 +1172,8 @@ def _share(totals: dict, prev: dict | None) -> tuple[dict, bool]:
 
 def _offered(node: object, group: str = "") -> Iterator[str]:
     """The name of every tool defined anywhere in a request, one in a group after the group's, and the type
-    of one with no name. A tool's own schema is not looked into."""
+    of one with no name. A tool's own schema is not looked into. The group `functions` is where the CLI puts
+    the tools that stand alone in its other form of a request, so its name is left out."""
     if isinstance(node, list):
         for item in node:
             yield from _offered(item)
@@ -1187,7 +1188,8 @@ def _offered(node: object, group: str = "") -> Iterator[str]:
                     continue
                 said = f"{group}{tool.get('name') or tool.get('type')}"
                 if isinstance(tool.get("tools"), list):
-                    yield from _offered({"tools": tool["tools"]}, f"{said}.")
+                    inner = "" if said == "functions" else f"{said}."
+                    yield from _offered({"tools": tool["tools"]}, inner)
                 else:
                     yield said
 
