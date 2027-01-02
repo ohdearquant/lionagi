@@ -105,12 +105,14 @@ def discover_plugins() -> list[DiscoveredPlugin]:
     """
     cwd = Path.cwd()
     places = [parent / ".lionagi/plugins" for parent in (cwd, *cwd.parents)]
+    users = _users_plugins()
     found: dict[tuple[int, int], Path] = {}
-    for plugins in (*places, _users_plugins()):
+    for plugins in (*places, users):
         for bundle in sorted(plugins.iterdir()) if plugins.is_dir() else ():
             if (bundle / "plugin.toml").is_file():
                 at = bundle.stat()
                 # the user's are the last, by the name they have as the user's, where they are a project's too
-                found.pop((at.st_dev, at.st_ino), None)
-                found[at.st_dev, at.st_ino] = bundle
+                if plugins is users:
+                    found.pop((at.st_dev, at.st_ino), None)
+                found.setdefault((at.st_dev, at.st_ino), bundle)
     return [_scan_one(bundle) for bundle in found.values()]

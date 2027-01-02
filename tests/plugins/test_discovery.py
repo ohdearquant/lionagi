@@ -54,6 +54,23 @@ def test_a_directory_that_is_reached_by_two_names_is_read_once(
     assert len(discover_plugins()) == 1
 
 
+def test_a_plugin_that_several_projects_have_is_the_nearest_ones(plugin_home, monkeypatch):
+    outer, inner = plugin_home / "repo/.lionagi", plugin_home / "repo/pkg/.lionagi"
+    for root, name in ((inner, "b"), (inner, "c"), (outer, "a")):
+        _plugin(root, name)
+    (outer / "plugins/b").symlink_to(inner / "plugins/b", target_is_directory=True)
+    monkeypatch.chdir(inner.parent)
+    assert [p.bundle_dir for p in discover_plugins()] == [
+        inner / "plugins/b",
+        inner / "plugins/c",
+        outer / "plugins/a",
+    ]
+    (plugin_home / ".lionagi/plugins").mkdir(parents=True, exist_ok=True)
+    users = plugin_home / ".lionagi/plugins/mine"
+    users.symlink_to(inner / "plugins/b", target_is_directory=True)
+    assert [p.dir_name for p in discover_plugins()] == ["c", "a", "mine"]
+
+
 @pytest.mark.parametrize(
     ("text", "told"),
     [
