@@ -10,7 +10,13 @@ from lionagi._errors import EmptyOutgoingContentError
 from lionagi.conversation._compile import compile_chat
 from lionagi.conversation._messages import _instruction_of
 from lionagi.conversation.branch import Branch
-from lionagi.protocols.messages import ActionRequest, ActionResponse, AssistantResponse
+from lionagi.protocols.messages import (
+    ActionRequest,
+    ActionResponse,
+    AssistantResponse,
+    Message,
+    MessageRole,
+)
 from lionagi.runtime.actor import Result
 from lionagi.runtime.record import Image
 
@@ -28,7 +34,7 @@ def conversation(*said, **given):
         if isinstance(one, dict):
             b.msgs.add(_instruction_of(**one))
         elif isinstance(one, str):
-            b.msgs.add(AssistantResponse.from_response(one))
+            b.msgs.add(AssistantResponse(content={"assistant_response": one}))
         else:
             name, arguments, came = one
             asked = ActionRequest(content={"function": name, "arguments": arguments})
@@ -69,6 +75,17 @@ def test_each_message_is_a_turn_of_its_own_in_the_order_of_the_conversation():
         ("assistant", "third"),
         NOW,
     ]
+
+
+@pytest.mark.parametrize("role", list(MessageRole))
+def test_a_message_of_another_class_is_shown_when_it_is_the_users_or_the_assistants(role):
+    class Said(Message):
+        _role = role
+
+    b = conversation({"instruction": "one"}, "first")
+    b.msgs.add(Said(content="seen"))
+    seen = [(role.value, "seen")] if role in (MessageRole.USER, MessageRole.ASSISTANT) else []
+    assert shown(b) == [("user", "Instruction: one"), ("assistant", "first"), *seen, NOW]
 
 
 def test_every_turn_names_the_message_it_is():
@@ -196,7 +213,7 @@ def test_a_message_keeps_its_turn_until_it_changes():
     assert history(1024)[2] is not history()[2]
 
     # another content of the same age
-    answer.content = AssistantResponse.from_response("no").content
+    answer.content = AssistantResponse(content={"assistant_response": "no"}).content
     assert history()[1].content == "no"
 
     other = Branch()  # a shallow copy shares what was rendered, and is another message

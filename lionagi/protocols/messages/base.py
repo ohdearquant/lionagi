@@ -1,9 +1,13 @@
 # Copyright (c) 2023-2025, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any, TypeAlias
 from uuid import UUID
 
+from pydantic import BaseModel
+
+from lionagi.ln import to_dict
 from lionagi.ln.types import Enum
 
 from ..generic.element import ID, Element, _is_observable
@@ -83,14 +87,38 @@ def _coerce_id_field(data: dict[str, Any], key: str) -> str | None:
 
 def _unwrap_action_data(data: dict[str, Any], nested_key: str) -> tuple[str, dict[str, Any]]:
     """Extract function and arguments from data, supporting a legacy nested-key wrapper."""
-    if nested_key in data:
-        inner = data[nested_key]
-        function = inner.get("function", "")
-        arguments = inner.get("arguments", {})
-    else:
-        function = data.get("function", "")
-        arguments = data.get("arguments", {})
-    return function, arguments
+    inner = data[nested_key] if nested_key in data else data
+    return _function_name(inner.get("function", "")), _arguments_of(inner.get("arguments"))
+
+
+def _function_name(given: Any) -> str:
+    if isinstance(given, Callable):
+        given = given.__name__
+    if hasattr(given, "function"):
+        given = given.function
+    if not isinstance(given, str):
+        raise ValueError("Function must be a string or callable")
+    return given
+
+
+def _arguments_of(given: Any) -> dict[str, Any]:
+    """The arguments of one call: a dict, an object with fields, or the JSON text of an object. A list of one of
+    these is that one, and an empty one is no argument."""
+    read = given
+    try:
+        if isinstance(read, str):
+            read = to_dict(read, fuzzy_parse=True)
+        if isinstance(read, list | tuple) and len(read) < 2:
+            read = read[0] if read else None
+        if read is None:
+            return {}
+        if isinstance(read, Mapping | BaseModel) or not isinstance(read, Iterable):
+            read = read if isinstance(read, dict) else to_dict(read)
+    except Exception:  # noqa: BLE001  what is no JSON, and an object that does not say what it holds
+        read = None
+    if not isinstance(read, dict):
+        raise ValueError("Arguments must be a dictionary")
+    return read
 
 
 # File: lionagi/protocols/messages/base.py

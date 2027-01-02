@@ -17,6 +17,8 @@ if TYPE_CHECKING:
 class ActionResponseContent(MessageContent):
     """Content for function call results, linked back to the originating ActionRequest."""
 
+    _ALSO_READ: ClassVar[frozenset[str]] = frozenset({"action_response"})
+
     function: str = ""
     arguments: dict[str, Any] = field(default_factory=dict)
     output: Any = None
@@ -57,6 +59,7 @@ class ActionResponseContent(MessageContent):
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> ActionResponseContent:
         """Construct ActionResponseContent from a dict; handles legacy nested action_response key."""
+        cls._check_names(data)
         function, arguments = _unwrap_action_data(data, "action_response")
 
         # output and error are only in the response variant; pull from the same

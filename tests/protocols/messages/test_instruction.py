@@ -40,16 +40,12 @@ def test_content_is_given_as_an_object_a_dict_or_nothing():
         ({"context": "one"}, {"prompt_context": ["one"]}),
         ({"context": {"a": 1}}, {"prompt_context": [{"a": 1}]}),
         ({"context": None, "prompt_context": ["not read"]}, {}),
-        (
-            {"prompt_context": ["one", 2], "handle_context": "replace"},
-            {"prompt_context": ["one", 2]},
-        ),
+        ({"prompt_context": ["one", 2]}, {"prompt_context": ["one", 2]}),
         ({"tool_schemas": {"name": "t"}}, {"tool_schemas": [{"name": "t"}]}),
         ({"tool_schemas": {"tools": [{"name": "t"}]}}, {"tool_schemas": [{"name": "t"}]}),
         ({"images": "abc"}, {"images": ["abc"], "image_detail": "auto"}),
         ({"images": ["abc"], "image_detail": "low"}, {"images": ["abc"], "image_detail": "low"}),
         ({"response_format": {"a": 1}}, {"response_format": {"a": 1}}),
-        ({"response_format": "text"}, {}),
         ({"response_format": _Person}, {}),  # a class is no data, and is not written
         ({"instruction": "", "guidance": None}, {}),
     ],
@@ -60,9 +56,28 @@ def test_what_is_read_from_a_dict(given, kept):
     assert InstructionContent.from_dict(kept).to_dict() == kept
 
 
-def test_handle_context_is_extend_or_replace():
-    with pytest.raises(ValueError, match="either 'extend' or 'replace'"):
-        InstructionContent.from_dict({"handle_context": "drop"})
+@pytest.mark.parametrize("form", ["text", int, [1]])
+def test_what_is_no_form_to_answer_in_is_refused(form):
+    with pytest.raises(ValueError, match="a Pydantic model or a dict, not"):
+        InstructionContent.from_dict({"response_format": form})
+
+
+def test_an_instruction_may_be_no_or_zero():
+    for given, text in ((0, "Instruction: 0"), (False, "Instruction: false")):
+        assert Instruction(content={"instruction": given}).rendered == text
+
+
+@pytest.mark.parametrize("form", [_Person, _Person(name="a"), {"a": 1}])
+def test_an_update_and_a_clone_keep_the_form_to_answer_in(form):
+    sent = Instruction(content={"instruction": "add", "context": ["one"], "response_format": form})
+    sent.update(guidance="be exact", context="two")
+    assert sent.content == InstructionContent(
+        instruction="add", guidance="be exact", prompt_context=["two"], response_format=form
+    )
+    clone = sent.clone()
+    assert clone.content == sent.content and clone.rendered == sent.rendered
+    clone.content.prompt_context.append("three")
+    assert sent.content.prompt_context == ["two"]
 
 
 def test_the_text_has_a_part_for_each_field_in_order():

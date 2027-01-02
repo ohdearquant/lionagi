@@ -81,7 +81,10 @@ def test_a_data_url_is_not_taken_where_a_web_address_is_asked():
         ("https://8.8.8.8/photo.png", None),
         ("https://[2606:4700::1111]/photo.png", None),
         ("data:image/png;base64,iVBORw0KGgo=", None),
-        ("iVBORw0KGgo=", "data:image/jpeg;base64,iVBORw0KGgo="),
+        ("iVBORw0KGgo=", "data:image/png;base64,iVBORw0KGgo="),
+        ("R0lGODlhAQABAAAAACw=", "data:image/gif;base64,R0lGODlhAQABAAAAACw="),
+        ("UklGRgAAAABXRUJQ", "data:image/webp;base64,UklGRgAAAABXRUJQ"),
+        ("/9j/4AAQSkZJRg==", "data:image/jpeg;base64,/9j/4AAQSkZJRg=="),
     ],
 )
 def test_an_image_that_is_sent(monkeypatch, url, sent):

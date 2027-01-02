@@ -8,6 +8,7 @@ import pytest
 from pydantic import BaseModel, ValidationError
 
 from lionagi.protocols.generic.element import Element
+from lionagi.protocols.messages import ActionRequest, ActionResponse, AssistantResponse, System
 from lionagi.protocols.messages.base import (
     MessageRole,
     serialize_sender_recipient,
@@ -57,8 +58,8 @@ class _MockMessage(RoledMessage):
 
 
 def test_a_message_has_a_role_of_its_class_and_two_ends():
-    message = _MockMessage(content="hello", role="user", sender="user", recipient="someone")
-    assert message.role is MessageRole.UNSET  # the role is of the class, and not given
+    message = _MockMessage(content="hello", role="unset", sender="user", recipient="someone")
+    assert message.role is MessageRole.UNSET
     assert (message.sender, message.recipient) == (MessageRole.USER, "someone")
     assert message.rendered == "hello"
     assert message.chat_msg == {"role": "unset", "content": "hello"}
@@ -72,6 +73,58 @@ def test_a_message_has_a_role_of_its_class_and_two_ends():
     nobody = _MockMessage(sender=None, recipient=None)
     assert nobody.sender is None and nobody.recipient is None
     assert nobody.to_dict()["sender"] is None
+
+
+def test_a_role_that_is_not_the_one_of_the_class_is_refused():
+    for cls in (Message, System, AssistantResponse):
+        for make in (lambda d: cls(**d), cls.from_dict):
+            with pytest.raises(
+                ValidationError if make == cls.from_dict else ValueError, match="not 'user'"
+            ):
+                make({"role": "user", "content": {}})
+    for role in ("user", MessageRole.USER, None):
+        assert Instruction(content={"instruction": "add"}, role=role).role is MessageRole.USER
+
+
+NAMED = [
+    (System, "system_message"),
+    (Instruction, "instruction"),
+    (AssistantResponse, "assistant_response"),
+    (ActionRequest, "function"),
+    (ActionResponse, "function"),
+]
+
+
+@pytest.mark.parametrize(("cls", "name"), NAMED)
+def test_a_name_the_content_does_not_have_is_refused(cls, name):
+    with pytest.raises(ValidationError, match=f"has no field 'wrong'. It has: .*{name}"):
+        cls(content={name: "text", "wrong": 1})
+    message = cls(content={name: "text"})
+    with pytest.raises(ValueError, match="has no field 'wrong'"):
+        message.update(wrong=1)
+    assert getattr(message.content, name) == "text"
+
+
+@pytest.mark.parametrize(("cls", "name"), NAMED)
+@pytest.mark.parametrize("mode", ["json", "db"])
+def test_a_name_that_an_early_1x_saved_is_in_the_metadata(cls, name, mode):
+    saved = cls(content={name: "text"}, metadata={"content_1x": "mine"}).to_dict(mode=mode)
+    saved["content"]["request_fields"] = {"a": "int"}
+    read = Element.from_dict(saved)
+    assert type(read) is cls and getattr(read.content, name) == "text"
+    assert read.metadata == {
+        "content_1x": "mine",
+        "content_1x_1x": {"request_fields": {"a": "int"}},
+    }
+    assert "request_fields" in saved["content"]  # the dict it was read from is as it was
+
+
+def test_content_without_fields_is_not_updated():
+    message = Message(content={"a": 1})
+    with pytest.raises(TypeError, match="has no fields"):
+        message.update(a=2)
+    message.update(sender="user")
+    assert message.sender is MessageRole.USER and message.content == {"a": 1}
 
 
 def test_content_without_a_text_of_its_own():
@@ -263,9 +316,7 @@ def test_generic_content_with_unrelated_allowed_method_renders():
     field enumerator, and its rendering survives the round trip."""
     message = RoledMessage(content=_PayloadWithUnrelatedAllowed())
 
-    chat_msg = message.chat_msg
-    assert chat_msg is not None
-    assert chat_msg["content"] == "still renders"
+    assert message.chat_msg["content"] == "still renders"
 
 
 def test_generic_content_rendering_is_not_served_stale():
@@ -278,8 +329,7 @@ def test_generic_content_rendering_is_not_served_stale():
     assert message.chat_msg["content"] == "second"
 
 
-def test_unrenderable_content_returns_none():
-    """An unrenderable message preserves the nullable public contract."""
+def test_content_that_cannot_be_rendered_says_why():
 
     class _Unrenderable:
         @property
@@ -288,4 +338,5 @@ def test_unrenderable_content_returns_none():
 
     message = RoledMessage(content=_Unrenderable())
 
-    assert message.chat_msg is None
+    with pytest.raises(RuntimeError, match="cannot render"):
+        _ = message.chat_msg

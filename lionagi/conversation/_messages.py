@@ -46,7 +46,6 @@ def _instruction_of(
     instruction: Any = None,
     *,
     context: Any = None,
-    handle_context: Literal["extend", "replace"] = "extend",
     guidance: Any = None,
     images: list | None = None,
     plain_content: Any = None,
@@ -57,7 +56,7 @@ def _instruction_of(
     recipient: Any = None,
 ) -> Instruction:
     """The Instruction an operation asks: `instruction` itself when it is one, with what else is given
-    put into it (context added to its own, unless `handle_context` is "replace"), or else a new one.
+    put into it (context added to its own), or else a new one.
     What is None is not given."""
     given = {
         name: value
@@ -77,13 +76,10 @@ def _instruction_of(
     if isinstance(instruction, Instruction):
         if (added := given.pop("context", None)) is not None:
             added = list(added) if isinstance(added, list) else [added]
-            own = list(instruction.content.prompt_context) if handle_context == "extend" else []
-            given["context"] = own + added
-            given["handle_context"] = "replace"
+            given["context"] = instruction.content.prompt_context + added
         instruction.update(**given)
         return instruction
     content = {k: v for k, v in given.items() if k not in ("sender", "recipient")}
-    content["handle_context"] = handle_context
     if instruction is not None:
         content["instruction"] = instruction
     return Instruction(

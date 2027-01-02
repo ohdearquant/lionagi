@@ -17,6 +17,9 @@ from .validators import validate_image_url
 # active-content types (HTML/JS/SVG) and other data: schemes.
 _DATA_IMAGE_RE = re.compile(r"^data:image/(?:png|jpe?g|gif|webp);base64,[A-Za-z0-9+/]+=*$")
 
+# What the base64 text of an image begins with. Any other is taken for a JPEG.
+_BEGINS = {"iVBOR": "png", "R0lG": "gif", "UklG": "webp"}
+
 # What a request shows of a class: its schema, and an example that has every field.
 _SHOWN: WeakKeyDictionary[type[BaseModel], tuple[dict[str, Any], str]] = WeakKeyDictionary()
 
@@ -30,6 +33,7 @@ class InstructionContent(MessageContent):
         empty_as_sentinel=True,
         serialize_exclude=frozenset({"response_format"}),
     )
+    _ALSO_READ: ClassVar[frozenset[str]] = frozenset({"context"})
 
     instruction: str | None = None
     guidance: str | None = None
@@ -96,14 +100,13 @@ class InstructionContent(MessageContent):
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> InstructionContent:
+        """`context` is a shorter name of `prompt_context`, and is the one read where both are given."""
+        cls._check_names(data)
         inst = cls()
 
         for k in ("instruction", "guidance", "plain_content", "image_detail"):
-            if k in data and data[k]:
+            if data.get(k) is not None:
                 setattr(inst, k, data[k])
-
-        if data.get("handle_context", "extend") not in {"extend", "replace"}:
-            raise ValueError("handle_context must be either 'extend' or 'replace'")
 
         ctx_key = "context" if "context" in data else "prompt_context"
         if ctx_key in data:
@@ -117,22 +120,14 @@ class InstructionContent(MessageContent):
                 ts = ts.get("tools", [ts])
             inst.tool_schemas = ts if isinstance(ts, list) else [ts]
 
-        if "images" in data:
-            imgs = data.get("images") or []
-            imgs_list = imgs if isinstance(imgs, list) else [imgs]
-            inst.images.extend(imgs_list)
+        if imgs := data.get("images"):
+            inst.images = imgs if isinstance(imgs, list) else [imgs]
             inst.image_detail = data.get("image_detail") or inst.image_detail or "auto"
 
-        response_format = data.get("response_format")
-
-        if response_format is not None:
-            valid = (
-                isinstance(response_format, dict)
-                or (is_pydantic_model_class(response_format))
-                or isinstance(response_format, BaseModel)
-            )
-            if valid:
-                inst.response_format = response_format
+        if (form := data.get("response_format")) is not None:
+            if not isinstance(form, dict | BaseModel) and not is_pydantic_model_class(form):
+                raise ValueError(f"response_format is a Pydantic model or a dict, not {form!r:.80}")
+            inst.response_format = form
 
         return inst
 
@@ -179,8 +174,8 @@ class InstructionContent(MessageContent):
             validate_image_url(idx)
             url = idx  # unreachable if validate_image_url raises
         else:
-            # Raw base64 payload — wrap as an inline JPEG data URI.
-            url = f"data:image/jpeg;base64,{idx}"
+            kind = next((k for begins, k in _BEGINS.items() if idx.startswith(begins)), "jpeg")
+            url = f"data:image/{kind};base64,{idx}"
         return {
             "type": "image_url",
             "image_url": {"url": url, "detail": detail},

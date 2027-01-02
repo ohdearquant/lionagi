@@ -20,6 +20,7 @@ from lionagi.protocols.messages import (
     AssistantResponse,
     Instruction,
     InstructionContent,
+    MessageRole,
 )
 from lionagi.protocols.messages._context import _carries_context, _shown_once, _without_context
 from lionagi.protocols.messages._result_render import _shortened
@@ -85,6 +86,11 @@ def compile_chat(
             again = bool(once) and _carries_context(message, once)
             history.append(_past(message, once if again and shown else None))
             shown = shown or again
+        elif message.role in (
+            MessageRole.USER,
+            MessageRole.ASSISTANT,
+        ):  # a class of the program's own
+            history.append(_made(MessageRole(message.role).value, message.rendered, _id(message)))
 
     asked = instruction.content
     if shown and _carries_context(instruction, once):

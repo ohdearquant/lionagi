@@ -3,6 +3,8 @@
 
 """What a chat given an `Instruction` sends: what the instruction holds, and what the call says over it."""
 
+from pydantic import BaseModel
+
 from lionagi.protocols.messages.instruction import InstructionContent
 
 PICTURE, OTHER = (f"data:image/png;base64,{d}" for d in ("iVBORw0KGgo=", "iVBORw0KGgoAAAA="))
@@ -32,6 +34,15 @@ async def test_a_given_instruction_is_sent_with_everything_it_holds():
     assert {name: getattr(content, name) for name in held} == held
     assert "be exact" in text["text"] and "seen before" in text["text"]
     assert image["image_url"] == {"url": PICTURE, "detail": "high"}
+
+
+async def test_what_a_call_adds_leaves_the_form_it_asks_for():
+    class Seen(BaseModel):
+        cats: int
+
+    content, text = await _sent({"response_format": Seen}, context=["at home"])
+    assert content.response_format is Seen
+    assert "at home" in text and "SeenRequest" in text
 
 
 async def test_what_a_call_says_goes_over_what_a_given_instruction_holds():
