@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import json
-import logging
 import re
 import sys
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
@@ -37,9 +36,7 @@ if TYPE_CHECKING:
 
 __all__ = ("Analysis", "ReAct", "ReActAnalysis", "ReActStream")
 
-logger = logging.getLogger(__name__)
 
-_MOST_ROUNDS = 100
 # what a terminal obeys instead of showing it, what turns the order of a text around, and half a character, which
 # cannot be printed; a line break and a tab are text
 _CONTROL = re.compile(
@@ -249,9 +246,6 @@ async def ReActStream(  # noqa: N802
         # As `operate` shows one. YAML ends a bare number with a line of dots.
         instruction = minimal_yaml(instruction).strip().removesuffix("\n...")
     model = named(analysis_model, made=True) or branch.chat_model
-    if max_extensions and max_extensions > _MOST_ROUNDS:
-        logger.warning("max_extensions should not exceed 100; defaulting to 100.")
-        max_extensions = _MOST_ROUNDS
     left = most = max_extensions or 0 if extension_allowed else 0
 
     # Every round's instruction holds the caller's context, so a later call's history

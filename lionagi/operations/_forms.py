@@ -30,7 +30,7 @@ from lionagi.ln import (
 )
 from lionagi.ln.fuzzy import FuzzyMatchKeysParams
 from lionagi.ln.types import Undefined
-from lionagi.runtime.spec import misspelled, spec_name, words
+from lionagi.runtime.spec import misspelled, read_keys, spec_name, words
 
 from .fields import ActionRequestModel, ActionResponseModel, Reason
 from .types import ExtractionError, ParseError, SchemaRejectedError
@@ -347,9 +347,19 @@ def _read_fields(
         params = matching(handle_unmatched="force")
     if not params:
         return reply
+    by_words = params.similarity_algo is _same_words and params.fuzzy_match
+    if is_pydantic_model_class(response_format) and any(
+        info.validation_alias for info in response_format.model_fields.values()
+    ):  # the class reads other keys than the names of its fields
+        if not by_words or not isinstance(reply, dict):
+            return reply
+        try:
+            keys = read_keys(response_format, reply)
+        except ValueError as e:
+            raise SchemaRejectedError(str(e)) from None
+        return {keys[key]: value for key, value in reply.items()}
     if (
-        params.similarity_algo is _same_words
-        and params.fuzzy_match
+        by_words
         and isinstance(reply, dict)
         and not _takes_any(response_format)
         and (why := misspelled(reply, _keys(response_format)))
@@ -400,8 +410,6 @@ def reader(
     when that is a dict, and else to the fields of the form, as `params` say. With `commands` a call written as a field
     of the answer, as 1.x asked for it, is an error that says how one is made."""
     keys = wanted if isinstance(wanted, Mapping) else form
-    if keys is form and any(info.validation_alias for info in form.model_fields.values()):
-        params = None  # the class reads other keys than the names of its fields
     said = spec_name(form)
 
     def read(text: str) -> Any:

@@ -14,6 +14,7 @@ import re
 import types
 import typing
 import unicodedata
+from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 
 from pydantic import AliasChoices, BaseModel, PydanticUserError, RootModel, TypeAdapter
@@ -101,10 +102,17 @@ def _small(letter: str) -> str:
 
 
 def misspelled(written: Iterable[object], fields: Iterable[str]) -> str | None:
-    """What is wrong with a written key that is no field's and very like one that was left out. The value would be
-    lost without a word where that field has a default."""
+    """What is wrong with a written key that is no field's and very like one that was left out, or with two that are
+    both the same field's. A value would be lost without a word."""
     names = {words(name): name for name in fields}
-    said = {words(key): key for key in written if isinstance(key, str)}
+    written = [key for key in written if isinstance(key, str)]
+    exact = {words(key) for key in written if key in names.values()}
+    said: dict[str, str] = {}
+    for key in written:
+        word = words(key)
+        if word in said and word in names and word not in exact:
+            return f"{said[word]!r} and {key!r} are both {names[word]!r}. Write it once, as {names[word]!r}"
+        said[word] = key
     if left_out := [word for word in names if word not in said]:
         for word in (word for word in said if word not in names):
             if alike := string_similarity(
@@ -120,23 +128,27 @@ def misspelled(written: Iterable[object], fields: Iterable[str]) -> str | None:
 
 def read_keys(spec: Spec, written: Iterable[object]) -> dict[object, object]:
     """For each key a model wrote, the one `spec` reads: another writing of a field's key is that key, and any other
-    stays as it is. A `ValueError` says which one is `misspelled`."""
+    stays as it is, and so do two that are the same field's. A `ValueError` says which one is `misspelled`."""
     keys = list(written)
     if issubclass(spec, RootModel):  # the keys are the value
         return {key: key for key in keys}
-    firsts = {name: {path[0] for path in _paths(spec, name)} for name in spec.model_fields}
-    read = {key for own in firsts.values() for key in own}
-    one = {name: key[0] for name, key in field_keys(spec).items() if len(key) == 1}
-    alike: dict[str, list[object]] = {}
-    for key in one.values():
-        alike.setdefault(words(str(key)), []).append(key)
+    paths = {name: _paths(spec, name) for name in spec.model_fields}
+    read = {path[0] for own in paths.values() for path in own}
+    alike: dict[str, set[object]] = {}
+    for key in {path[0] for own in paths.values() for path in own if len(path) == 1}:
+        alike.setdefault(words(str(key)), set()).add(key)
     found = {}
     for key in keys:
-        same = alike.get(words(key), []) if isinstance(key, str) and key not in read else []
-        found[key] = same[0] if len(same) == 1 and same[0] not in keys else key
+        same = alike.get(words(key), set()) if isinstance(key, str) and key not in read else set()
+        found[key] = next(iter(same)) if len(same) == 1 and not same & set(keys) else key
+    twice = {key for key, n in Counter(found.values()).items() if n > 1}
+    found = {key: key if name in twice else name for key, name in found.items()}
     if spec.model_config.get("extra") != "allow":
         said = set(found.values())
-        left_out = [str(key) for name, key in one.items() if not firsts[name] & said]
+        one = {name: key[0] for name, key in field_keys(spec).items() if len(key) == 1}
+        left_out = [
+            str(key) for name, key in one.items() if said.isdisjoint(p[0] for p in paths[name])
+        ]
         strays = [key for key in found.values() if key not in read]
         if why := misspelled(strays, left_out):
             raise ValueError(why)

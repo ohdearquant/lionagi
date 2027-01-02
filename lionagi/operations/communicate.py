@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import warnings
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -55,13 +54,6 @@ async def communicate(
     otherwise = settings.pop("handle_validation", "raise")
     refuse_form(response_format, read=not skip_validation)
     model, parser = named(chat_model, made=True) or branch.chat_model, named(parse_model, made=True)
-    if num_parse_retries > 5:
-        warnings.warn(
-            f"num_parse_retries={num_parse_retries} is high. Lowering to 5. Suggestion: <3",
-            UserWarning,
-            stacklevel=2,
-        )
-        num_parse_retries = 5
     formed = bool(response_format) and not skip_validation
     if clear_messages:
         branch.msgs.clear()

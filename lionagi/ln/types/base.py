@@ -18,7 +18,6 @@ __all__ = (
     "ModelConfig",
     "Params",
     "DataClass",
-    "Meta",
     "KeysDict",
     "KeysLike",
 )
@@ -225,11 +224,3 @@ class DataClass(_Declared):
 # Concrete key-container types accepted by fuzzy_match_keys. Bare ``str`` is
 # intentionally excluded: iterating a str yields characters, not key names.
 KeysLike = list[str] | tuple[str, ...] | set[str] | frozenset[str] | KeysDict
-
-
-@dataclass(frozen=True, slots=True)
-class Meta:
-    """Immutable metadata container for field templates and other configurations."""
-
-    key: str
-    value: Any

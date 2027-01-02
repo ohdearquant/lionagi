@@ -33,11 +33,9 @@ assert len(branch.messages) == 2
 ```
 
 With `response_format` the answer is an object. When an answer does not have the form, the model is told what is wrong
-with it and asked again, four times at most. With `num_parse_retries=n` it is n + 1 times, so still once with 0, and
-no n is over 5. A key of the answer that is not a
-field's, case and separators aside, is left out, and when it is like one the answer does not have, the model is asked
-again. The model is told each field's
-default as well, so keep a secret out of a default. The default of a `SecretStr` is shown to it masked.
+with it and asked again, four times at most. With `num_parse_retries=n` it is n + 1 times, so still once with 0. A key of
+the answer that is not a field's, case and separators aside, is left out, and when it is like one the answer does not
+have, the model is asked again. The model is told each field's default as well, so keep a secret out of a default. The default of a `SecretStr` is shown to it masked.
 
 When none of the answers has the form, `communicate` raises a `ValueError` that quotes the last one: the `ParseError` of
 `lionagi.operations.types` that `operate` and `parse` raise too. The answers stay on the Branch.
@@ -80,7 +78,8 @@ it should go on from there. When it calls none, you get its text. With `invoke_a
 
 `reason=True` also asks for the model's reasoning, and a model that leaves it out is asked again. `field_models=[Mood]`
 asks for the fields of a pydantic class beside those of the answer. A class with a model validator, a serializer or a
-computed field is refused there: give it as the `response_format`.
+computed field is refused there: give it as the `response_format`. That may also be a dict, such as
+`{"verdict": "good or bad"}`, which names the keys and says what belongs there. The answer is then a dict.
 
 `tools` names the tools to offer, all of them when left out and none for an empty list. A `parse_model` is asked in place
 of the further turns when an answer does not have the form, four times at most.
