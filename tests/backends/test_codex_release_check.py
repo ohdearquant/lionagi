@@ -59,6 +59,10 @@ if address and not (here / 'fails').exists():
     at = urlsplit(address)
     bodies = json.loads((here / 'requests').read_text())
     for body in [None, *bodies]:
+        try:  # Codex sends the prompt in each request
+            body = json.dumps({'prompt': prompt, **json.loads(body)})
+        except (TypeError, ValueError):
+            pass
         connection = http.client.HTTPConnection(at.netloc)
         if body is None:
             connection.request('GET', at.path + '/responses', headers={'Upgrade': 'websocket'})
@@ -207,6 +211,28 @@ def test_a_check_that_could_not_be_made_is_an_error_and_no_result(tmp_path, home
     assert [p.name for p in (home / "checks").iterdir()] == ["codex.lock"]
     (at / "more").unlink()
     assert asyncio.run(backend(VIEW)) == "ok"
+
+
+def test_a_request_of_another_program_never_shows_that_a_release_may_be_started(tmp_path, home):
+    """Any program on the machine can post to the check's address, and only Codex knows the word in its prompt."""
+    at = tmp_path / "p"
+    forged = {"tools": [GROUP], "prompt": "Reply with OK."}
+    backend = Codex(cli=_program(at, forged))
+    with pytest.raises(CodexError, match="could not be checked: it sent its model no request"):
+        asyncio.run(backend(VIEW))
+    assert not list((home / "checks").glob("*.json"))
+    for requests, why in (
+        ([forged, {"tools": READS}], "did not offer its model the turn's tool"),
+        ([{**forged, "tools": [{"name": "exec"}]}, {"tools": [GROUP]}], "did not: exec"),
+    ):
+        _sends(at, *requests)
+        with pytest.raises(CodexError, match=f"is not started: .*{why}$"):
+            asyncio.run(backend(VIEW))
+    _sends(at, {"tools": [GROUP]})
+    assert asyncio.run(backend(VIEW)) == "ok"
+    words = [s["prompt"] for s in _starts(at) if s["address"]]
+    assert len(set(words)) == len(words) == 4
+    assert not any(s["prompt"].split()[-1] in json.dumps(s["argv"]) for s in _starts(at))
 
 
 def test_a_program_that_asks_nothing_in_time_was_not_checked(tmp_path, monkeypatch):

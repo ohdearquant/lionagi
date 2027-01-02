@@ -20,7 +20,8 @@ _ANSWER = json.dumps(
 
 class StandIn:
     """`async with` opens it at `url`, a port only this machine reaches, and closes it. `requests` are the
-    bodies posted to a path that ends in `/responses`, and `unread` counts those that could not be read."""
+    bodies posted to a path that ends in `/responses`, and `unread` counts those that could not be read. Any
+    program on this machine can post one: whose it is, the reader tells by what it holds."""
 
     def __init__(self) -> None:
         self.url = ""

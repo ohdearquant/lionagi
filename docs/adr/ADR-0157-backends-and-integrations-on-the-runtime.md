@@ -150,6 +150,9 @@ The release is refused unless every request can be read, one offers that tool, a
 there was not checked, and is not used. The result holds for a day, for every process of the user, and for the same program, release, version of lionagi, catalogue, model,
 arguments and environment. The program sends its login with the request, as it does to its provider. The server reads past it and keeps nothing, and no proxy is between them.
 
+Any program on this machine can post to that server while the check runs. So the prompt of the check holds a random word, which the program is given on its standard input. Only
+a request that holds the word shows that the program asked and that it offers the turn's tool. A request without it counts only against the release.
+
 The check sees what the program puts in its request. It does not see a tool the provider adds on its side, nor one that a release offers only at its provider's own address,
 and it finds a release that came to offer more, not a program built to deceive.
 

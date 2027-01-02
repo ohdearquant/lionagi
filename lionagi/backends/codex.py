@@ -87,6 +87,7 @@ import asyncio
 import json
 import os
 import re
+import secrets
 import shutil
 import tempfile
 import time
@@ -494,7 +495,12 @@ class Codex:
         tool and nothing else. It is started as an attempt is, with a server that offers one tool, but for
         the address of its provider, which is a `StandIn`. That address ends as the provider's own does:
         the CLI goes by the end when it tells whether it talks to its own provider. A request in any
-        other form than plain JSON is not read, so the CLI is told not to compress it."""
+        other form than plain JSON is not read, so the CLI is told not to compress it.
+
+        Any program on this machine can post to the stand-in, so the prompt holds a word made for this
+        check, which the CLI is given on its stdin and no other program sees. Only a request with the word
+        shows that the turn's tool was offered; one without it can still get the release refused."""
+        word = secrets.token_hex(16)
         scratch = Path(tempfile.mkdtemp(prefix="lionagi-codex-"))
         try:
             (scratch / "AGENTS.md").write_text(SCRATCH_AGENTS_MD)
@@ -511,13 +517,14 @@ class Codex:
                 env = {**self._env(), "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"}
                 proc = await _child.start(*argv, stdin=True, cwd=scratch, env=env)
                 try:
-                    out, err = await proc.communicate(b"Reply with OK.\n", _CHECK_S)
+                    out, err = await proc.communicate(f"Reply with OK. {word}\n".encode(), _CHECK_S)
                     said = f"exited {proc.returncode}: {(out + err).decode(errors='replace')}"
                 except TimeoutError:
                     said = f"nothing within {_CHECK_S:.0f}s"
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
-        if not asked.requests and not asked.unread:
+        own = [body for body in asked.requests if word in json.dumps(body)]
+        if not own and not asked.unread:
             raise CodexError(
                 f"codex-cli {release} could not be checked: it sent its model no request: {_clipped(said)}"
             )
@@ -527,7 +534,7 @@ class Codex:
             why = "sent a request that cannot be read, so what it offers is not known"
         elif more := sorted(offered - mine - _RESOURCES):
             why = f"offers its model tools the turn did not: {_clipped(', '.join(more))}"
-        elif not offered & mine:
+        elif mine.isdisjoint(name for body in own for name in _offered(body)):
             why = "did not offer its model the turn's tool"
         else:
             return None
