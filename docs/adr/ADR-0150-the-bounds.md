@@ -2,255 +2,118 @@
 
 - **Status**: Accepted
 - **Kind**: Retrospective
-- **Implementation-status**: implemented; lion1 recorded it as operating (every bound resolves once at run start and is checked at the turn's start, time and cost again before each handler; the context check and its job error, run.more, extend, the profile's defaults, out as a command, accept as its last hook and the notification's word on every bound are under tests)
+- **Implementation-status**: implemented
 - **Area**: orchestration
 - **Date**: 2026-09-23
-- **Relations**: migrated whole from lion1's record 0003 by [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) Amendment 1 A7; depends on [ADR-0148](ADR-0148-the-actor-and-its-privileges.md), [ADR-0149](ADR-0149-the-run.md)
+- **Relations**: taken over from lion1 by [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md); depends on [ADR-0148](ADR-0148-the-actor-and-its-privileges.md) and
+  [ADR-0149](ADR-0149-the-run.md); the full text of 2026 is on
+  [`release/1.x`](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0150-the-bounds.md)
 
 ## Context
 
-Every job given to a model needs limits: how many turns, how long, how much money, how much context.
-A limit the model cannot see ends the job mid-task and wastes what was spent; a limit the model can
-raise with nobody's say is no limit. This record fixes what a job is given, how each limit is
-enforced, how the model asks for more, and whose say answers.
+Work that is given to a model needs limits: how many turns, how long, how much money, how much context. A limit the model cannot see ends the work in the middle and wastes
+what was spent. One that the model can raise with nobody's say is none.
 
-The job is the caller's side of `actor.run(profile, job, backend)` ([ADR-0149](ADR-0149-the-run.md));
-in code the job is still named `RunRequest`; this corpus reserves the word request for a signal the
-model produces ([ADR-0148](ADR-0148-the-actor-and-its-privileges.md)). The profile
-([ADR-0148/C3](ADR-0148-the-actor-and-its-privileges.md)) supplies defaults beneath it. Every bound is told to the
-model each turn ([ADR-0153](ADR-0153-the-notification.md)); the view's own fold line belongs to the
-record ([ADR-0154](ADR-0154-the-record-the-view-and-the-notes.md)). Source: `RunRequest` and the bound checks in
-`lionagi/runtime/actor.py`.
+A **bound** is a limit a run is held to. What the caller hands to a run is its `RunRequest`, and the hat its model wears is the `Profile` (ADR-0148).
 
-## Definitions
+## Decision
 
-- **job**: what the caller hands to `run`: `inputs`, `emits` (the Spec of the output), `accept`,
-  `extend`, the bounds, and for a conversation `wait` and `history`
-  (lion1 ADR-0018); `RunRequest` in code.
-- **bound**: a limit the run is checked against: `max_turns`, `max_idle`, `time_budget`,
-  `cost_budget`, `context_budget`, `max_refusals`.
+### C1: every bound is a field of the request, and is settled when the run begins
 
-- **`defaults`**: the profile's values for the bounds, taken where the job leaves a field unset.
-- **`run.more`**: the default command by which the model asks to raise a spent bound:
-  `run.more(bound, amount, reason)`.
-- **`extend`**: the job's callable that answers `run.more`.
-- **`accept`**: the job's gate on the output beyond validation: it returns why the output is not
-  acceptable, or None or True when it is. Any other answer refuses (S8).
-- **`out`**: the command `OUT{}` is dispatched as.
+| bound | counts | when nothing sets it |
+| --- | --- | --- |
+| `max_turns` | turns | 100 |
+| `max_idle` | turns in a row that hold nothing for the runtime | 3 |
+| `max_refusals` | outputs in a row that a hook or `accept` refused | 3 |
+| `time_budget` | seconds since the run began | no bound |
+| `cost_budget` | what its calls cost (C5) | no bound |
+| `context_budget` | the tokens of the request, as the last notification told them ([ADR-0153](ADR-0153-the-notification.md) C4) | 200,000 |
 
-## Assumptions
+The request's value holds, else the one in the profile's `defaults`, else the one in the table. They are put on the run as `run.bounds` before its first turn, and nothing
+reads the profile again. The caller knows how large the task is, and the profile what is usual for the role. A run whose commands a program makes itself has none of them set.
 
-| #  | statement                                                                                                  | source                                                                                     | if false                                          |
-| -- | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------- |
-| A1 | A model asks for more turns in good faith; a default that grants is trust the operator can afford.       | requiring a person to approve every extension would make normal use impractical           | D2's default `extend` must refuse, or ask a role  |
-| A2 | At a hundred turns the ask is rare once a turn carries several commands.                                  | the bench's runs settled well inside; no run near the cap has been measured                | C3's ask is the common path, and its cost matters |
+The size at which the view folds, `view_budget`, is a field of the request and no bound ([ADR-0154](ADR-0154-the-record-the-view-and-the-notes.md)).
 
-## Claims
+- **Violated when**: a run is held to a limit that is not in `run.bounds`, or a profile's default stands over a value of the request.
+- **Tests**: `tests/runtime/test_actor.py`.
 
-### C1: Every bound is a field of the job, resolved once at run start _(enforced: mechanical)_ ^c1
+### C2: a bound is looked at when a turn begins, time and cost also before each command
 
-- **Subject**: every run.
-- **Violated when**: a bound is enforced that the job does not carry, a carried bound is not
-  enforced, a profile default overrides an explicit job value, or a bound is re-read mid-run.
+In this order: time, cost, turns, idle turns, context. So a deadline that falls on the last turn is told as time. Time and cost are looked at again after a conversation's
+`wait`, and before the handler of each command starts, once its pointers are there and its hooks have run. A command that finds one spent is refused.
 
-A field the job sets explicitly wins; one it leaves unset takes the profile's `defaults`, then the
-runtime's: `max_turns` 100, `max_idle` 3, `max_refusals` 3, no time or cost budget, `context_budget`
-from the profile. The resolved values are recorded on the run before the first turn and the checks
-read those. A chair's profile may default to a long context and a desk's to a short one; the caller
-of `run` still sizes the task.
+- **A command that is running when the time is up is cancelled**, and the run ends as `Exhausted` by time, unless the turn's output was accepted or refused for the last time.
+- **A call to the model is not cut.** A bound that is spent during it ends the run at the next look.
+- **Nothing is set aside.** Commands that start together can each spend all that is left.
+- **The context is compared by what the last notification told.** A turn whose own request goes over the bound is still sent, and the next turn ends the run.
+- **A request that is over its `context_budget` before the first call** is a `JobError`, for it is the caller's mistake and no run that came to an end.
 
-In code a job leaves each bound None, and the run records the resolved values as `run.bounds`; with
-neither the job nor the profile setting it, `context_budget` is 200,000. `view_budget`, 60,000, is a
-job field and no bound ([ADR-0154](ADR-0154-the-record-the-view-and-the-notes.md)) (D1).
+- **Violated when**: a turn or a command's handler starts after the bound that should have held it was spent.
+- **Tests**: `tests/runtime/test_actor.py`, `tests/runtime/test_actor_edges.py`.
 
-### C2: Every bound is checked at the turn's start; time and cost also between commands _(enforced: mechanical)_ ^c2
+### C3: the model is told what is left, and can ask for more
 
-- **Subject**: every turn and every dispatched command.
-- **Violated when**: a spent bound admits a new turn, or a command's handler starts after
-  `time_budget` or `cost_budget` is spent.
+The notification names turns and time in each turn, the cost when it has a budget, and the context. It names idle turns and refusals once there is one, and from the start
+where the first would end the run. Under the language `plain` there is no notification ([ADR-0158](ADR-0158-branch-and-session-over-the-runtime.md) D2): the model is told of no
+bound and has no way to ask, and the context, which the notification measures, is not held to its bound.
 
-The turn's first act is the check: elapsed time, reported cost, turns, idle turns and the context
-figure against their bounds, so a deadline on the last turn reads time. Time and cost are re-read
-once a conversation's `wait` answers and before each handler starts, after its pointer waits; one
-running at the deadline is cancelled beside the turn's wait (S3). `max_idle` counts consecutive idle
-turns; any turn that is not idle resets it.
+`run.more(bound, amount, reason)` asks for more, and the request's `extend` answers. A yes raises the bound by that amount for what comes next, a count by whole numbers, and what
+is spent stays spent. A no leaves it, and the run goes on until the bound is spent. A bound that is not set has nothing to raise, and the command fails. Two in one turn are
+answered one after the other. The default `extend` says yes: a program that wants another answer passes its own, and a profile whose model must never ask leaves `run.more` out of
+its commands.
 
-`context_budget` compares the anchored figure ([ADR-0153/C4](ADR-0153-the-notification.md)) as the
-last notification left it; over it, the run ends `Exhausted(context)`. A job over it before any
-backend call is refused as a job error, not a run that ended. The fold runs in the next
-notification, after this check; `view_budget` below the budget ([ADR-0154](ADR-0154-the-record-the-view-and-the-notes.md))
-keeps a crossing rare.
+There is no last turn for a goodbye. A model that wants one asks while there is room.
 
-### C3: A bound is not an ambush: the model is told what is left, and may ask for more _(enforced: mechanical)_ ^c3
+**More time that comes after the deadline** counts for the turns after this one. A command of the turn that has not started by then is refused, and its hooks may have seen it by
+that time. One that is running ends with its turn.
 
-- **Subject**: every turn and every `run.more`.
-- **Violated when**: a run ends `Exhausted` on a bound the notification never named, or a `run.more`
-  is answered by anything but the job's `extend`.
+- **Violated when**: a run that has notifications ends by a bound that none of them named, or anything but `extend` answers a `run.more`.
+- **Tests**: `tests/runtime/test_actor.py`, `tests/runtime/test_actor_edges.py`.
 
-The notification names each bound and its remainder every turn. A bound about to be spent can be
-asked for with `run.more` before the check that would end the run. `extend` decides: a grant raises
-the bound and the run continues; a refusal leaves the bound as it is and is told, and the run ends
-`Exhausted` when the bound is spent.
+### C4: `OUT{}` is a command, and `accept` is the last of its hooks
 
-Two asks in one turn are answered in order against one total; a grant never resets what was spent or
-the clock. The default grants, on A1. A profile that must never extend leaves `run.more` out of its
-subset.
+`OUT{}` is assembled from what it points at and held to the outputs of the request: no field that is none of theirs, none missing but one that could be made of its defaults
+alone, each value valid. Where the request has one output, a lone key of any name is taken for it, and the model is told. Then it goes through the hooks as every command does ([ADR-0152](ADR-0152-command-handling-the-bus-and-hooks.md)). What a hook makes of it is held to the
+outputs again, and then the request's `accept` is asked.
 
-The header names turns and time, and the cost once the run has a `cost_budget`; the `context:` line
-has the figure of C2. Idle turns and refusals are counts in a row that most turns leave at zero, so
-the header names each once one is counted, and from the start where the first would end the run (S4).
+- **`accept` approves with None or True.** A text refuses and is the reason. Any other answer refuses too, `False` among them, and the reason names its class.
+- **It is given the run beside the output**, and can look on the record for an effect that the output does not name. A command that is still running is not there yet. After a
+  refusal the turn is waited for, so the next try sees it.
+- **The caller receives what `accept` approved.** A hook that runs after it changes nothing in it.
+- **Refusals in a row are counted** up to `max_refusals`. A turn that is read and holds no `OUT{}` starts the count over.
 
-### C4: `OUT{}` is a command, and `accept` is its last before hook _(enforced: mechanical)_ ^c4
+- **Violated when**: an output leaves the run that `accept` did not approve, or that does not fit the outputs.
+- **Tests**: `tests/runtime/test_actor.py`.
 
-- **Subject**: every turn with `OUT{}`.
-- **Violated when**: `OUT{}` is validated or refused by a path the other commands do not go through,
-  `accept` runs before the fields have assembled, or an output leaves after `accept` answered anything
-  but None or True.
+### C5: a cost is what the backend says it is
 
-`out` waits for what `OUT{}` references, pending included ([ADR-0149/C1](ADR-0149-the-run.md)),
-assembles the fields and validates them with the `emits` Spec class
-([ADR-0148/C1](ADR-0148-the-actor-and-its-privileges.md)). The before hooks run as for any command
-([ADR-0152](ADR-0152-command-handling-the-bus-and-hooks.md)), `accept` last, after the operator's rewrites. A refusal is
-told and the run continues; only `max_refusals` consecutive refusals end it `Refused`. A later turn
-that is read and holds no `OUT{}` resets the count; one that cannot be read leaves it as it is.
+The run sums the `cost` of each reply. A backend that knows none gives None, and then the call is not counted: a `cost_budget` holds only a run whose model says what it costs.
+That shows only in the reply, so such a run starts, and a warning is logged once, at the first such reply.
 
-`accept` sees the run beside the output, so a job requiring an effect the output does not name reads
-the record; the runtime infers nothing from an unreferenced command. The record is a prefix: a
-pending receipt is absent, not failed, and the refusal settles the turn
-([ADR-0149/C1](ADR-0149-the-run.md)), so the next attempt sees it. The caller receives what
-`accept` approved; an after hook on `out` replaces nothing (D3).
+- **A cost is exactly an `int` or a `float`, finite, and zero or more.** Anything else counts as spent and never as room. `True`, a `Decimal` or a subclass of the two is not the
+  figure that is owed, and a negative one would hand back what was spent.
+- **A call that fails gives no reply**, and what it was billed is not in the sum.
+- **The row of the run keeps the cost that is known**, and none when the sum is zero and a call did not say, or when a faulty figure has counted as spent. Zero would read as free. The rows
+  of the calls say which did not.
+- **The notification shows what counts against the budget**, so it shows a cost of 0 after calls that did not say.
 
-## Decisions
+- **Violated when**: the row of a run or of a call has a cost of zero because nobody said what it cost, or a faulty figure leaves room in the budget.
+- **Tests**: `tests/runtime/test_actor.py`, `tests/runtime/test_runstore.py`.
 
-### D1: The bounds are fields of `RunRequest`, resolved once at run start ^d1
+## Alternatives considered
 
-Serves C1 and C2. `Actor.run` resolves each unset field from the profile's `defaults`, then the
-runtime default, before the first turn, and records the resolved values on the run. The checks read
-the resolved values; nothing re-reads the profile.
+- **A low limit on turns as the main one.** Turns differ a hundredfold in what they cost, so time and money are the limits that mean something.
+- **Put the bounds on the profile alone.** It does not know how large the task is.
+- **Ask a person for each extension.** Nobody waits for the hundredth turn of a run. A program that has somebody to ask passes an `extend` that does.
+- **Report the context and let the provider refuse.** Its error comes in the middle of the work.
 
-- **Landing evidence**: `tests/runtime/test_actor.py`, each red when what it pins is removed or changed:
-  `test_every_bound_resolves_once_at_run_start_the_job_over_the_profile_over_the_runtime`,
-  `test_max_turns_defaults_to_a_hundred`,
-  `test_idle_turns_in_a_row_end_the_run_and_any_other_turn_starts_the_count_over`,
-  `test_a_time_budget_ends_the_run_as_exhausted_by_time_and_the_header_shows_the_clock`,
-  `test_a_wait_that_outlasts_the_time_budget_admits_no_further_call`,
-  `test_a_handler_running_at_the_deadline_is_cancelled_with_the_one_waiting_on_it`,
-  `test_reported_cost_ends_the_run_and_a_command_asked_once_it_is_spent_never_starts`,
-  `test_a_reported_cost_that_is_not_an_int_or_float_of_zero_or_more_reads_as_spent`,
-  `test_the_context_figure_the_last_notification_told_ends_the_run_over_its_budget`,
-  `test_a_job_over_its_context_budget_before_any_call_is_refused_as_a_job_error`,
-  `test_repeated_refusals_end_the_run_as_refused`.
+## Amendment 1 (2027-01-01): the record holds what is true of 2.0 and no more
 
-### D2: `run.more` is a default handler; `extend` is a job field whose default grants ^d2
+This comes from the maintainer's request of 2027-01-01 to remove the constraints this project had set for itself. What takes their place is the project's own choice.
 
-Serves C3. The handler reads the ask, calls `extend(run, bound, amount, reason)`, and on a grant
-raises the run's resolved bound; the next turn's check reads the raised value. The default `extend`
-grants. When an actor with the authority exists (a chair, a department head), the caller passes an
-`extend` that asks it; nothing in the runtime changes.
-
-- **Landing evidence**: `tests/runtime/test_actor.py`:
-  `test_a_granted_ask_for_more_turns_continues_past_max_turns`,
-  `test_a_refused_ask_leaves_the_bound_and_the_run_ends_at_the_cap_not_at_the_refusal`,
-  `test_the_header_names_the_cost_the_idle_turns_and_the_refusals_against_their_bounds`,
-  `test_a_bound_the_first_idle_turn_or_refusal_would_spend_is_named_from_the_start`,
-  `test_two_asks_in_one_turn_are_answered_in_order_against_one_total`,
-  `test_an_ask_on_an_unbounded_bound_raises_nothing_and_only_a_count_is_rounded_up`.
-
-### D3: `out` is registered like any handler, with `accept` appended to its before hooks ^d3
-
-Serves C4. Dispatch assembles and validates `out` before its before hooks. The run's `accept`, when
-set, is their last hook, after the actor's, so it judges the rewritten output. Hooks registered on
-the actor see `out` like any other command; an after hook's replacement on `out` is refused and
-listed under `hooks failed`, so the caller receives the value `accept` approved (an after hook is
-handed a copy, so a change it makes in place reaches nobody, ADR-0152/C5).
-
-- **Landing evidence**: `tests/runtime/test_actor.py`:
-  `test_accept_gate_refuses_then_lets_a_later_turn_through` reads `refused:` in the next
-  notification; `test_a_before_hook_sees_out_and_its_rewrite_is_what_accept_judges`,
-  `test_a_before_hook_refusing_out_is_a_refusal_the_profile_default_counts`,
-  `test_an_after_hooks_replacement_of_out_is_refused_and_listed`. The loop no longer calls `accept`.
-
-### D4: A rewrite of `out` is held by the rule that held `OUT{}`, and `accept` judges it held ^d4
-
-Serves C4. A before hook's rewrite is held to the run's outputs by the rule that held `OUT{}`: a
-field off the list, a required output dropped, or a value its output refuses is a refusal. `accept`
-judges the rewrite once held and validated, so it sees output instances, never a rewrite the outputs
-refuse, and the caller receives the value it judged.
-
-- **Landing evidence**: `tests/runtime/test_actor.py`:
-  `test_a_before_hooks_rewrite_of_out_is_held_to_the_runs_outputs`,
-  `test_a_before_hooks_rewrite_may_drop_an_output_whose_fields_all_default`,
-  `test_accept_judges_the_rewrite_validated_and_the_caller_receives_what_it_approved`,
-  `test_accept_is_not_asked_about_a_rewrite_the_outputs_refuse`.
-
-## Alternatives
-
-| approach                                                | rejected because                                                                                     |
-| ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| A low turn cap (10) as the main bound                  | turns vary a hundredfold in cost; a coding CLI has no turn cap at all; cost and time are the bounds |
-| A bound the model cannot see or contest                 | a run that ends mid-task with no warning wastes what it spent; the model asks, `extend` decides       |
-| A human approving each extension                        | nobody is on call for a run's hundredth turn; at 100 turns the ask is rare, and a role can grant later |
-| `context_budget` reported but not enforced              | the figure is anchored on the provider's count now; the provider's own error is a worse ending        |
-| `OUT{}` with a gate of its own outside the hooks        | one path for every command; an operator's hook on the output is the common case, not the exception   |
-| Bounds on the profile                                   | a profile is a hat; the caller of `run` knows the task's size, the profile knows the role's habit     |
-
-## Consequences
-
-- **S1**: A bench instance once ran 23 commands a turn and exited at 1225 s on a 1200 s budget; with
-  the between-commands check the overrun is what was already running when the bound was spent: for
-  time, about one command's duration. The check admits and reserves nothing: handlers admitted
-  together can each spend the one remainder.
-- **S2**: The default grant is trust, not a gate: the granting `extend` belongs to an actor with the
-  authority once one exists, never to a human on call.
-- **S3**: The remainder is reported, not a final warning: a bound spent inside a backend call or a
-  command ends the run at the next check, so a model that wants a last `OUT{}` asks for more while
-  there is room. A command that never returns is cancelled at a deadline beside the turn's wait,
-  what `time_budget` leaves; unless the turn's `OUT{}` was accepted, the next check ends the run
-  `Exhausted(time)` (ADR-0152/C2), on the last turn too; a refusal cap keeps `Refused`.
-  `test_a_command_that_never_returns_is_cancelled_at_the_deadline_and_the_run_ends_by_time` and
-  `test_a_deadline_on_the_last_turn_ends_the_run_by_time_not_by_turns` pin it.
-- **S4**: D1-D3 landed with their tests: bound resolution and every check (C1, C2), extension
-  requests and grants (C3), and output dispatch through hooks (C4). Amended 2026-12-31: the
-  notification names idle turns, cost and refusals too, which was owed with C3. Before, a run could
-  end by a `cost_budget` its model had never seen. The cost it names is what counts against the
-  budget, so a call nobody priced is not in it. `RunRequest` takes every
-  field by name, so a new bound never shifts another
-  (`test_a_run_request_takes_its_fields_by_name_only`). Amended 2026-12-29: a backend that knows what
-  a call cost hands it back on its `Reply`, every billed attempt in it, and the run sums it. The
-  Anthropic backend has it from its price table, OpenRouter and Claude Code from what the provider
-  reports. Any other hands back None, and `cost_budget` reads nothing spent for that call, so it does
-  not hold a run whose model reports no cost. Only the reply shows that, so the run starts, and the
-  first such reply under a `cost_budget` is logged as a warning, once in a run
-  (`test_a_run_ends_once_its_calls_have_cost_its_budget` for each of the three,
-  `test_a_reply_says_what_its_call_cost_and_none_when_the_provider_did_not`,
-  `test_a_cost_budget_says_once_that_a_call_nobody_priced_is_not_counted`). A call that fails hands
-  back no `Reply`: what it was billed is on the backend's `calls` and not in the run's sum. A
-  malformed cost reads as spent (S7).
-- **S5**: A grant of time landing after the deadline raises the bound for what follows the turn. A
-  pending command, held by the turn's wait or left out by `OUT{}`, is refused if its handler has not
-  started. Behind a synchronous grant that held the loop past the deadline, it would otherwise find
-  room at the C2 re-read. A running handler is not reached: the turn's wait or the run's end settles
-  it. A program's commands also answer to their walk's limits (ADR-0155/D5).
-  `test_a_command_queued_behind_a_held_grant_in_a_tag_turn_never_enters_its_handler` and
-  `test_a_command_an_out_turn_leaves_out_of_its_wait_is_refused_after_a_late_grant` pin it.
-- **S6**: S5's refusal is checked beside the C2 re-read, after the command's arguments are evaluated
-  and its before hooks run, as a spent budget's is: a hook may see a call that is then refused
-  (`test_a_command_queued_behind_a_held_grant_in_a_tag_turn_never_enters_its_handler`).
-- **S7**: A backend owes a cost as an exact int or float, finite and zero or more (`reported_cost`).
-  Any other reads as spent, never as room: a `Decimal`, whose figure would serve; a negative figure,
-  which would hand back what was spent; a subclass, whose comparison could lie; an int no float
-  holds. A call's row keeps only a figure that serves; a run read as spent closes its row with no
-  cost, as the store takes no NaN. The bench's cost cap reads the same
-  (`test_a_reported_cost_that_is_not_an_int_or_float_of_zero_or_more_reads_as_spent`,
-  `test_a_malformed_cost_reaches_no_row_and_the_run_still_closes`).
-- **S8**: Amended 2026-12-28. `accept` approves with None or True. A text refuses and is the reason;
-  any other answer, `False` and a model among them, refuses with a reason that names its class. Before,
-  an answer it did not know approved the output, and an `Output` it returned replaced what it judged
-  without being held to the run's outputs (D4). ADR-0152/C4 is the same rule for a before hook
-  (`test_accept_approves_with_none_or_true_and_any_other_answer_refuses`).
-- **S9**: Amended 2026-12-29. A run's row keeps the cost that is known: the sum of what its calls
-  handed back, and None when that sum is zero and a call gave none. Zero is kept only when every call
-  was priced at zero or there was no call. A sum may leave out a call nobody priced; the calls' rows
-  say which. Before, a run whose calls nobody priced closed with a cost of zero, which reads as free
-  (`test_a_runs_row_keeps_the_cost_that_is_known_and_no_zero_for_a_call_nobody_priced`,
-  `test_a_run_that_made_no_call_cost_nothing`).
+- **D1 to D4 and S1 to S9 have left as sections.** D1 is in C1, D2 in C3, D3, D4 and S8 in C4. Of the rest, S1 and S3 are in C2, S5 and S6 in C3, S4 in C3 and C5, S7 and
+  S9 in C5.
+- **Who answers a `run.more` is the program's affair.** S2 said that the `extend` which says yes belongs to an actor with the authority and never to a person. The runtime asks a
+  function and cannot tell who is behind it.
+- **The two assumptions have left.** One was that a model asks for more in good faith, and the default that says yes goes by it still. The other was that it seldom asks. Nobody
+  has measured either.
