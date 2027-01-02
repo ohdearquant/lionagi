@@ -58,6 +58,7 @@ class Gemini(ChatCompletions):
 
     _streamed: ClassVar[dict] = {}  # the address asks for a stream, and no field does
     _path: ClassVar[str] = "/models"
+    _key_header: ClassVar[str] = "x-goog-api-key"
 
     credentials: CredentialProvider | None = Environment("GEMINI_API_KEY")
     url: str = URL
@@ -130,9 +131,10 @@ class Gemini(ChatCompletions):
             self.timeout,
             f"{self.url}/{urllib.parse.quote(self.model, safe='')}:{asked}",
             False,
-            header="x-goog-api-key",
+            header=self._key_header,
             read=_completion,
             stream=None if say is None else _Pieces(say),
+            given=self._given(),
         )
 
     def _broken(self, finish: str | None, message: dict) -> bool:

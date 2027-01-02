@@ -405,7 +405,7 @@ def _changed(saved="openai", *, endpoint=None, limits=None, **config):
         (_changed(endpoint={"circuit_breaker": {"failure_threshold": 2}}), "circuit_breaker"),
         (_changed(client_kwargs={"proxy": "p"}), "client_kwargs"),
         (_changed(params={"a": 1}), "params"),
-        (_changed(default_headers={"X-A": "a.made.up.key"}), "default_headers"),
+        (_changed(default_headers={"X-A": "a.made.up.key"}), "give headers= with X-A"),
         (_changed("a server of its own", auth_type="x-api-key"), "auth_type"),
     ],
 )
@@ -413,6 +413,25 @@ def test_a_setting_of_1x_that_is_gone_is_refused_by_name(data, name):
     with pytest.raises((TypeError, ValueError), match=name) as e:
         iModel.from_dict(data)
     assert "made.up" not in str(e.value)
+
+
+def test_a_model_saved_with_headers_is_made_with_those_given_again():
+    saved = _changed(default_headers={"X-A": "old", "anthropic-version": "2023-06-01"})
+    made = iModel.from_dict(saved, headers={"X-A": "new"})
+    assert made.backend().headers == {"X-A": "new"}
+    sole = _changed("anthropic", default_headers={"anthropic-version": "2023-06-01"})
+    assert iModel.from_dict(sole).backend().headers is None
+
+
+def test_a_branch_whose_model_had_headers_is_loaded_and_given_a_model():
+    branch = Branch(chat_model=iModel(model="openai/m", headers={"X-A": "a.made.up.word"}))
+    data = json.loads(json.dumps(branch.to_dict()))
+    assert "made.up" not in json.dumps(data)
+    again = Branch.from_dict(data)
+    with pytest.raises(ValueError, match="give headers= with X-A"):
+        _ = again.chat_model.provider
+    given = iModel(model="openai/m", headers={"X-A": "new"})
+    assert Branch.from_dict(data, chat_model=given).chat_model.backend().headers == {"X-A": "new"}
 
 
 def test_the_number_of_retries_1x_was_given_is_kept():

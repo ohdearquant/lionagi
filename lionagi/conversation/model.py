@@ -18,6 +18,7 @@ from uuid import UUID, uuid4
 
 from pydantic import SecretStr
 
+from lionagi.backends._headers import merged
 from lionagi.backends.anthropic import Anthropic
 from lionagi.backends.catalog import CATALOG, CatalogError
 from lionagi.backends.credentials import CredentialError, CredentialProvider, Environment, Key
@@ -83,10 +84,7 @@ _CONNECTION = frozenset(
         "client_kwargs",
         "content_type",
         "context_window",
-        "default_headers",
         "endpoint_params",
-        "extra_headers",
-        "headers",
         "idempotent_retries",
         "kwargs",
         "method",
@@ -105,6 +103,8 @@ _BACKENDS_OWN = frozenset(
 _LOCAL = frozenset(("cli", "env", "home"))
 # a provider's own name for something each backend has a setting for
 _ALIASES = {
+    "default_headers": "headers",
+    "extra_headers": "headers",
     "max_completion_tokens": "max_tokens",
     "max_output_tokens": "max_tokens",
     "max_retries": "retries",
@@ -165,7 +165,8 @@ class iModel:  # noqa: N801
     for a provider lionagi does not know: pass `api_key` when that server has a key of its own.
 
     Every other keyword is an option of the requests: the backend's own setting where it has one of that
-    name, such as `temperature` or `timeout`, and otherwise a field of the request.
+    name, such as `temperature` or `timeout`, and otherwise a field of the request. `headers` is a table
+    of headers that go with every request, such as one a gateway asks for.
     """
 
     def __init__(
@@ -246,8 +247,10 @@ class iModel:  # noqa: N801
             self._base = self._command_line()(
                 model=self.model, cli=self.options.get("cli"), timeout=_COMMAND_LINE_TIMEOUT
             )
-        merged = {**self.options, **_given_options(options or {})}
-        made = replace(_configured(self._base, merged), calls=[])
+        asked = _given_options(options or {})
+        if asked.get("headers") and self.options.get("headers"):  # a call's beside the model's
+            asked["headers"] = merged(self.options["headers"], asked["headers"])
+        made = replace(_configured(self._base, {**self.options, **asked}), calls=[])
         if actor is not None and self.is_cli:
             of = {f.name: getattr(made, f.name) for f in fields(made) if f.init}
             return self._command_line(acts=True)(**of, actor=actor)
@@ -292,9 +295,12 @@ class iModel:  # noqa: N801
 
     def to_dict(self) -> dict[str, Any]:
         """The description as plain data. It holds no key, no name of one, and nothing of the machine a
-        command-line agent runs on: its program, its home and its environment."""
+        command-line agent runs on: its program, its home and its environment. Of its headers it holds the
+        names, since a value may be a key."""
         data = {"id": str(self.id), "created_at": self.created_at, **self._arguments()}
         options = {k: v for k, v in self.options.items() if k not in _LOCAL}
+        if options.get("headers"):
+            options["headers"] = sorted(options["headers"])
         return {k: v for k, v in data.items() if v} | {"options": options}
 
     @classmethod
@@ -304,15 +310,24 @@ class iModel:  # noqa: N801
         *,
         base_url: str | None = None,
         api_key: str | SecretStr | CredentialProvider | None = None,
+        headers: Mapping[str, str] | None = None,
     ) -> iModel:
-        """The model `to_dict` described, here or in lionagi 1.x. `data` chooses no key and no program:
-        without `api_key`, or with an empty one, the provider's own variable is read for the provider's own
-        address, and a stored `base_url` is sent none."""
+        """The model `to_dict` described, here or in lionagi 1.x. `data` chooses no key, no header and no
+        program: without `api_key`, or with an empty one, the provider's own variable is read for the provider's
+        own address, and a stored `base_url` is sent none. A model that had headers is refused without `headers`."""
         known = _from_1x(data) if isinstance(data.get("endpoint"), Mapping) else dict(data)
-        options = known.pop("options", None) or {}
-        wrong = {*known} - _DESCRIBED | {*options} & (_DESCRIBED | _LOCAL | {"api_key"})
+        options = dict(known.pop("options", None) or {})
+        had = options.pop("headers", None)
+        others = {"api_key", "default_headers", "extra_headers"}
+        wrong = {*known} - _DESCRIBED | {*options} & (_DESCRIBED | _LOCAL | others)
         if wrong:
             raise ValueError(f"not an iModel's description: it holds {', '.join(sorted(wrong))}")
+        if had and headers is None:
+            raise ValueError(
+                f"the model had headers, whose values are not stored: give headers= with {', '.join(had)}"
+            )
+        if headers:
+            options["headers"] = headers
         if base_url is not None:
             known["base_url"] = base_url
         elif known.get("base_url") and _credentials(api_key) is None:
@@ -475,7 +490,14 @@ def _given_options(options: Mapping[str, Any]) -> dict[str, Any]:
             raise TypeError(f"{name} is not an option of a request")
         if name == "cache_control" and isinstance(value, bool):
             raise TypeError("cache_control kept replies in lionagi 1.x, and lionagi 2 keeps none")
-        given[_ALIASES.get(name, name)] = value
+        name = _ALIASES.get(name, name)
+        if name == "headers" and value is not None:
+            if not isinstance(value, Mapping):
+                raise TypeError(
+                    f"headers are a mapping of names to values, not {type(value).__name__}"
+                )
+            value = merged(given.get(name) or {}, value)
+        given[name] = value
     return given
 
 
@@ -584,7 +606,7 @@ def _from_1x(data: Mapping[str, Any]) -> dict[str, Any]:
         "timeout": config.get("timeout"),
         # 1.x writes its 3 of every model, and it is no agent's to have
         "retries": None if config.get("max_retries") == 3 else config.get("max_retries"),
-        "default_headers": {k for k in headers if k.lower() != "anthropic-version"} or None,
+        "headers": sorted(k for k in headers if k.lower() != "anthropic-version") or None,
         **{
             name: config.get(name) or None for name in ("params", "client_kwargs", "context_window")
         },

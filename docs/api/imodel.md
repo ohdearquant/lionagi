@@ -94,6 +94,34 @@ model = iModel(
 )
 ```
 
+## Headers
+
+`headers=` is a table of headers that go with every request. A gateway may ask for one to sign you in, and some features
+of a provider are turned on by one:
+
+```python
+from lionagi import Branch, iModel
+
+model = iModel(
+    provider="openai",
+    model="gpt-4.1-mini",
+    base_url="https://gateway.example/v1",
+    headers={"X-Gateway-Auth": "Bearer a-made-up-word", "X-Team": "research"},
+)
+branch = Branch(chat_model=model)
+```
+
+One chat adds its own with `branch.chat(..., headers={"X-Trace": "42"})`. They go beside the model's, and in place of one of
+the same name.
+
+A header the request has already is refused: `Content-Type`, `Host`, `anthropic-version`, and the one the key goes in. That
+one is `Authorization`, or `x-api-key` for Anthropic and `x-goog-api-key` for Gemini. Give a key as `api_key=`. A server that
+wants something else in that header is named with `openai_compatible=True` and no key.
+
+A value of eight characters or more is taken out of every error and of what is recorded of a call. An answer is left as the
+model wrote it. `to_dict` writes the names and no value, so a saved model is made again with
+`iModel.from_dict(data, headers={...})`, and is refused without them. Command-line agents take no headers.
+
 ## A function as the model
 
 A function that takes the messages and returns the reply is a model too. It may be async. `Reply` says what the call

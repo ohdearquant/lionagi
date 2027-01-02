@@ -15,7 +15,7 @@ import json
 import math
 import re
 import urllib.parse
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Mapping
 from contextlib import aclosing
 from dataclasses import dataclass
 
@@ -24,6 +24,8 @@ import httpx
 from lionagi.ln import _http
 from lionagi.ln._tokens import count_tokens
 from lionagi.runtime.record import IMAGE_TOKENS
+
+from ._headers import merged, secrets
 
 # what a header value takes: one line of printable ASCII, no space, and a length no key form approaches;
 # at least the eight characters `_redact` matches by, so a shorter value cannot turn ordinary text into
@@ -106,6 +108,7 @@ async def _post(
     read: Callable[[object], dict | None],
     heard: Callable[[dict[str, str]], None] | None = None,
     stream: _Stream | None = None,
+    given: Mapping[str, str] | None = None,
 ) -> _Answer:
     """One request, sent and answered within `timeout` as a whole. `read` gives the parsed body in the
     shape its backend reads, or None for one it cannot. Everything the provider sent back, the body, the
@@ -113,7 +116,11 @@ async def _post(
     it says so (`key_redacted`). `heard` takes the headers as soon as they are read, so a call cancelled
     while the body is still coming names its response. An error is returned and not raised, so none
     carries the exception it came from, whose text the provider wrote. `stream` reads an
-    answer that comes as an event stream; one that comes whole all the same is read as without it."""
+    answer that comes as an event stream; one that comes whole all the same is read as without it. `given`
+    are the program's own headers, sent where `headers` has none of the name; their values are taken out of
+    the errors and of the response's headers, and not out of an answer, whose words they may be."""
+    given = given or {}
+    theirs = _whole_forms(given)
     windows = _windows(key) if key else {}
     # a header's name is case-insensitive and kept lowered, so it is matched in any case in one pass:
     # a hop may hand the key in it case-folded, and lowering only after redacting would let it through
@@ -121,6 +128,8 @@ async def _post(
 
     def red(text: str) -> str:
         # with no key sent there is nothing of it to find; an empty key would match everywhere
+        # and a header's value goes first, whole: the key may share a run of characters with it
+        text = _without(text, theirs)
         return _redact(text, key, windows) if key else text
 
     def unreadable(raw: str) -> _Answer:
@@ -136,7 +145,7 @@ async def _post(
     try:
         async with (
             asyncio.timeout(timeout),
-            client.stream("POST", url, content=payload, headers=headers) as response,
+            client.stream("POST", url, content=payload, headers=merged(given, headers)) as response,
         ):
             # the status and headers first: a refusal whose body is cut mid-read is still that refusal,
             # and an answer's cut body still names its response
@@ -246,6 +255,19 @@ def _redact(text: str, key: str, windows: dict[int, frozenset[str]] | None = Non
         out += [text[at:start], "[key]"]
         at = end
     return "".join(out) + text[at:]
+
+
+def _whole_forms(given: Mapping[str, str]) -> list[str]:
+    """How the values of these headers would stand in a text, each whole, in the forms a key is looked for
+    in (`_forms`), the longest first. No part of one is looked for: it is often an ordinary word."""
+    found = {f for word in secrets(given.values()) for fs in _forms(word).values() for f in fs}
+    return sorted((f for f in found if len(f) >= 8), key=len, reverse=True)
+
+
+def _without(text: str, forms: list[str]) -> str:
+    for form in forms:
+        text = text.replace(form, "[header]")
+    return text
 
 
 def _spans(text: str, windows: dict[int, frozenset[str]]) -> list[list[int]]:

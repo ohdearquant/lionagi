@@ -138,6 +138,10 @@ backend. Left out, the model is the one the settings name.
   Its `url` is the whole address of a request and may have a query. Gemini's is where the models are, whose names follow it, so it has none.
 - **`ANTHROPIC_ACCOUNTS`** spreads the calls of 1.x over accounts with budgets, and 2.0 has no such thing. While it is set, a model of Anthropic without an
   `api_key` is refused. It would spend on an account the program did not choose.
+- **`headers`** go with every request, the model's and beside them those of one chat. 1.x's two other names for them are taken. One the backend writes itself is
+  refused, and so is the one the key goes in where a key is sent. A value may be a credential, and no table of names can tell which is. So none is written by
+  `to_dict`, which holds the names, and a model read back without its headers is refused. None of eight characters or more is in an error or in what is recorded
+  of a call's response. A shorter one is left there, where it may be a number of the provider's own. An answer is not looked through: a header may be a word of it.
 - **Options**, of the model or of one chat, are the backend's settings where it has one of that name, and otherwise fields of the request. A name the backend
   writes itself, such as `messages`, is refused. A command-line agent has no request body, so it refuses an option it does not know.
 - **`concurrency_limit`** is the most calls the model has in flight at once in the process, over every Branch and every event loop, the clones a flow makes
@@ -146,9 +150,10 @@ backend. Left out, the model is the one the settings name.
 - **`native_tools=True`** offers the tools through the provider's own tool calling (ADR-0157 D3). A plain chat has none to offer.
 - A call has one time limit, `timeout`: 600 seconds, and 3,600 for a command-line agent, as in 1.x.
 
-- **Violated when**: a model with a wrong name is made without an error, a key is in a representation, an error or a saved model, or more calls of a model are
-  under way than its `concurrency_limit`.
-- **Tests**: `tests/conversation/test_model.py`, `tests/conversation/test_slots.py`, `tests/backends/test_another_server.py`.
+- **Violated when**: a model with a wrong name is made without an error, a key or the value of a header is in a representation, an error or a saved model, or more
+  calls of a model are under way than its `concurrency_limit`.
+- **Tests**: `tests/conversation/test_model.py`, `tests/conversation/test_slots.py`, `tests/backends/test_another_server.py`,
+  `tests/backends/test_given_headers.py`.
 
 ### D7: an input may hold images
 
@@ -173,7 +178,7 @@ program that takes pictures from other people sets one.
 - **`to_dict`** of a Branch has the messages, the metadata and a description of the models: no key, no tool, no hook and no run. A store keeps the runs. A Branch
   whose model was a backend is given one again when it is read.
 - **`from_dict`** reads what this version and what 1.x wrote. What does not fit is refused by the names of the fields and without their values, which may hold a
-  password. A stored model chooses no key and no program.
+  password. A stored model chooses no key, no header and no program.
 
 - **Violated when**: a saved Branch holds a key, a clone writes into the record of the other, or an error shows a stored value.
 - **Tests**: `tests/conversation/test_saved.py`, `tests/conversation/test_session.py`.
@@ -252,3 +257,16 @@ the program names. Now there is the one rule. The address is the program's own c
 What is given up: a program that names a gateway and no key sends it the provider's key, where the three were refused before. The guide to the models says so
 beside the example. What a call of Anthropic's protocol cost at another server is unknown, so a `cost_budget` does not count it, and a warning in the log says so,
 as for every model whose cost is not told.
+
+## Amendment 9 (2027-01-02): a model takes headers
+
+This comes from a use that 1.x had and 2.0 lost, and is in D6 now. What takes its place is the project's own choice.
+
+1.x took `headers`, `extra_headers` and `default_headers`, and 2.0 refused all three as settings of a connection. No reason was written down. Amendment 8 lets a
+program name a gateway, and many gateways sign a caller in by a header of their own, beside the provider's key or in its place. Some features of a provider are
+turned on by a header as well, such as those Anthropic names in `anthropic-beta`.
+
+1.x kept in a saved model every header but those whose names read like a credential's. A name does not tell it, so 2.0 keeps the names of all of them and no value.
+A value is taken out of an error whole, in the forms a key is looked for in. A part of one is not, as it is of a key: it is often an ordinary word.
+
+What is given up: a saved model that had headers is not made again without the program's help, also where no value of them was a secret.

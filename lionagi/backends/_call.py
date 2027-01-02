@@ -12,7 +12,7 @@ import time
 from asyncio import CancelledError  # by name: tests stand in for the module's `asyncio`
 from asyncio import timeout as _bounded
 from collections.abc import Callable
-from dataclasses import KW_ONLY, dataclass, field
+from dataclasses import KW_ONLY, dataclass, field, replace
 from typing import Any, ClassVar
 
 from pydantic import BaseModel
@@ -21,6 +21,7 @@ from lionagi.runtime.actor import Message, Reply
 from lionagi.runtime.parts import AnswerPart, Parts
 from lionagi.runtime.spec import Spec, spec_name
 
+from ._headers import WRITTEN, checked
 from ._transport import (
     _KEY,
     _KEY_FORM,
@@ -35,7 +36,9 @@ from ._transport import (
     _past,
     _retries,
     _wait,
+    _whole_forms,
     _why,
+    _without,
 )
 from .credentials import CredentialError, CredentialProvider, Key, ask, named
 from .markup import (
@@ -106,6 +109,8 @@ class HTTPBackend:
     # the fields that ask for an answer as it is written
     _streamed: ClassVar[dict] = {"stream": True}
     _path: ClassVar[str] = ""  # what `url` has after the address of the server
+    _key_header: ClassVar[str] = "Authorization"  # the one the key rides
+    _written: ClassVar[frozenset[str]] = WRITTEN  # the names of those the backend writes itself
 
     model: str
     _: KW_ONLY
@@ -135,6 +140,9 @@ class HTTPBackend:
     # request fields the backend has no setting for, sent as written, e.g. {"top_p": 0.9}; one it writes
     # itself is refused (lionagi ADR-0158 D6)
     extra: dict | None = None
+    # headers that go with every request, such as one a gateway asks for; one the backend writes itself is
+    # refused, and no error shows a value (lionagi ADR-0158 D6)
+    headers: dict[str, str] | None = field(default=None, repr=False)
     # the input the model accepts, in tokens (lionagi ADR-0130): a request estimated over it is refused
     # before it is sent, with nothing counted. None checks nothing
     max_input_tokens: int | None = None
@@ -154,6 +162,7 @@ class HTTPBackend:
         _ceiling(self.max_input_tokens)
         _deadline(self.deadline)
         _retries(self.retries)
+        self.headers = self._given() or None  # a copy, which the caller's table does not change
         self.tools = tuple(self.tools)
         self._offered, self._names = _offer(self.tools)
         self._check_protocol()
@@ -217,6 +226,14 @@ class HTTPBackend:
     def _told(self, headers: dict) -> dict:
         """What the envelope keeps of the last response's headers."""
         return {}
+
+    def _given(self) -> dict[str, str]:
+        given = checked({} if self.headers is None else self.headers, self._written)
+        if self.credentials is not None and self._key_header.lower() in map(str.lower, given):
+            raise ValueError(
+                f"the key is sent in the header {self._key_header!r}: give the key, or the header and no key"
+            )
+        return given
 
     def _strays(self) -> bool:
         """Whether the key the backend reads when it is given none would go to another address. It is for the
@@ -355,7 +372,7 @@ class HTTPBackend:
                         if isinstance(data["error"], dict)
                         else {"message": data["error"]}
                     )
-                    error = _told_of(err)
+                    error = _without(_told_of(err), _whole_forms(self._given()))
                     if attempt < self.retries and _transient(f"HTTP {err.get('code')}"):
                         await asyncio.sleep(2.0 * 2**attempt)
                         continue
@@ -363,6 +380,8 @@ class HTTPBackend:
                     code = str(err.get("code"))  # a number, or its digits as a text
                     raise self._error(error, status=int(code) if code.isdecimal() else None)
                 said = self._said(data)
+                if said.fault:
+                    said = replace(said, fault=_without(said.fault, _whole_forms(self._given())))
                 if said.fault and not said.again:
                     failed(said.fault, attempt + 1, said.message)
                     raise self._error(said.fault, declined=said.declined)

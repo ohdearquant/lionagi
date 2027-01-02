@@ -25,6 +25,7 @@ from lionagi.runtime.record import Image
 
 from . import _transport
 from ._call import BackendError, HTTPBackend, Said, _n, _table
+from ._headers import WRITTEN
 from ._transport import _endpoint, _extra, _retry_after, _Stream
 from .credentials import CredentialProvider, Environment
 
@@ -89,6 +90,8 @@ def priced(model: str) -> bool:
 class Anthropic(HTTPBackend):
     _error: ClassVar[type[BackendError]] = AnthropicError
     _path: ClassVar[str] = "/messages"
+    _key_header: ClassVar[str] = "x-api-key"
+    _written: ClassVar[frozenset[str]] = WRITTEN | {"anthropic-version"}
 
     # the model's thinking effort (low, medium, high), fixed for the run; None sends no thinking setting
     # and the model decides. The current models take adaptive thinking under an effort; a budget in
@@ -173,7 +176,9 @@ class Anthropic(HTTPBackend):
         content: list[dict] = []
         for left in reversed(range(_REQUESTS)):
             stream = None if say is None else _Blocks(say, content)
-            data = await _post(payload, self.timeout, key, heard, stream, url=self.url)
+            data = await _post(
+                payload, self.timeout, key, heard, stream, url=self.url, given=self._given()
+            )
             content += data.get("content") or []
             if data.get("stop_reason") != "pause_turn" or data.get("error") or not left:
                 break
@@ -487,9 +492,10 @@ async def _post(
     stream: _Stream | None = None,
     *,
     url: str = URL,
+    given: dict[str, str] | None = None,
 ) -> dict:
-    """One request under the key, if there is one: the parsed body, redacted of the key. `heard` takes the response's
-    headers, lowercased and redacted too, as soon as they are read."""
+    """One request under the key, if there is one: the parsed body, redacted of the key. `heard` takes the
+    response's headers, lowercased and redacted too, as soon as they are read."""
     _endpoint(url)
     sent = {"anthropic-version": VERSION, "content-type": "application/json"}
     if key:
@@ -503,6 +509,7 @@ async def _post(
         lambda data: data if _readable(data) else None,
         heard,
         stream,
+        given,
     )
     if answer.data is None:
         raise AnthropicError(

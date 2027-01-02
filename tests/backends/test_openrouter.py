@@ -24,7 +24,7 @@ def _key(monkeypatch):
 def _answers(*replies):
     it = iter(replies)
 
-    async def post(payload, key, timeout, *_, stream=None):
+    async def post(payload, key, timeout, *_, stream=None, given=None):
         r = next(it)
         if isinstance(r, Exception):
             raise r
@@ -297,7 +297,7 @@ class _NoSleep:
 def test_thinking_off_rides_in_the_body_and_reasoning_tokens_are_read_back(monkeypatch):
     seen = []
 
-    async def post(payload, key, timeout, *_, stream=None):
+    async def post(payload, key, timeout, *_, stream=None, given=None):
         seen.append(json.loads(payload))
         return {
             "choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}],
@@ -371,7 +371,7 @@ def test_http200_auth_error_is_not_empty_completion_or_retry(monkeypatch):
     monkeypatch.setattr(_call, "asyncio", _NoSleep)
     posts = []
 
-    async def post(payload, key, timeout, *_, stream=None):
+    async def post(payload, key, timeout, *_, stream=None, given=None):
         posts.append(json.loads(payload))
         return {"error": {"code": 401, "message": "Request timed out while checking the API key"}}
 
@@ -549,7 +549,7 @@ def test_a_transport_failure_on_every_attempt_lands_one_envelope_with_its_bill_u
 def test_an_unexpected_failure_lands_an_envelope_that_names_only_its_class(monkeypatch, where):
     if where == "in the request":
 
-        async def post(payload, key, timeout, *_, stream=None):
+        async def post(payload, key, timeout, *_, stream=None, given=None):
             raise RecursionError("a body nested past the parser, from the provider")
 
         raised, bill, complete = "RecursionError", None, False
