@@ -39,7 +39,8 @@ def test_a_cli_that_answers_and_leaves_a_process_behind_is_not_waited_on(tmp_pat
             return (await claude_code._exec(str(cli), [], "hi", model=None, timeout=20))[0]
         scratch = tmp_path / "scratch"
         scratch.mkdir()
-        return (await codex.Codex(model="m", cli=str(cli), timeout=20)._attempt(b"hi", scratch))[0]
+        agent = codex.Codex(model="m", cli=str(cli), timeout=20)
+        return (await agent._attempt(b"hi", scratch, agent.argv(str(cli), scratch)))[0]
 
     began = time.monotonic()
     assert asyncio.run(asyncio.wait_for(main(), 30)) == "hello"

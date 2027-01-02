@@ -1,5 +1,5 @@
 """What a check of a command-line program found, for every process of this user, kept a day (ADR-0157
-D10).
+D10 and D11).
 
 The result is a file in `checks`, a directory of the lionagi home (`LIONAGI_HOME`, else `~/.lionagi`)
 that only this user can open. The file is named by a digest of everything the check depended on and

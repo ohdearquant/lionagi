@@ -75,6 +75,16 @@ if _RSS_LOG_DIR:
 
 
 @pytest.fixture
+def releases_pass(monkeypatch):
+    """Every release of a command-line agent passes its check, and the check is not made."""
+
+    async def once(program, depends, check, *, wait):
+        return float("inf"), None
+
+    monkeypatch.setattr("lionagi.backends._kept.once", once)
+
+
+@pytest.fixture
 def plugin_home(monkeypatch, tmp_path):
     """An empty home that is the working directory too, so that only a test's own plugins are found."""
     monkeypatch.setenv("HOME", str(tmp_path))

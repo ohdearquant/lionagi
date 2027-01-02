@@ -17,6 +17,8 @@ from lionagi.backends import codex as codex_mod
 from lionagi.backends.codex import DISABLED, CodexError, CodexSession
 from lionagi.runtime import Actor, Kind, Message, Profile, Run, RunRequest
 
+pytestmark = pytest.mark.usefixtures("releases_pass")
+
 # The fake reads each `-c key=value` as the CLI does, the value a TOML literal, and acts by the word in
 # the file `mode` beside it: `act` calls the tool `note` through the server it was handed, `refuse`
 # reports a call the CLI turned away before it reached the server, `intrude` reaches the server's
@@ -151,12 +153,6 @@ answer('done')
 SYSTEM = Message("system", "the profile")
 IN0 = Message("user", "[in0] go", name="in0")
 SYS1 = Message("system", "<system turn=1/4>", name="sys1")
-
-
-@pytest.fixture(autouse=True)
-def measured(monkeypatch):
-    """The fake prints a release every case here takes as measured."""
-    monkeypatch.setattr(codex_mod, "MEASURED", ("0.156.1",))
 
 
 def _program(directory: Path, mode: str = "act") -> str:
@@ -406,41 +402,6 @@ def test_a_server_name_the_clis_configuration_key_cannot_hold_is_refused_at_cons
 ):
     with pytest.raises(CodexError, match="cannot name the server"):
         CodexSession(cli=_program(tmp_path), server=name)
-
-
-def test_with_no_release_measured_every_release_is_refused_before_any_prompt(tmp_path, monkeypatch):
-    monkeypatch.setattr(codex_mod, "MEASURED", ())
-    s = CodexSession(cli=_program(tmp_path))
-    with pytest.raises(CodexError, match=r"codex-cli 0\.156\.1 .*\(none yet\).*unmeasured=True"):
-        asyncio.run(s([SYSTEM, IN0, SYS1]))
-    assert _numbered(tmp_path, "attempt") == []
-
-
-def test_an_acting_session_is_refused_a_release_nobody_has_measured(tmp_path, monkeypatch):
-    """An unmeasured release is for nothing served: a session given an actor refuses every call on
-    it before a tool server is built or a prompt goes out, and the call's envelope still lands. A
-    session that only chats keeps the release."""
-    monkeypatch.setattr(codex_mod, "MEASURED", ())
-    built = []
-
-    class Counted(codex_mod.ToolServer):
-        def __init__(self, *a, **k):
-            built.append(a)
-            super().__init__(*a, **k)
-
-    monkeypatch.setattr(codex_mod, "ToolServer", Counted)
-    w = _world()
-    s = CodexSession(cli=_program(tmp_path), actor=w.actor, unmeasured=True)
-    with pytest.raises(CodexError, match=r"^codex-cli 0\.156\.1 .*nobody has measured$"):
-        asyncio.run(s(_on([SYSTEM, IN0, SYS1], w.run.id)))
-    assert built == [] and _numbered(tmp_path, "attempt") == [] and w.ran == []
-    (call,) = s.calls
-    assert call["attempts"] == 0 and call["error"].startswith("codex-cli 0.156.1 is not a release")
-    assert call["notes"][0].startswith("codex-cli 0.156.1 is not a release")
-    assert s.restarts == 0 and s.session_id is None
-    chat = CodexSession(cli=_program(tmp_path), unmeasured=True)
-    assert asyncio.run(chat([SYSTEM, IN0, SYS1])) == "chatted"
-    assert chat.calls[0]["notes"][0].startswith("codex-cli 0.156.1 is not a release")
 
 
 def test_the_environment_given_is_the_childs_whole_environment(tmp_path, monkeypatch):
