@@ -38,6 +38,36 @@ operations and does not call it again. An operation that is under way in one flo
 operation that depends on others runs on a clone of the flow's Branch. With `inherit_context=True` it begins with the
 conversation of the first one it depends on. Of several that depend on nothing and may run at once, each has a clone.
 
+## What the operations share
+
+`session.flow(..., context={...})` gives every operation these keys in its `context`, beside the results it depends on. An
+operation whose result is a dict with a `context` of its own adds to them for those that start later:
+
+```python
+from lionagi import Builder, Session
+
+session = Session()
+
+
+@session.operation()
+async def measure(**_):
+    return {"length": 3, "context": {"unit": "cm"}}
+
+
+@session.operation()
+async def write(context, **_):
+    return f"{context['length']} {context['unit']}"
+
+
+builder = Builder()
+builder.add_operation("measure")
+step = builder.add_operation("write", context={"length": 3, "unit": "inch"})
+result = await session.flow(builder.get_graph(), context={"unit": "m"})
+assert result["operation_results"][step] == "3 cm"
+```
+
+Where an operation was given a key that is shared as well, as `unit` here, it sees the shared one.
+
 ## Whether an operation runs
 
 `when=` is a function that is asked once the operations before are over. It is given their results by id, and the context
@@ -161,7 +191,8 @@ assert result["spawned_operations"] == 2
 ```
 
 An added operation follows the one that asked for it and is given its result, unless the request says `independent=True`.
-`node_builder` is a function that makes the operation from the request and the one that asked.
+`node_builder` is a function that makes the operation from the request and the one that asked. The `assignee` of a request
+is for that function: without one it is told in the event `flow.operation.spawned` and changes nothing.
 
 An operation that returns an `EscalationRequest` is tried again, with the reason in its instruction. What depends on it
 waits for the last try and is given that result. In `operation_results` each try is under an id of its own: the first

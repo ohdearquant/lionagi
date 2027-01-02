@@ -37,6 +37,9 @@ with it and asked again, four times at most. With `num_parse_retries=n` it is n 
 the answer that is not a field's, case and separators aside, is left out, and when it is like one the answer does not
 have, the model is asked again. The model is told each field's default as well, so keep a secret out of a default. The default of a `SecretStr` is shown to it masked.
 
+An answer may stand under the name of its class, as in `{"Point": {"x": 1, "y": 2}}`, and is read without it. So a `RootModel` of a dict
+loses a key that is the only one and has the name of the class, when what is under it has the form too: choose another name for the class.
+
 When none of the answers has the form, `communicate` raises a `ValueError` that quotes the last one: the `ParseError` of
 `lionagi.operations.types` that `operate` and `parse` raise too. The answers stay on the Branch.
 
