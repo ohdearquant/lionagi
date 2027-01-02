@@ -984,6 +984,21 @@ def test_a_field_declared_by_a_tag_that_is_cut_counts_as_written():
 
 
 @pytest.mark.parametrize(
+    "tag",
+    [
+        "<lvar r.body b the text</lvar>",
+        "<lvar r.body b the text",
+        "<lvar r.body\nb the text\n</lvar>",
+        "<lvar r.body b long>the text</lvar>",
+        "<lvar r.body 2b>the text</lvar>",
+    ],
+)
+def test_a_field_counts_as_written_whatever_is_wrong_with_its_tag(tag):
+    text = "<lvar r.title t>A</lvar>"
+    assert parse(tag + text + "OUT{r: [t]}").declared == [("r", "body"), ("r", "title")]
+
+
+@pytest.mark.parametrize(
     "text",
     [
         "<lact a " * 20_000,
@@ -992,6 +1007,7 @@ def test_a_field_declared_by_a_tag_that_is_cut_counts_as_written():
         "<lact a>f(x=1)\n" * 20_000,
         "<lact a>f(x=<<END\nhi</lact>\n" * 20_000,
         "OUT{a: {b: 1}\n" * 20_000,
+        'OUT{a: "\\"' * 4_000,
         "<lact a>f(x=1 y=2" + "\n" * 40_000 + ")</lact>",
     ],
     ids=[
@@ -1001,6 +1017,7 @@ def test_a_field_declared_by_a_tag_that_is_cut_counts_as_written():
         "no-closer",
         "heredoc-open",
         "out-open",
+        "out-open-escaped-quotes",
         "blank-lines",
     ],
 )
