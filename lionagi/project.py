@@ -189,6 +189,8 @@ class Project:
         """A conversation with a profile (`lionagi.runtime.chat`). With `resume` it goes on from that run."""
         settings = self.settings(profile, model)
         history = () if resume is None else await self.store.history(resume)
+        if resume is not None and not history:
+            raise ProjectError(f"{resume} holds no conversation to go on from")  # a flow's id
         cast = self._cast(profile or "default", settings, plain=not settings.tools)
         async with cast as (actor, hat, backend):
             return await chat(actor, hat, backend, ask, say=say, history=history, replays=resume)
@@ -210,13 +212,15 @@ class Project:
             self.store, flow, dict(variables or {}), lambda step: self.cast(step), opened=opened
         )
 
-    async def runs(self, limit: int = 20) -> list[dict[str, Any]]:
-        """The latest runs and flows, the last first. The steps of a flow are in its `result`."""
+    async def runs(self, limit: int = 20, *, flows: bool = True) -> list[dict[str, Any]]:
+        """The latest runs, and flows unless `flows` is False, the last first. The steps of a flow are in its
+        `result`."""
+        hidden = {_STEP} if flows else {_STEP, "flow"}
         kept: list[dict[str, Any]] = []
         size, last = max(limit, 50), None
         while len(kept) < limit:
             page = await self.store.runs(limit=size, before=last)
-            kept += [_row(row) for row in page if row["actor"] != _STEP]
+            kept += [_row(row) for row in page if row["actor"] not in hidden]
             if len(page) < size:
                 break
             last = page[-1]["id"]

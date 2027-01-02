@@ -62,6 +62,18 @@ def test_a_conversation_is_gone_on_with(lion, monkeypatch):
     assert "one" in lion("show", "--record")[1]
 
 
+def test_a_flow_is_no_conversation_to_go_on_with(lion, monkeypatch):
+    assert lion("run", "-p", "plain", "one")[0] == 0
+    assert lion("flow", "f", "--var", "topic=t")[0] == 0
+    flow = json.loads(lion("runs", "--json")[1])[0]["id"]
+    monkeypatch.setattr("sys.stdin", io.StringIO("two\n"))
+    assert lion("chat", "-p", "plain", "--resume", "last")[0] == 0
+    assert "one" in lion("show", "--record")[1]  # it went on from the run before the flow
+    monkeypatch.setattr("sys.stdin", io.StringIO("two\n"))
+    code, _, err = lion("chat", "-p", "plain", "--resume", flow)
+    assert code == 1 and "no conversation" in err
+
+
 def test_an_interrupt_at_the_prompt_closes_the_conversation_and_ends_with_130(lion, monkeypatch):
     typed = iter(["one"])
 

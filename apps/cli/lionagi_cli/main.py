@@ -49,7 +49,9 @@ def parser() -> argparse.ArgumentParser:
     talk = command(
         "chat", _chat, "Talk with a profile. An empty line, /quit or Ctrl-D ends it.", who
     )
-    talk.add_argument("--resume", metavar="ID", help="go on from a run; `last` is the latest")
+    talk.add_argument(
+        "--resume", metavar="ID", help="go on from a run; `last` is the latest, flows left out"
+    )
     flow = command("flow", _flow, "Run a [flow.<name>] of flows.toml and print its output.", data)
     flow.add_argument("name")
     flow.add_argument(
@@ -131,7 +133,7 @@ async def _flow(project: Project, args: argparse.Namespace) -> int:
 
 
 async def _chat(project: Project, args: argparse.Namespace) -> int:
-    resume = await _latest(project) if args.resume == "last" else args.resume
+    resume = await _latest(project, flows=False) if args.resume == "last" else args.resume
     shown = 0 if resume is None else len(await project.store.history(resume))
     interrupted = False
 
@@ -169,8 +171,8 @@ def _typed() -> str | None:
         signal.signal(signal.SIGINT, before)
 
 
-async def _latest(project: Project) -> str:
-    rows = await project.runs(1)
+async def _latest(project: Project, *, flows: bool = True) -> str:
+    rows = await project.runs(1, flows=flows)
     if not rows:
         raise ProjectError(f"{project.folder / 'runs.db'}: nothing ran here yet")
     return rows[0]["id"]
