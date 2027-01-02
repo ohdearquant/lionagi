@@ -124,6 +124,23 @@ def test_a_function_that_raises_is_a_failed_result_naming_the_error(store):
     assert r["b"].error == "LookupError: no row 7"
 
 
+def test_a_function_that_yields_gives_the_list(store):
+    def days(n: int):
+        yield from range(n)
+
+    async def nights(n: int):
+        for i in range(n):
+            yield i
+
+    got = results(
+        store,
+        function_handler(days),
+        function_handler(nights),
+        turns=["<lact a>days(n=2)</lact><lact b>nights(n=3)</lact>", 'OUT{answer: "done"}'],
+    )
+    assert (got["a"].value, got["b"].value) == ([0, 1], [0, 1, 2])
+
+
 def test_an_annotated_field_carries_its_description_and_an_unannotated_one_takes_anything():
     def tag(
         label: Annotated[str, Field(description="what the tag says", max_length=8)],

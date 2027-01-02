@@ -285,6 +285,19 @@ class Handler:
         return spec_name(self.spec)
 
 
+async def _ended(value: Any) -> Any:
+    """What a function gave, once it is there. Nothing of one that yields has run before it is asked for what it
+    yields, so it is asked for all of it, and gives the list."""
+    if inspect.isawaitable(value):
+        value = await value
+    if inspect.isgenerator(value):
+        return list(value)
+    if inspect.isasyncgen(value):
+        async with contextlib.aclosing(value):
+            return [one async for one in value]
+    return value
+
+
 class ProfileError(Exception):
     """A profile asks for what its actor does not have."""
 
@@ -1899,9 +1912,7 @@ class Actor:
         ctx = Context(run, la.alias, handler)
         run.entered.add(la.alias)  # from here the handler may have acted on the world
         try:
-            value = handler.fn(request, ctx)
-            if inspect.isawaitable(value):
-                value = await value
+            value = await _ended(handler.fn(request, ctx))
             if isinstance(value, Handle) and value.id in run.asked:
                 # the answer, under the same alias; the ask is dropped once consumed, answer or
                 # failure, so an answer that lands before the handler returns is still found here
