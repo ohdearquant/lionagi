@@ -826,7 +826,7 @@ class SqliteStore(_TableStore):
             # SQLite gives the files it writes beside this one the same permissions. Where no file can be
             # made, its own error says so.
             with suppress(OSError):
-                os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600))
+                os.close(os.open(os.path.realpath(path), os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600))
         self._conn: sqlite3.Connection | None = sqlite3.connect(
             str(path), check_same_thread=False, isolation_level=None
         )

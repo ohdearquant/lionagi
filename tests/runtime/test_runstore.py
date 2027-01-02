@@ -584,6 +584,12 @@ async def test_a_file_the_store_makes_is_its_owners_alone(tmp_path, open_to_all)
     assert modes == dict.fromkeys(("runs.db", "runs.db-wal", "runs.db-shm"), 0o600)
 
 
+def test_a_file_made_through_a_link_is_its_owners_alone(tmp_path, open_to_all):
+    (tmp_path / "runs.db").symlink_to("there.db")  # which is not there yet
+    with SqliteStore(tmp_path / "runs.db"):
+        assert stat.S_IMODE((tmp_path / "there.db").stat().st_mode) == 0o600
+
+
 def test_a_file_that_is_there_keeps_its_permissions(tmp_path):
     path = tmp_path / "runs.db"
     path.touch()
