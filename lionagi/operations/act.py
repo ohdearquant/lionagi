@@ -1,6 +1,7 @@
 # Copyright (c) 2023-2025, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
+import asyncio
 import logging
 from typing import TYPE_CHECKING, Literal
 
@@ -156,14 +157,21 @@ async def _act(
             return _not_made(branch, _request["function"], {}, error, suppress_errors)
         _request = {**_request, "arguments": arguments}
 
-    func_call = None
+    func_call, cut = None, False
     try:
         if verbose_action:
             args_ = _argument_text(_request["arguments"])
             args_ = args_[:50] + "..." if len(args_) > 50 else args_
             logger.debug("Invoking action %s with %s.", _request["function"], args_)
 
-        func_call = await branch._action_manager.invoke(_request)
+        try:
+            func_call = await branch._action_manager.invoke(_request)
+        except asyncio.CancelledError as e:
+            task = asyncio.current_task()
+            if task is None or task.cancelling():
+                raise
+            cut = True  # the tool was cancelled, and not who called it
+            raise RuntimeError(_CUT) from e
         if verbose_action:
             logger.debug("Action %s invoked, status: %s.", _request["function"], func_call.status)
 
@@ -190,7 +198,7 @@ async def _act(
                 stopped.append(e)
             raise
 
-        captured_failure = func_call is not None and func_call.status == EventStatus.FAILED
+        captured_failure = cut or (func_call is not None and func_call.status == EventStatus.FAILED)
         if captured_failure or suppress_errors:
             error_msg = f"Error invoking action '{_request['function']}': {e}"
             if suppress_errors:

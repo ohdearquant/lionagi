@@ -100,6 +100,8 @@ again without knowing.
 - A call that waits in a `before` hook has begun. One that had not begun is not recorded.
 - A run that `time_budget` ends gives the result to the program before it raises. One whose reader was cancelled, or that an order to stop ended, does not. The
   result is on the Branch.
+- A tool that is cancelled while its caller is not has failed: it awaited a task that something else cancelled. Its result is the same error, the other calls
+  go on, and `suppress_errors=False` raises a `RuntimeError`.
 - A call of the program through `act` that is cancelled records nothing, and neither does one that `call_params` of `operate` gave up on.
 
 **The tools lionagi ships** go on a Branch as they go on an actor, with the rules of [ADR-0157](ADR-0157-backends-and-integrations-on-the-runtime.md) D13:
@@ -336,3 +338,11 @@ This too comes from the maintainer's request of 2027-01-01 to remove the constra
 - **200,000 tokens stood for the limit of a model that names none** (D5), from the default of [ADR-0150](ADR-0150-the-bounds.md) C1, which has left. It held
   `operate` with a form, `parse`, `ReAct` and a `run` with tools, and no chat: a text of 300,000 tokens went to the model by `communicate` and was refused by
   `parse`.
+
+## Amendment 23 (2027-01-02): a tool that was cancelled alone has failed
+
+This comes from a failure that was measured on `main` at 8958ae62. The choice is the project's own.
+
+- **The cancellation of a tool was taken for one of its caller** (D4). `operate` returned a `CancelledError` object among its `action_responses`. `act` returned such
+  objects, also for the calls beside it that it then cancelled, and one call after the other it ended the program's own task. Only `run` gave the result that D4 asks
+  for. The task of the caller says which of the two was cancelled.

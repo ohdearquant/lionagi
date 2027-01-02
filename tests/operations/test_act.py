@@ -3,6 +3,7 @@
 
 """`Branch.act`: one call, several, and what the history holds of a call that failed."""
 
+import asyncio
 import logging
 from typing import ClassVar
 from unittest.mock import AsyncMock, patch
@@ -226,3 +227,46 @@ async def test_an_empty_result_is_kept_as_it_is(given):
     assert result.output is response.output is given
     assert response.content.success is True
     assert request.is_responded()
+
+
+async def _stops():
+    raise asyncio.CancelledError
+
+
+async def _goes_on():
+    for _ in range(5):
+        await asyncio.sleep(0)
+    return "done"
+
+
+@pytest.mark.parametrize("strategy", ["concurrent", "sequential"])
+async def test_a_tool_that_is_cancelled_alone_has_failed_and_the_others_go_on(strategy):
+    branch = Branch(tools=[_stops, _goes_on])
+    both = [asks("_stops"), asks("_goes_on")]
+    stopped, done = await branch.act(both, strategy=strategy)
+    assert stopped.output["error"].startswith("cancelled before it ended")
+    assert done.output == "done"
+    assert sorted(type(m).__name__ for m in branch.messages) == [
+        *["ActionRequest"] * 2,
+        *["ActionResponse"] * 2,
+    ]
+    with pytest.raises(RuntimeError, match="may have done its work"):
+        await branch.act(both[0], strategy=strategy, suppress_errors=False)
+    assert "may have done its work" in branch.messages[-1].output["error"]
+
+
+@pytest.mark.parametrize("strategy", ["concurrent", "sequential"])
+async def test_a_call_whose_caller_is_cancelled_is_cancelled(strategy):
+    started = asyncio.Event()
+
+    async def waits():
+        started.set()
+        await asyncio.Event().wait()
+
+    branch = Branch(tools=[waits])
+    task = asyncio.create_task(branch.act(asks("waits"), strategy=strategy))
+    await started.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert not branch.messages

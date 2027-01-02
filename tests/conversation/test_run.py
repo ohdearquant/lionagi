@@ -375,6 +375,23 @@ async def test_the_next_run_tells_the_model_of_a_call_that_was_cut_off(how):
     assert "send(to=" in told and "it may have done its work" in told
 
 
+@pytest.mark.parametrize("how", ["run", "operate"])
+async def test_a_tool_that_is_cancelled_alone_has_failed(how):
+    async def send(to: str) -> str:
+        raise asyncio.CancelledError
+
+    program = New(MAILS, "Done.", tools=[send])
+    branch = program.branch
+    if how == "run":
+        await everything(branch.run("Mail.", tools=True))
+    else:
+        got = await branch.operate(instruction="Mail.", actions=True)
+        (answer,) = got["action_responses"] if isinstance(got, dict) else got.action_responses
+        assert answer.output["error"].startswith("cancelled before it ended")
+    (response,) = branch.msgs.action_responses
+    assert response.output["error"].startswith("cancelled before it ended")
+
+
 @pytest.mark.parametrize("how", ["run", "operate", "ReAct"])
 @pytest.mark.parametrize("kind", ["sync", "async"])
 async def test_a_tool_that_ends_although_it_was_cancelled_keeps_its_result(how, kind):
