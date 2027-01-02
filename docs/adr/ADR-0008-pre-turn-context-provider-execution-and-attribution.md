@@ -4,11 +4,11 @@
 - **Kind**: Retrospective
 - **Area**: messages-context
 - **Date**: 2026-07-09
-- **Relations**: amended with [ADR-0158](ADR-0158-branch-and-session-over-the-runtime.md) Amendment 4
+- **Relations**: amended with [ADR-0158](ADR-0158-branch-and-session-over-the-runtime.md) D2
 
 ## Amendment 1 (2027-01-01): the blocks are a message right before the instruction
 
-ADR-0158 Amendment 4 decides what the whole request looks like, and this is its part for the blocks. It comes from the maintainer's request
+ADR-0158 D2 decides what the whole request looks like, and this is its part for the blocks. It comes from the maintainer's request
 of 2027-01-01 to remove the constraints this project had set for itself, one of which was to send what 1.x sends. The place chosen here is
 the project's own choice. The blocks were written into the system text, at the head of the first instruction. Two things followed from that:
 
