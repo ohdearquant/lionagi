@@ -398,8 +398,8 @@ async def test_which_servers_are_loaded(declare, monkeypatch, tmp_path):
         ({"command": "x", "args": "y"}, "'args' must be a list"),
         ({"command": "x", "cwd": 1}, "'cwd' must be a string"),
         ({"command": "x", "pass_env": "A"}, "'pass_env' must be a list"),
-        ({"url": "http://mcp.example"}, "requires an https"),
-        ({"url": "wss://mcp.example"}, "requires an https"),
+        ({"url": "ftp://mcp.example"}, "requires an https or http"),
+        ({"url": "wss://mcp.example"}, "requires an https or http"),
     ],
 )
 async def test_a_configuration_that_describes_no_server_is_refused(tmp_path, config, said):
@@ -414,6 +414,16 @@ def test_a_server_at_an_address_is_sent_its_headers():
     client = _mcp._connection("far", config, TRUSTED)()
     assert type(client).__name__ == "MCPHTTPClient"
     assert (client._headers, client.timeout) == ({"X-Key": "a.made.up.key"}, 5.0)
+
+
+@pytest.mark.parametrize("url", ["http://localhost:3000/mcp", "http://10.0.0.7:3000/mcp"])
+def test_a_server_may_be_at_an_http_address_where_addresses_are_allowed(url):
+    assert str(_mcp._connection("near", {"url": url}, TRUSTED)()._url) == url
+    with pytest.raises(PermissionError, match="allow_urls=False"):
+        _mcp._connection("near", {"url": url}, MCPSecurityConfig())
+    elsewhere = MCPSecurityConfig(allow_urls=True, url_allowlist=frozenset({"mcp.example"}))
+    with pytest.raises(ValueError, match="host not in allowlist"):
+        _mcp._connection("near", {"url": url}, elsewhere)
 
 
 def test_a_server_run_as_a_command_is_given_what_the_file_says():
@@ -485,7 +495,7 @@ def test_every_key_a_backend_reads_is_one_that_is_not_sent(monkeypatch):
 @pytest.mark.parametrize(
     "url",
     [
-        "http://mcp.example/${TOOL_KEY}",
+        "ftp://mcp.example/${TOOL_KEY}",
         "wss://mcp.example/${TOOL_KEY}",
         "${TOOL_KEY}://mcp.example",
         "https://${TOOL_KEY}.example/mcp",

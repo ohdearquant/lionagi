@@ -316,15 +316,15 @@ def _validate_command(command: str, config: MCPSecurityConfig, shown: str) -> No
 
 
 def _validate_url(url: str, config: MCPSecurityConfig, shown: str) -> None:
-    """Refuse an address that is not https or not on the allowlist. An error has *shown*, the address before a
+    """Refuse what is no https or http address, or is not on the allowlist. An error has *shown*, the address before a
     variable was filled in, and no part of the one it is."""
     try:
         parsed = urlparse(url)
         host = parsed.hostname
     except (AttributeError, TypeError, ValueError):  # no text, or a host that cannot be one
         host = None
-    if not host or parsed.scheme != "https":
-        raise ValueError(f"MCP URL transport requires an https address: '{shown}'")
+    if not host or parsed.scheme not in ("https", "http"):
+        raise ValueError(f"MCP URL transport requires an https or http address: '{shown}'")
     if parsed.username or parsed.password:
         raise ValueError(
             "an MCP URL has no user and no password in it: a credential goes in 'headers'"

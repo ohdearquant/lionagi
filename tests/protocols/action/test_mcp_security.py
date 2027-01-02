@@ -68,7 +68,7 @@ def test_which_variables_a_server_inherits(monkeypatch, config, left):
         (_validate_command, "/bin/bash", LISTED, (ValueError, "' not in allowlist")),
         (_validate_url, "https://a.com/mcp", MCPSecurityConfig.trusted(), None),
         (_validate_url, "wss://a.com/mcp", MCPSecurityConfig.trusted(), (ValueError, "an https")),
-        (_validate_url, "http://a.com", MCPSecurityConfig.trusted(), (ValueError, "an https")),
+        (_validate_url, "http://localhost:3000/mcp", MCPSecurityConfig.trusted(), None),
         (_validate_url, "https://", MCPSecurityConfig.trusted(), (ValueError, "an https")),
         (_validate_url, 5, MCPSecurityConfig.trusted(), (ValueError, "an https")),
         (_validate_url, "https://api.example.com/mcp", LISTED, None),
