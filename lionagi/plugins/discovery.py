@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import os
+import stat
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -24,7 +25,8 @@ class DiscoveredPlugin:
     """One ``.lionagi/plugins/<dir_name>/`` bundle found during a scan."""
 
     dir_name: str
-    """The plugin's directory name — used for diagnostics before a manifest is known to parse."""
+    """The plugin's directory name — used for diagnostics before a manifest is known to parse. Of a directory of
+    plugins that cannot be read it is the whole path, and not ``plugins``, which a plugin may be called."""
     bundle_dir: Path
     manifest_path: Path
     manifest: PluginManifest | None = None
@@ -98,22 +100,56 @@ def _users_plugins() -> Path:
     return user_settings_path(check=False).parent / "plugins"
 
 
+def _is_file(entry: os.DirEntry) -> bool:
+    """Whether it is a file by what the directory says of it, where its path may not be open to the process. One
+    whose kind is not told is looked into as a plugin is."""
+    try:
+        return entry.is_file(follow_symlinks=False)
+    except OSError:
+        return False
+
+
+def _may_be_a_plugin(directory: Path) -> bool:
+    """Whether it has a manifest, or may have one: what cannot be looked into is told of as it is read."""
+    try:
+        return stat.S_ISREG((directory / "plugin.toml").stat().st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError:
+        return True
+
+
 def discover_plugins() -> list[DiscoveredPlugin]:
     """Each directory with a ``plugin.toml`` among the plugins of a project and of the user, the nearest first.
 
-    One whose manifest is not valid has its ``error`` and no ``manifest``, and the others are read. One that is
-    reached by several names is there once.
+    One whose manifest is not valid has its ``error`` and no ``manifest``, and the others are read. So has a
+    directory of plugins that cannot be read. One that is reached by several names is there once.
     """
     cwd = Path.cwd()
     places = [parent / ".lionagi/plugins" for parent in (cwd, *cwd.parents)]
     users = _users_plugins()
     found: dict[str, Path] = {}
+    closed: dict[str, DiscoveredPlugin] = {}
     for plugins in (*places, users):
-        for bundle in sorted(plugins.iterdir()) if plugins.is_dir() else ():
-            if (bundle / "plugin.toml").is_file():
+        try:
+            with os.scandir(plugins) as entries:
+                names = sorted(e.name for e in entries if not _is_file(e))
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError as exc:
+            closed[os.path.realpath(plugins)] = DiscoveredPlugin(
+                dir_name=str(plugins),
+                bundle_dir=plugins,
+                manifest_path=plugins / "plugin.toml",
+                error=f"cannot read the plugins in {plugins}: {exc}",
+            )
+            continue
+        for name in names:
+            bundle = plugins / name
+            if _may_be_a_plugin(bundle):
                 at = os.path.realpath(bundle)
                 # the user's are the last, by the name they have as the user's, where they are a project's too
                 if plugins is users:
                     found.pop(at, None)
                 found.setdefault(at, bundle)
-    return [_scan_one(bundle) for bundle in found.values()]
+    return [*map(_scan_one, found.values()), *closed.values()]

@@ -46,7 +46,8 @@ class PluginRecord:
     """A plugin and its state, as ``PluginRegistry.list_plugins`` gives it."""
 
     name: str
-    """The name in the manifest, or that of the directory when the manifest is invalid."""
+    """The name in the manifest, or that of the directory when the manifest is invalid. A directory of plugins that
+    cannot be read has its whole path here."""
     bundle_dir: Path
     manifest_path: Path
     state: PluginState
