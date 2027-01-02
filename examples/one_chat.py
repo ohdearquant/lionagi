@@ -52,7 +52,7 @@ def main(given: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--base-url",
-        help="a server that speaks the OpenAI chat protocol: https, or http on this machine alone",
+        help="a server that speaks the OpenAI chat protocol; over http the key can be read on the way",
     )
     parser.add_argument(
         "--key-file", help="a file with the key; else the provider's variable is read"

@@ -49,15 +49,14 @@ def _recording(monkeypatch, *answers):
         "http://[::1]:8000/v1/chat/completions",
     ],
 )
-def test_an_https_address_or_http_to_this_machine_is_taken(url):
+def test_an_https_or_an_http_address_is_taken(url):
     assert ChatCompletions(model="m", url=url, routing=False, credentials=None).url == url
 
 
 @pytest.mark.parametrize(
     "url",
     [
-        "http://api.example.com/v1/chat/completions",  # a key in the clear over the network
-        "http://10.0.0.5/v1/chat/completions",
+        "http://user:secret@10.0.0.5/v1/chat/completions",
         "ftp://api.example.com/v1/chat/completions",
         "https://user:secret@api.example.com/v1/chat/completions",
         "https:///v1/chat/completions",
@@ -202,7 +201,7 @@ def test_an_address_is_checked_again_at_the_request():
     # the endpoint is a field anyone can set after construction
     with pytest.raises(ValueError, match="url is an https address"):
         asyncio.run(
-            mod._post(b"{}", "sk-made.up", 5.0, "http://api.example.com/v1/chat/completions")
+            mod._post(b"{}", "sk-made.up", 5.0, "ftp://api.example.com/v1/chat/completions")
         )
 
 

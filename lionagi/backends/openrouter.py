@@ -5,9 +5,8 @@ a model served on the user's own machine) by its `url`. OpenRouter's own request
 accounting, provider routing, reasoning control and attribution headers, are sent only with
 `routing` on, since other servers refuse an argument they do not know.
 
-The endpoint is https, or plain http to a loopback address only, so a local model server runs
-without TLS and nothing else does. A server on the user's own machine may need no key: with no
-credential provider the request carries no Authorization header.
+The endpoint is https, or plain http for a model server on the user's own machine or network. Such a
+server may need no key: with no credential provider the request carries no Authorization header.
 
 Unlike the CLI shapes, this one sends the view as separate messages with their roles, so the
 provider's prefix cache can hit on everything that did not change since the last turn. Usage and
@@ -386,7 +385,7 @@ async def _post(
     Authorization header is sent. `header` names the header the key rides alone, where it is not
     `Authorization` as a bearer token; `read` turns another protocol's answer into a chat completion, or
     gives None for one it cannot read; `stream` puts one that comes as a stream together first."""
-    _endpoint(url)
+    _endpoint(url, anywhere=True)
     headers = {"Content-Type": "application/json"}
     if key and header:
         headers[header] = key

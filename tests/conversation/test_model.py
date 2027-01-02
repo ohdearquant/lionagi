@@ -183,8 +183,10 @@ def test_a_provider_the_catalog_does_not_hold_needs_to_be_said_to_be_compatible(
 
 
 def test_an_address_that_cannot_be_used_is_refused_when_the_model_is_named():
-    with pytest.raises(ValueError, match="url is an https address, or http to a loopback"):
-        iModel(provider="openai", base_url="http://gateway.example/v1", model="m")
+    for address in ("ftp://gateway.example/v1", "http://a:b@10.0.0.7/v1", "10.0.0.7:8000/v1"):
+        with pytest.raises(ValueError, match="url is an https address, or http address") as refused:
+            iModel(provider="openai", base_url=address, model="m")
+        assert "a:b" not in str(refused.value)
     for ending in ("?k=v", "#there", "?", "#"):
         with pytest.raises(ValueError, match="no query and no fragment"):
             iModel(provider="openai", base_url=f"https://gateway.example/v1{ending}", model="m")
@@ -356,6 +358,7 @@ def test_prompt_caching_is_on_for_anthropic_unless_it_is_turned_off():
         ),
         ({"idle_timeout": 5}, TypeError, "idle_timeout is not .* the `timeout` of the model"),
         ({"auth_type": "bearer"}, TypeError, "a setting of a 1.x connection"),
+        ({"allow_local_network": True}, TypeError, "leave it out, an address of the local network"),
         ({"headers": [("a", "b")]}, TypeError, "headers are a mapping of names to values"),
         ({"headers": {"Host": "b"}}, ValueError, "the client writes the header 'Host' itself"),
         ({"url": "https://x"}, TypeError, "url is not an option of a request"),
@@ -604,6 +607,43 @@ def test_a_stored_address_is_sent_no_key_it_was_not_given(monkeypatch):
     assert named.backend().credentials.variable == "OPENAI_API_KEY"
     moved = iModel.from_dict(data, base_url="https://api.openai.com/v1")
     assert moved.backend().credentials.variable == "OPENAI_API_KEY"
+
+
+@pytest.mark.parametrize(
+    "provider, variable",
+    [
+        ("openai", "OPENAI_API_KEY"),
+        ("openai_responses", "OPENAI_API_KEY"),
+        ("anthropic", "ANTHROPIC_API_KEY"),
+        ("gemini", "GEMINI_API_KEY"),
+    ],
+)
+def test_the_providers_own_key_is_not_sent_over_plain_http(monkeypatch, provider, variable):
+    there = {"provider": provider, "model": "m", "base_url": "http://10.0.0.7:8000/v1"}
+    monkeypatch.delenv(variable, raising=False)
+    assert iModel(**there).backend().credentials is None
+    monkeypatch.setenv(variable, "a.made.up.key")
+    for empty in (None, ""):
+        with pytest.raises(
+            ValueError, match=f"the key in {variable} would go to http://10.0.0.7:8000"
+        ):
+            iModel(**there, api_key=empty)
+    with pytest.raises(ValueError, match="over plain http"):
+        iModel.from_dict({"provider": provider, "model": "m"}, base_url=there["base_url"])
+    # given by the program it is sent, and so is a key of that server's own
+    assert iModel(**there, api_key=variable).backend().credentials().value == "a.made.up.key"
+    given = iModel(**there, api_key="another.made.up.key")
+    assert given.backend().credentials().value == "another.made.up.key"
+    assert iModel.from_dict(given.to_dict()).backend().credentials is None
+    at_home = iModel(**{**there, "base_url": "http://127.0.0.1:8000/v1"})
+    assert at_home.backend().credentials.variable == variable
+
+
+def test_a_server_of_the_local_network_is_asked(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "a.made.up.key")
+    made = iModel(model="m", base_url="http://gpu-box:8000/v1", openai_compatible=True)
+    assert made.backend().url == "http://gpu-box:8000/v1/chat/completions"
+    assert made.backend().credentials is None
 
 
 @pytest.mark.parametrize("empty", [None, "", SecretStr("")])

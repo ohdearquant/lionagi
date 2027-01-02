@@ -19,6 +19,7 @@ from uuid import UUID, uuid4
 from pydantic import SecretStr
 
 from lionagi.backends._headers import merged
+from lionagi.backends._transport import _in_the_clear
 from lionagi.backends.anthropic import Anthropic
 from lionagi.backends.catalog import CATALOG, CatalogError
 from lionagi.backends.credentials import CredentialError, CredentialProvider, Environment, Key
@@ -70,6 +71,7 @@ _REMOVED = {
     "provider_catalog": "give the Branch a backend as its chat_model",
     "liveness_timeout": _TIME,
     "idle_timeout": _TIME,
+    "allow_local_network": "leave it out, an address of the local network is taken as any other",
     "retry_config": "the backend tries again by itself, as often as `retries` says",
     "circuit_breaker": "the backend tries again by itself, as often as `retries` says",
 }
@@ -78,7 +80,6 @@ _LEFT_OUT = {"exit_hook": False, "capacity_refresh_time": 60, "cache_control": F
 # settings of a 1.x connection. None is a field of a request, so none is sent to a provider as one
 _CONNECTION = frozenset(
     (
-        "allow_local_network",
         "api_key_env",
         "auth_type",
         "client_kwargs",
@@ -162,7 +163,8 @@ class iModel:  # noqa: N801
 
     The server at `base_url` is sent the `api_key` given. With none given it is sent the key in the
     variable of the provider named, such as `OPENAI_API_KEY` for `openai`, when that is set, and nothing
-    for a provider lionagi does not know: pass `api_key` when that server has a key of its own.
+    for a provider lionagi does not know: pass `api_key` when that server has a key of its own. Over plain
+    http to another machine that variable is not sent, and the model is refused when it is set.
 
     Every other keyword is an option of the requests: the backend's own setting where it has one of that
     name, such as `temperature` or `timeout`, and otherwise a field of the request. `headers` is a table
@@ -420,7 +422,14 @@ class iModel:  # noqa: N801
             key = None
         elif isinstance(key, Environment) and self._credentials is None:
             key = key if _held(key.variable) else None
-        return replace(made, url=url, credentials=key)
+        moved = replace(made, url=url, credentials=key)
+        if key is not None and self._credentials is None and _in_the_clear(url):
+            raise ValueError(
+                f"the key in {key.variable} would go to {self.base_url} over plain http, where it can be "
+                "read on the way: give an https address, or the key for that server as api_key, which is any "
+                "word for one that takes none"
+            )
+        return moved
 
     def _command_line_model(self, model: str | None) -> str | None:
         """The model without its effort, which becomes an option unless one was given."""

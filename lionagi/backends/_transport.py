@@ -71,13 +71,13 @@ class _Stream:
 _MISREAD = (ValueError, RecursionError, TypeError, AttributeError, KeyError, IndexError)
 
 
-def _endpoint(url: object) -> None:
-    """Refuses an endpoint that is not https, or plain http to a loopback address. A URL carrying a
-    user or a password is refused too: the key rides the header, never the address."""
+def _endpoint(url: object, *, anywhere: bool = False) -> None:
+    """Refuses an endpoint that is not https, or plain http to a loopback address, or with `anywhere` to
+    any. A URL carrying a user or a password is refused too: the key rides the header, never the address."""
     parts = urllib.parse.urlsplit(url) if isinstance(url, str) else None
     host = (parts.hostname or "") if parts else ""
     if parts and host and not (parts.username or parts.password):
-        if parts.scheme == "https" or (parts.scheme == "http" and _loopback(host)):
+        if parts.scheme == "https" or (parts.scheme == "http" and (anywhere or _loopback(host))):
             return
     # named without its user, password, query or fragment, where a refused address may carry a key
     shown = (
@@ -85,9 +85,16 @@ def _endpoint(url: object) -> None:
         if parts
         else type(url).__name__
     )
+    taken = "http" if anywhere else "http to a loopback"
     raise ValueError(
-        f"url is an https address, or http to a loopback address, with no user in it: not {shown!r}"
+        f"url is an https address, or {taken} address, with no user in it: not {shown!r}"
     )
+
+
+def _in_the_clear(url: str) -> bool:
+    """Whether what is sent to `url` can be read on its way: it is plain http to another machine."""
+    parts = urllib.parse.urlsplit(url)
+    return parts.scheme == "http" and not _loopback(parts.hostname or "")
 
 
 def _loopback(host: str) -> bool:
