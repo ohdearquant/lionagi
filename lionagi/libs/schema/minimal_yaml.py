@@ -78,15 +78,10 @@ _as_json = get_json_default(
 )
 
 
-def minimal_yaml(value: Any, *, drop_empties: bool = True) -> str:
-    """`value` as YAML in block style. A text is read as JSON first.
-
-    `drop_empties` leaves out what is None, blank or an empty collection, at every depth.
-    """
+def minimal_yaml(value: Any) -> str:
+    """`value` as YAML in block style. A text is read as JSON first."""
     if isinstance(value, str):
         value = json_loads(value)
-    if drop_empties:
-        value = _prune(value)
     out: list[str] = []
     if _is_mapping(value) and value:
         _mapping(value, 0, out)
@@ -213,20 +208,3 @@ def _escape(match: re.Match[str]) -> str:
         if code <= 0xFFFF
         else f"\\U{code:08X}"
     )
-
-
-def _is_empty(x: Any) -> bool:
-    """True for None, blank strings, and empty containers; keeps 0 and False."""
-    if isinstance(x, str):
-        return not x.strip()
-    return x is None or (isinstance(x, (dict, list, tuple, set)) and not x)
-
-
-def _prune(x: Any) -> Any:
-    """`x` without what is empty, and without what is empty after that."""
-    if isinstance(x, dict):
-        return {k: kept for k, v in x.items() if not _is_empty(kept := _prune(v))}
-    for kind in (list, tuple, set):
-        if isinstance(x, kind):
-            return kind(kept for v in x if not _is_empty(kept := _prune(v)))
-    return x

@@ -25,10 +25,9 @@ class ActionRequestContent(MessageContent):
         """Render action request as YAML."""
         from lionagi.libs.schema.minimal_yaml import minimal_yaml
 
-        doc = {
-            "Function": self.function,
-            "Arguments": self.arguments,
-        }
+        doc = {"Function": self.function}
+        if self.arguments:
+            doc["Arguments"] = self.arguments
         return minimal_yaml(doc).strip()
 
     @property

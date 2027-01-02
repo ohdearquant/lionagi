@@ -49,11 +49,13 @@ class ActionResponseContent(MessageContent):
         """Render action response as YAML."""
         from lionagi.libs.schema.minimal_yaml import minimal_yaml
 
-        doc = {
-            "Function": self.function,
-            "Arguments": self.arguments,
-            "Output": self.output,
-        }
+        doc = {"Function": self.function}
+        if self.arguments:
+            doc["Arguments"] = self.arguments
+        if self.output is not None or self.success:
+            doc["Output"] = self.output
+        if not self.success:
+            doc["Error"] = self.error
         return minimal_yaml(doc).strip()
 
     @classmethod

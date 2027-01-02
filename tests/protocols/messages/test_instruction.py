@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 from pathlib import Path
+from typing import Literal
 
 import pytest
 from pydantic import BaseModel
@@ -94,6 +95,34 @@ def test_the_text_has_a_part_for_each_field_in_order():
     assert content.rendered == text
     assert Instruction(content=content).chat_msg == {"role": "user", "content": text}
     assert content.with_updates(plain_content="only this").rendered == "only this"
+
+
+def test_what_is_empty_inside_a_part_is_shown():
+    def shown(context, **given):
+        return Instruction(
+            content={"instruction": "any errors?", "context": context, **given}
+        ).rendered
+
+    asked = "Instruction: any errors?"
+    found = {"errors": [], "note": "", "owner": None, "more": {}, "n": 0}
+    text = "- errors: []\n  note: ''\n  owner: null\n  more: {}\n  n: 0"
+    assert shown(found) == f"{asked}\nContext:\n{text}"
+    rows = [{"a": 1, "b": None}, {"a": None, "b": 2}, {}, None]
+    text = "- a: 1\n  b: null\n- a: null\n  b: 2\n- {}\n- null"
+    assert shown(rows) == f"{asked}\nContext:\n{text}"
+    for number in (0, False):
+        assert shown(number) == f"{asked}\nContext:\n- {str(number).lower()}"
+    # a part that holds nothing else says nothing
+    for nothing in (None, [], {}, "", " \n", (), [None, {}, ""]):
+        assert shown(nothing, guidance=" ", tool_schemas=[]) == asked
+
+
+def test_the_schema_of_a_class_keeps_its_empty_choices():
+    class _Answer(BaseModel):
+        kind: Literal["a", "", None] = None
+
+    text = InstructionContent(response_format=_Answer).rendered
+    assert "default: null\n      enum:\n      - a\n      - ''\n      - null\n" in text
 
 
 def test_a_class_to_answer_with_is_shown_as_its_schema_and_an_example():

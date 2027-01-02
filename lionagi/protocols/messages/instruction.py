@@ -145,14 +145,13 @@ class InstructionContent(MessageContent):
         doc: dict[str, Any] = {
             "Guidance": self.guidance,
             "Instruction": self.instruction,
-            "Context": self.prompt_context,
+            "Context": self.prompt_context if any(map(_says, self.prompt_context)) else None,
             "Tools": self.tool_schemas,
             "ResponseSchema": schema,
             "ResponseFormat": example,
         }
 
-        doc = {k: v for k, v in doc.items() if v not in (None, "", [], {})}
-        return minimal_yaml(doc).strip()
+        return minimal_yaml({part: said for part, said in doc.items() if _says(said)}).strip()
 
     @staticmethod
     def _format_image_item(idx: str, detail: str) -> dict[str, Any]:
@@ -190,6 +189,13 @@ class InstructionContent(MessageContent):
         content = [{"type": "text", "text": text_content}]
         content.extend(cls._format_image_item(i, image_detail) for i in images)
         return content
+
+
+def _says(part: Any) -> bool:
+    """Whether there is anything to show. What is empty inside a part is shown: no errors is an answer too."""
+    if isinstance(part, str):
+        return bool(part.strip())
+    return part is not None and (bool(part) or not isinstance(part, dict | list | tuple | set))
 
 
 def _shown(form: type[BaseModel]) -> tuple[dict[str, Any], str]:

@@ -158,7 +158,7 @@ def _show(title: str, said: Any, written_as: str, most: int | None) -> None:
     if isinstance(data, str):
         written_as, text = "", data
     elif written_as == "yaml":
-        text = minimal_yaml(data, drop_empties=False).strip()
+        text = minimal_yaml(data).strip()
     else:
         text = json.dumps(data, indent=2, ensure_ascii=False)
     text = _CONTROL.sub(lambda found: repr(found[0])[1:-1], text)
