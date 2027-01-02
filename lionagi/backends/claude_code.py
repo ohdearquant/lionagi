@@ -30,8 +30,8 @@ the role of its first entry, in a new session and a resumed one (`_plain`, ADR-0
 The system prompt goes in a file only this user can read, gone when the call ends: a command line is
 shown to every user of the machine, and is limited in length (ADR-0157 D10).
 
-Before any prompt goes out a backend reads the program's release. One `MEASURED` names goes on. Any
-other is checked first (ADR-0157 D10): the program is asked for one short answer, started as an
+Before any prompt goes out a backend reads the program's release, and one it does not know yet is
+checked first (ADR-0157 D10): the program is asked for one short answer, started as an
 acting call starts it with one tool of the turn's server to offer, and told to write down each request
 it sends. It is refused unless that tool, and no other, stands in those requests, and unless the check's
 own prompt, which begins with a command and names a file, stands there whole and the file's text does
@@ -95,15 +95,9 @@ from lionagi.ln import _child
 from lionagi.runtime.actor import Actor, Message, Profile, Reply, Run, RunRequest, SessionPlan
 from lionagi.version import __version__
 
-__all__ = ("MEASURED", "ClaudeCode", "ClaudeCodeError", "ClaudeCodeSession")
+__all__ = ("ClaudeCode", "ClaudeCodeError", "ClaudeCodeSession")
 
 _logger = logging.getLogger(__name__)
-
-# the program's releases whose tools were measured through this backend as built: the model offered
-# only the turn's server tools, called by name with no tool search between. Every other release is
-# checked by its own record of one request before any prompt (`_offers`, ADR-0157 D10).
-# None stands here
-MEASURED: tuple[str, ...] = ()
 
 
 class ClaudeCodeError(RuntimeError):
@@ -694,9 +688,8 @@ async def _accepted(
     model: str | None,
     calls: list[dict],
 ) -> float:
-    """Until when the program may be started, by `time.time`: for good on a release `MEASURED` names,
-    else for what a check of it leaves (`_kept.once`). A release that is refused, or that cannot be read
-    or checked, is an error. The release is read by running the program as a call would run it: this says
+    """Until when the program may be started, by `time.time`: what a check of it leaves (`_kept.once`). A
+    release that is refused, or that cannot be read or checked, is an error. The release is read by running the program as a call would run it: this says
     how a release keeps its tools, never whether the program the caller named is to be trusted."""
     program, identity = found
     code, out = await _version(program, env)
@@ -706,8 +699,6 @@ async def _accepted(
             f"a CLI that printed no release ({_clipped(out)!r}) is not started: {program}"
         )
     release = match.group()
-    if release in MEASURED:
-        return math.inf
     # what the answer stands on: another program, model, login, environment or way of starting it is
     # checked on its own. The kept names say nothing of tools, but for the home, which holds the login
     child = _child_env(env)
@@ -742,6 +733,17 @@ class _Listed(BaseModel):
     __spec_name__ = "release_check"
 
 
+def _check_server() -> ToolServer:
+    """A turn's server that offers one tool, for the check of a program."""
+    actor = Actor(f"release-check-{uuid.uuid4().hex}")
+    actor.handler(_Listed, effect="pure")(lambda req, ctx: "nothing was done")
+    profile = actor.check(Profile("check", specs=frozenset({"release_check"})))
+    run = Run(actor, profile, RunRequest())
+    run.turn = 1
+    actor.runs[run.id] = run
+    return ToolServer(actor, run.id, run.turn, name=_CHECK_SERVER)
+
+
 def _check_args(config: str) -> list[str]:
     return [
         *("--allowedTools", f"mcp__{_CHECK_SERVER}"),
@@ -772,13 +774,6 @@ async def _offers(
     # one check runs at a time, so what stands there now a killed process left
     for left in folder.glob(f"{_CHECK_BOX}*"):
         _remove(left)
-    actor = Actor(f"release-check-{uuid.uuid4().hex}")
-    actor.handler(_Listed, effect="pure")(lambda req, ctx: "nothing was done")
-    run = Run(
-        actor, actor.check(Profile("check", specs=frozenset({"release_check"}))), RunRequest()
-    )
-    run.turn = 1
-    actor.runs[run.id] = run
     mark = {"release_check": release}
     prompt, inside = _check_prompt(), uuid.uuid4().hex
     box = Path(tempfile.mkdtemp(prefix=_CHECK_BOX, dir=folder))  # 0o700: this user alone
@@ -793,7 +788,7 @@ async def _offers(
             config.mkdir()
             child[_CONFIG_DIR] = str(config)
         try:
-            async with ToolServer(actor, run.id, run.turn, name=_CHECK_SERVER) as server:
+            async with _check_server() as server:
                 _, envelope = await _exec(
                     program,
                     _check_args(str(server.config)),

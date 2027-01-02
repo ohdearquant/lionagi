@@ -18,14 +18,9 @@ from lionagi.backends.codex import CHAT, DISABLED, INSTRUCTIONS, KEPT, Codex, Co
 from lionagi.ln import _child
 from lionagi.runtime import Actor, Message, Profile, RunRequest
 
-
-@pytest.fixture(autouse=True)
-def measured(monkeypatch):
-    """The fake prints the release every case here takes as measured, unless a case says otherwise."""
-    monkeypatch.setattr(codex_mod, "MEASURED", ("0.156.1",))
+pytestmark = pytest.mark.usefixtures("releases_pass")
 
 
-SHIPPED = codex_mod.MEASURED  # what the backend ships as measured, read before any case moves it
 # the fake's settings: its environment holds only the names the backend keeps of this process's
 FAKE_SETTINGS = (
     "FAKE_CODEX_VERSION",
@@ -206,16 +201,17 @@ def observed(tmp_path: Path, monkeypatch):
 
 def _seeded(**kwargs) -> Codex:
     """A backend with its catalogue already in hand and its servers taken as none, for a fake CLI
-    that speaks only `exec`: the catalogue is taken as the CLI's file's own, so that file is not
-    asked again."""
+    that speaks only `exec`."""
 
     async def none(*args) -> None:
         return None
 
+    async def catalog() -> str:
+        return '{"models": []}'
+
     backend = Codex(**kwargs)
     backend._others = none
-    backend._chat_catalog = '{"models": []}'
-    backend._file, backend._stamp = claude_code._identity(backend.cli)
+    backend._catalog = catalog
     return backend
 
 
@@ -290,52 +286,21 @@ def test_each_call_hands_the_cli_a_catalogue_holding_only_what_a_chat_needs(fake
     }
     assert not acting & set(KEPT)
     assert (Path(fake_cli).parent / "catalogue-asked").read_text() == "x"  # once for both calls
-    assert all(
-        c["notes"] == ["clamping hook timeout"] for c in backend.calls
-    )  # a measured release: no note
+    assert all(c["notes"] == ["clamping hook timeout"] for c in backend.calls)
 
 
-@pytest.mark.parametrize(
-    ("said", "code", "named"),
-    [
-        ("codex-cli 0.157.0", "0", "codex-cli 0.157.0 is not a release"),
-        ("codex-cli 0.156.10", "0", "codex-cli 0.156.10 is not a release"),
-        ("codex-cli 0.156.1-beta.2", "0", "codex-cli 0.156.1-beta.2 is not a release"),
-        ("no number here", "0", "a CLI that printed no release ('no number here"),
-        ("codex-cli 0.156.1", "3", "a CLI that printed no release ('codex-cli 0.156.1"),
-    ],
-)
-def test_a_cli_release_the_claim_was_not_measured_on_is_refused_before_any_prompt_goes_out(
-    fake_cli, observed, monkeypatch, said, code, named
+@pytest.mark.parametrize(("said", "code"), [("no number here", "0"), ("codex-cli 0.156.1", "3")])
+def test_a_cli_that_prints_no_release_is_refused_before_any_prompt_goes_out(
+    fake_cli, observed, monkeypatch, said, code
 ):
-    """What the catalogue guards against fails silently, and it held on one release and not on the
-    next: a CLI of any release but those measured is refused, and nothing is asked of it."""
-    assert codex_mod.MEASURED == ("0.156.1",)
     monkeypatch.setenv("FAKE_CODEX_VERSION", said)
     monkeypatch.setenv("FAKE_CODEX_VERSION_EXIT", code)
     backend = Codex(cli=fake_cli)
-    with pytest.raises(CodexError) as e:
+    with pytest.raises(CodexError, match=f"a CLI that printed no release .'{said}"):
         asyncio.run(backend([Message("user", "hi")]))
-    assert named in str(e.value) and "measured on (0.156.1)" in str(e.value)
-    assert "unmeasured=True" in str(e.value)  # the way to ask the model again is named
     assert observed() == [] and not (Path(fake_cli).parent / "catalogue-asked").exists()
     (call,) = backend.calls
-    assert call["attempts"] == 0 and named in call["error"]
-
-
-def test_an_unmeasured_release_goes_only_when_asked_for_and_every_call_says_so(
-    fake_cli, observed, monkeypatch
-):
-    monkeypatch.setenv("FAKE_CODEX_VERSION", "codex-cli 0.157.0")
-    backend = Codex(cli=fake_cli, unmeasured=True)
-    for _ in range(2):
-        assert asyncio.run(backend([Message("user", "hi")])).startswith("seen ")
-    assert len(observed()) == 2
-    for call in backend.calls:
-        assert call["notes"][0].startswith(
-            "codex-cli 0.157.0 is not a release this backend's tools-off claim"
-        )
-        assert call["notes"][1:] == ["clamping hook timeout"]
+    assert call["attempts"] == 0 and said in call["error"]
 
 
 @pytest.mark.parametrize(
@@ -1102,25 +1067,11 @@ def test_each_quoted_value_on_the_command_line_reads_back_as_given_whatever_it_h
     assert read["model_reasoning_effort"] == 'hi"gh\\'
 
 
-def test_the_release_shipped_as_measured_is_taken_and_the_one_before_it_is_refused(
-    fake_cli, monkeypatch
-):
-    """Every other case here moves `MEASURED` to the fake's release; this one reads what ships."""
-    assert SHIPPED == ("0.177.1",)
-    monkeypatch.setattr(codex_mod, "MEASURED", SHIPPED)
-    monkeypatch.setenv("FAKE_CODEX_VERSION", "codex-cli 0.177.1")
-    assert asyncio.run(Codex(cli=fake_cli)([Message("user", "hi")])).startswith("seen ")
-    monkeypatch.setenv("FAKE_CODEX_VERSION", "codex-cli 0.156.1")
-    with pytest.raises(CodexError, match="codex-cli 0.156.1 is not a release"):
-        asyncio.run(Codex(cli=fake_cli)([Message("user", "hi")]))
-
-
 def test_a_cli_put_in_place_under_a_live_backend_is_asked_its_release_again(
-    tmp_path: Path, observed
+    tmp_path: Path, observed, monkeypatch
 ):
     """The `codex` a backend was built with names another file now, as an upgrade leaves it: the
-    next call asks that file its release and refuses it, unmeasured, before any prompt goes out.
-    Each call starts the file it asked, never the name."""
+    next call asks that file its release, and has it checked, before any prompt goes out. Each call starts the file it asked, never the name."""
     script = tmp_path / "fake_codex.py"
     script.write_text(FAKE)
     for name, release in (("old", "0.156.1"), ("new", "0.157.0")):
@@ -1139,6 +1090,14 @@ def test_a_cli_put_in_place_under_a_live_backend_is_asked_its_release_again(
     upgraded = tmp_path / "codex.next"
     upgraded.symlink_to(tmp_path / "new")
     os.replace(upgraded, link)
-    with pytest.raises(CodexError, match="codex-cli 0.157.0 is not a release"):
+    asked = []
+
+    async def once(program, depends, check, *, wait):
+        asked.append((depends["program"][0], depends["release"]))
+        return 0.0, "it offers more"
+
+    monkeypatch.setattr(codex_mod._kept, "once", once)
+    with pytest.raises(CodexError, match="it offers more"):
         asyncio.run(backend([Message("user", "again")]))
+    assert asked == [(os.path.realpath(tmp_path / "new"), "0.157.0")]
     assert len(observed()) == 1 and backend.calls[-1]["attempts"] == 0

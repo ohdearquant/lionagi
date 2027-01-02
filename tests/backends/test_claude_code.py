@@ -26,9 +26,8 @@ _VERSION = claude_code._version  # the real read of the program's release, for t
 
 
 @pytest.fixture(autouse=True)
-def measured(monkeypatch):
-    """Every backend here runs on a release the cases take as measured, unless a case says otherwise."""
-    monkeypatch.setattr(claude_code, "MEASURED", (RELEASE,))
+def program(monkeypatch, releases_pass):
+    """Every backend here runs on a release that passes its check, unless a case says otherwise."""
 
     async def version(cli, env):
         return 0, f"{RELEASE} (Claude Code)"
@@ -1921,8 +1920,12 @@ def test_each_call_reads_the_release_of_the_file_its_path_names_now_and_starts_t
 ):
     """The program's path is a link: each call follows it, reads the release again only when the
     file it names is another one or was replaced, and starts the file whose release it read. A link
-    turned to a release that shows no tools is sent no prompt but the check's own; a path naming nothing
-    is refused."""
+    turned to a release that its check refuses is sent no prompt; a path naming nothing is refused."""
+
+    async def once(program, depends, check, *, wait):
+        return float("inf"), "refused" if depends["release"] == "1.0.0" else None
+
+    monkeypatch.setattr(claude_code._kept, "once", once)
     monkeypatch.setattr(claude_code, "_version", _VERSION)
     monkeypatch.setattr(claude_code, "_identity", _IDENTITY)
     old = tmp_path / "old"
@@ -1939,10 +1942,9 @@ def test_each_call_reads_the_release_of_the_file_its_path_names_now_and_starts_t
     assert _argvs(tmp_path) == []
     link.unlink()
     link.symlink_to(new / "claude")
-    with pytest.raises(ClaudeCodeError, match=r"Claude Code 1\.0\.0 is not started: .*no record"):
+    with pytest.raises(ClaudeCodeError, match="^refused$"):
         asyncio.run(chat([IN0]))
-    assert [seen["prompt"] for seen in _argvs(new)] == [claude_code._check_prompt()]
-    assert [call.get("release_check") for call in chat.calls] == [None, None, "1.0.0"]
+    assert _argvs(new) == []
     link.unlink()
     link.symlink_to(first)
     Path(first).write_text(Path(first).read_text() + "\n")  # the same path, a file replaced
@@ -1952,7 +1954,7 @@ def test_each_call_reads_the_release_of_the_file_its_path_names_now_and_starts_t
     link.symlink_to(tmp_path / "missing")
     with pytest.raises(ClaudeCodeError, match="is gone"):
         asyncio.run(chat([IN0]))
-    assert len(chat.calls) == 4
+    assert len(chat.calls) == 3
 
 
 def test_a_program_given_no_environment_gets_the_hosts_home_and_no_credential(

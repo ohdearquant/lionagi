@@ -119,7 +119,7 @@ release the backend starts it as it will be used, with one tool of a turn's serv
 refused unless every request can be read, one offers that tool, none offers another, and the prompt of the check, which begins with `/help` and names a file, is in a
 request as it was written and the text of the file is in none. The cost is one short call. The result holds for a day, for every process of the user, and for the same
 program, release, version of lionagi, model, arguments and environment. The requests hold data of the account, so they are in a directory only this user can open and are
-removed once read. The check finds a release that came to offer more, and not a program built to deceive. A release that `MEASURED` names goes without it, and it names none.
+removed once read. The check finds a release that came to offer more, and not a program built to deceive.
 
 **The system prompt** goes in a file only this user can read, because a command line can be read by every user of the machine and is limited in length. The file is
 removed when the call ends.
@@ -139,13 +139,19 @@ are still in every request.
 - **Tests**: `tests/backends/test_release_check.py`, `tests/backends/test_claude_code.py`, `tests/backends/test_claude_code_session_files.py`,
   `tests/backends/test_claude_code_own_config.py`.
 
-### D11: Codex is used on a release that was measured
+### D11: Codex is checked where it runs
 
 On release 0.156.1 every flag was set, and the model still had a tool that runs code and six for sub-agents. It started one, and no event showed it. So the backend hands
-the program a catalogue of models made by itself, with the tools taken out, and refuses a release that is not in `MEASURED`. `scripts/measure_cli_release.py` measures
-one: the model is told to use each tool the program documents, among them to read a file, write one and run a command, and none may take effect. The same prompts with
-the tools left on are the control, where they do. `unmeasured=True` lets a chat through and says so on each call. The cost is that Codex works on the releases in that list
-alone, which today is one.
+the program a catalogue of models made by itself, with the tools taken out, and looks at what a release offers before it uses it.
+
+**The check of a release.** Before its first prompt on a release the backend starts the program as it will be used, with one tool of a turn's server, and with the address
+of its provider set to a server of the backend's own on this machine. That server reads the request and answers with an error, so no model is asked and nothing is spent.
+The release is refused unless every request can be read, one offers that tool, and none offers another but the three functions named below. A program that sends no request
+there was not checked, and is not used. The result holds for a day, for every process of the user, and for the same program, release, version of lionagi, catalogue, model,
+arguments and environment. The program sends its login with the request, as it does to its provider. The server reads past it and keeps nothing, and no proxy is between them.
+
+The check sees what the program puts in its request. It does not see a tool the provider adds on its side, nor one that a release offers only at its provider's own address,
+and it finds a release that came to offer more, not a program built to deceive.
 
 `--ignore-user-config` leaves out the user's file and not the machine's, a managed or a project's, and each can name MCP servers. So before each attempt the program is
 asked for its servers, and the attempt is made only when the turn's is there and no other is on. The program is started after it has answered, so a configuration that
@@ -154,8 +160,9 @@ changes between the two is not seen.
 With any server named, the program also offers three functions that read a server's resources, and no flag removes them. They reach the servers of the turn alone, which
 have none.
 
-- **Violated when**: a prompt goes to a release that is not listed, without `unmeasured`, or while a server beside the turn's is on.
-- **Tests**: `tests/backends/test_codex.py`, `tests/backends/test_codex_session.py`, `tests/backends/test_codex_acting.py`.
+- **Violated when**: a prompt of the caller's goes to a release that offered a tool of its own in the check, or while a server beside the turn's is on.
+- **Tests**: `tests/backends/test_codex_release_check.py`, `tests/backends/test_codex.py`, `tests/backends/test_codex_session.py`,
+  `tests/backends/test_codex_acting.py`.
 
 ### D12: the tools of an MCP server are handlers
 
@@ -216,3 +223,13 @@ choice.
 - **Amendments 1 to 14 are in the decisions**: 1 in D6, 2 in D6, 3 in D13, 4 and 7 in D11, 5 and 9 to 12 in D10, 6 in D11, 8 in D12, 13 and 14 in D3 and D1. Their
   text, with what was measured and when, and that of the first record are in the
   [history of this file](https://github.com/ohdearquant/lionagi/commits/main/docs/adr/ADR-0157-backends-and-integrations-on-the-runtime.md).
+
+## Amendment 16 (2027-01-01): a release of Codex is checked and not listed
+
+D11 held Codex to a list of releases that had been measured by hand, which was one release, and a chat could go round the list with `unmeasured=True`. The limit was this
+project's own and nobody had asked for it, so it falls under the maintainer's request that Amendment 15 names. That a release may keep tools on without a word is not a
+guess: 0.156.1 did. The check is the project's own choice for that failure. The list, the option and the script that measured a release have left, and the list of
+Claude Code, which named none, has left D10.
+
+The script also told a model to use each tool and looked whether one took effect. The check does not do that. It reads what is offered, which needs no account's allowance
+and no list of the tools to try.

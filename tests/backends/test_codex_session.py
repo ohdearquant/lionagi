@@ -15,6 +15,8 @@ from lionagi.backends import codex as codex_mod
 from lionagi.backends.codex import INSTRUCTIONS, CodexError, CodexSession
 from lionagi.runtime import Message
 
+pytestmark = pytest.mark.usefixtures("releases_pass")
+
 # Each thread is a file beside the script: the prompts it was sent and its running totals. A turn's
 # own input is 100 plus a quarter of every character the thread holds, so a resumed turn reads its
 # whole history, and what `turn.completed` prints is the sum over the thread, as the real CLI does.
@@ -148,12 +150,6 @@ def _nosleep(monkeypatch):
         await real(0)
 
     monkeypatch.setattr(codex_mod.asyncio, "sleep", brief)
-
-
-@pytest.fixture(autouse=True)
-def measured(monkeypatch):
-    """The fake prints the release every case here takes as measured, unless a case says otherwise."""
-    monkeypatch.setattr(codex_mod, "MEASURED", ("0.156.1",))
 
 
 @pytest.fixture(autouse=True)
@@ -653,17 +649,6 @@ def test_no_session_file_adds_nothing(cli, tmp_path):
     s = CodexSession(cli=cli, home=str(tmp_path))  # the fake wrote none
     asyncio.run(s([SYSTEM, Message("user", "[_in0] hello", name="_in0")]))
     assert "context_window" not in s.calls[0] and s.calls[0]["thread_id"]
-
-
-def test_an_unmeasured_release_is_refused_before_a_thread_is_started(cli, observed, monkeypatch):
-    monkeypatch.setenv("FAKE_CODEX_VERSION", "codex-cli 0.157.0")
-    s = CodexSession(cli=cli)
-    with pytest.raises(CodexError, match="codex-cli 0.157.0 is not a release"):
-        asyncio.run(s([SYSTEM, Message("user", "[_in0] hello", name="_in0")]))
-    assert observed() == [] and s.calls[0]["attempts"] == 0 and s.session_id is None
-    noted = CodexSession(cli=cli, unmeasured=True)
-    asyncio.run(noted([SYSTEM, Message("user", "[_in0] hello", name="_in0")]))
-    assert noted.calls[0]["notes"][0].startswith("codex-cli 0.157.0 is not a release")
 
 
 def test_a_failed_turn_that_left_a_message_is_no_reply_and_its_thread_is_not_gone_on_from(

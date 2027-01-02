@@ -15,7 +15,6 @@ from pathlib import Path
 
 import pytest
 
-from lionagi.backends import claude_code
 from lionagi.backends.claude_code import ClaudeCodeSession
 from lionagi.backends.mcp_client import MCPClient, register
 from lionagi.runtime import Actor, Kind, Profile, RunRequest
@@ -67,9 +66,7 @@ print(json.dumps({
 """
 
 
-@pytest.fixture(autouse=True)
-def measured(monkeypatch):
-    monkeypatch.setattr(claude_code, "MEASURED", (RELEASE,))
+pytestmark = pytest.mark.usefixtures("releases_pass")
 
 
 def _turn(directory: Path, asks: list[dict], specs: frozenset[str] | None = None):

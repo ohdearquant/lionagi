@@ -103,7 +103,7 @@ _BACKENDS_OWN = frozenset(
     ("calls", "credentials", "extra", "limit_field", "max_input_tokens", "routing", "url")
 )
 # options that belong to the machine a model runs on: never written out, and never read from a description
-_LOCAL = frozenset(("cli", "env", "home", "unmeasured"))
+_LOCAL = frozenset(("cli", "env", "home"))
 # a provider's own name for something each backend has a setting for
 _ALIASES = {
     "max_completion_tokens": "max_tokens",
@@ -263,10 +263,10 @@ class iModel:  # noqa: N801
         agent's program is."""
         self._input_scale = max(self._input_scale, getattr(backend, "_input_scale", 1.0))
         if hasattr(backend, "_chat_catalog"):
-            # what the Codex backend read of its program, which holds until the program's file changes
+            # what the Codex backend read of its program, and until when it holds
             base: Any = self._base
-            base._chat_catalog, base._release_note = backend._chat_catalog, backend._release_note
-            base._file, base._stamp = backend._file, backend._stamp
+            base._chat_catalog, base._until = backend._chat_catalog, backend._until
+            base._file, base._seen = backend._file, backend._seen
 
     async def __aenter__(self) -> iModel:
         return self

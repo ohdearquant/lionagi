@@ -56,8 +56,7 @@ IN2 = Message("user", "and on", name="in2")
 
 
 @pytest.fixture
-def cli(tmp_path, monkeypatch) -> str:
-    monkeypatch.setattr(claude_code, "MEASURED", (RELEASE,))
+def cli(tmp_path, monkeypatch, releases_pass) -> str:
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
@@ -99,7 +98,9 @@ import asyncio
 from pathlib import Path
 from lionagi.backends import claude_code
 from lionagi.runtime import Message
-claude_code.MEASURED = ({RELEASE!r},)
+async def once(program, depends, check, *, wait):
+    return float("inf"), None
+claude_code._kept.once = once
 s = claude_code.ClaudeCodeSession(cli={cli!r})
 asyncio.run(s([Message('user', 'go', name='in0')]))
 print(len(list(Path.home().glob('.claude/projects/*/*.jsonl'))))

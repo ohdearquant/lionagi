@@ -13,7 +13,7 @@ TOLD = "<lact a>read(path='x')</lact>"  # what a run with commands would act on
 
 
 @pytest.fixture
-def claude(monkeypatch):
+def claude(monkeypatch, releases_pass):
     """The program's answers; what each call was started with is in `sent`."""
     sent = []
 
@@ -30,7 +30,6 @@ def claude(monkeypatch):
             "total_cost_usd": 0.25,
         }
 
-    monkeypatch.setattr(claude_code, "MEASURED", ("9.9.9",))
     monkeypatch.setattr(claude_code, "_version", version)
     monkeypatch.setattr(claude_code, "_identity", lambda cli: (cli, ()))
     monkeypatch.setattr(claude_code, "_exec", ran)
