@@ -103,6 +103,7 @@ def test_arguments_are_those_of_one_call(content):
             content.from_dict({"function": "f", "arguments": wrong})
 
 
+@pytest.mark.usefixtures("no_collection")
 def test_arguments_too_deep_to_copy_are_kept():
     deep = {}
     for _ in range(5_000):

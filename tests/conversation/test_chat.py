@@ -239,6 +239,28 @@ async def test_each_chat_made_inside_a_chat_is_a_step_of_its_own():
     assert [(s["run_id"], s["idx"]) for s in await store.steps(outer)] == [(one, 0), (two, 1)]
 
 
+async def test_two_providers_may_both_ask_the_branch_they_are_asked_for():
+    class Asks:
+        def __init__(self, about):
+            self.about = about
+
+        async def provide(self, branch, instruction):
+            return (
+                None
+                if "inner" in str(instruction.rendered)
+                else await branch.chat(f"inner {self.about}")
+            )
+
+    store = Kept()
+    b = Branch(chat_model=echo, store=store, system="s")
+    b.providers.register(Asks("one"))
+    b.providers.register(Asks("two"))
+    await asyncio.wait_for(b.chat("outer"), 5)
+    assert b.last_context_report.blocks == ["re: inner one", "re: inner two"]
+    outer, one, two = store.opened
+    assert [(s["run_id"], s["idx"]) for s in await store.steps(outer)] == [(one, 0), (two, 1)]
+
+
 async def test_a_chat_on_another_branch_is_no_step_of_the_one_it_is_made_inside():
     store = Kept()
     other = Branch(chat_model=echo, store=store)

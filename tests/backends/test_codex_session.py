@@ -10,9 +10,9 @@ from pathlib import Path
 
 import pytest
 
-from lionagi.backends import claude_code
 from lionagi.backends import codex as codex_mod
 from lionagi.backends.codex import INSTRUCTIONS, CodexError, CodexSession
+from lionagi.ln import _child
 from lionagi.runtime import Message
 
 pytestmark = pytest.mark.usefixtures("releases_pass")
@@ -157,7 +157,7 @@ def fake_settings(monkeypatch):
     """The fake's settings: its environment holds only the names the backend keeps of this
     process's."""
     settings = ("FAKE_CODEX_VERSION", "FAKE_CODEX_NO_THREAD", "FAKE_CODEX_ROLLOUT")
-    monkeypatch.setattr(claude_code, "_ENV_KEPT", (*claude_code._ENV_KEPT, *settings))
+    monkeypatch.setattr(_child, "ENV_KEPT", (*_child.ENV_KEPT, *settings))
 
 
 def _chat(size: int = 400) -> dict[str, Message]:

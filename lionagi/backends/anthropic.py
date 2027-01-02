@@ -1,4 +1,4 @@
-"""The Messages endpoint as a chat-completion backend (lion1 ADR-0028): the view in as the provider's own
+"""The Messages endpoint as a chat-completion backend (lionagi ADR-0157 D9): the view in as the provider's own
 shape, text out, the prompt cache placed by the backend.
 
 The head rides as `system`, one text block with a breakpoint. Every other message is one text block
@@ -77,7 +77,7 @@ class AnthropicError(BackendError):
 
 
 def priced(model: str) -> bool:
-    """Whether `PRICES` prices the model, so a budgeted account can refuse one it cannot (lion1 ADR-0028/C4)."""
+    """Whether `PRICES` prices the model, so a budgeted account can refuse one it cannot."""
     return model in PRICES
 
 
@@ -109,7 +109,7 @@ class Anthropic(HTTPBackend):
     def body(self, messages: list[Message]) -> dict:
         """The request for the view: the head as `system` with a breakpoint, the rest as text blocks, the
         previous call's tail pinned when the view still holds it, the tail marked. Three breakpoints at
-        most, one TTL on all of them (lion1 ADR-0028/C1)."""
+        most, one TTL on all of them."""
         head = messages[0] if messages and messages[0].role == "system" else None
         rest = messages[1:] if head is not None else list(messages)
         if not rest:
@@ -128,7 +128,7 @@ class Anthropic(HTTPBackend):
             ):
                 blocks[-1]["cache_control"] = dict(mark)
                 pinned = pinned or not last
-            # only the head is system; a notification mid-conversation goes as user (lion1 ADR-0009/C1)
+            # only the head is system; a notification mid-conversation goes as user
             out.append(
                 {"role": "assistant" if m.role == "assistant" else "user", "content": blocks}
             )
@@ -168,7 +168,7 @@ class Anthropic(HTTPBackend):
 
     def _spend(self, data: dict) -> dict:
         # the request's TTL beside the usage: every breakpoint carried it, so a write the response does not
-        # split is still priced at it (lion1 ADR-0028/C2)
+        # split is still priced at it
         return {**(data.get("usage") or {}), "model": data.get("model"), "ttl": self.ttl}
 
     def _said(self, data: dict) -> Said:
@@ -308,7 +308,7 @@ def _add(*counts: int | None) -> int | None:
 
 
 def _prompt(u: dict) -> int | None:
-    """The prompt count: fresh input, cache read and cache write together (lion1 ADR-0009/C2); None when any
+    """The prompt count: fresh input, cache read and cache write together; None when any
     of the three is unknown or they sum to zero, since no request is sent with an empty prompt and a
     non-positive figure anchors nothing."""
     p = _add(
@@ -379,7 +379,7 @@ def _tier(u: dict) -> str | None:
 def _attempt_cost(u: dict) -> float | None:
     """What one attempt cost at the served model's prices and its tier; None when the table lacks the
     model or any of the four counts is unknown. A write the response did not split at all is priced at
-    the request's one TTL, which every breakpoint carried (lion1 ADR-0028/C1, C2)."""
+    the request's one TTL, which every breakpoint carried."""
     counts = [_n(u, k) for k in COUNTS]
     prices = _prices(u)
     if prices is None or any(c is None for c in counts):

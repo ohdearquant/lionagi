@@ -30,13 +30,35 @@ import threading
 from collections.abc import Mapping
 from typing import Any
 
-__all__ = ("Child", "start")
+__all__ = ("ENV_KEPT", "Child", "environment", "start")
+
+# what a child is given of this process's environment: its home, user, path, shell, temporary directory, locale
+# and time zone, and no credential (ADR-0157 D6, ADR-0142)
+ENV_KEPT = (
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "PATH",
+    "SHELL",
+    "TMPDIR",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "TZ",
+)
 
 # waitid sees an exit without collecting; Python has it on macOS only from 3.13, kqueue always
 _GROUPS = hasattr(os, "killpg") and (hasattr(select, "kqueue") or hasattr(os, "waitid"))
 _LIMIT = 64 * 1024  # what a stream holds unread before it stops reading, asyncio's own default
 _DRAIN_S = 5.0  # how long output may still arrive once the group is ended
 _UNKNOWN = 255  # the exit code, as in asyncio, of a program that other code collected
+
+
+def environment(env: dict[str, str] | None = None) -> dict[str, str]:
+    """The child's whole environment: `env` as given, else `ENV_KEPT` of this process's."""
+    if env is not None:
+        return dict(env)
+    return {name: os.environ[name] for name in ENV_KEPT if name in os.environ}
 
 
 class Child:

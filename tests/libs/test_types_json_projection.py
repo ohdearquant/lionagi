@@ -153,6 +153,7 @@ OWN_CYCLE.value = OWN_CYCLE
     ],
     ids=range(12),
 )
+@pytest.mark.usefixtures("no_collection")
 def test_it_is_refused(value, error, match):
     with pytest.raises(error, match=match):
         HeldData(value=value).to_dict(mode="json")

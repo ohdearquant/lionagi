@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from lionagi.backends import _kept
+from lionagi.backends import _agent, _kept
 from lionagi.backends import codex as codex_mod
 from lionagi.backends.codex import Codex, CodexError, CodexSession
 from lionagi.runtime import Message
@@ -244,7 +244,7 @@ def test_a_request_of_another_program_never_shows_that_a_release_may_be_started(
 def test_a_program_that_asks_nothing_in_time_was_not_checked(tmp_path, monkeypatch):
     at = tmp_path / "p"
     cli = _program(at)
-    monkeypatch.setattr(codex_mod, "_CHECK_S", 0.5)
+    monkeypatch.setattr(_agent, "CHECK_S", 0.5)
     waits = FAKE.replace("prompt = sys.stdin.read()", "import time; time.sleep(30)")
     Path(cli).write_text(f"#!{sys.executable}\n{waits}")
     with pytest.raises(CodexError, match="sent its model no request: nothing within 0s"):

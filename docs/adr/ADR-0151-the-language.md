@@ -116,9 +116,10 @@ made up without the frame are refused by nothing. The guidance says that results
 
 ### C5: a message without a construct is legal, and the model is told
 
-It ends nothing by itself (ADR-0149 C1 has the runs in which it is the reply or the answer). Otherwise the next notification says that the turn did nothing, or
-gave no answer where one output is all that is wanted, and the second time in a row it shows a call as an example. It does not where one output is all that is wanted and the run has no commands. `<edit>` for a command `edit` is named
-as no call. When the reply was cut off at the output limit the notification says that in the place of all this. An `<lvar>` that holds `edit(...)` runs nothing, and is named too.
+It ends nothing by itself (ADR-0149 C1 has the runs in which it is the reply or the answer). Otherwise the next notification says that the turn did nothing, or gave no answer
+where one output is all that is wanted, and the second time in a row it shows a call of one of the run's commands as an example, if it has any (ADR-0148 C5). `<edit>` for a
+command `edit` is named as no call. When the reply was cut off at the output limit the notification says that in the place of all this. An `<lvar>` that holds `edit(...)` runs
+nothing, and is named too.
 
 - **Violated when**: such a message ends a run that has not asked for its text, other than by `max_idle`, or a call inside an `<lvar>` runs.
 - **Tests**: `tests/runtime/test_actor.py`, `tests/runtime/test_lndl.py`.

@@ -293,14 +293,26 @@ def test_a_reused_alias_is_refused_and_never_reads_as_still_running():
     assert run.resolve("a1") == "one"
 
 
-def test_two_idle_turns_escalate_the_note_with_a_literal_example():
-    actor = _echo_actor("t6")
+@pytest.mark.parametrize(
+    ("profile", "held", "example"),
+    [
+        (Profile("p"), "contained no LNDL", "<lact a1>echo(...)</lact>"),
+        (Profile("p", language="program"), "held no program", "```\nr1 = echo(...)\n```"),
+        (Profile("p", specs=frozenset()), "contained no LNDL", None),
+    ],
+    ids=["core", "program", "no-commands"],
+)
+def test_an_idle_model_is_shown_a_call_of_its_own_in_its_language(profile, held, example):
     run = asyncio.run(
-        actor.run(Profile("p"), RunRequest(inputs=("go",), max_turns=3), scripted("hm", "hm", "hm"))
+        _echo_actor("t6b").run(
+            profile, RunRequest(inputs=("go",), max_turns=3), scripted("hm", "hm", "hm")
+        )
     )
-    sys_entries = [e.content for e in run.record if e.name.startswith("_sys")]
-    assert "no tool-call API" not in sys_entries[1]
-    assert "no tool-call API" in sys_entries[2]
+    first, second = [e.content for e in run.record if e.name.startswith("_sys")][1:3]
+    assert f"your last turn {held}, so nothing was executed" in first and "tool-call" not in first
+    assert ("for example" in second) is (example is not None)
+    assert example is None or second.count(example) == 1
+    assert "list_dir" not in second and ("<lact" in second) is ("lact" in str(example))
 
 
 def test_a_call_written_in_a_value_tag_is_named_as_not_executed():
@@ -638,6 +650,28 @@ def test_a_boolean_is_not_a_prompt_count():
         _big_actor("t7h").run(Profile("p"), RunRequest(inputs=("go",), max_turns=3), flagged)
     )
     assert len(seen) == 3 and all(figure == view for figure, view in seen), seen
+
+
+def test_context_show_is_named_only_to_a_model_that_has_it():
+    told = []
+    for specs in (None, frozenset({"echo", "context.hide"})):
+        seen: list[str] = []
+        turns = iter(
+            ('<lact a1>echo(text="one")</lact>', '<lact h1>context.hide(refs=["a1"])</lact>', "hm")
+        )
+
+        def backend(messages: list[Message]) -> str:
+            seen.extend(m.content for m in messages[1:])  # noqa: B023 - called in this pass
+            return next(turns)  # noqa: B023
+
+        request = RunRequest(inputs=("go",), max_turns=3)
+        asyncio.run(_echo_actor("t-reach").run(Profile("p", specs=specs), request, backend))
+        told.append("\n".join(seen))
+    every, some = told
+    assert "[hidden; *name or context.show reopens: _r3" in every
+    assert "still addressable by name or context.show: a1" in every
+    assert "[hidden; *name reopens: _r3" in some and "still addressable by name: a1" in some
+    assert "context.show" not in some
 
 
 def test_hidden_results_in_a_row_are_one_placeholder_that_names_each():

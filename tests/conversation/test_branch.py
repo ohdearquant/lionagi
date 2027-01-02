@@ -8,7 +8,7 @@ from pydantic import BaseModel
 from lionagi._errors import ExecutionError
 from lionagi.conversation._messages import _instruction_of
 
-from ._programs import IMAGE, OTHER, New, assistant, held, retrieved, user
+from ._programs import IMAGE, OTHER, New, assistant, command, held, retrieved, user
 
 
 async def test_a_chat_asks_and_adds_nothing():
@@ -184,6 +184,27 @@ async def test_a_context_providers_block_is_shown_before_the_instruction_and_not
         retrieved(("door", "The door is shut.", "a4649aa06ad4e22d")),
         user("Instruction: And now?"),
     ]
+
+
+async def test_a_provider_is_asked_once_for_all_the_turns_of_a_run():
+    asked = []
+
+    class Counts:
+        async def provide(self, branch, instruction):
+            asked.append(instruction.content.instruction)
+            return f"note {len(asked)}"
+
+    def add(a: int, b: int) -> int:
+        """Adds."""
+        return a + b
+
+    p = New(command("a1", "add", a=1, b=2), "three", "bye", tools=[add])
+    p.branch.providers.register(Counts())
+    async for _ in p.branch.run("Add", tools=True):
+        pass
+    await p.branch.chat("Bye")
+    assert asked == ["Add", "Bye"]
+    assert [[n for n in (1, 2) if f"note {n}" in str(sent)] for sent in p.sent] == [[1], [1], [2]]
 
 
 async def test_a_request_that_cannot_be_made_is_told_to_have_ended():

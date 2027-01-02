@@ -92,6 +92,7 @@ def test_measured_depth_errors_take_existing_fallback(monkeypatch, error):
 
 
 @pytest.mark.parametrize("shape", ["deep", "cycle"])
+@pytest.mark.usefixtures("no_collection")
 def test_the_depth_error_of_json_dumps_has_the_expected_exact_signature(shape):
     if shape == "deep":
         value = "leaf"

@@ -5,14 +5,19 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-import re
 from collections.abc import Callable, Iterable, Mapping
 from functools import partial
 from typing import Any, Self
 
 from pydantic_core import to_jsonable_python
 
-from lionagi.backends.mcp_client import MCPClient, MCPConnection, MCPError, handlers
+from lionagi.backends.mcp_client import (
+    MCPClient,
+    MCPConnection,
+    MCPError,
+    handlers,
+    registered_name,
+)
 from lionagi.ln._env import _mcp_server_env
 from lionagi.protocols.action.mcp_config import (
     MCPSecurityConfig,
@@ -26,29 +31,6 @@ from lionagi.protocols.action.mcp_config import (
 from lionagi.protocols.action.tool import Tool
 
 __all__ = ("MCPTools", "load_mcp_tools")
-
-_QUALIFIED_MCP_NAME_PATTERN = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
-
-
-def qualified_mcp_name(server_name: str, tool_name: str) -> str:
-    """Return the registry name for a tool discovered on an MCP server."""
-    if not isinstance(server_name, str) or not server_name:
-        raise ValueError(
-            f"MCP tool {tool_name!r} requires a non-empty server alias; "
-            "load the server under a shorter alias before registration."
-        )
-
-    qualified_name = f"mcp__{server_name}__{tool_name}"
-    if _QUALIFIED_MCP_NAME_PATTERN.fullmatch(qualified_name):
-        return qualified_name
-
-    raise ValueError(
-        f"Invalid qualified MCP tool name for server {server_name!r}, tool "
-        f"{tool_name!r}: {qualified_name!r} has length {len(qualified_name)}; "
-        "the name must match ^[a-zA-Z0-9_-]{1,64}$. Load the server under "
-        "a shorter alias using only letters, digits, underscores, or hyphens."
-    )
-
 
 logger = logging.getLogger(__name__)
 
@@ -80,7 +62,6 @@ async def load_mcp_tools(
     config_path: str | None = None,
     server_names: list[str] | None = None,
     request_options_map: dict[str, dict[str, type]] | None = None,
-    update: bool = False,
     mcp_security: MCPSecurityConfig | None = None,
 ) -> MCPTools:
     """Start the servers a `.mcp.json` file declares and return their tools, for `Branch(tools=...)` or
@@ -88,8 +69,7 @@ async def load_mcp_tools(
 
     `server_names` picks servers of the file, which is `.mcp.json` in the working directory when
     `config_path` is not given. `request_options_map` gives, by server and then by the server's own name for
-    a tool, the pydantic model that tool's arguments are validated with. `update` lets a server be named
-    twice. Without `mcp_security` no server is started or reached; `MCPSecurityConfig.trusted()` allows all
+    a tool, the pydantic model that tool's arguments are validated with. Without `mcp_security` no server is started or reached; `MCPSecurityConfig.trusted()` allows all
     of them.
 
     Every server is loaded, or none is left running and the first failure is raised."""
@@ -97,9 +77,7 @@ async def load_mcp_tools(
         raise ValueError("Either provide server_names or config_path to discover servers")
     declared = read_mcp_config(config_path or ".mcp.json", server_names)
     names = list(declared if server_names is None else server_names)
-    if update:
-        names = list(dict.fromkeys(names))
-    elif len(set(names)) < len(names):
+    if len(set(names)) < len(names):
         raise ValueError(f"an MCP server is named twice in {names!r}")
     security = mcp_security if mcp_security is not None else MCPSecurityConfig()
     if not isinstance(security, MCPSecurityConfig):
@@ -238,11 +216,11 @@ def _seconds(name: str, timeout: Any) -> float:
 async def _tools(
     server: _Server, options: Mapping[str, type], security: MCPSecurityConfig
 ) -> list[Tool]:
-    """The tools the server lists, each under the name 1.x gives it, or none when one of them is refused."""
+    """The tools the server lists, or none when one of them is refused."""
     listed: dict[str, Mapping[str, Any]] = {}
 
     def named(tool: Mapping[str, Any]) -> str:
-        name = qualified_mcp_name(server.name, tool["name"])
+        name = registered_name(server.name, tool["name"])
         validate_mcp_tool_admission(
             tool["name"],
             tool.get("inputSchema"),
