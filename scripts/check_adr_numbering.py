@@ -7,7 +7,7 @@ check must run in CI (which checks out the PR merge commit), not just locally
 on a branch. tests/docs/test_adr_numbering.py is what carries it there: the
 docs job runs that suite on every pull request.
 
-Three properties are asserted over ``docs/adr/ADR-*.md``:
+Three properties are asserted over every ``ADR-*.md`` under ``docs/adr/``:
 
 - every filename matches ``ADR-NNNN-<slug>.md`` (four-digit number);
 - no two files share a number — a failure names both filenames, since the fix
@@ -83,7 +83,7 @@ def check_dir(adr_dir: Path) -> list[str]:
     """Return one error string per numbering defect in *adr_dir* (empty = clean)."""
     errors: list[str] = []
     by_number: dict[str, list[str]] = {}
-    paths = sorted(adr_dir.glob("ADR-*.md"))
+    paths = sorted(adr_dir.rglob("ADR-*.md"))
     if not paths:
         return [f"{adr_dir}: no ADR-*.md files found — wrong directory or empty checkout"]
     for path in paths:

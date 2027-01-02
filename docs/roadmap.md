@@ -10,7 +10,7 @@
 
 **2.x** is the core library on the `lionagi.runtime` package, developed on `main`, with the packages `lionagi-cli` and `lionagi-mcp` beside it. New features go here. A name
 or an argument may still change before 2.0.0.
-[ADR-0147](adr/ADR-0147-lionagi-2-on-the-lion1-kernel.md) records why.
+[ADR-0147](adr/001-architecture/ADR-0147-lionagi-2-on-the-lion1-kernel.md) records why.
 
 **1.x** carries `lionhub`, Lion Studio and the `li` command beside the 1.x core. It is kept with fixes on the
 `release/1.x` branch for at least six months after 2.0.0 is final, and until at least 2027-09-30. 1.6.2

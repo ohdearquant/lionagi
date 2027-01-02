@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from scripts import gen_adr_index
 from scripts.check_adr_numbering import (
     _MAX_TITLE_BYTES as MAX_TITLE_BYTES,
 )
@@ -20,6 +21,23 @@ def _write_adr(adr_dir: Path, name: str, heading_number: str) -> None:
 def test_current_corpus_has_zero_numbering_errors():
     errors = check_dir(DEFAULT_ADR_DIR)
     assert errors == [], "\n".join(errors)
+
+
+def test_the_index_lists_every_record_as_it_is():
+    index = (DEFAULT_ADR_DIR / "INDEX.md").read_text(encoding="utf-8")
+    assert index == gen_adr_index.render(), "run scripts/gen_adr_index.py"
+    for path in DEFAULT_ADR_DIR.rglob("ADR-*.md"):
+        assert f"({path.relative_to(DEFAULT_ADR_DIR).as_posix()})" in index
+        area = f"\n- **Area**: {path.parent.name.partition('-')[2]}\n"
+        assert area in path.read_text(encoding="utf-8"), path.name
+
+
+def test_a_number_taken_in_another_folder_is_a_duplicate(tmp_path: Path):
+    for topic in ("001-run", "002-tools"):
+        (tmp_path / topic).mkdir()
+        _write_adr(tmp_path / topic, f"ADR-0116-of-{topic}.md", "0116")
+    (error,) = check_dir(tmp_path)
+    assert "ADR-0116 is claimed by 2 files" in error
 
 
 def test_duplicate_number_fails_naming_both_files(tmp_path: Path):

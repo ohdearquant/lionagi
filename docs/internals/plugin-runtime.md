@@ -7,7 +7,7 @@ and stored.
 
 ## Trust model
 
-What is trusted is content ([ADR-0088](../adr/ADR-0088-plugin-system.md) D2). `compute_trust_hashes()`
+What is trusted is content ([ADR-0088](../adr/010-tools/ADR-0088-plugin-system.md) D2). `compute_trust_hashes()`
 (`lionagi/plugins/trust.py`) hashes the values of the manifest and every file that a tool of it is in. `trust_plugin()`
 puts these hashes into the user's settings, and `trust_state()` compares them when the plugins are read: `UNTRUSTED`
 without a record, `CHANGED` when one hash is another, and `TRUSTED` when all are the same. There is no trust in a part of

@@ -3,7 +3,7 @@
 - **Status**: Proposed | Accepted | Superseded by ADR-NNNN
 - **Kind**: Retrospective (what the code does today) | Aspirational (what is decided and not built)
 - **Implementation-status**: not-started | partial, with what landed and what is left | implemented
-- **Area**: one of the areas in `README.md`
+- **Area**: the name of its topic folder, without the number
 - **Date**: YYYY-MM-DD
 - **Relations**: the records this one extends, depends on or replaces, or none
 
