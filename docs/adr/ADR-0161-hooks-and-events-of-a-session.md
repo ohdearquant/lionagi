@@ -34,9 +34,9 @@ Branch may make and whose arguments are valid, whether the model made it or the 
 - The Session's hooks are first, then the Branch's, each in the order they were added. The first that refuses ends it.
 - A Branch that joins a Session has its hooks from then on, and one that leaves has them no more.
 - A clone has the hooks of the Branch it is made from, and those of its Session also while it is in none itself. A flow clones, and a guard must not fall away by that.
-- They are plain lists, `befores` and `afters`, so a hook for one task is taken out with `remove`. No hook is in a saved Session or Branch.
+- They are plain lists, `befores` and `afters` of a Session and of `branch.actor`, so a hook for one task is taken out with `remove`. No hook is in a saved Session or Branch.
 
-What a hook raises is on the record of the run, and the model is told its class alone: nobody planned the text, and it can hold a path, an argument or a key. What a hook returns
+What a hook raises is on the record of the run, and the model is told the hook's name and the class alone: nobody planned the text, and it can hold a path, an argument or a key. What a hook returns
 is meant for the model and is shown whole.
 
 - **Violated when**: a tool runs that a hook of its Branch or its Session refused, or a hook is asked twice about one call.
@@ -52,12 +52,13 @@ what the code tells.
 - **A call is told once.** One that ends before the runtime has it is told as not executed, and its `run` is None.
 - **The ends of a run, of a call and of a request to a model are told by names, counts and classes of errors**, with no text that a provider, a tool or a hook wrote: those are on
   the record of the run. Four kinds do hold what a model wrote, and who writes events down leaves it out: the `args` of `command.requested`, the `error` of `turn.retry`, the
-  `instruction` of `flow.operation.spawned` and the `reason` and `escalation_request` of `flow.operation.escalated`.
+  `instruction` and `assignee` of `flow.operation.spawned` and the `reason`, `route` and `escalation_request` of `flow.operation.escalated`.
 - **The Branch tells `model.asked` and `model.answered`**, because the runtime knows a turn and not which provider took it. The names are those the model has.
-- **A flow waits for the handlers** that are still at work before it returns.
+- **A flow waits for the handlers** on its Session's bus that are still at work, before it returns. One that raises does not wait.
+- **Who hears of a call gets a copy of its arguments**, and cannot change it. What else an event holds is the same object for everyone who hears it.
 - **The log is in memory.** It is in no saved Session and in no store.
 
-- **Violated when**: an event of a Branch does not reach its Session, or a listener can change or hold up what it hears of other than by blocking.
+- **Violated when**: an event of a Branch does not reach its Session, or a listener can change a call it hears of, or hold it up other than by blocking.
 - **Tests**: `tests/conversation/test_hooks_and_events.py`, `tests/runtime/test_bus.py`.
 
 ### D3: `on_turn` hears the conversation of one Branch
@@ -71,11 +72,12 @@ message that a program adds itself. A clone has none, also in a flow. A guard th
 
 ### D4: a flow takes new work from what an operation returns
 
-An operation that returns a `SpawnRequest` or an `EscalationRequest`, or an answer that holds one, adds work to its flow or asks for help. The flow listens to nothing for them.
+In a flow that is started with `reactive=True`, an operation that returns a `SpawnRequest` or an `EscalationRequest`, or an answer that holds one, adds work or asks for help.
+Without that, as is the default, the request is a result like any other. The flow listens to nothing for them.
 Work that was returned has a parent, and the record can say who asked for it. To add an operation from outside, a program starts a second flow.
 
 - **Violated when**: an event adds an operation to a flow.
-- **Tests**: `tests/operations/test_flow.py`.
+- **Tests**: `tests/operations/test_reactive_flow.py`, `tests/operations/test_escalation_routing.py`.
 
 ### D7: `before_model` is asked about every request to a model
 
@@ -104,8 +106,10 @@ second try after an answer that could not be used, and whichever model the reque
 
 This comes from the maintainer's request of 2027-01-01 to remove the constraints this project had set for itself. What takes their place is the project's own choice.
 
-- **The model's name is told as it is** (D2). It was `unknown` when it had a character that was not on a list, as the `@` of `@cf/meta/llama-3-8b`, or began like a key, as
+- **The names of the model and its provider are told as they are** (D2), and None for one that is missing. Such a name was `unknown` when it had a character that was not on a list, as the `@` of `@cf/meta/llama-3-8b`, or began like a key, as
   `basic-7b`. It was meant for a key set in a model's place by mistake. The record of the same run had that name in full, so nothing was kept from anyone.
+- **What `on_turn` raises at the last turn of a `ReAct` is raised too** (D3). It was caught there with every other error, and `ReAct` returned an earlier round's text.
+- **A listener could change the arguments of a call** (D2), since it was handed the ones the call was made with. It has a copy now.
 - **Amendment 1 is D7 now.** The problems P1 to P5 are two sentences of the context.
 - **D5 and D6 have left.** D5 was the list of what 1.x had, which is in [the migration guide](../migration/1.x-to-2.0.0-code.md), and D6 the order of the work. With them went the
   required checks, which are the tests, and the consequences.

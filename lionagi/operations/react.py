@@ -15,7 +15,6 @@ from typing import TYPE_CHECKING, Any, ClassVar, Literal
 from pydantic import BaseModel, Field, create_model, field_validator
 from pydantic_core import to_jsonable_python
 
-from lionagi._errors import ExecutionError
 from lionagi.conversation._models import named
 from lionagi.libs.schema.minimal_yaml import minimal_yaml
 from lionagi.libs.validate.common_field_validators import validate_model_to_type
@@ -24,7 +23,6 @@ from lionagi.protocols.messages.instruction import Instruction
 
 from ._forms import MayReason
 from ._guards import refuse_form
-from .act import unrecorded
 from .fields import _FORM
 from .operate import operate
 
@@ -342,21 +340,12 @@ async def ReActStream(  # noqa: N802
         "response_format": final_format,
         "instruction": ReActAnalysis.ANSWER_PROMPT.format(instruction=instruction),
     }
-    try:
-        if "context" in of_answer:  # the answer's own context, not the caller's
-            said = await operate(branch, **last)
-        else:
-            said = await shown_once(**last)
-        empty = isinstance(said, dict) and all(value is None for value in said.values())
-        if empty and not continue_after_failed_response:
-            said = branch.msgs.last_response.response
-    except ExecutionError:
-        # The provider, a hook or the input cap before the send refused the final call; an earlier
-        # round's reply is not its answer.
-        raise
-    except Exception as error:
-        if unrecorded(error):  # the store did not take what the call did: that is no answer either
-            raise
+    if "context" in of_answer:  # the answer's own context, not the caller's
+        said = await operate(branch, **last)
+    else:
+        said = await shown_once(**last)
+    empty = isinstance(said, dict) and all(value is None for value in said.values())
+    if empty and not continue_after_failed_response:
         said = branch.msgs.last_response.response
     yield heard("Final Answer", said)
 

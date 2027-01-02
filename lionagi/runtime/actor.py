@@ -1775,7 +1775,11 @@ class Actor:
         await (
             admitted
         )  # set once the whole turn is in `pending`; already set under the default factory
-        self.bus.emit("command.requested", run=run.id, alias=la.alias, name=la.name, args=la.args)
+        try:
+            told = captured(la.args)  # a copy: one who hears of the call does not change it
+        except RecursionError:  # too deep to copy, for which `_execute` refuses it
+            told = {}
+        self.bus.emit("command.requested", run=run.id, alias=la.alias, name=la.name, args=told)
         cancelled: asyncio.CancelledError | None = None
         provenance: dict[
             str, Any

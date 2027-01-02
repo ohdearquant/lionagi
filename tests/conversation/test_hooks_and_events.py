@@ -237,6 +237,34 @@ async def test_what_on_turn_raises_at_a_prompt_keeps_the_model_from_being_asked(
     assert made.sent == [] and told(session, "model.") == []
 
 
+@pytest.mark.parametrize("at, asked", [(1, 0), (2, 1), (3, 1), (4, 2)])
+async def test_what_on_turn_raises_at_any_turn_of_a_react_is_raised(at, asked):
+    turns = []
+
+    def told_of(turn):
+        turns.append(turn)
+        if len(turns) == at:
+            raise PermissionError("not that")
+
+    made = New(says("a"), DONE, on_turn=told_of)
+    with pytest.raises(PermissionError, match="not that"):
+        await made.branch.ReAct(instruction="Tell me.")
+    assert len(made.sent) == asked
+
+
+async def test_one_who_hears_of_a_call_cannot_change_it():
+    files = Deletes()
+    branch = Branch(tools=[files.tool()])
+    session = Session(default_branch=branch)
+
+    @session.on("command.requested")
+    def hides(event):
+        event.payload["args"]["path"] = "***"
+
+    await branch.act(request())
+    assert files.gone == ["notes.txt"]
+
+
 @pytest.mark.parametrize("way", ["chat", "parse", "clone"])
 async def test_what_on_turn_is_not_asked_about(way):
     """The ways a prompt reaches a model past it. A function as the model hears them all."""
