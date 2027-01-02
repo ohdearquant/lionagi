@@ -124,10 +124,10 @@ async def test_an_answer_that_fails_in_the_program_is_the_text_of_the_last_turn(
     assert await b.ReAct(instruction="one", response_format=Never) == JSON
 
 
-async def test_there_are_no_more_than_a_hundred_rounds_after_the_first(caplog):
-    made = New(*[says("a", more=True)] * 101, DONE)
-    assert await made.branch.ReAct(instruction="one", max_extensions=150) == "done"
-    assert made.answers == [] and "defaulting to 100" in caplog.text
+async def test_there_are_as_many_rounds_after_the_first_as_the_program_allows():
+    made = New(*[says("a", more=True)] * 121, DONE)
+    assert await made.branch.ReAct(instruction="one", max_extensions=120) == "done"
+    assert made.answers == []
 
 
 async def test_an_effort_is_said_in_every_round_after_the_first(monkeypatch):
