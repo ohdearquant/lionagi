@@ -19,6 +19,7 @@ from typing import Any
 
 from lionagi.runtime import Actor, Profile, Refused, RunRequest
 from lionagi.runtime.actor import ending_of, error_text
+from lionagi.runtime.bus import Event
 from lionagi.runtime.checkpoint import row_json
 from lionagi.runtime.record import Kind
 from lionagi.runtime.runstore import RunStore
@@ -32,7 +33,6 @@ _PART = re.compile(
     r"\{\{|\}\}|\{([^{}]*)\}|[{}]"
 )  # an escaped brace, a name in braces, a lone brace
 _PARTS = ("text", "output")
-_ITEMS = 64  # the most items any flow may allow a fanout (ADR-0156 D5)
 
 Cast = Callable[[str], AbstractAsyncContextManager[tuple[Actor, Profile, Any]]]
 
@@ -57,12 +57,17 @@ class Flow:
     steps: tuple[Step, ...]
     output: str  # the step whose output is the flow's
     parallel: int = 4  # a fanout's items running at once
-    items: int = _ITEMS  # the most items a fanout may have
+    items: int | None = None  # the most items a fanout may have; None: as many as its list holds
 
     def __post_init__(self) -> None:
-        n = self.items
-        if isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= _ITEMS:
-            raise FlowError(f"items {n!r}: a whole number, 1 to {_ITEMS}")
+        if self.output not in (s.name for s in self.steps):
+            raise FlowError(f"output {self.output!r} names no step")
+        limits = {"parallel": self.parallel}
+        if self.items is not None:
+            limits["items"] = self.items
+        for name, n in limits.items():
+            if isinstance(n, bool) or not isinstance(n, int) or n < 1:
+                raise FlowError(f"{name} {n!r}: a whole number, 1 or more")
 
 
 @dataclass(frozen=True)
@@ -122,14 +127,9 @@ def flow_from(directory: Path, name: str) -> Flow:
         if s["name"] in (t.name for t in steps):
             raise FlowError(f"{where}: name {s['name']!r} is an earlier step's too")
         steps.append(Step(s["name"], s["profile"], s["say"], s.get("each")))
-    output = table.get("output", steps[-1].name)
-    if output not in (s.name for s in steps):
-        raise FlowError(f"{path}: [flow.{name}] output {output!r} names no step")
-    parallel = table.get("parallel", 4)
-    if isinstance(parallel, bool) or not isinstance(parallel, int) or parallel < 1:
-        raise FlowError(f"{path}: [flow.{name}] parallel {parallel!r}: a whole number, 1 or more")
+    given = {key: table[key] for key in ("parallel", "items") if key in table}
     try:
-        return Flow(name, tuple(steps), output, parallel, table.get("items", _ITEMS))
+        return Flow(name, tuple(steps), table.get("output", steps[-1].name), **given)
     except FlowError as e:
         raise FlowError(f"{path}: [flow.{name}] {e}") from None
 
@@ -154,7 +154,7 @@ def read(flow: Flow, variables: dict[str, str]) -> list[tuple[str, ...]]:
     step's `item`; `each` is a variable holding a JSON list, an earlier fanout's `.output`, or one named
     field of an ordinary step's, `<step>.output.<field>`. A name that resolves to nothing refuses the
     flow, naming the step and the name, as does an `each` that can hold no list and a variable's list of
-    over `flow.items`."""
+    more than `flow.items`."""
     if "item" in variables:
         raise FlowError("the variable `item` is a fanout step's own item; give it another name")
     earlier: list[str] = []
@@ -205,7 +205,7 @@ def read(flow: Flow, variables: dict[str, str]) -> list[tuple[str, ...]]:
                     raise FlowError(
                         f"step {step.name}: each {step.each}: the variable holds no JSON list"
                     )
-                if len(items) > flow.items:
+                if flow.items is not None and len(items) > flow.items:
                     raise FlowError(
                         f"step {step.name}: each {step.each} has {len(items)} items, over the flow's "
                         f"{flow.items}"
@@ -235,7 +235,7 @@ def _listed(each: str, variables: dict[str, str], done: dict[str, tuple[Any, Any
 
 def _lists(step: Step, flow: Flow) -> Callable[[Any, Any], str | None] | None:
     """The accept gate on `step`'s output, from the flow alone (ADR-0156 D5): each field a later
-    `each` names holds a list of at most `flow.items`. None when no later step reads one."""
+    `each` names holds a list, of at most `flow.items`. None when no later step reads one."""
     parts = [s.each.split(".") for s in flow.steps if s.each is not None]
     fields = list(dict.fromkeys(p[2] for p in parts if len(p) == 3 and p[0] == step.name))
     if not fields:
@@ -249,7 +249,7 @@ def _lists(step: Step, flow: Flow) -> Callable[[Any, Any], str | None] | None:
                     f'runs once for each item of it. Write it as a list: OUT{{{field}: ["a", "b"]}}, or '
                     f'OUT{{{field}: ["a"]}} for one item'
                 )
-            if len(value) > flow.items:
+            if flow.items is not None and len(value) > flow.items:
                 return (
                     f"{field} has {len(value)} items, over the flow's {flow.items}, and a later step "
                     "runs once for each"
@@ -306,13 +306,17 @@ async def _one(
     ending = "failed"
     try:
         async with cast(step.profile) as (actor, profile, backend):
-            off = actor.bus.subscribe(
-                "run.started", lambda ev: opened(f"step {row['name']}", ev.payload["run"])
+            request = RunRequest(
+                inputs=(text,), trigger=(row["flow_run_id"],), step=row, accept=accept
             )
+
+            def started(event: Event) -> None:
+                # the actor may be casting other items too, and each hears of every run on its bus
+                if actor.runs[event.payload["run"]].request is request:
+                    opened(f"step {row['name']}", event.payload["run"])
+
+            off = actor.bus.subscribe("run.started", started)
             try:
-                request = RunRequest(
-                    inputs=(text,), trigger=(row["flow_run_id"],), step=row, accept=accept
-                )
                 run = await actor.run(profile, request, backend)
             finally:
                 off()
