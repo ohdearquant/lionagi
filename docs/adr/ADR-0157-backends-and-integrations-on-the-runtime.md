@@ -33,14 +33,19 @@ called once for a turn.
 - The prompt count is the one of the attempt that answered. It is never a sum, and is left out when the provider gave none.
 - Every call that starts leaves an envelope on `calls`, a failed one too: the usage and cost of all its attempts, the attempts, the time, the reason it ended, and
   the limits and request id the provider sent. A cost that is not known is said to be unknown, never zero.
-- Only a failure that may pass is tried again: a 429, a 5xx, a transport failure, an answer that is empty or an error. A `Retry-After` is waited for, up to two
-  minutes. A 401 or a 403 is not tried again.
+- Only a failure that may pass is tried again: a 429, a 5xx, a transport failure, an answer that is empty, broken off or an error. A `Retry-After` is waited for, up to
+  two minutes. A 401 or a 403 is not tried again.
+- An answer the provider says it broke off, and one the model declined, is an error and not the turn, whatever was written before it ended. One the model declined is
+  asked for once, and the error says so in `declined`. An answer that ends at a limit of tokens is the turn, marked as cut.
+- Blocks of text that stand side by side in an answer of Anthropic's are one text. Where another block stands between two, the second begins a line.
 - When a call is cancelled its request is cancelled, or its program is ended, before the cancellation goes on.
 - No part of a key that could be used stands in an envelope, an error or the record.
 - A request over the input the model takes is refused before it is sent.
 
-- **Violated when**: a started call leaves no envelope, or a run of eight characters of a key, past the start that all keys of its kind share, is in what a backend keeps.
-- **Tests**: `tests/backends/test_conformance.py`, `tests/backends/test_transport.py`.
+- **Violated when**: a started call leaves no envelope, a run of eight characters of a key, past the start that all keys of its kind share, is in what a backend keeps, or
+  the part of an answer that was broken off or declined is given as the turn.
+- **Tests**: `tests/backends/test_conformance.py`, `tests/backends/test_transport.py`, `tests/backends/test_openrouter.py`, `tests/backends/test_anthropic.py`,
+  `tests/backends/test_gemini.py`, `tests/backends/test_openai_responses.py`, `tests/backends/test_streamed.py`, `tests/backends/test_claude_code.py`.
 
 ### D3: native tool calls are the same commands
 
@@ -250,3 +255,22 @@ The tools over a directory could change a file and not make one: `edit` replaces
 2.0 should not. A model that was to add a file had `bash` for it, which is not confined to the directory, or nothing. `write` makes a file with the directories it needs
 and, as in 1.x, replaces one that is there. It is on when a program names it, as D13 has it of every tool. Refusing a file that is there was weighed and left: a model that
 means to rewrite a file would have to give all of its old text to `edit`.
+
+## Amendment 18 (2027-01-02): part of an answer is not the answer
+
+D2 said that an answer which is empty or an error is tried again, and nothing of one that was broken off. The backends over HTTP gave the part that had come as the whole
+turn, and asked five times for an answer a model had declined. Claude Sonnet 5.5 has ended a turn so in the middle of a run, which is the case
+`tests/operations/react/test_react_analysis_wording.py` tells of.
+
+What counts as broken off is in the providers' own pages:
+
+- [Anthropic](https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons) says to discard what was written before a refusal, that the same model usually
+  declines the same request again, and that a paused turn is to be carried on. Nothing here carries one on, so it is an error that names the pause. Its
+  `model_context_window_exceeded` is a limit, as `max_tokens` is.
+- Google's list of [finish reasons](https://ai.google.dev/api/generate-content) has two that end an answer in order, `STOP` and `MAX_TOKENS`. Every other is read as broken
+  off, one that is added later too. A call the provider did not expect is still the turn.
+- The chat completions of OpenAI, OpenRouter and DeepSeek name `content_filter`, `error` and `insufficient_system_resource`. Servers of this protocol add reasons of their
+  own, so a reason not known there is taken as an ordinary end.
+
+That a broken answer is asked for again, and a declined one is not, is the project's own choice on these facts. Text blocks that stand side by side were each put on a line
+of their own, which cut sentences and JSON where a citation begins.

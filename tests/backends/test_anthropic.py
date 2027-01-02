@@ -519,6 +519,61 @@ def test_a_blank_answer_is_sampled_again_then_handed_over_blank_with_its_content
     assert backend.calls[-1]["attempts"] == 2 and backend.calls[-1]["message"] == []
 
 
+@pytest.mark.parametrize("text", [None, "The first ha"])
+@pytest.mark.parametrize(
+    ("details", "told"),
+    [
+        (
+            {"category": "cyber", "explanation": "It could harm."},
+            "the model declined: It could harm.",
+        ),
+        ({"category": "cyber", "explanation": None}, "the model declined: cyber"),
+        ({"category": None, "explanation": None}, "the model declined"),
+        (None, "the model declined"),
+    ],
+)
+def test_an_answer_the_model_declined_is_an_error_that_says_why_and_is_asked_once(
+    monkeypatch, text, details, told
+):
+    blocks = [] if text is None else [{"type": "text", "text": text}]
+    declined = _ok("", stop="refusal", blocks=blocks, usage=_usage(out=7))
+    declined["stop_details"] = details and {"type": "refusal", **details}
+    monkeypatch.setattr(mod, "_post", _answers(declined))
+    backend = Anthropic(model="claude-haiku-5-5", retries=4)
+    with pytest.raises(AnthropicError) as raised:
+        asyncio.run(backend([Message("user", "hi", name="j")]))
+    assert str(raised.value) == told and raised.value.declined is True
+    (call,) = backend.calls
+    assert call["attempts"] == 1 and call["usage"]["output_tokens"] == 7
+    assert call["cost_complete"] is True and call.get("message", []) == blocks
+
+
+def test_a_turn_the_provider_paused_is_an_error_and_is_asked_once(monkeypatch):
+    monkeypatch.setattr(mod, "_post", _answers(_ok("I will look that up.", stop="pause_turn")))
+    with pytest.raises(AnthropicError, match="stop_reason=pause_turn") as raised:
+        asyncio.run(Anthropic(model="claude-haiku-5-5")([Message("user", "hi", name="j")]))
+    assert raised.value.declined is False
+
+
+def test_an_answer_that_fits_its_schema_not_is_sampled_again(monkeypatch):
+    monkeypatch.setattr(_call, "asyncio", _NoSleep)
+    wrong = _ok('{"a": ', stop="schema_enforcement_failed")
+    monkeypatch.setattr(mod, "_post", _answers(wrong, _ok('{"a": 1}'), wrong))
+    ask = [Message("user", "hi", name="j")]
+    assert asyncio.run(Anthropic(model="claude-haiku-5-5", retries=1)(ask)) == '{"a": 1}'
+    with pytest.raises(AnthropicError, match="finish_reason=schema_enforcement_failed"):
+        asyncio.run(Anthropic(model="claude-haiku-5-5", retries=0)(ask))
+
+
+def test_an_answer_cut_at_the_context_window_is_one_cut_at_a_limit(monkeypatch):
+    cut = _ok("The first ha", stop="model_context_window_exceeded")
+    monkeypatch.setattr(mod, "_post", _answers(cut))
+    backend = Anthropic(model="claude-haiku-5-5")
+    reply = asyncio.run(backend([Message("user", "hi", name="j")]))
+    assert reply == "The first ha" and reply.limited is True
+    assert backend.calls[-1]["native_finish_reason"] == "model_context_window_exceeded"
+
+
 def test_a_body_cut_mid_read_keeps_its_own_headers_on_the_failed_envelope(monkeypatch):
     headers = {"request-id": "req_cut", "anthropic-ratelimit-requests-remaining": "7"}
     answer_with(monkeypatch, lambda req: httpx.Response(200, headers=headers, stream=CutBody()))

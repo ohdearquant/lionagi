@@ -139,6 +139,13 @@ class Gemini(ChatCompletions):
             stream=None if say is None else _Pieces(say),
         )
 
+    def _broken(self, finish: str | None, message: dict) -> bool:
+        # every other reason Google lists says that the answer was stopped. A call it did not expect is the
+        # model's turn where it is there
+        if finish == "unexpected_tool_call" and message.get("tool_calls"):
+            return False
+        return finish not in ("stop", "length", "finish_reason_unspecified", None)
+
 
 class _Pieces(_Stream):
     """The pieces of an answer, each in the shape of a whole one. A count in a later one includes those before."""

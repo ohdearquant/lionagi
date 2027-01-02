@@ -151,6 +151,10 @@ else:
     raise AssertionError("the call was to fail")
 ```
 
+Where the model declined to answer, `details["declined"]` is `True` and the text says why, if the provider did. It is
+asked once, since the same model mostly declines again, and another model may answer. An answer the provider broke off
+is asked for again and then fails. What had been written by then is not returned.
+
 A call whose input is over the model's `max_input_tokens` is not sent, and raises `InputTokenCapError`, which is an
 `ExecutionError` too.
 

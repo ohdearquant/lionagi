@@ -195,8 +195,6 @@ def test_a_blocked_prompt_is_an_error_by_its_reason_and_is_not_sent_again(served
         ("STOP", "stop", False),
         ("MAX_TOKENS", "length", True),
         ("CONTINUATION", "length", True),
-        ("RECITATION", "content_filter", False),
-        ("SOMETHING_NEW", "something_new", False),
     ],
 )
 def test_why_the_answer_ended_is_kept_in_both_names(served, native, finish, limited):
@@ -206,6 +204,34 @@ def test_why_the_answer_ended_is_kept_in_both_names(served, native, finish, limi
     assert reply == "half" and reply.limited is limited
     assert backend.calls[-1]["finish_reason"] == finish
     assert backend.calls[-1]["native_finish_reason"] == native
+
+
+@pytest.mark.parametrize(
+    ("native", "told"),
+    [
+        ("RECITATION", "content_filter"),
+        ("OTHER", "other"),
+        ("UNEXPECTED_TOOL_CALL", "unexpected_tool_call"),
+        ("SOMETHING_NEW", "something_new"),
+    ],
+)
+def test_an_answer_google_broke_off_is_sampled_again_and_never_taken_for_the_whole(
+    served, native, told
+):
+    half = _answer({"text": "The first ha"}, finish=native)
+    half["candidates"][0]["finishMessage"] = "it was stopped"
+    sent = served(half, _answer({"text": "The whole."}), half)
+    assert _call(Gemini(model="m", retries=1)) == "The whole." and len(sent) == 2
+    backend = Gemini(model="m", retries=0)
+    with pytest.raises(ChatCompletionsError, match=f"finish_reason={told}, it was stopped$"):
+        _call(backend)
+    assert backend.calls[-1]["message"]["content"] == "The first ha"
+
+
+def test_a_call_google_did_not_expect_is_the_turn_all_the_same(served):
+    asked = {"functionCall": {"name": "put", "args": {"name": "w1"}}}
+    served(_answer(asked, finish="UNEXPECTED_TOOL_CALL"))
+    assert ">put(name='w1')</lact>" in _call(Gemini(model="m", retries=0))
 
 
 def test_a_turn_google_could_not_parse_is_sampled_again_then_named(served):

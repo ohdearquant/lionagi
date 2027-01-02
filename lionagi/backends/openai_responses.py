@@ -83,6 +83,10 @@ class OpenAIResponses(ChatCompletions):
         stream = None if say is None else _Events(say)
         return await _post(payload, key, self.timeout, URL, False, read=_completion, stream=stream)
 
+    def _broken(self, finish: str | None, message: dict) -> bool:
+        # as `_completion` names them: any other is a status that is not `completed`, or its reason
+        return finish not in ("stop", "tool_calls", "length", None)
+
 
 class _Events(_Stream):
     """The events of a response. The last one holds the whole of it."""

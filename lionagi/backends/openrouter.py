@@ -33,7 +33,7 @@ from lionagi.runtime.actor import Message
 from lionagi.runtime.record import Image
 
 from . import _transport
-from ._call import BackendError, HTTPBackend, Said
+from ._call import BackendError, HTTPBackend, Said, _told_of
 from ._transport import _extra, _retry_after, _Stream
 from .credentials import CredentialProvider, Environment, Key
 
@@ -48,6 +48,9 @@ __all__ = (
 URL = "https://openrouter.ai/api/v1/chat/completions"
 ENV = "OPENROUTER_API_KEY"  # the variable the default credential provider reads
 _ROUTER_STEM = "sk-or-"  # how every OpenRouter key opens
+# the endings that say the answer was broken off, as the providers' pages name them: the first of OpenAI's, the
+# second of OpenRouter's, the last two of DeepSeek's. A server may have words of its own for a good one
+_BROKEN = ("content_filter", "error", "insufficient_system_resource", "aborted")
 
 
 def _router_key(credentials: object) -> bool:
@@ -175,7 +178,13 @@ class ChatCompletions(HTTPBackend):
     def _said(self, data: dict) -> Said:
         choice = (data.get("choices") or [{}])[0]
         message = choice.get("message") or {}
-        finish = choice.get("finish_reason")
+        finish, error = choice.get("finish_reason"), choice.get("error")
+        fault = None
+        if declined := message.get("refusal"):
+            fault = f"the model declined: {declined}"
+        elif error or self._broken(finish, message):
+            why = _told_of(error) if error else message.get("finish_message")
+            fault = f"finish_reason={finish}" + (f", {why}" if why else "")
         return Said(
             text=message.get("content") or "",
             calls=message.get("tool_calls") or [],
@@ -185,7 +194,14 @@ class ChatCompletions(HTTPBackend):
             kept={k: v for k, v in data.items() if k != "choices"},
             message=message,
             finished=finish == "stop",
+            fault=fault,
+            again=not declined,
+            declined=bool(declined),
         )
+
+    def _broken(self, finish: str | None, message: dict) -> bool:
+        """Whether the answer ended before it was whole, and not at the output limit."""
+        return finish in _BROKEN
 
     def _bill(self, spent: list[dict], last: dict) -> dict:
         return {

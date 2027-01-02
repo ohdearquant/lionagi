@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from itertools import groupby
 from typing import ClassVar
 
 from lionagi.runtime.actor import Message
@@ -45,6 +46,7 @@ _STOP = {
     "end_turn": "stop",
     "stop_sequence": "stop",
     "max_tokens": "length",
+    "model_context_window_exceeded": "length",
     "tool_use": "tool_calls",
 }
 # the errors a stream names in words, as the HTTP status each has when it is the answer itself
@@ -175,8 +177,17 @@ class Anthropic(HTTPBackend):
         content = data.get("content") or []
         stop = data.get("stop_reason")
         spent = self._spend(data)
+        fault = None
+        if stop == "refusal":  # the same model usually declines the same request again
+            details = data.get("stop_details") or {}
+            why = details.get("explanation") or details.get("category")
+            fault = f"the model declined: {why}" if why else "the model declined"
+        elif stop == "pause_turn":  # the same request would be paused at the same place
+            fault = "the provider paused the answer before its end, stop_reason=pause_turn"
+        elif stop == "schema_enforcement_failed":
+            fault = f"finish_reason={stop}"
         return Said(
-            text="\n".join(b.get("text") or "" for b in content if b.get("type") == "text"),
+            text=_text(content),
             calls=[
                 {
                     "id": b.get("id"),
@@ -196,6 +207,9 @@ class Anthropic(HTTPBackend):
             # its thinking blocks are not kept (D1)
             message=[b for b in content if b.get("type") not in ("thinking", "redacted_thinking")],
             finished=True,
+            fault=fault,
+            again=stop not in ("refusal", "pause_turn"),
+            declined=stop == "refusal",
         )
 
     def _bill(self, spent: list[dict], last: dict) -> dict:
@@ -210,6 +224,14 @@ class Anthropic(HTTPBackend):
         return {"limits": _limits(headers)}
 
 
+def _text(content: list[dict]) -> str:
+    """The text of an answer. Blocks of text that stand side by side are one text, which citations cut anywhere, and
+    one that another block stands before is a line of its own."""
+    runs = groupby(content, lambda b: b.get("type") == "text")
+    said = ("".join(b.get("text") or "" for b in blocks) for texts, blocks in runs if texts)
+    return "\n".join(filter(None, said))
+
+
 class _Blocks(_Stream):
     """The events of a message, whose blocks come one after the other."""
 
@@ -219,6 +241,8 @@ class _Blocks(_Stream):
         self._usage: dict = {}
         self._blocks: dict[int, dict] = {}
         self._written: dict[int, list[str]] = {}  # the text of a block, or the JSON of its input
+        # whether another block came since the last text, if there was one
+        self._between: bool | None = None
 
     def add(self, event: dict) -> str:
         kind = event["type"]
@@ -226,18 +250,16 @@ class _Blocks(_Stream):
             self._message = {k: v for k, v in event["message"].items() if k != "usage"}
             self._usage = dict(event["message"].get("usage") or {})
         elif kind == "content_block_start":
-            block = event["content_block"]
-            again = any(b["type"] == "text" for b in self._blocks.values())
-            self._blocks[event["index"]] = block
+            block = self._blocks[event["index"]] = event["content_block"]
             if block["type"] == "text":
-                self._written[event["index"]] = [block["text"]]
-                # a line of its own, as `_said` reads it
-                return ("\n" if again else "") + block["text"]
+                self._written[event["index"]] = []
+                return self._add(event["index"], block["text"])
+            if self._between is not None:
+                self._between = True
         elif kind == "content_block_delta":
             delta = event["delta"]
             if delta["type"] == "text_delta":
-                self._written[event["index"]].append(delta["text"])
-                return delta["text"]
+                return self._add(event["index"], delta["text"])
             if delta["type"] == "input_json_delta":
                 self._written.setdefault(event["index"], []).append(delta["partial_json"])
         elif kind == "message_delta":
@@ -254,6 +276,14 @@ class _Blocks(_Stream):
             self._message["error"], self._usage = {"code": code, "message": said}, {}
             self.ended = True
         return ""
+
+    def _add(self, at: int, text: str) -> str:
+        """`text` of the block `at`, as `_text` has it in the whole."""
+        if not text:
+            return ""
+        self._written[at].append(text)
+        line, self._between = "\n" if self._between else "", False
+        return line + text
 
     def whole(self) -> dict:
         content = []
