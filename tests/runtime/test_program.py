@@ -1006,7 +1006,7 @@ def test_a_consumed_result_never_reaches_the_backend_yet_its_pointer_and_context
 def test_the_context_figure_counts_a_consumed_result_as_its_placeholder():
     actor = _actor("figure", [])
     run = _run(actor, fenced('a = echo(text="x" * 8000)', "b = echo(text=*a[0])"), "idle")
-    _, figure = map(int, re.findall(r"context: ~(\d+) /", _notices(run)))  # after the program
+    _, figure = map(int, re.findall(r"context: ~(\d+)", _notices(run)))  # after the program
     assert run.record.get("b").content.value == "x" and figure < 500
     # shown again by the same program: the show stands over the hide (D3) and the figure counts the
     # result whole, as the backend receives it
@@ -1017,7 +1017,7 @@ def test_the_context_figure_counts_a_consumed_result_as_its_placeholder():
         'shown = context.show(refs=["a"])',
     )
     run = _run(_actor("figure-shown", []), fenced(*lines), "idle", seen=seen)
-    _, figure = map(int, re.findall(r"context: ~(\d+) /", _notices(run)))
+    _, figure = map(int, re.findall(r"context: ~(\d+)", _notices(run)))
     assert figure > 1500 and any("x" * 8000 in str(m.content) for m in seen[-1])
 
 

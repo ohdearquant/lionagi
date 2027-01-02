@@ -1062,6 +1062,19 @@ async def test_a_conversation_over_the_models_tokens_is_not_sent(monkeypatch):
     assert served.bodies == []
 
 
+async def test_a_model_that_names_no_limit_is_asked_whatever_the_length():
+    class Total(BaseModel):
+        n: int
+
+    long = "word " * 300_000
+    branch = Branch(chat_model=lambda messages: '{"n": 1}', tools=[add])
+    assert await branch.parse(long, response_format=Total) == Total(n=1)
+    fresh = {"context": long, "progression": []}
+    assert await branch.operate(instruction="Go", response_format=Total, **fresh) == Total(n=1)
+    *_, last = await everything(branch.run("Go", tools=True, **fresh))
+    assert last.response == '{"n": 1}'
+
+
 async def test_a_run_the_backend_finds_over_the_models_tokens_says_so(monkeypatch):
     def look() -> str:
         """Looks."""

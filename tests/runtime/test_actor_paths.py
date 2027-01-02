@@ -94,7 +94,7 @@ def test_the_notification_says_what_a_session_keeping_backend_will_do_with_the_v
         next(n for n in notices(run) if n.startswith(f"<system turn={k}/")) for k in (1, 2, 3)
     )
     assert "session: still holds ~120 tokens of what you hid or summarized" in first
-    assert "context: ~999 / " in first
+    assert "context: ~999 tokens" in first
     assert "session:" not in second
     assert (
         "session: starts over from this view; ~50 tokens it held beyond the view are gone" in third

@@ -711,9 +711,8 @@ class Branch(Element):
         once the message after its request is asked for. The run raises when it ends without an answer: after
         `max_turns` turns, 100 when left out, after three in a row that gave neither a call nor an answer,
         after `time_budget` seconds, once its turns have cost `cost_budget` as far as the model says what they
-        cost, or when the conversation is over the model's `max_input_tokens`, 200,000 when it names none. That
-        count is an estimate, so set the model's own limit where it differs. Each turn the model is told what
-        it has used of these. `details["reason"]` of the error names the one that ended the run. They are read
+        cost, or when the conversation is over the model's `max_input_tokens`, where it has one. That count is
+        an estimate. Each turn the model is told what it has used of these. `details["reason"]` of the error names the one that ended the run. They are read
         between turns, and a turn under way is not cut short: the model's `timeout` bounds that. A command-line
         agent calls the tools inside one turn, so `max_turns` is refused with one. Without `tools` the model is
         asked once, and none of them is read.

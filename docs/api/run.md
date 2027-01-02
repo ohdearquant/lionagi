@@ -73,7 +73,8 @@ call cost, Codex or one on your own machine, is not held by `cost_budget`: the r
 The model is told at each turn what is spent of them, so it can finish before one ends the run.
 
 It also ends after three turns in a row with neither a call nor an answer, and when the conversation is over the
-model's `max_input_tokens`. A run that ends without an answer raises, and the error says which limit it was:
+model's `max_input_tokens`, where the `iModel` was made with one. Without it, a conversation that is more than the model
+takes is refused by the provider. A run that ends without an answer raises, and the error says which limit it was:
 
 <!-- the model answers: [{"call": "look", "arguments": {}}, {"call": "look", "arguments": {}}] -->
 ```python
@@ -171,8 +172,8 @@ The next `run` with `tools=` on the Branch begins with the tool results the Bran
 they are too many, the oldest are taken out in the same way, and the model can bring one back. So you can go on with the
 same Branch after a very long run.
 
-`chat`, a `run` without tools and the other operations send the whole conversation. When that is more than the model
-takes, the call is refused before it is sent. Go on with a `run` that has tools, or with a new Branch, and give it what it
+`chat`, a `run` without tools and the other operations send the whole conversation. When that is over the model's
+`max_input_tokens`, the call is refused before it is sent, and a model without one leaves it to the provider. Go on with a `run` that has tools, or with a new Branch, and give it what it
 needs. `progression=` of `run`, `chat`, `communicate` and `operate` takes the ids of the earlier messages to show, `[]` for
 none:
 

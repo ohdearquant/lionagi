@@ -742,7 +742,7 @@ def test_the_input_count_of_turn_completed_is_handed_back_and_the_next_figure_st
     seen: list[tuple[int, int]] = []
 
     async def watched(messages: list[Message]) -> str:
-        figure = int(re.search(r"context: ~(\d+) /", messages[-1].content).group(1))
+        figure = int(re.search(r"context: ~(\d+)", messages[-1].content).group(1))
         seen.append((figure, sum(len(m.content) for m in messages[1:-1]) // 4))
         return await backend(messages)
 
