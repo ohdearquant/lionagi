@@ -30,13 +30,17 @@ neither. `import lionagi` loads no backend. That backends and handlers do not im
 A backend is a callable that takes the messages of the view and gives the text of the model's turn, or a `Reply` with that text and what is known of the call. It is
 called once for a turn.
 
-- The prompt count is the one of the attempt that answered. It is never a sum, and is left out when the provider gave none.
+- The prompt count is the one of the attempt that answered. It is never a sum, and is left out when the provider gave none, or counted in it what a tool it ran itself
+  brought, which the view does not hold.
 - Every call that starts leaves an envelope on `calls`, a failed one too: the usage and cost of all its attempts, the attempts, the time, the reason it ended, and
   the limits and request id the provider sent. A cost that is not known is said to be unknown, never zero.
 - Only a failure that may pass is tried again: a 429, a 5xx, a transport failure, an answer that is empty, broken off or an error. A `Retry-After` is waited for, up to
   two minutes. A 401 or a 403 is not tried again.
 - An answer the provider says it broke off, and one the model declined, is an error and not the turn, whatever was written before it ended. One the model declined is
-  asked for once, and the error says so in `declined`. An answer that ends at a limit of tokens is the turn, marked as cut.
+  asked for once, and the error says so in `declined`. An answer that ends at a limit, of tokens or of the provider's time, is the
+  turn, marked as cut.
+- A turn that Anthropic paused is carried on within the attempt, in up to five requests. The usage and cost are those of all of them, and a failure on the way begins the
+  turn again.
 - Blocks of text that stand side by side in an answer of Anthropic's are one text. Where another block stands between two, the second begins a line.
 - When a call is cancelled its request is cancelled, or its program is ended, before the cancellation goes on.
 - No part of a key that could be used stands in an envelope, an error or the record.
@@ -264,8 +268,8 @@ turn, and asked five times for an answer a model had declined. Claude Sonnet 5.5
 
 What counts as broken off is in the providers' own pages:
 
-- [Anthropic](https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons) says to discard what was written before a refusal, that the same model usually
-  declines the same request again, and that a paused turn is to be carried on. Nothing here carries one on, so it is an error that names the pause. Its
+- Anthropic says to discard what was written before [a refusal](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback), and that the same model
+  usually declines the same request again. Of its [stop reasons](https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons)
   `model_context_window_exceeded` is a limit, as `max_tokens` is.
 - Google's list of [finish reasons](https://ai.google.dev/api/generate-content) has two that end an answer in order, `STOP` and `MAX_TOKENS`. Every other is read as broken
   off, one that is added later too. A call the provider did not expect is still the turn.
@@ -274,3 +278,18 @@ What counts as broken off is in the providers' own pages:
 
 That a broken answer is asked for again, and a declined one is not, is the project's own choice on these facts. Text blocks that stand side by side were each put on a line
 of their own, which cut sentences and JSON where a citation begins.
+
+## Amendment 19 (2027-01-02): a paused turn is carried on
+
+A model that uses a tool Anthropic runs itself, such as its web search, can work longer than one request takes. The answer then ends with `pause_turn`, and Amendment 18 made
+that an error. Anthropic's page on [server tools](https://platform.claude.com/docs/en/agents-and-tools/tool-use/server-tools) says how to go on: send the same request with
+what came as the assistant's message, unchanged, and the id of the `container` if there is one, and put a cap on how often. So a streamed answer keeps the signatures and
+citations of its blocks too. The cap of five requests is the one in the example on the page on
+[stop reasons](https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons).
+
+That page has one more reason, `server_timeout`, and says of it: "Treat the response as truncated". So it is read as a limit, and the text is the turn, marked as cut. It comes
+only to a request that enables Resumable Messages, a beta. Such a turn is resumed with a token, which nothing here does, so a program that enables them through `extra` can have
+its second request refused.
+
+With it goes a fault that such tools had before. Anthropic counts what they brought as input, and that count raised the estimate of every later request, so that one which fits
+the model could be refused.

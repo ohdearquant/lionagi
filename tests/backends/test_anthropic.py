@@ -548,11 +548,67 @@ def test_an_answer_the_model_declined_is_an_error_that_says_why_and_is_asked_onc
     assert call["cost_complete"] is True and call.get("message", []) == blocks
 
 
-def test_a_turn_the_provider_paused_is_an_error_and_is_asked_once(monkeypatch):
-    monkeypatch.setattr(mod, "_post", _answers(_ok("I will look that up.", stop="pause_turn")))
-    with pytest.raises(AnthropicError, match="stop_reason=pause_turn") as raised:
-        asyncio.run(Anthropic(model="claude-haiku-5-5")([Message("user", "hi", name="j")]))
-    assert raised.value.declined is False
+def _paused(*blocks, **given):
+    return {**_ok("", stop="pause_turn", blocks=list(blocks), usage=_usage(out=100)), **given}
+
+
+LOOKS = {"type": "text", "text": "I look."}
+
+
+def test_a_turn_the_provider_paused_is_carried_on(monkeypatch):
+    thinks = {"type": "thinking", "thinking": "private", "signature": "s"}
+    search = {"type": "server_tool_use", "id": "s1", "name": "web_search", "input": {"query": "q"}}
+    found = {"type": "web_search_tool_result", "tool_use_id": "s1", "content": []}
+    first = _paused(thinks, LOOKS, search, container={"id": "c1", "expires_at": "later"})
+    second = _paused(found, {"type": "text", "text": "The sky"})
+    bodies, last = [], _ok(" is blue.", usage=_usage(out=100))
+    monkeypatch.setattr(mod, "_post", _answers(first, second, last, bodies=bodies))
+    tools = [{"type": "web_search_20260209", "name": "web_search"}]
+    backend = Anthropic(model="claude-haiku-5-5", retries=0, extra={"tools": tools})
+    answer = asyncio.run(backend([Message("user", "hi", name="j")]))
+    assert answer == "I look.\nThe sky is blue." and answer.prompt_tokens is None
+    asked = bodies[0]
+    paused = [{"role": "assistant", "content": answer["content"]} for answer in (first, second)]
+    messages = asked.pop("messages")
+    assert bodies[1:] == [
+        {**asked, "messages": [*messages, *paused[:n]], "container": "c1"} for n in (1, 2)
+    ]
+    (call,) = backend.calls
+    assert call["attempts"] == 1 and call["usage"]["output_tokens"] == 300
+    assert len(call["attempt_usage"]) == 3 and call["cost_complete"] is True
+    assert "private" not in json.dumps(backend.calls)
+
+
+def test_what_a_tool_of_the_provider_brought_raises_no_estimate(monkeypatch):
+    found = {"type": "web_search_tool_result", "tool_use_id": "s1", "content": []}
+    view = [Message("user", "word " * 6_000, name="j")]
+    for blocks, scaled in ([LOOKS], True), ([found, LOOKS], False):
+        answer = _ok("", blocks=blocks, usage=_usage(inp=40_000))
+        monkeypatch.setattr(mod, "_post", _answers(answer))
+        backend = Anthropic(model="claude-haiku-5-5", max_input_tokens=100_000)
+        asyncio.run(backend(view))
+        assert (backend._input_scale > 1) is scaled
+
+
+def test_a_turn_that_fails_as_it_is_carried_on_is_begun_again_and_all_of_it_is_billed(monkeypatch):
+    monkeypatch.setattr(_call, "asyncio", _NoSleep)
+    bodies, busy = [], AnthropicError("HTTP 529: overloaded", status=529)
+    monkeypatch.setattr(mod, "_post", _answers(_paused(LOOKS), busy, _ok("Blue."), bodies=bodies))
+    backend = Anthropic(model="claude-haiku-5-5", retries=1)
+    assert asyncio.run(backend([Message("user", "hi", name="j")])) == "Blue."
+    assert bodies[2] == bodies[0] and len(bodies[1]["messages"]) == 2
+    assert backend.calls[-1]["attempts"] == 2
+    assert backend.calls[-1]["usage"]["output_tokens"] == 103
+
+
+def test_a_turn_that_is_paused_without_end_is_an_error(monkeypatch):
+    bodies = []
+    monkeypatch.setattr(mod, "_post", _answers(*[_paused(LOOKS)] * 9, bodies=bodies))
+    backend = Anthropic(model="claude-haiku-5-5")
+    with pytest.raises(AnthropicError, match="paused the answer 5 times") as raised:
+        asyncio.run(backend([Message("user", "hi", name="j")]))
+    assert raised.value.declined is False and len(bodies) == 5
+    assert backend.calls[-1]["usage"]["output_tokens"] == 500
 
 
 def test_an_answer_that_fits_its_schema_not_is_sampled_again(monkeypatch):
@@ -565,13 +621,14 @@ def test_an_answer_that_fits_its_schema_not_is_sampled_again(monkeypatch):
         asyncio.run(Anthropic(model="claude-haiku-5-5", retries=0)(ask))
 
 
-def test_an_answer_cut_at_the_context_window_is_one_cut_at_a_limit(monkeypatch):
-    cut = _ok("The first ha", stop="model_context_window_exceeded")
+@pytest.mark.parametrize("stop", ["model_context_window_exceeded", "server_timeout"])
+def test_an_answer_cut_at_another_limit_than_that_of_tokens_is_cut(monkeypatch, stop):
+    cut = _ok("The first ha", stop=stop)
     monkeypatch.setattr(mod, "_post", _answers(cut))
     backend = Anthropic(model="claude-haiku-5-5")
     reply = asyncio.run(backend([Message("user", "hi", name="j")]))
     assert reply == "The first ha" and reply.limited is True
-    assert backend.calls[-1]["native_finish_reason"] == "model_context_window_exceeded"
+    assert backend.calls[-1]["native_finish_reason"] == stop
 
 
 def test_a_body_cut_mid_read_keeps_its_own_headers_on_the_failed_envelope(monkeypatch):
