@@ -7,11 +7,14 @@ from types import SimpleNamespace
 import pytest
 from pydantic import BaseModel, SecretStr
 
+from lionagi import Branch, Builder, Session
 from lionagi.backends import CATALOG, CatalogError
 from lionagi.backends.credentials import CredentialError, Key
 from lionagi.config import settings
 from lionagi.conversation.model import iModel
 from lionagi.runtime.actor import Message
+
+from ._programs import settle
 
 ASKED = [Message(role="system", content="S"), Message(role="user", content="hi")]
 VARIABLES = ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY")
@@ -408,6 +411,33 @@ def test_three_calls_of_an_agent_go_at_once_unless_the_model_says_otherwise():
     assert iModel(provider="codex")._slots.limit == 3
     assert iModel(provider="codex", concurrency_limit=1)._slots.limit == 1
     assert iModel(model="openai/m")._slots is None  # a provider bounds its own
+
+
+@pytest.mark.parametrize("limit", [1, 2])
+@pytest.mark.parametrize("kind", ["agent", "provider", "read-back"])
+async def test_the_operations_of_a_flow_stay_in_the_limit_of_their_model(monkeypatch, kind, limit):
+    """Each runs on a clone, and the clones of an agent's Branch had a limit each."""
+    under_way = most = 0
+
+    async def backend(_):
+        nonlocal under_way, most
+        under_way += 1
+        most = max(most, under_way)
+        await settle()
+        under_way -= 1
+        return "ok"
+
+    monkeypatch.setattr(iModel, "backend", lambda *_, **__: backend)
+    name = "codex/m" if kind == "agent" else "openai/m"
+    branch = Branch(chat_model=iModel(model=name, concurrency_limit=limit))
+    if kind == "read-back":
+        branch = Branch.from_dict(branch.to_dict())
+    builder = Builder()
+    asked = [
+        builder.add_operation("communicate", instruction="Go", depends_on=[]) for _ in range(5)
+    ]
+    told = await Session(default_branch=branch).flow(builder.get_graph())
+    assert [told["operation_results"][uid] for uid in asked] == ["ok"] * 5 and most == limit
 
 
 def test_what_a_run_read_of_the_agents_program_is_kept(tmp_path):

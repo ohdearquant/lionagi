@@ -138,12 +138,14 @@ backend. Left out, the model is the one the settings name.
   `api_key` is refused. It would spend on an account the program did not choose.
 - **Options**, of the model or of one chat, are the backend's settings where it has one of that name, and otherwise fields of the request. A name the backend
   writes itself, such as `messages`, is refused. A command-line agent has no request body, so it refuses an option it does not know.
-- **`concurrency_limit`** is the most calls the model has in flight at once in the process, over every Branch and every event loop. A command-line agent has 3
-  when none is given. That is 1.x's number, and no measurement stands behind it.
+- **`concurrency_limit`** is the most calls the model has in flight at once in the process, over every Branch and every event loop, the clones a flow makes
+  included. A command-line agent has 3 when none is given. That is 1.x's number, and no measurement stands behind it. Two Branches of a saved Session that
+  shared a model have one each when they are read back.
 - **`native_tools=True`** offers the tools through the provider's own tool calling (ADR-0157 D3). A plain chat has none to offer.
 - A call has one time limit, `timeout`: 600 seconds, and 3,600 for a command-line agent, as in 1.x.
 
-- **Violated when**: a model with a wrong name is made without an error, or a key is in a representation, an error or a saved model.
+- **Violated when**: a model with a wrong name is made without an error, a key is in a representation, an error or a saved model, or more calls of a model are
+  under way than its `concurrency_limit`.
 - **Tests**: `tests/conversation/test_model.py`, `tests/conversation/test_slots.py`.
 
 ### D7: an input may hold images
@@ -214,3 +216,13 @@ choice.
 - **D9 and Amendments 1 and 2 held the rows of what left.** They are in the guide, one copy, which gained the few it did not have.
 - **Amendments 1 to 4 are in the decisions**: 1 in D9, 2 in D6, 3 in D5 and D9, and 4 in D2 and D3. Their text, and that of the first record, is in the [history of
   this file](https://github.com/ohdearquant/lionagi/commits/main/docs/adr/ADR-0158-branch-and-session-over-the-runtime.md).
+
+## Amendment 6 (2027-01-02): the clones of a Branch share the limit of its model
+
+This comes from a failure that was measured on `main` at b6f640f2, and is in D6 now. What takes its place is the project's own choice.
+
+D6 said that the limit holds over every Branch, and D8 that a clone has the same models. A command-line agent was copied for each clone all the same, as 1.x did
+because a copy there had a session of its own, which no model has here. In a flow of six operations that wait for nothing, an agent with `concurrency_limit=1` had
+five programs under way at once. So had a model of a provider that was read back with its Branch and was not used before the flow, since each clone made its own.
+
+The clones have the one model now. It costs time where no limit was given: such a flow had five agents at once, by the flow's own `max_concurrent`, and has three.

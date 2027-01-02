@@ -92,11 +92,10 @@ def test_a_clone_has_the_same_tools_and_models():
     chat, agent = iModel(model="openai/m", api_key=KEY), iModel(model="codex/m")
     made = Branch(chat_model=chat, parse_model=agent, tools=[read_file]).clone()
     assert made.chat_model is chat and list(made.tools) == ["read_file"]
-    # an agent's calls are limited per model, and the clone's are its own
-    assert made.parse_model is not agent and made.parse_model.model == "m"
-    one = Branch(chat_model=agent, parse_model=agent).clone()
-    assert one.chat_model is one.parse_model and one.chat_model is not agent
-    assert Branch(chat_model=chat).clone().parse_model is chat
+    assert made.parse_model is agent
+    assert Branch(chat_model=agent).clone().parse_model is agent
+    made = Branch(chat_model=chat.to_dict())
+    assert made.clone().chat_model is made.chat_model  # whichever of them asks for it first
 
 
 async def test_a_clone_starts_a_record_of_its_own():
