@@ -38,7 +38,7 @@ from collections import Counter
 from collections.abc import Awaitable, Callable, Iterable, Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from itertools import combinations
+from itertools import combinations, pairwise
 from keyword import iskeyword
 from typing import Any, Protocol
 
@@ -156,8 +156,11 @@ class Program:
         return {v.alias for v in self.lvars} | {a.alias for a in self.lacts}
 
 
-_OPEN_TAG = re.compile(r"<(lvar|lact)\s+([^>]+?)\s*>")
-_ANY_TAG = re.compile(r"<(/?)(lvar|lact)(?:\s+[^>]*?)?\s*>")  # an opener or a closer of either kind
+_NEXT = r"</?l(?:var|act)\b|\bOUT\s*\{"
+_HEAD = rf"(?:(?!{_NEXT})[^>])"  # one character of a header, which ends at the latest where the next construct begins
+_OPEN_TAG = re.compile(rf"<(lvar|lact)\s++(?!>)({_HEAD}++)>")
+# an opener or a closer of either kind; a closer also one cut before its `>` by the next construct or the end
+_ANY_TAG = re.compile(rf"<(/)?(lvar|lact)(?:\s{_HEAD}*+)?(?:>|(?(1)(?={_NEXT}|\Z)|(?!)))")
 _IDENT = re.compile(r"^[A-Za-z_]\w*(\.[A-Za-z_]\w*)*$")
 # the reader's own names for a pointer and a heredoc while Python's parser reads the call; a name the
 # model wrote with the same `__` start is refused, so no string, and no name it writes, is taken for one
@@ -464,12 +467,9 @@ def _insert_commas(source: str) -> str | None:
     spots = []
     skip = (tokenize.NL, tokenize.NEWLINE, tokenize.COMMENT, tokenize.INDENT, tokenize.DEDENT)
     depth = 0
-    for i in range(len(tokens) - 1):
-        tok, nxt = tokens[i], tokens[i + 1]
-        k = i - 1
-        while k > 0 and tokens[k].type in skip:  # the previous argument may end on an earlier line
-            k -= 1
-        prev = tokens[k]
+    # the last token that is none of `skip`: an argument may end on an earlier line
+    prev = tokens[0]
+    for tok, nxt in pairwise(tokens):
         value_end = (
             prev.type in (tokenize.STRING, tokenize.NUMBER)
             or (prev.type == tokenize.OP and prev.string in ")]}")
@@ -486,6 +486,8 @@ def _insert_commas(source: str) -> str | None:
             depth += 1
         elif tok.type == tokenize.OP and tok.string in (")", "]", "}"):
             depth -= 1
+        if tok.type not in skip:
+            prev = tok
     if not spots:
         return None
     return _splice(source, ((at, at, ", ") for at in spots))
@@ -671,11 +673,11 @@ def _dotted(node: ast.AST) -> str | None:
     return ".".join([node.id, *reversed(parts)])
 
 
-def _outside(text: str):
-    """Every (index, character) of `text` that is not inside a string literal, quotes included: what a
+def _outside(text: str, start: int = 0):
+    """Every (index, character) of `text` from `start` on that is not inside a string literal, quotes included: what a
     scanner may read as syntax. A string's commas, braces and colons are its own; a triple-quoted
     string is one literal, the quotes inside it included."""
-    quote, i = None, 0
+    quote, i = None, start
     while i < len(text):
         ch = text[i]
         if quote:
@@ -768,7 +770,9 @@ def parse_out(body: str) -> Out:
     return Out(fields=fields)
 
 
-_OPEN = re.compile(r"<(lvar|lact)(?:\s+[^>]+?)?\s*>|\bOUT\s*\{")
+# an opener, also one cut before its `>` by the next construct or the end of the text
+_OPEN = re.compile(rf"<(lvar|lact)(?:\s{_HEAD}*+)?(?:>|(?={_NEXT}|\Z))|\bOUT\s*\{{")
+_CUT = re.compile(rf"<(lvar|lact)\s+((?:(?!\n){_HEAD})+)")  # what such a one says: its first line
 # where one may begin in a text that is still coming: an opener, or an end that more may make one
 _BEGINS = re.compile(
     r"<(?:\Z|l(?:\Z|v(?:\Z|a(?:\Z|r(?:\Z|\s)))|a(?:\Z|c(?:\Z|t(?:\Z|\s)))))"
@@ -781,7 +785,12 @@ _STOPS = re.compile(r"[\"'=`<]")  # what `_closer` reads; a heredoc argument sta
 
 
 def _closer(
-    text: str, pos: int, kind: str, call: bool = False, skip: Iterable[tuple[int, int]] = ()
+    text: str,
+    pos: int,
+    kind: str,
+    missing: dict[tuple[str, str], int],
+    call: bool = False,
+    skip: Iterable[tuple[int, int]] = (),
 ) -> tuple[re.Match | None, list[tuple[int, int]]]:
     """The closer of the `kind` opener just before `pos`, and the heredoc arguments met on the way,
     opening line to closing line, from one walk left to right. Same-kind tags nest, so a value
@@ -797,7 +806,8 @@ def _closer(
     one with no closing line at all runs to the call's first closing tag, which ends the call. When a
     string runs to the end of the text, one was left open at a closing tag, which stands in for the
     call's closers: the call ends at the first closing tag outside its heredocs, strings or not
-    (ADR-0151/C1, C2, C3). The `skip` spans are stepped over unread. None when there is no closer."""
+    (ADR-0151/C1, C2, C3). The `skip` spans are stepped over unread, and `missing` says
+    for a heredoc's tag and `kind` from where on an earlier walk of this text found no closing line. None when there is no closer."""
     skip = dict(skip)
     depth, first, docs, i = 1, None, [], pos
     strings: list[tuple[int, int]] = []  # the string literals read so far
@@ -824,8 +834,11 @@ def _closer(
             end = re.compile(
                 _HEREDOC_END.format(tag=m.group(1), end=rf"</{kind}\s*>"), re.MULTILINE
             )
-            closing = end.search(text, m.end())
+            doc = (m.group(1), kind)
+            known = m.end() >= missing.get(doc, len(text) + 1)
+            closing = None if known else end.search(text, m.end())
             if closing is None:
+                missing[doc] = min(m.end(), missing.get(doc, m.end()))
                 t = next(
                     (
                         t
@@ -859,7 +872,7 @@ def _closer(
         else:
             i += 1
     if call and first is None:  # every closing tag is in a string: one was left open at the first
-        first = _closer(text, pos, kind, skip=docs + held)[0]
+        first = _closer(text, pos, kind, missing, skip=docs + held)[0]
     return first, docs
 
 
@@ -875,6 +888,9 @@ def _constructs(text: str):
     with backticks in another. A heredoc is read only in a call's arguments, as the call is read."""
     i, m = 0, None
     last = {kind: text.rfind(f"</{kind}") for kind in ("lvar", "lact")}
+    # what a walk to the end of the text did not find, so that no later one looks for it again
+    unclosed: set[int] = set()  # the braces left open
+    missing: dict[tuple[str, str], int] = {}  # a heredoc's closing line, from there on
     while True:
         if m is None or m.start() < i:
             m = _OPEN.search(text, i)
@@ -887,6 +903,14 @@ def _constructs(text: str):
             continue
         if m.group(1):
             opener = _OPEN_TAG.match(text, m.start())
+            if opener is None and not m.group().endswith(">"):
+                yield (
+                    "problem",
+                    f"{m.group().strip().partition(chr(10))[0]} has no `>`, so it was read as prose",
+                    (m.start(), m.end()),
+                )
+                i = m.end()
+                continue
             if opener is None:  # `<lact>`: with no closing tag after it, a word about the tag
                 kind, i = m.group(1), m.end()
                 if last[kind] >= i:
@@ -896,14 +920,16 @@ def _constructs(text: str):
                         (m.start(), i),
                     )
                 continue
-            kind, header = opener.group(1), opener.group(2)
+            kind, header = opener.group(1), opener.group(2).strip()
             try:
                 _header(header, kind)
             except LNDLError as e:  # tag-shaped prose (`<lact …>` in a sentence): not a tag
                 yield "problem", f"{e}; it was read as prose", (m.start(), m.end())
                 i = m.end()
                 continue
-            closer, docs = _closer(text, opener.end(), kind, call=kind == "lact")
+            closer, docs = None, []
+            if last[kind] >= opener.end():
+                closer, docs = _closer(text, opener.end(), kind, missing, call=kind == "lact")
             if kind == "lact" and closer is not None:
                 body = text[opener.end() : closer.start()]
                 readable = bool(_CALLISH.match(body.strip()))
@@ -917,7 +943,7 @@ def _constructs(text: str):
                     # a body that is not a call, or a call that then cannot be read (a quote left open
                     # at a closing tag, paired with a later one), is bounded again as before, its
                     # heredocs still verbatim (ADR-0151/C3)
-                    closer = _closer(text, opener.end(), kind, skip=docs)[0] or closer
+                    closer = _closer(text, opener.end(), kind, missing, skip=docs)[0] or closer
             if closer is None:  # an opener without any closer: prose
                 yield (
                     "problem",
@@ -933,13 +959,18 @@ def _constructs(text: str):
             )
             i = closer.end()
             continue
-        depth, end = 1, None
-        for j, ch in _outside(text[m.end() :]):
-            depth += {"{": 1, "}": -1}.get(ch, 0)
-            if depth == 0:
-                end = m.end() + j
-                break
+        braces, end = [m.end() - 1], None
+        if braces[0] not in unclosed:
+            for j, ch in _outside(text, m.end()):
+                if ch == "{":
+                    braces.append(j)
+                elif ch == "}":
+                    braces.pop()
+                    if not braces:
+                        end = j
+                        break
         if end is None:  # never closed: prose
+            unclosed.update(braces)
             i = m.end()
             continue
         yield "out", text[m.end() : end], (m.start(), end + 1)
@@ -990,7 +1021,8 @@ def _parse_constructs(text: str, repairs: list[str]) -> Program:
     for what, m, (start, _) in _constructs(text):
         if what == "problem":
             problems.append(m)
-            if opener := _OPEN_TAG.match(text, start):  # one without its closing tag
+            # one without its closing tag, or cut before its `>`
+            if opener := _OPEN_TAG.match(text, start) or _CUT.match(text, start):
                 with contextlib.suppress(LNDLError):
                     _, spec, fld = _header(opener.group(2), opener.group(1))
                     declared += [(spec, fld)] if fld else []

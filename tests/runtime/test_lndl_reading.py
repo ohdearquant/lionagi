@@ -1,4 +1,5 @@
 import re
+import time
 
 import pytest
 
@@ -68,7 +69,7 @@ def test_a_header_that_is_not_alias_or_spec_field_alias_is_prose(header):
     ]
     # a header of spaces only is no header either
     assert parse("<lvar   >x</lvar>").problems == [
-        "<lvar  >: the header is `alias` or `spec.field alias`, space separated; it was read as prose"
+        "<lvar> has no alias, so it was read as prose: write <lvar a1>"
     ]
 
 
@@ -930,3 +931,92 @@ def test_a_tag_without_an_alias_hides_no_call_after_it():
     p = parse("<lact>f()</lact> <lact a>g()</lact>")
     assert [(c.alias, c.name) for c in p.lacts] == [("a", "g")]
     assert len(p.problems) == 1
+
+
+@pytest.mark.parametrize(
+    ("text", "lacts", "problem"),
+    [
+        (
+            "<lact a <lact b>f(x=1)</lact>",
+            [("b", "f")],
+            "<lact a has no `>`, so it was read as prose",
+        ),
+        ("<lact a>f(x=1)</lact\n<lact b>g(x=2)</lact>", [("a", "f"), ("b", "g")], None),
+        ("<lact a>f(x=1)</lact <lvar v>x</lvar>", [("a", "f")], None),
+        ("<lact a>f(x=1)</lact", [("a", "f")], None),
+        (
+            "<lact a>f(x=1)</lact>\n<lact b",
+            [("a", "f")],
+            "<lact b has no `>`, so it was read as prose",
+        ),
+    ],
+    ids=[
+        "an-opener",
+        "a-closer",
+        "a-closer-before-a-value",
+        "a-closer-at-the-end",
+        "an-opener-at-the-end",
+    ],
+)
+def test_a_tag_cut_before_its_end_takes_no_later_tag_with_it(text, lacts, problem):
+    program = parse(text)
+    assert [(la.alias, la.name) for la in program.lacts] == lacts
+    assert program.problems == ([problem] if problem else [])
+    assert len(program.lvars) == text.count("<lvar")
+
+
+@pytest.mark.parametrize(
+    "cut", ["<lvar r.body b\nthe text\n", "<lact r.body b\n", "<lact a>f(x=1)</lact\n"]
+)
+def test_a_tag_cut_before_its_end_takes_no_output_with_it(cut):
+    """A later `>` was the end of the tag, with all that stands before it."""
+    program = parse(cut + 'OUT{r: {title: "A"}} since 2 > 1')
+    assert program.out.fields == {"r": {"title": "A"}}
+    assert program.declared == ([("r", "body")] if "body" in cut else [])
+    assert [la.alias for la in program.lacts] == ([] if "body" in cut else ["a"])
+
+
+def test_a_field_declared_by_a_tag_that_is_cut_counts_as_written():
+    """`OUT{}` without it is then refused, so the value is not lost without a word."""
+    text = "<lvar r.title t>A</lvar>"
+    assert parse(text + "OUT{r: [t]}\n<lvar r.body b").declared == [("r", "title"), ("r", "body")]
+    assert parse("<lvar r.body b " + text).declared == [("r", "body"), ("r", "title")]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "<lact a " * 20_000,
+        "<lact a" + " " * 90_000,
+        "<lact a>f()</lact" + " " * 90_000,
+        "<lact a>f(x=1)\n" * 20_000,
+        "<lact a>f(x=<<END\nhi</lact>\n" * 20_000,
+        "OUT{a: {b: 1}\n" * 20_000,
+        "<lact a>f(x=1 y=2" + "\n" * 40_000 + ")</lact>",
+    ],
+    ids=[
+        "opener-cut",
+        "opener-blanks",
+        "closer-blanks",
+        "no-closer",
+        "heredoc-open",
+        "out-open",
+        "blank-lines",
+    ],
+)
+def test_a_text_that_repeats_one_slip_is_read_in_the_time_its_length_takes(text):
+    """A model that loops to its length limit writes such a text. The time for each grew with the square of its
+    length, and the reading holds the event loop."""
+    begun = time.process_time()
+    parse(text)
+    assert time.process_time() - begun < 10
+
+
+def test_what_one_walk_found_of_a_heredoc_holds_only_from_there_on():
+    """The walk from `b` meets the heredoc of `c`, which is not closed. The one of `a`, which is, stands before it."""
+    text = "<lact b><lact a>f(x=<<E\n</lact>\nE\n)<lact c>f(x=<<E\n"
+    program = parse(text)
+    assert not program.lacts
+    assert program.problems == [
+        f"<lact {alias}> has no closing tag, so it was read as prose" for alias in "bac"
+    ]
