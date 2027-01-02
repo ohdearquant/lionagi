@@ -9,5 +9,5 @@
 - `web_fetch` keeps the indentation of the lines of `<pre>`. Code on a page reached the model without it.
 - The cells of a table are set apart by `|`, and captions, summaries and other blocks stand on lines of their own. Their texts ran together, `Name` and
   `Type` as `NameType`.
-- A page whose `Content-Type` names no encoding is read in the one its `<meta>` or its XML line names. It was read as UTF-8, and its letters became `�`.
-  Names such as `gb2312` and `iso-8859-1` stand for the larger sets that browsers read them as.
+- A page whose `Content-Type` names no encoding is read in the one that its first bytes mark, as those of UTF-16 do, or that its `<meta>` or its XML line
+  names. It was read as UTF-8, and its letters became `�`. Names such as `gb2312` and `iso-8859-1` stand for the larger sets that browsers read them as.

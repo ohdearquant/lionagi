@@ -596,6 +596,12 @@ _BREAK = frozenset(
 )
 _REDIRECTS = 20  # the most a page's address may take, as httpx has it
 _TEXT_TYPES = ("application/json", "application/xml")
+# the bytes some encodings start a text with; a browser goes by them before any name
+_MARKS = (
+    (codecs.BOM_UTF8, "utf-8-sig"),
+    (codecs.BOM_UTF16_LE, "utf-16"),
+    (codecs.BOM_UTF16_BE, "utf-16"),
+)
 # the encoding a page names for itself, which it does in its first 1024 bytes
 _DECLARED = re.compile(
     rb"""<(?:meta[^>]*?charset|\?xml[^>]*?encoding)\s*=\s*["']?\s*([\w.:-]+)""", re.IGNORECASE
@@ -677,7 +683,11 @@ def _html_text(html: str) -> str:
 
 
 def _decoded(body: bytes, sent: str | None) -> str:
-    """`body` in the encoding its header names, else the one it names itself, else UTF-8."""
+    """`body` in the encoding its first bytes mark, else the one its header names, else the one it names
+    itself, else UTF-8."""
+    for mark, codec in _MARKS:
+        if body.startswith(mark):
+            return body.decode(codec, errors="replace")
     declared = None if sent else _DECLARED.search(body, 0, 1024)
     name = sent or (declared[1].decode("ascii") if declared else "utf-8")
     try:

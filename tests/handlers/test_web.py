@@ -1134,6 +1134,8 @@ def test_the_cells_of_a_table_and_the_blocks_of_a_page_do_not_run_together():
         ('<meta charset="no-such-codec">', "text/html", "utf-8"),
         (" " * 1024 + '<meta charset="gbk">', "text/html", "utf-8"),
         ("", "text/html", "utf-8"),
+        ("", "text/html", "utf-16"),  # which starts with its mark
+        ("", "text/html; charset=gbk", "utf-8-sig"),  # the mark comes before the header
     ],
 )
 def test_a_page_is_read_in_the_encoding_it_names(wire, public_dns, head, ctype, codec):
