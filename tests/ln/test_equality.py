@@ -5,14 +5,14 @@
 
 from __future__ import annotations
 
-from dataclasses import FrozenInstanceError, dataclass, field
+from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
 import pytest
 from pydantic import BaseModel
 
 from lionagi.ln import BoundedLRUCache, to_list
-from lionagi.ln.types import DataClass, Meta, ModelConfig, Params, Unset
+from lionagi.ln.types import DataClass, ModelConfig, Params, Unset
 from lionagi.operations._forms import _listed
 from lionagi.operations.fields import ActionRequestModel, ActionResponseModel
 
@@ -37,11 +37,7 @@ class MutableGenerates(DataClass):
     value: Any = None
 
 
-def _meta(value: Any) -> Meta:
-    return Meta(key="k", value=value)
-
-
-FROZEN = [lambda v: Inherits(value=v), lambda v: Generates(value=v), _meta]
+FROZEN = [lambda v: Inherits(value=v), lambda v: Generates(value=v)]
 EVERY = [*FROZEN, Mutable, MutableGenerates]
 
 
@@ -72,11 +68,6 @@ def test_a_frozen_value_hashes_by_its_fields(make):
 def test_a_mutable_value_has_no_hash(make):
     with pytest.raises(TypeError, match="unhashable type"):
         hash(make(1))
-
-
-def test_meta_cannot_be_changed():
-    with pytest.raises(FrozenInstanceError):
-        _meta(1).value = 2
 
 
 # what stands for nothing

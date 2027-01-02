@@ -33,11 +33,9 @@ assert len(branch.messages) == 2
 ```
 
 With `response_format` the answer is an object. When an answer does not have the form, the model is told what is wrong
-with it and asked again, four times at most. With `num_parse_retries=n` it is n + 1 times, so still once with 0, and
-no n is over 5. A key of the answer that is not a
-field's, case and separators aside, is left out, and when it is like one the answer does not have, the model is asked
-again. The model is told each field's
-default as well, so keep a secret out of a default. The default of a `SecretStr` is shown to it masked.
+with it and asked again, four times at most. With `num_parse_retries=n` it is n + 1 times, so still once with 0. A key of
+the answer that is not a field's, case and separators aside, is left out, and when it is like one the answer does not
+have, the model is asked again. The model is told each field's default as well, so keep a secret out of a default. The default of a `SecretStr` is shown to it masked.
 
 When none of the answers has the form, `communicate` raises a `ValueError` that quotes the last one: the `ParseError` of
 `lionagi.operations.types` that `operate` and `parse` raise too. The answers stay on the Branch.
