@@ -31,7 +31,8 @@ below, which are added to D9 on the same terms: 1.6.0, the next 1.x release, war
 |---|---|---|
 | the providers `lattice` and `ag2`, and the `generate` endpoint of Ollama | a backend given as `chat_model`; `base_url=` with `openai_compatible=True` for a server that speaks the OpenAI chat protocol | when the model is made |
 | a path other than `chat` at a server given by `base_url=` | `chat/completions` there; a backend given as `chat_model` for another path | when the model is made |
-| a `base_url=` with a query, a fragment or a user in it, or of another machine over plain http | an https address, or a port of this machine forwarded to that one; a server on this machine is still taken over plain http | when the model is made |
+| a `base_url=` with a query, a fragment or a user in it | the address without them, and the key as `api_key=` | when the model is made |
+| sending the key in the provider's variable to another machine over plain http | an https address, or the key for that server as `api_key=` | when the model is made |
 | an `iModel` that names no model, for a provider other than the one the settings name | `model=` | when the model is made |
 | `retry_config` and `circuit_breaker` | `max_retries=` | when either is given |
 | the options of `claude_code` and `codex` beyond the model, the effort, `timeout`, `env` and the program itself, such as `permission_mode`, `allowed_tools`, `mcp_config` and `sandbox` | the tools of the Branch, which 2.0.0 offers the agent; the agent runs with none of its own, and `codex` in its read-only sandbox | when one is given, to the model or to a call |
@@ -150,7 +151,7 @@ user message to an `INPUT` and an assistant message to a `TEXT`, and gives the i
 run's input. An entry's `meta` names the messages it was compiled from by id, so a reader can go from
 a run's record to the Branch's messages.
 
-The message types stay the public types of `lionagi.protocols.messages`. No backend sees them
+The message types stay public types of the package. No backend sees them
 (ADR-0157 D9). `chat` adds no message to the Branch. `chat_and_record` adds the instruction and then
 the answer, once, after the run succeeded, through the path that tells the Branch's observers
 (ADR-0145 D4).
@@ -323,7 +324,7 @@ release. **Amendment 1** adds ten rows.
 | `Branch.acts` and `ActionManager`; a `Tool` as a descriptor | `Branch.tools` and `register_tools`, with the function or model itself |
 | `Branch.connect` | `register_tools` with a function that makes the request |
 | `base_url` for Anthropic, Gemini or OpenAI's Responses endpoint | none in 2.0.0: their backends call the provider's own address. A server that speaks the OpenAI chat protocol is named with `openai_compatible=True` |
-| `iModel` arguments that configure a 1.x connection, such as `default_headers`, `client_kwargs`, `auth_type` and `content_type` | none; a backend given as `chat_model` makes its own requests |
+| `iModel` arguments that configure a 1.x connection, such as `client_kwargs`, `auth_type` and `content_type` | none; a backend given as `chat_model` makes its own requests |
 | `cache_control=True`, which keeps a reply and gives it again | none; a provider's own prompt cache is used as before |
 | `iModel.copy(share_session=True)` | none: each call of a command-line agent is given the whole conversation, so there is no session to share |
 | `include_token_usage_to_model=True` | none; the count changes the request at every call, so a provider's prompt cache never applies |

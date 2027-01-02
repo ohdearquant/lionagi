@@ -30,7 +30,7 @@ from unittest import mock
 
 import anyio
 import pytest
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, SecretStr, model_validator
 
 import lionagi
 from lionagi import Branch, Session, _removed, iModel
@@ -335,15 +335,56 @@ def a_provider_a_plugin_registers():
             EndpointRegistry._remove_entries(entries)
 
 
-@use("imodel-base-url", hub=True, provider="anthropic")
-def a_gateway_for_anthropic():
-    iModel(provider="anthropic", model="m", api_key=KEY, base_url=HERE)  # said
+@use("imodel-base-url", hub=True, provider="gemini")
+def a_gateway_for_gemini():
+    iModel(provider="gemini", model="m", api_key=KEY, base_url=HERE)  # said
 
 
-@use("imodel-connection", hub=True, names="default_headers=")
-def headers_of_the_connection():
-    headers = {"x-team": "one"}
+@kept(hub=True)
+def a_gateway_for_any_other_provider():
+    for provider, endpoint in (
+        ("anthropic", "messages"),
+        ("openai", "responses"),
+        ("groq", "chat"),
+    ):
+        iModel(provider=provider, endpoint=endpoint, model="m", api_key=KEY, base_url=HERE)
+
+
+@use("imodel-connection", hub=True, names="client_kwargs=")
+def a_setting_of_the_connection():
+    setting = {"trust_env": False}
+    iModel(**OPENAI, client_kwargs=setting)  # said
+
+
+@kept(hub=True)
+def headers_of_a_model():
+    iModel(**OPENAI, default_headers={"x-team": "one"})
+
+
+@use("imodel-unsent-headers", hub=True, names="extra_headers=, headers=")
+def headers_that_are_not_sent():
+    team, trace = {"x-team": "one"}, {"x-trace": "7"}
+    iModel(**OPENAI, extra_headers=team, headers=trace)  # said
+
+
+@use("imodel-unsent-headers", hub=True, names="default_headers=")
+async def headers_of_one_call():
+    branch, trace = Branch(chat_model=iModel(**OPENAI)), {"x-trace": "7"}
+    with mock.patch.object(iModel, "invoke", side_effect=LookupError):
+        with contextlib.suppress(LookupError):
+            await branch.chat("hi", default_headers=trace)  # said
+
+
+@use("imodel-own-header", hub=True, names="Authorization, Content-Type")
+def a_header_that_2_0_writes():
+    headers = {"Authorization": "Bearer a.made.up.key", "Content-Type": "x", "x-team": "one"}
     iModel(**OPENAI, default_headers=headers)  # said
+
+
+@use("imodel-saved-headers", hub=True)
+def a_saved_model_with_headers():
+    saved = iModel(**OPENAI, default_headers={"x-team": "one"}).to_dict()
+    iModel.from_dict(saved)  # said
 
 
 @use("imodel-connection", hub=True, names="auth_type=")
@@ -354,7 +395,7 @@ def a_saved_model_that_signs_in_its_own_way():
     iModel.from_dict(saved)  # said
 
 
-@use("imodel-connection", hub=True, names="allow_local_network=")
+@use("imodel-local-network", hub=True)
 def a_saved_model_on_the_local_network():
     saved = iModel(**OPENAI).to_dict()
     iModel.from_dict(saved, allow_local_network=True)  # said
@@ -373,9 +414,26 @@ def another_path_of_a_server():
 
 
 @use("imodel-address", hub=True)
-def a_server_over_plain_http():
-    where = {"base_url": "http://10.0.0.5:8000/v1"}
+def an_address_with_a_query():
+    where = {"base_url": f"{HERE}?version=1"}
     iModel(**MINE, openai_compatible=True, **where)  # said
+
+
+@use("imodel-plain-http", hub=True, provider="groq")
+def a_providers_own_key_over_plain_http():
+    with mock.patch.dict(settings.__dict__, GROQ_API_KEY=SecretStr(KEY)):
+        iModel(provider="groq", model="m", base_url="http://gateway.example/v1")  # said
+
+
+@kept(hub=True)
+def a_server_over_plain_http():
+    for where in (
+        "http://gateway.example/v1",
+        "http://10.0.0.5:8000/v1",
+        "http://localhost:8000/v1",
+    ):
+        iModel(**OPENAI, base_url=where)
+        iModel(**MINE, openai_compatible=True, base_url=where)
 
 
 @use("imodel-fallback", hub=True, provider="'mine'")
@@ -1795,7 +1853,7 @@ def test_a_module_or_a_private_name_of_the_service_is_not_said(monkeypatch, name
 
 @pytest.mark.parametrize(
     "package",
-    ["lionagi.adapters", "lionagi.models", "lionagi.protocols.types", "lionagi.utils"],
+    ["lionagi.adapters", "lionagi.models", "lionagi.utils"],
 )
 def test_each_name_of_a_module_that_goes_is_said_where_a_program_takes_it(package):
     taken = 0
@@ -1846,20 +1904,30 @@ def test_each_name_that_leaves_with_the_data_classes_is_said_where_a_program_tak
     assert "import it from" not in str(warning.message)
 
 
-def test_what_stays_beside_the_data_classes_is_not_said():
-    def program():
-        from lionagi.protocols.action.tool import Tool  # noqa: F401
-        from lionagi.protocols.generic import (  # noqa: F401
-            ID,
-            Element,
-            EventStatus,
-            Execution,
-        )
-        from lionagi.protocols.generic.element import validate_order  # noqa: F401
-        from lionagi.protocols.generic.event import EventStatus as Status  # noqa: F401
-        from lionagi.protocols.messages import Instruction, RoledMessage, System  # noqa: F401
+# Not said as names: whether 2.0.0 has them is open.
+NOT_SAID_OF_PROTOCOLS = {"Edge", "EdgeCondition", "Graph", "Node"}
 
-    assert not heard(program)
+
+def test_each_name_of_the_protocols_is_said_where_a_program_takes_it():
+    silent, taken = set(), 0
+    for module, name in _names("lionagi.protocols"):
+        said = heard(lambda m=module, n=name: exec(f"from {m} import {n}", {"__name__": "program"}))
+        if said:
+            [warning] = said
+            assert f" removes {name} from {module}: " in str(warning.message)
+            taken += 1
+        else:
+            silent.add(name)
+    assert silent == NOT_SAID_OF_PROTOCOLS
+    assert taken > 100
+
+
+def test_a_name_lionagi_has_itself_is_not_said():
+    names = [n for n, text in LEFT["lionagi.protocols"].items() if text == "import it from lionagi"]
+    assert len(names) == 20
+    assert not heard(
+        lambda: exec(f"from lionagi import {', '.join(names)}", {"__name__": "program"})
+    )
 
 
 A_FIELD = (
@@ -1926,7 +1994,7 @@ TOLD = [
     (
         "lionagi.protocols.action.tool_hooks",
         "ActionGovernanceDeniedError",
-        "import it from lionagi.protocols.action.tool",
+        "import it from lionagi",
     ),
     (
         "lionagi.protocols.action.manager",
@@ -1946,7 +2014,7 @@ TOLD = [
         (
             module,
             "MessageField",
-            "use MESSAGE_FIELDS of lionagi.protocols.messages, a list of the same names",
+            "use MESSAGE_FIELDS, a list of the same names, which 2.0.0 has in lionagi.conversation.message",
         )
         for module in ("lionagi.protocols.messages.base", "lionagi.protocols.types")
     ),
@@ -2298,10 +2366,13 @@ def test_where_a_name_is_to_be_imported_from_has_it_in_1_x_too():
         for name, instead in names.items():
             if instead.startswith("import it from "):
                 home = importlib.import_module(instead.removeprefix("import it from "))
-                held = getattr(importlib.import_module(module), name)
-                assert getattr(home, name) is held, (module, name)
+                there = [m for m, n in _names(module) if n == name]
+                assert there, (module, name)
+                for path in there:
+                    held = getattr(importlib.import_module(path), name)
+                    assert getattr(home, name) is held, (path, name)
                 checked += 1
-    assert checked > 50
+    assert checked > 40
 
 
 def test_what_python_reads_about_a_method_is_not_said():

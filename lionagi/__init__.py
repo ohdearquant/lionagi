@@ -31,15 +31,27 @@ if TYPE_CHECKING:
     from .models.operable_model import OperableModel
     from .operations.builder import OperationGraphBuilder as Builder
     from .operations.node import Operation
+    from .protocols.action.lion_tool import LionTool
     from .protocols.action.manager import load_mcp_tools
     from .protocols.action.mcp_config import MCPSecurityConfig
+    from .protocols.action.tool import Tool
+    from .protocols.action.tool_hooks import ActionGovernanceDeniedError
     from .protocols.context_providers import (
         ContextProvider,
         ContextProviderRegistry,
         ProviderReport,
     )
+    from .protocols.flow_requests import EscalationRequest, SpawnRequest
     from .protocols.memory import InMemoryStore, MemoryItem, MemoryQuery, MemoryStore
-    from .protocols.messages import Message, create_message
+    from .protocols.messages import (
+        ActionRequest,
+        ActionResponse,
+        AssistantResponse,
+        Instruction,
+        Message,
+        System,
+        create_message,
+    )
     from .protocols.types import Edge, Element, Event, Graph, Node, Pile, Progression
     from .service.broadcaster import Broadcaster
     from .service.hooks import HookedEvent, HookRegistry
@@ -70,6 +82,16 @@ _LAZY_MAP: dict[str, tuple[str, str | None]] = {
     "Graph": ("protocols.graph.graph", "Graph"),
     "Event": ("protocols.generic.event", "Event"),
     "Message": ("protocols.messages", "Message"),
+    "System": ("protocols.messages", "System"),
+    "Instruction": ("protocols.messages", "Instruction"),
+    "AssistantResponse": ("protocols.messages", "AssistantResponse"),
+    "ActionRequest": ("protocols.messages", "ActionRequest"),
+    "ActionResponse": ("protocols.messages", "ActionResponse"),
+    "Tool": ("protocols.action.tool", "Tool"),
+    "LionTool": ("protocols.action.lion_tool", "LionTool"),
+    "ActionGovernanceDeniedError": ("protocols.action.tool_hooks", "ActionGovernanceDeniedError"),
+    "SpawnRequest": ("protocols.flow_requests", "SpawnRequest"),
+    "EscalationRequest": ("protocols.flow_requests", "EscalationRequest"),
     "MemoryItem": ("protocols.memory", "MemoryItem"),
     "MemoryQuery": ("protocols.memory", "MemoryQuery"),
     "MemoryStore": ("protocols.memory", "MemoryStore"),
@@ -176,9 +198,13 @@ def __getattr__(name: str):
 
 __all__ = (
     "__version__",
+    "ActionGovernanceDeniedError",
+    "ActionRequest",
+    "ActionResponse",
     "Adaptable",
     "AdapterError",
     "AdapterRegistry",
+    "AssistantResponse",
     "AsyncAdaptable",
     "AsyncAdapterRegistry",
     "BaseModel",
@@ -191,6 +217,7 @@ __all__ = (
     "DataClass",
     "Edge",
     "Element",
+    "EscalationRequest",
     "Event",
     "Field",
     "FieldModel",
@@ -198,10 +225,12 @@ __all__ = (
     "HookRegistry",
     "HookedEvent",
     "InMemoryStore",
+    "Instruction",
     "InvalidConstructorError",
     "JsonAdapter",
     "LNDLError",
     "LNDLOutput",
+    "LionTool",
     "MCPSecurityConfig",
     "MemoryItem",
     "MemoryQuery",
@@ -218,8 +247,11 @@ __all__ = (
     "Progression",
     "ProviderReport",
     "Session",
+    "SpawnRequest",
     "Spec",
+    "System",
     "TomlAdapter",
+    "Tool",
     "TypeMismatchError",
     "Undefined",
     "Unset",

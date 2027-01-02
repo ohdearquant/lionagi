@@ -402,11 +402,15 @@
       }
     }
   },
-  "lazy_map_key_count": 52,
+  "lazy_map_key_count": 62,
   "lazy_map_keys": [
+    "ActionGovernanceDeniedError",
+    "ActionRequest",
+    "ActionResponse",
     "Adaptable",
     "AdapterError",
     "AdapterRegistry",
+    "AssistantResponse",
     "AsyncAdaptable",
     "AsyncAdapterRegistry",
     "Branch",
@@ -417,16 +421,19 @@
     "CsvAdapter",
     "Edge",
     "Element",
+    "EscalationRequest",
     "Event",
     "FieldModel",
     "Graph",
     "HookRegistry",
     "HookedEvent",
     "InMemoryStore",
+    "Instruction",
     "InvalidConstructorError",
     "JsonAdapter",
     "LNDLError",
     "LNDLOutput",
+    "LionTool",
     "MCPSecurityConfig",
     "MemoryItem",
     "MemoryQuery",
@@ -442,8 +449,11 @@
     "Progression",
     "ProviderReport",
     "Session",
+    "SpawnRequest",
     "Spec",
+    "System",
     "TomlAdapter",
+    "Tool",
     "TypeMismatchError",
     "alcall",
     "create_message",
@@ -458,9 +468,13 @@
     "to_list"
   ],
   "root_all": [
+    "ActionGovernanceDeniedError",
+    "ActionRequest",
+    "ActionResponse",
     "Adaptable",
     "AdapterError",
     "AdapterRegistry",
+    "AssistantResponse",
     "AsyncAdaptable",
     "AsyncAdapterRegistry",
     "BaseModel",
@@ -473,6 +487,7 @@
     "DataClass",
     "Edge",
     "Element",
+    "EscalationRequest",
     "Event",
     "Field",
     "FieldModel",
@@ -480,10 +495,12 @@
     "HookRegistry",
     "HookedEvent",
     "InMemoryStore",
+    "Instruction",
     "InvalidConstructorError",
     "JsonAdapter",
     "LNDLError",
     "LNDLOutput",
+    "LionTool",
     "MCPSecurityConfig",
     "MemoryItem",
     "MemoryQuery",
@@ -500,8 +517,11 @@
     "Progression",
     "ProviderReport",
     "Session",
+    "SpawnRequest",
     "Spec",
+    "System",
     "TomlAdapter",
+    "Tool",
     "TypeMismatchError",
     "Undefined",
     "Unset",
@@ -521,8 +541,23 @@
     "to_list",
     "types"
   ],
-  "root_all_count": 62,
+  "root_all_count": 72,
   "symbols": {
+    "ActionGovernanceDeniedError": {
+      "module": "lionagi.protocols.action.tool_hooks",
+      "qualname": "ActionGovernanceDeniedError",
+      "type": "type"
+    },
+    "ActionRequest": {
+      "module": "lionagi.protocols.messages.action_request",
+      "qualname": "ActionRequest",
+      "type": "ModelMetaclass"
+    },
+    "ActionResponse": {
+      "module": "lionagi.protocols.messages.action_response",
+      "qualname": "ActionResponse",
+      "type": "ModelMetaclass"
+    },
     "Adaptable": {
       "module": "lionagi.adapters._base",
       "qualname": "Adaptable",
@@ -537,6 +572,11 @@
       "module": "lionagi.adapters._base",
       "qualname": "AdapterRegistry",
       "type": "type"
+    },
+    "AssistantResponse": {
+      "module": "lionagi.protocols.messages.assistant_response",
+      "qualname": "AssistantResponse",
+      "type": "ModelMetaclass"
     },
     "AsyncAdaptable": {
       "module": "lionagi.adapters._base",
@@ -598,6 +638,11 @@
       "qualname": "Element",
       "type": "ModelMetaclass"
     },
+    "EscalationRequest": {
+      "module": "lionagi.protocols.flow_requests",
+      "qualname": "EscalationRequest",
+      "type": "ModelMetaclass"
+    },
     "Event": {
       "module": "lionagi.protocols.generic.event",
       "qualname": "Event",
@@ -633,6 +678,11 @@
       "qualname": "InMemoryStore",
       "type": "type"
     },
+    "Instruction": {
+      "module": "lionagi.protocols.messages.instruction",
+      "qualname": "Instruction",
+      "type": "ModelMetaclass"
+    },
     "InvalidConstructorError": {
       "module": "lionhub.lndl.errors",
       "qualname": "InvalidConstructorError",
@@ -652,6 +702,11 @@
       "module": "lionhub.lndl.types",
       "qualname": "LNDLOutput",
       "type": "type"
+    },
+    "LionTool": {
+      "module": "lionagi.protocols.action.lion_tool",
+      "qualname": "LionTool",
+      "type": "ABCMeta"
     },
     "MCPSecurityConfig": {
       "module": "lionagi.protocols.action.mcp_config",
@@ -733,15 +788,30 @@
       "qualname": "Session",
       "type": "ModelMetaclass"
     },
+    "SpawnRequest": {
+      "module": "lionagi.protocols.flow_requests",
+      "qualname": "SpawnRequest",
+      "type": "ModelMetaclass"
+    },
     "Spec": {
       "module": "lionagi.ln.types.spec",
       "qualname": "Spec",
       "type": "type"
     },
+    "System": {
+      "module": "lionagi.protocols.messages.system",
+      "qualname": "System",
+      "type": "ModelMetaclass"
+    },
     "TomlAdapter": {
       "module": "lionagi.adapters.toml_",
       "qualname": "TomlAdapter",
       "type": "_ProtocolMeta"
+    },
+    "Tool": {
+      "module": "lionagi.protocols.action.tool",
+      "qualname": "Tool",
+      "type": "ModelMetaclass"
     },
     "TypeMismatchError": {
       "module": "lionhub.lndl.errors",

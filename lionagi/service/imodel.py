@@ -1374,7 +1374,7 @@ class iModel:  # noqa: N801
         stored value that is no lowercase UUID, or that another CLI stored, restores nothing.
         """
         if allow_local_network is not None:
-            warn_removed("imodel-connection", names="allow_local_network=")
+            warn_removed("imodel-local-network")
         if provider_catalog is not None:
             warn_removed("imodel-catalog")
         endpoint = Endpoint.from_dict(
