@@ -61,6 +61,7 @@ class BackendError(RuntimeError):
         retry_after: float | None = None,
         headers: dict | None = None,
         over_ceiling: bool = False,
+        declined: bool = False,
     ) -> None:
         super().__init__(message)
         self.status = status  # the HTTP status it was refused with, also one named in a body
@@ -69,6 +70,7 @@ class BackendError(RuntimeError):
             headers or {}
         )  # the refusing response's, so its limits and request id are kept
         self.over_ceiling = over_ceiling  # not sent: its input is over the model's input ceiling
+        self.declined = declined  # the model declined to answer, which another may not
 
 
 @dataclass(frozen=True)
@@ -86,6 +88,10 @@ class Said:
     message: Any  # the answer as it came, kept when nothing in it can be read
     # whether an answer with nothing in it is the model's turn, or else a fault of the provider's
     finished: bool
+    # why it is not the whole of an answer, whatever text it has
+    fault: str | None = None
+    again: bool = True  # whether another request may bring what this one did not
+    declined: bool = False  # the fault is that the model declined
 
 
 @dataclass
@@ -272,8 +278,8 @@ class HTTPBackend:
             nonlocal headers
             headers = got
 
-        def failed(error: str, attempts: int) -> None:
-            self._bill_failure(spent, error, attempts, t0, headers, account)
+        def failed(error: str, attempts: int, message: Any = None) -> None:
+            self._bill_failure(spent, error, attempts, t0, headers, account, message)
 
         try:
             for attempt in range(self.retries + 1):
@@ -309,9 +315,7 @@ class HTTPBackend:
                         if isinstance(data["error"], dict)
                         else {"message": data["error"]}
                     )
-                    error = f"error {err.get('code')}: {err.get('message')}"
-                    if err.get("metadata"):
-                        error += f" {json.dumps(err['metadata'])}"
+                    error = _told_of(err)
                     if attempt < self.retries and _transient(f"HTTP {err.get('code')}"):
                         await asyncio.sleep(2.0 * 2**attempt)
                         continue
@@ -319,6 +323,9 @@ class HTTPBackend:
                     code = str(err.get("code"))  # a number, or its digits as a text
                     raise self._error(error, status=int(code) if code.isdecimal() else None)
                 said = self._said(data)
+                if said.fault and not said.again:
+                    failed(said.fault, attempt + 1, said.message)
+                    raise self._error(said.fault, declined=said.declined)
                 text = said.text
                 if self.tools and said.calls:
                     # tools were offered, and the answer is its text then its calls in order, each
@@ -332,9 +339,9 @@ class HTTPBackend:
                     # were unreadable)
                     calls = tool_calls_text(said.calls)
                     text = f"{text}\n{calls}" if text.strip() else calls
-                if text or said.finish == "length":
+                if said.fault is None and (text or said.finish == "length"):
                     break
-                if said.finished:
+                if said.fault is None and said.finished:
                     # a finished answer with nothing in it: the provider billed 80 to 220 output tokens
                     # and returned content, reasoning and refusal all null (about 1 call in 100 with
                     # thinking off, mostly the second turn). There is nothing to read, so sample again;
@@ -343,12 +350,14 @@ class HTTPBackend:
                         await asyncio.sleep(1.0)
                         continue
                     break
-                # an errored choice: the provider's fault, not the model's turn
+                # an errored choice, or one broken off: the provider's fault, not the model's turn
                 if attempt < self.retries:
                     await asyncio.sleep(2.0 * 2**attempt)
                     continue
-                error = f"empty answer after {attempt + 1} attempts, finish_reason={said.finish}"
-                failed(error, attempt + 1)
+                came = "no whole" if text.strip() else "empty"
+                why = said.fault or f"finish_reason={said.finish}"
+                error = f"{came} answer after {attempt + 1} attempts, {why}"
+                failed(error, attempt + 1, said.message)
                 raise self._error(error)
             envelope = {
                 **said.kept,
@@ -411,11 +420,12 @@ class HTTPBackend:
         t0: float,
         headers: dict | None = None,
         account: str | None = None,
+        message: Any = None,
     ) -> None:
         """Every call that ends in an error lands on `calls` as a failed envelope carrying what was
         observed: the attempts the provider billed, or may have billed (a blank answer,
         then the transport failing); none when it was refused before any, here or by the provider, whose
-        cost is a complete zero."""
+        cost is a complete zero. `message` is what the provider sent that is no whole answer."""
         self.calls.append(
             {
                 "error": error,
@@ -427,12 +437,20 @@ class HTTPBackend:
                 # the account as the provider named it, checked again: a name outside the label form
                 # is recorded nowhere
                 **({"account": account} if named(account) else {}),
+                **({"message": message} if message else {}),
             }
         )
 
 
 def _said_in(parts: Parts, attempt: int) -> Callable[[str], None]:
     return lambda text: parts.add(AnswerPart(text, attempt))
+
+
+def _told_of(error: object) -> str:
+    """What an error says that came in the body of an answer."""
+    err = error if isinstance(error, dict) else {"message": error}
+    told = f"error {err.get('code')}: {err.get('message')}"
+    return f"{told} {json.dumps(err['metadata'])}" if err.get("metadata") else told
 
 
 def _transient(message: str) -> bool:

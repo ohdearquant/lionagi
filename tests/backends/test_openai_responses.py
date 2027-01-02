@@ -162,12 +162,14 @@ def test_the_envelope_holds_the_counts_and_what_names_the_response(served):
     assert call["total_cost_usd"] is None and call["cost_complete"] is False
 
 
-def test_a_refusal_is_a_blank_turn_whose_words_stay_on_the_envelope(served):
+def test_an_answer_the_model_declined_is_an_error_with_its_words_and_is_asked_once(served):
     refused = {"type": "message", "content": [{"type": "refusal", "refusal": "I cannot."}]}
-    served(_answer(refused))
-    backend = OpenAIResponses(model="m", retries=0)
-    assert _call(backend) == ""
-    assert backend.calls[-1]["message"]["refusal"] == "I cannot."
+    sent = served(_answer(_said("The first ha"), refused))
+    backend = OpenAIResponses(model="m", retries=4)
+    with pytest.raises(ChatCompletionsError, match=r"^the model declined: I cannot\.$") as raised:
+        _call(backend)
+    assert raised.value.declined is True and len(sent) == 1
+    assert backend.calls[-1]["message"] == {"content": "The first ha", "refusal": "I cannot."}
 
 
 @pytest.mark.parametrize(("code", "status"), [("server_error", 500), ("rate_limit_exceeded", 429)])
@@ -189,14 +191,23 @@ def test_a_failed_response_that_would_fail_again_is_not_retried(served):
     assert len(sent) == 1 and backend.calls[-1]["attempts"] == 1
 
 
-def test_an_answer_stopped_for_another_reason_keeps_the_reason_and_is_not_limited(served):
-    served(
-        _answer(_said("half"), status="incomplete", incomplete_details={"reason": "content_filter"})
-    )
-    backend = OpenAIResponses(model="m")
-    reply = _call(backend)
-    assert reply == "half" and reply.limited is False
-    assert backend.calls[-1]["finish_reason"] == "content_filter"
+@pytest.mark.parametrize(
+    ("ended", "told"),
+    [
+        (
+            {"status": "incomplete", "incomplete_details": {"reason": "content_filter"}},
+            "content_filter",
+        ),
+        ({"status": "incomplete"}, "incomplete"),
+        ({"status": "cancelled"}, "cancelled"),
+    ],
+)
+def test_an_answer_stopped_for_another_reason_is_never_taken_for_the_whole(served, ended, told):
+    half = _answer(_said("half"), **ended)
+    sent = served(half, _answer(_said("whole")), half)
+    assert _call(OpenAIResponses(model="m", retries=1)) == "whole" and len(sent) == 2
+    with pytest.raises(ChatCompletionsError, match=f"finish_reason={told}$"):
+        _call(OpenAIResponses(model="m", retries=0))
 
 
 def test_an_empty_answer_that_did_not_finish_ends_the_call_by_its_status(served):

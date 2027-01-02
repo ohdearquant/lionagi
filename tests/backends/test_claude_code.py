@@ -546,6 +546,22 @@ def test_a_failed_calls_error_says_what_the_result_says(tmp_path):
             assert backend.calls[0]["error"] == why and "result" not in backend.calls[0]
 
 
+@pytest.mark.parametrize("rc", [0, 1])
+def test_an_answer_the_model_declined_is_an_error_that_says_so(tmp_path, rc):
+    printed = {"type": "result", "stop_reason": "refusal", "result": "The first ha"}
+    cli = _cli(tmp_path, "declined", json.dumps({**printed, "total_cost_usd": 0.5}), rc)
+    for backend, view in (
+        (ClaudeCode(cli=cli), [IN0]),
+        (ClaudeCodeSession(cli=cli), [SYSTEM, IN0, SYS1]),
+    ):
+        with pytest.raises(ClaudeCodeError, match="The first ha") as raised:
+            asyncio.run(backend(view))
+        assert raised.value.declined is True
+        assert backend.calls[-1]["total_cost_usd"] == 0.5
+    assert ClaudeCodeError("lost", {"stop_reason": "end_turn"}).declined is False
+    assert ClaudeCodeError("lost").declined is False
+
+
 def test_a_failed_calls_error_on_calls_keeps_its_head_and_tail_within_the_cap(tmp_path):
     """A CLI that prints a megabyte and no result: the error raised carries all of it, and in every
     shape the copy on `calls` keeps its head and its tail around a mark counting the characters left

@@ -6,6 +6,7 @@ import pytest
 from pydantic import BaseModel
 
 from lionagi import Branch
+from lionagi._errors import ExecutionError
 from lionagi.backends import OpenRouter, OpenRouterError, _call, _transport
 from lionagi.backends import openrouter as mod
 from lionagi.runtime import Actor, Exhausted, Message, Profile, RunRequest
@@ -229,6 +230,56 @@ def test_retries_exhausted_names_the_count(monkeypatch):
     monkeypatch.setattr(mod, "_post", _answers(_ok("", "error"), _ok("", "error")))
     with pytest.raises(OpenRouterError, match="after 2 attempts"):
         asyncio.run(OpenRouter(model="m", retries=1)([Message("user", "hi")]))
+
+
+@pytest.mark.parametrize(
+    "finish", ["content_filter", "error", "insufficient_system_resource", "aborted"]
+)
+def test_an_answer_the_provider_broke_off_is_sampled_again_and_never_taken_for_the_whole(
+    monkeypatch, finish
+):
+    monkeypatch.setattr(_call, "asyncio", _NoSleep)
+    half = _ok("The first ha", finish)
+    monkeypatch.setattr(mod, "_post", _answers(half, _ok("The whole."), half))
+    assert asyncio.run(OpenRouter(model="m", retries=1)([Message("user", "hi")])) == "The whole."
+    backend = OpenRouter(model="m", retries=0)
+    with pytest.raises(
+        OpenRouterError, match=f"^no whole answer after 1 attempts, finish_reason={finish}$"
+    ):
+        asyncio.run(backend([Message("user", "hi")]))
+    assert backend.calls[-1]["message"] == {"content": "The first ha"}
+    assert backend.calls[-1]["total_cost_usd"] == 0.001
+
+
+def test_what_a_choice_says_of_its_error_is_told(monkeypatch):
+    monkeypatch.setattr(_call, "asyncio", _NoSleep)
+    broke = _ok("The first ha", "stop")
+    broke["choices"][0]["error"] = {"code": 502, "message": "upstream gave up"}
+    monkeypatch.setattr(mod, "_post", _answers(broke))
+    with pytest.raises(OpenRouterError, match="finish_reason=stop, error 502: upstream gave up$"):
+        asyncio.run(OpenRouter(model="m", retries=0)([Message("user", "hi")]))
+
+
+def test_an_ending_of_a_servers_own_is_no_fault(monkeypatch):
+    monkeypatch.setattr(mod, "_post", _answers(_ok("fine", "eos")))
+    assert asyncio.run(OpenRouter(model="m", retries=0)([Message("user", "hi")])) == "fine"
+
+
+@pytest.mark.parametrize("text", [None, "The first ha"])
+async def test_an_answer_the_model_declined_is_an_error_with_its_words_and_is_asked_once(
+    monkeypatch, text
+):
+    declined = _ok(text)
+    declined["choices"][0]["message"]["refusal"] = "I cannot help with that."
+    monkeypatch.setattr(mod, "_post", _answers(declined))
+    backend = OpenRouter(model="m", retries=4)
+    with pytest.raises(ExecutionError, match="declined: I cannot help with that") as raised:
+        await Branch(chat_model=backend).chat("hi")
+    assert raised.value.details["declined"] is True
+    assert raised.value.__cause__.declined is True
+    (call,) = backend.calls
+    assert call["attempts"] == 1 and call["total_cost_usd"] == 0.001
+    assert call["message"]["refusal"] == "I cannot help with that."
 
 
 class _NoSleep:

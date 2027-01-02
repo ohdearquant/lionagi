@@ -219,6 +219,34 @@ def test_a_streamed_answer_is_the_whole_one_given_in_parts(served, case):
     assert "stream" not in str(sent[0].url)
 
 
+@pytest.mark.parametrize("served", [b for b in BACKENDS if b.name == "anthropic"], indirect=True)
+def test_texts_that_stand_side_by_side_are_one_text(served):
+    """An answer with citations comes as many blocks of one text, cut anywhere in a sentence."""
+    backend, serve, _ = served
+    search = {"type": "server_tool_use", "id": "s1", "name": "web_search", "input": {"query": "q"}}
+    texts = [
+        "I look.",
+        search,
+        "",
+        "The sky",
+        " is ",
+        "blue",
+        ".",
+        search,
+        "",
+        search,
+        "Done.",
+        search,
+    ]
+    body = backend.answer("", 40)
+    body["content"] = [{"type": "text", "text": t} if isinstance(t, str) else t for t in texts]
+    serve(httpx.Response(200, json=body), stream(written(events(backend, body))))
+    parts = []
+    whole = ask(backend.make(retries=0))
+    streamed = ask(backend.make(retries=0), on_part=parts.append)
+    assert whole == streamed == joined(parts) == "I look.\nThe sky is blue.\nDone."
+
+
 def test_an_answer_in_parts_is_asked_for_as_a_stream_whatever_extra_says(served):
     backend, serve, sent = served
     model = backend.make(retries=0, extra={"stream": False})
@@ -313,6 +341,33 @@ def test_no_part_holds_the_key(served):
     assert model.calls[-1]["key_redacted"] is True
 
 
+@pytest.mark.parametrize("streamed", [False, True])
+def test_what_is_kept_of_an_answer_that_was_broken_off_holds_no_key(served, streamed):
+    backend, serve, _ = served
+    said = f"I was sent {backend.key} and {backend.key.encode().hex()}, no more."
+    body = backend.answer(said, 40)
+    if backend.name == "anthropic":
+        body |= {"stop_reason": "refusal", "stop_details": {"explanation": said}}
+    elif backend.name == "gemini":
+        body["candidates"][0] |= {"finishReason": "SAFETY", "finishMessage": said}
+    elif backend.name == "openai_responses":
+        refusal = {"type": "refusal", "refusal": said, "text": ""}
+        next(i for i in body["output"] if i.get("content"))["content"].append(refusal)
+    else:
+        body["choices"][0] |= {"finish_reason": "content_filter", "error": {"message": said}}
+    serve(stream(written(events(backend, body))) if streamed else httpx.Response(200, json=body))
+    model = backend.make(retries=0)
+    with pytest.raises(backend.error) as raised:
+        ask(model, **({"on_part": lambda part: None} if streamed else {}))
+    for kept in (
+        json.dumps(model.calls[-1]["message"]),
+        model.calls[-1]["error"],
+        str(raised.value),
+    ):
+        assert kept == _redact(kept, backend.key) and backend.key[-8:] not in kept
+    assert "[key]" in json.dumps(model.calls[-1]["message"])
+
+
 def test_a_call_that_is_cancelled_ends_the_request(served):
     backend, serve, _ = served
     begun = written(events(backend, backend.answer(TEXT, 40)))[:5]
@@ -333,11 +388,12 @@ def test_a_call_that_is_cancelled_ends_the_request(served):
     assert model.calls[-1]["error"] == "cancelled" and model.calls[-1]["cost_complete"] is False
 
 
-def test_each_block_and_each_message_of_text_is_a_line_of_its_own(monkeypatch):
+def test_texts_with_something_between_them_and_messages_are_lines_of_their_own(monkeypatch):
     by_name = {b.name: b for b in BACKENDS}
     claude, openai = by_name["anthropic"], by_name["openai_responses"]
     two = claude.answer("One.", 40)
-    two["content"].append({"type": "text", "text": "Two."})
+    call = {"type": "tool_use", "id": "t1", "name": "put", "input": {"name": "w1"}}
+    two["content"] += [call, {"type": "text", "text": "Two."}]
     both = openai.answer("One.", 40)
     both["output"].append(
         {**both["output"][1], "content": [{"type": "output_text", "text": "Two."}]}
@@ -346,7 +402,8 @@ def test_each_block_and_each_message_of_text_is_a_line_of_its_own(monkeypatch):
         monkeypatch.setenv(backend.env, backend.key)
         answer_with(monkeypatch, lambda _, b=backend, m=body: stream(written(events(b, m))))
         parts = []
-        assert ask(backend.make(retries=0), on_part=parts.append) == "One.\nTwo." == joined(parts)
+        answer = ask(backend.make(retries=0), on_part=parts.append)
+        assert answer == joined(parts) and answer.startswith("One.\nTwo.")
 
 
 @pytest.mark.parametrize("index", [0, None])

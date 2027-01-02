@@ -103,6 +103,7 @@ class ClaudeCodeError(RuntimeError):
         self.envelope = (
             envelope  # the CLI's result envelope, minus the text, when a failed call printed one
         )
+        self.declined = bool(envelope) and envelope.get("stop_reason") == "refusal"
 
 
 @dataclass
@@ -1145,6 +1146,8 @@ async def _exec(
         raise ClaudeCodeError(
             f"claude reported {data.get('subtype')}: {data.get('result')}", envelope
         )
+    if envelope.get("stop_reason") == "refusal":  # what was written before it is no answer
+        raise ClaudeCodeError(f"the model declined: {data.get('result') or 'no text'}", envelope)
     text = data.get("result")
     if not isinstance(text, str):
         raise ClaudeCodeError(f"claude's result is no text: {text!r}", envelope)
