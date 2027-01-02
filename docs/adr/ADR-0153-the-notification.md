@@ -73,8 +73,9 @@ end the run. One that raises is told as `section failed:`, and the turn goes on.
 ### C4: the size of the context starts from what the provider counted
 
 The runtime estimates a text at four characters a token. Once a backend has said how many tokens a request had, the figure is that count and the estimate of what
-the view has gained since. When the view gets smaller, the figure goes down by what left, at the rate that this run's own counts have shown. It is never below
-the estimate of the view. A backend that keeps a session of its own says itself what the next request will stand in.
+the view has gained since. When the view gets smaller, the figure goes down by what left, at the rate that this run's own counts have shown. That rate is how
+much the provider's counts grew over how much the estimates grew, summed over the calls of the run before which the view had grown, and one while there is no such
+call. The figure is never below the estimate of the view. A backend that keeps a session of its own says itself what the next request will stand in.
 
 The figure is of the view as the model is about to get it, after anything that was just hidden. In 4,240 measured requests its median error was 0.7%. The
 estimate alone was off by 24.6%.
