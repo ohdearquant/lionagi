@@ -214,7 +214,7 @@ class HTTPBackend:
         except TimeoutError:
             if self.deadline is None or not limit.expired():
                 raise
-        raise self._error(_past(self.deadline))  # past the handler, with no context (S32)
+        raise self._error(_past(self.deadline))  # past the handler, with no context
 
     async def _call(
         self,
@@ -250,7 +250,7 @@ class HTTPBackend:
             self._bill_failure([], _why(limit, self.deadline), 0, t0)
             raise
         except Exception as e:
-            # refused here, nothing sent: the envelope says so, with a known zero (lion1 ADR-0009/C5)
+            # refused here, nothing sent: the envelope says so, with a known zero
             unsent = (
                 str(e)
                 if isinstance(e, (BackendError, CredentialError))
@@ -260,7 +260,7 @@ class HTTPBackend:
         else:
             unsent = None
         if unsent is not None:
-            # past the handler, with no context (lion1 ADR-0009 S32)
+            # past the handler, with no context
             raise self._error(unsent, over_ceiling=over)
         spent: list[dict] = []  # every response's usage, so a retried attempt's bill is not lost
         headers: dict = {}  # the last response's
@@ -391,7 +391,7 @@ class HTTPBackend:
         except BackendError:
             raise
         except Exception as e:
-            # anything else still lands a failed envelope (lion1 ADR-0009/C5); the error names the class only,
+            # anything else still lands a failed envelope; the error names the class only,
             # since its text may carry what the provider sent, and a request out when it was raised
             # may have been billed
             if posting:
@@ -401,7 +401,7 @@ class HTTPBackend:
         else:
             self.calls.append(envelope)
             return reply
-        raise self._error(unread)  # past the handler, with no context (lion1 ADR-0009 S32)
+        raise self._error(unread)  # past the handler, with no context
 
     def _bill_failure(
         self,
@@ -413,7 +413,7 @@ class HTTPBackend:
         account: str | None = None,
     ) -> None:
         """Every call that ends in an error lands on `calls` as a failed envelope carrying what was
-        observed (lion1 ADR-0009/C5): the attempts the provider billed, or may have billed (a blank answer,
+        observed: the attempts the provider billed, or may have billed (a blank answer,
         then the transport failing); none when it was refused before any, here or by the provider, whose
         cost is a complete zero."""
         self.calls.append(

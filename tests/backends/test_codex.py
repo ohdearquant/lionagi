@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from lionagi.backends import claude_code
+from lionagi.backends import _agent
 from lionagi.backends import codex as codex_mod
 from lionagi.backends.codex import CHAT, DISABLED, INSTRUCTIONS, KEPT, Codex, CodexError, _Program
 from lionagi.ln import _child
@@ -33,7 +33,7 @@ FAKE_SETTINGS = (
 
 @pytest.fixture(autouse=True)
 def fake_settings(monkeypatch):
-    monkeypatch.setattr(claude_code, "_ENV_KEPT", (*claude_code._ENV_KEPT, *FAKE_SETTINGS))
+    monkeypatch.setattr(_child, "ENV_KEPT", (*_child.ENV_KEPT, *FAKE_SETTINGS))
 
 
 # The fake keeps a per-scratch attempt counter beside `last.txt`, so a prompt can ask for a
@@ -487,7 +487,6 @@ def test_a_failed_calls_stream_stderr_and_error_on_calls_keep_their_head_and_tai
     """A child that prints a megabyte on each stream, forty error items and no message: the error
     raised is whole, the envelope keeps the head and tail of the error, the raw stream and stderr
     around a mark counting the characters left out, and the attempt's usage whole."""
-    from lionagi.backends import claude_code
 
     usage = json.dumps(
         {
@@ -539,7 +538,7 @@ def test_a_failed_calls_stream_stderr_and_error_on_calls_keep_their_head_and_tai
         head, tail = kept[: m.start()], kept[m.end() :]
         assert text.startswith(head) and text.endswith(tail) and head and tail
         assert len(head) + int(m[1]) + len(tail) == len(text)
-        assert len(kept) <= claude_code._DIAGNOSTIC_CHARS
+        assert len(kept) <= _agent.DIAGNOSTIC_CHARS
     assert call["usage"]["input_tokens"] == 120 and call["usage"]["output_tokens"] == 9
     assert call["total_cost_usd"] is None and call["attempts"] == 1
     # the notes: the first of them, then one mark counting the forty items' and the failure's own
@@ -604,7 +603,6 @@ def test_one_oversized_note_on_a_failed_call_is_kept_by_its_head_and_tail_within
     """An event type of 200 000 characters and no message: the call's one note names the type, the
     error raised carries all of it, and the envelope keeps the note's head and tail around a mark
     counting the characters left out."""
-    from lionagi.backends import claude_code
 
     script = tmp_path / "fake_codex.py"
     script.write_text(
@@ -626,7 +624,7 @@ def test_one_oversized_note_on_a_failed_call_is_kept_by_its_head_and_tail_within
     head, tail = kept[: m.start()], kept[m.end() :]
     assert whole.startswith(head) and whole.endswith(tail) and head and tail
     assert len(head) + int(m[1]) + len(tail) == len(whole)
-    assert len(kept) <= claude_code._DIAGNOSTIC_CHARS
+    assert len(kept) <= _agent.DIAGNOSTIC_CHARS
 
 
 _real_sleep = asyncio.sleep
