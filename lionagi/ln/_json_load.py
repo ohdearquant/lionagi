@@ -2,11 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """Strict JSON decoding for text this process did not write.
 
-``json_loads`` parses with the standard library's ``json`` and is stricter: it takes one
-UTF-8 JSON document; ``NaN``, ``Infinity`` and a number that overflows a double are
-refused; an integer outside the signed and unsigned 64-bit range reads as a float; an
-unpaired surrogate is refused; and so is a document nested deeper than ``_MAX_DEPTH``
-arrays and objects. Every refusal is a ``JSONDecodeError``, the standard library's class.
+``json_loads`` parses with the standard library's ``json`` and is stricter: it takes one UTF-8 JSON document, and
+refuses ``NaN``, ``Infinity``, a number that overflows a double and an unpaired surrogate, none of which could be
+written again. Every refusal is a ``JSONDecodeError``, the standard library's class, also where a document is nested
+past what the parser can follow or an integer has more digits than Python reads.
 """
 
 from __future__ import annotations
@@ -19,14 +18,6 @@ from typing import Any, NoReturn
 
 __all__ = ("JSONDecodeError", "json_loads")
 
-# An integer outside these bounds reads as a float, where the standard parser
-# returns an int of any size.
-_INT_MIN = -(2**63)
-_UINT_MAX = 2**64 - 1
-# The most digits an integer inside those bounds can have. A longer one is read
-# as a float without building the int, which also keeps clear of the
-# interpreter's limit on converting long digit strings.
-_MAX_INT_DIGITS = 20
 # Characters that continue a JSON number, so a refused token is only found where
 # no number continues into it from the left.
 _NUMBER_CHARS = frozenset("0123456789.+-eE")
@@ -39,21 +30,12 @@ _LONE_SURROGATE_ESCAPE = re.compile(
     r"\\u[dD][89abAB][0-9a-fA-F]{2}(?!\\u[dD][c-fC-F][0-9a-fA-F]{2})"
     r"|(?<!\\u[dD][89abAB][0-9a-fA-F]{2})\\u[dD][c-fC-F][0-9a-fA-F]{2}"
 )
-# The deepest nesting of arrays and objects a document may have. The standard parser on Python 3.11 stops near 1000 levels, the
-# interpreter's recursion limit less the caller's own frames, and on 3.14 it has no fixed stop,
-# so the bound is the loader's own and sits well below every interpreter's.
-_MAX_DEPTH = 512
-# What the depth scan reads: brackets, and the quotes and escapes that tell whether one is inside
-# a string.
-_DEPTH_TOKENS = re.compile(r'[\[\]{}"\\]')
-# A run of 19 digits, or an exponent of 3 digits. Without either, every integer in the document
-# has at most 18 digits, so it lies inside the 64-bit bounds, and every number is below 1e117,
-# so it is finite: the parser's own conversions then keep the contract, and the document is
-# parsed without a Python call per number. The search runs over the UTF-8 bytes with every digit
-# made "0", both exponent marks "e" and both signs "+", so it is a substring search. A match
-# inside a string only sends the document down the checked path.
+# An exponent of 3 digits, or a run of 200. Without either, every number in the document is below 1e299 and so
+# finite, and the document is parsed without a Python call per number. The search runs over the UTF-8 bytes
+# with every digit made "0", both exponent marks "e" and both signs "+", so it is a substring search. A match inside a
+# string only sends the document down the checked path.
 _NUMBER_MASK = bytes.maketrans(b"0123456789eE+-", b"0000000000ee++")
-_LONG_DIGIT_RUN = b"0" * 19
+_LONG_DIGIT_RUN = b"0" * 200
 
 
 class _RefusedTokenError(Exception):
@@ -76,14 +58,6 @@ def _finite_float(text: str) -> float:
     return value
 
 
-def _bounded_int(text: str) -> int | float:
-    if len(text) - text.startswith("-") <= _MAX_INT_DIGITS:
-        value = int(text)
-        if _INT_MIN <= value <= _UINT_MAX:
-            return value
-    return _finite_float(text)
-
-
 def _token_position(doc: str, token: str) -> int:
     """Index of the first ``token`` outside a string that no number runs into, or 0."""
     in_string = False
@@ -104,41 +78,9 @@ def _token_position(doc: str, token: str) -> int:
     return 0
 
 
-def _too_deep_at(doc: str) -> int | None:
-    """Index of the bracket outside a string that opens level ``_MAX_DEPTH + 1``, or None."""
-    if doc.count("[") + doc.count("{") <= _MAX_DEPTH:
-        return None
-    depth = 0
-    in_string = False
-    escaped_until = -1
-    for match in _DEPTH_TOKENS.finditer(doc):
-        i = match.start()
-        if i < escaped_until:
-            continue
-        ch = doc[i]
-        if in_string:
-            if ch == "\\":
-                escaped_until = i + 2
-            elif ch == '"':
-                in_string = False
-        elif ch == '"':
-            in_string = True
-        elif ch in "[{":
-            depth += 1
-            if depth > _MAX_DEPTH:
-                return i
-        elif ch in "]}":
-            depth -= 1
-    return None
-
-
 # Built once: ``json.loads`` given any of these arguments builds a new decoder on every call.
 _PLAIN_DECODER = json.JSONDecoder(parse_constant=_refuse_constant)
-_CHECKED_DECODER = json.JSONDecoder(
-    parse_constant=_refuse_constant,
-    parse_float=_finite_float,
-    parse_int=_bounded_int,
-)
+_CHECKED_DECODER = json.JSONDecoder(parse_constant=_refuse_constant, parse_float=_finite_float)
 
 
 def _holds_surrogate(value: Any) -> bool:
@@ -191,9 +133,6 @@ def json_loads(data: str | bytes | bytearray, /) -> Any:
     if text.startswith("\ufeff"):
         # The refusal ``json.loads`` makes before it reaches a decoder.
         raise JSONDecodeError("Unexpected UTF-8 BOM (decode using utf-8-sig)", text, 0)
-    deep = _too_deep_at(text)
-    if deep is not None:
-        raise JSONDecodeError("array and object recursion depth exceeded", text, deep)
     masked = raw.translate(_NUMBER_MASK)
     if _LONG_DIGIT_RUN in masked or b"e000" in masked or b"e+000" in masked:
         decoder = _CHECKED_DECODER
@@ -204,8 +143,11 @@ def json_loads(data: str | bytes | bytearray, /) -> Any:
     except _RefusedTokenError as exc:
         raise JSONDecodeError(exc.msg, text, _token_position(text, exc.token)) from None
     except RecursionError:
-        # Below the bound only when the caller's own stack is already deep.
         raise JSONDecodeError("array and object recursion depth exceeded", text, 0) from None
+    except JSONDecodeError:
+        raise
+    except ValueError as exc:  # an integer of more digits than Python converts
+        raise JSONDecodeError(str(exc), text, 0) from None
 
     if _SURROGATE_ESCAPE.search(text) and _holds_surrogate(result):
         lone = _LONE_SURROGATE_ESCAPE.search(text)

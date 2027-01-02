@@ -8,7 +8,7 @@ from enum import Enum as _Enum
 from functools import partial
 from typing import Any, Literal
 
-from .._json_load import JSONDecodeError, _too_deep_at, json_loads
+from .._json_load import json_loads
 from ._fuzzy_json import fuzzy_json
 
 # Matched by name, so that pydantic is not imported for it
@@ -43,11 +43,7 @@ def _parse_str(
         return fuzzy_json(s, **kwargs)
     if not kwargs:
         return json_loads(s)
-    # Decoder options (``cls``, ``parse_float`` and the rest) are the caller's, so the standard
-    # parser takes them, behind the same nesting bound ``json_loads`` applies.
-    deep = _too_deep_at(s)
-    if deep is not None:
-        raise JSONDecodeError("array and object recursion depth exceeded", s, deep)
+    # Decoder options (``cls``, ``parse_float`` and the rest) are for the standard parser.
     return json.loads(s, **kwargs)
 
 

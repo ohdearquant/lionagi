@@ -95,7 +95,7 @@ def test_measured_depth_errors_take_existing_fallback(monkeypatch, error):
 def test_the_depth_error_of_json_dumps_has_the_expected_exact_signature(shape):
     if shape == "deep":
         value = "leaf"
-        for _ in range(255):
+        for _ in range(10_000):
             value = [value]
     else:
         value = []

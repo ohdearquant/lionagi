@@ -53,11 +53,7 @@ def _with(**methods):
         (frozenset({3, 1, 2}), {"deterministic_sets": True}, "[1,2,3]"),
         ([Color.RED], {}, "[1]"),
         ([Color.RED], {"enum_as_name": True}, '["RED"]'),
-        (
-            {Color.RED: Color.RED},
-            {"enum_as_name": True, "allow_non_str_keys": True},
-            '{"RED":"RED"}',
-        ),
+        ({Color.RED: Color.RED}, {"enum_as_name": True}, '{"RED":"RED"}'),
         (dt.datetime(2024, 1, 2, 3), {"passthrough_datetime": True}, '"2024-01-02T03:00:00"'),
         (_with(model_dump={"a": 1}), {}, '{"a":1}'),
         (_with(dict={"a": 1}), {}, '{"a":1}'),

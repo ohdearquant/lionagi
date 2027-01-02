@@ -120,7 +120,7 @@ declare the same tool name (ADR-0088 D6) — a hard error, not a miss.
 
 ### Collections are Python's own types
 
-A Branch and a Session give tuples (ADR-0162, Amendment 2). A loop over a dict
+A Branch and a Session give tuples (ADR-0162 D2). A loop over a dict
 that is changed meanwhile raises the dict's own `RuntimeError`, so no item is
 passed over without a word.
 

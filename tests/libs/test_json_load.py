@@ -11,7 +11,8 @@ from lionagi.libs.schema.minimal_yaml import minimal_yaml
 from lionagi.ln import _json_load
 from lionagi.protocols.generic.element import Element
 
-BOUND = 512
+DEEP = 300
+TOO_DEEP = 1_000_000  # past what any release of Python follows
 
 
 def _nested(depth, opener="[", inner=""):
@@ -39,12 +40,9 @@ def _depth_of(value):
         ("-0.0", "-0.0"),
         ("999999999999999999", "999999999999999999"),
         ("9223372036854775807", "9223372036854775807"),
-        # past 64 bits an integer is read as a float
-        ("18446744073709551615", "18446744073709551615"),
-        ("18446744073709551616", "1.8446744073709552e+19"),
-        ("-9223372036854775808", "-9223372036854775808"),
-        ("-9223372036854775809", "-9.223372036854776e+18"),
-        ("123456789012345678901234567890", "1.2345678901234568e+29"),
+        ("18446744073709551616", "18446744073709551616"),
+        ("-9223372036854775809", "-9223372036854775809"),
+        ("1" * 400, "1" * 400),
         ("123456789012345678e99", "1.2345678901234568e+116"),
         ("-1.5E+99", "-1.5e+99"),
         ("1.7976931348623157e308", "1.7976931348623157e+308"),
@@ -68,7 +66,8 @@ def test_it_is_read_as(given, text, value):
         (r'["\"NaN", NaN]', 10, "NaN is not valid JSON"),
         ('["Infinity", -Infinity]', 13, "-Infinity is not valid JSON"),
         ('{"x": [1, 11e999]}', 10, "infinity when parsed as double"),
-        ("1" * 400, 0, "infinity when parsed as double"),
+        ("1" * 400 + ".5", 0, "infinity when parsed as double"),
+        ("1" * 5000, 0, "integer string conversion"),
         ('{"x":1}'.encode("utf-16"), 0, "not valid UTF-8"),
         ('{"x":1}'.encode("utf-32"), 0, "not valid UTF-8"),
         (b'"\xc3\xa9\xff"', 2, "not valid UTF-8"),
@@ -78,11 +77,8 @@ def test_it_is_read_as(given, text, value):
         (r'{"\ud83d": 1}', 2, "unpaired surrogate"),
         (b"\xef\xbb\xbf{}", 0, "BOM"),
         ("\ufeff{}", 0, "BOM"),
-        (_nested(BOUND + 1), BOUND, "recursion depth"),
-        (_nested(BOUND + 1, '{"a":'), BOUND * 5, "recursion depth"),
-        (_nested(100_000), BOUND, "recursion depth"),
-        # the escaped backslash ends its string, so the brackets after it count
-        ('["\\\\",' + _nested(BOUND) + "]", 6 + BOUND - 1, "recursion depth"),
+        (_nested(TOO_DEEP), 0, "recursion depth"),
+        (_nested(TOO_DEEP, '{"a":'), 0, "recursion depth"),
     ],
     ids=[
         "no value",
@@ -95,7 +91,8 @@ def test_it_is_read_as(given, text, value):
         "NaN after a quote",
         "-Infinity",
         "a float too large",
-        "an integer too large",
+        "a long float too large",
+        "an integer of too many digits",
         "UTF-16",
         "UTF-32",
         "a byte that is not UTF-8",
@@ -107,8 +104,6 @@ def test_it_is_read_as(given, text, value):
         "a BOM in text",
         "lists too deep",
         "objects too deep",
-        "lists far too deep",
-        "too deep after a backslash",
     ],
 )
 def test_it_is_refused_where_it_goes_wrong(data, pos, match):
@@ -118,20 +113,9 @@ def test_it_is_refused_where_it_goes_wrong(data, pos, match):
     assert refused.value.doc == (data if isinstance(data, str) else data.decode(errors="replace"))
 
 
-@pytest.mark.parametrize(
-    ("inner", "opener"),
-    [
-        ("", "["),
-        ("", '{"a":'),
-        ('"' + "[{" * BOUND + '"', "["),
-        ('"\\"' + "[" * BOUND + '"', "["),
-        ('"\\\\"', "["),
-    ],
-    ids=["lists", "objects", "brackets", "after a quote", "a backslash"],
-)
-def test_it_may_be_nested_to_the_bound_and_brackets_in_a_string_do_not_count(inner, opener):
-    assert _json_load._MAX_DEPTH == BOUND
-    assert _depth_of(ln.json_loads(_nested(BOUND, opener, inner))) == BOUND
+@pytest.mark.parametrize("opener", ["[", '{"a":'])
+def test_it_may_be_nested(opener):
+    assert _depth_of(ln.json_loads(_nested(DEEP, opener))) == DEEP
 
 
 def test_it_takes_text_by_position_only_and_no_memoryview():
@@ -147,10 +131,10 @@ def test_it_takes_text_by_position_only_and_no_memoryview():
     [
         ('{"a": 1, "s": "hello"}', "_PLAIN_DECODER"),
         ("[999999999999999999, -1.5e99, 0.5, 1e-99]", "_PLAIN_DECODER"),
-        ("[1000000000000000000]", "_CHECKED_DECODER"),
+        ('[1000000000000000000, "1234567890123456789"]', "_PLAIN_DECODER"),
         ("[1e100]", "_CHECKED_DECODER"),
         ("[1E-100]", "_CHECKED_DECODER"),
-        ('["1234567890123456789"]', "_CHECKED_DECODER"),
+        (f"[{'1' * 200}]", "_CHECKED_DECODER"),
     ],
 )
 def test_each_number_is_looked_at_only_where_one_could_be_too_large(monkeypatch, data, decoder):
@@ -174,7 +158,7 @@ def test_a_bytearray_is_checked_and_decoded_from_one_copy():
 
 
 @pytest.mark.parametrize(
-    "value", ["NaN", "Infinity", "-Infinity", "1e999", _nested(BOUND)], ids=range(5)
+    "value", ["NaN", "Infinity", "-Infinity", "1e999", _nested(TOO_DEEP)], ids=range(5)
 )
 def test_its_readers_refuse_the_same(value):
     data = '{"a": ' + value + "}"
@@ -188,7 +172,7 @@ def test_its_readers_refuse_the_same(value):
 
 
 @pytest.mark.parametrize("fence", ["{}", "```json\n{}\n```"])
-def test_the_fuzzy_readers_read_to_the_same_bound(fence):
-    data = _nested(BOUND)
-    assert _depth_of(ln.fuzzy_json(data)) == BOUND
-    assert _depth_of(ln.extract_json(fence.replace("{}", data))) == BOUND
+def test_the_fuzzy_readers_read_it_nested_too(fence):
+    data = _nested(DEEP)
+    assert _depth_of(ln.fuzzy_json(data)) == DEEP
+    assert _depth_of(ln.extract_json(fence.replace("{}", data))) == DEEP

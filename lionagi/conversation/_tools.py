@@ -119,9 +119,8 @@ class FunctionCalling(Element):
     def to_dict(self, *args, **kw) -> dict[str, Any]:
         """Serialize to dict, adding function name and arguments.
 
-        Arguments nested too deeply for the serializer (it refuses more
-        than 254 levels, and a still deeper structure can exhaust the
-        interpreter stack) are recorded as a value-free placeholder. If the
+        Arguments nested too deeply for the serializer are recorded as a
+        value-free placeholder. If the
         serializer rejects a bytearray, record "<unserializable>" for the
         arguments. Other serialization errors propagate.
         """

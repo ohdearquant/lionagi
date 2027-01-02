@@ -150,8 +150,8 @@ def test_any_value_and_metadata_are_read_back(value, metadata):
 
 
 def test_what_json_cannot_hold_is_written_in_python_alone():
-    """An integer past 64 bits, and a number that JSON would write as null."""
-    for value, error in ((-(2**63) - 1, TypeError), (float("inf"), ValueError)):
+    """An object without a form, and a number that JSON would write as null."""
+    for value, error in ((b"a", TypeError), (float("inf"), ValueError)):
         one = Element(metadata={"a": value})
         assert one.to_dict()["metadata"]["a"] == value
         for mode in ("json", "db"):

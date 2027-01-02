@@ -17,5 +17,5 @@ the value of an `Enum` member, one that `default()` returned. The check sits
 there, and in `_key` for a float that is a key, so it needs no second walk, and
 a type that `_Plain` learns to write later is covered without a change here.
 
-The check is off by default because `null` is what 1.x wrote, and hashes of
-saved values depend on it.
+The check is off by default: `null` does for a log line or for a text a model
+reads. What saves a value passes `check_non_finite=True`.
