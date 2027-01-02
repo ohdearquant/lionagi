@@ -63,6 +63,7 @@ class _Unwritten(BaseModel):
 
 
 @pytest.mark.parametrize("model", [_Linked, _Typed])
+@pytest.mark.usefixtures("no_collection")
 def test_a_model_that_holds_itself_has_none(model):
     one = model()
     one.to = [one]
@@ -77,6 +78,7 @@ def test_another_error_of_a_model_is_its_own():
 
 
 @pytest.mark.parametrize("kind", [dict, list])
+@pytest.mark.usefixtures("no_collection")
 def test_a_value_that_holds_itself_has_none(kind):
     value = kind()
     value.append(value) if kind is list else value.update(itself=value)

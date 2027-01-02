@@ -205,6 +205,7 @@ def test_what_default_raises_is_the_cause_of_the_refusal():
     assert isinstance(refused.value.__cause__, KeyError)
 
 
+@pytest.mark.usefixtures("no_collection")
 def test_a_default_that_never_ends_is_refused():
     with pytest.raises(TypeError, match="Recursion limit reached"):
         json_dumps(object(), default=lambda value: object())
@@ -225,6 +226,7 @@ def test_a_key_that_is_not_finite_is_null():
 
 
 @pytest.mark.parametrize("wrap", [lambda value: [value], lambda value: {"a": value}])
+@pytest.mark.usefixtures("no_collection")
 def test_a_value_is_nested_as_deep_as_python_follows(wrap):
     value = 1
     for _ in range(300):

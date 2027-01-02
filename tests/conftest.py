@@ -18,6 +18,7 @@ for _name in ("HOME", "LIONAGI_HOME", "CODEX_HOME"):
     os.environ[_name] = os.path.join(_HOMES, _name.lower())
     os.mkdir(os.environ[_name])
 
+import gc  # noqa: E402
 import json  # noqa: E402
 
 import pytest  # noqa: E402
@@ -82,6 +83,19 @@ def releases_pass(monkeypatch):
         return float("inf"), None
 
     monkeypatch.setattr("lionagi.backends._kept.once", once)
+
+
+@pytest.fixture
+def no_collection():
+    """For a test that takes the interpreter to its recursion limit on purpose. A garbage collection
+    that happened to run there would run some other object's finalizer with no stack left, and the
+    RecursionError it raises, unraisable, would fail the test by chance. Collection comes back as it
+    was, whether the test passed or failed."""
+    was = gc.isenabled()
+    gc.disable()
+    yield
+    if was:
+        gc.enable()
 
 
 @pytest.fixture
