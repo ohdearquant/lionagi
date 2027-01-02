@@ -29,6 +29,11 @@ def test_what_json_loads_refuses_is_refused_in_a_json_string(text):
     assert to_dict(text, suppress=True) == {}
 
 
+def test_a_text_nested_too_deep_is_refused_the_same_way_with_decoder_options():
+    with pytest.raises(JSONDecodeError):
+        to_dict(_TOO_DEEP, parse_float=float)
+
+
 def test_decoder_options_the_caller_passes_decide_constants():
     assert to_dict('{"b": NaN}', parse_constant=lambda name: name) == {"b": "NaN"}
 

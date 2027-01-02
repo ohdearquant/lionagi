@@ -130,7 +130,9 @@ lionagi requires `httpx`, `pydantic`, `tiktoken` and `typing-extensions`.
   not import it.
 
 **JSON is what Python's `json` writes and reads.** `json_dumps` first turns a value into what `json` takes: a date and a UUID into text, a dataclass, a pydantic model and a
-`Mapping` into an object, a set into a list, a key into its text. An integer has any size in both directions. What has no form is a `TypeError` that names the type.
+`Mapping` into an object, a set into a list, a key into its text. What has no form is a `TypeError` that names the type.
+A key comes back as text, then, and of two keys with one text, `1` and `"1"`, the later one stands. An integer may have as many digits as Python converts, which is 4,300
+unless the program changes it. A longer one is a `ValueError` when it is written and a `JSONDecodeError` when it is read.
 
 - `NaN` and the infinities are written as `null`, and a `ValueError` with their place when `check_non_finite=True`, as it is for everything that is saved.
 - `json_loads` takes one document in UTF-8. It refuses `NaN`, `Infinity`, a float too large for a double and half of a surrogate pair, none of which could be written again. Each
@@ -146,7 +148,7 @@ written in its place as the JSON text, and bytes as base64 text, so one date in 
 directory and no `settings.yaml`, and does not say so when one is there. A plugin that only a `settings.yaml` names as trusted does not run. `tomllib` does not write, so
 a small writer records a plugin that the user trusts.
 
-- **Violated when**: a value is saved and comes back as another one without an error, a package outside the four is imported without its extra, or a plugin that only a
+- **Violated when**: a value under text keys is saved and comes back as another one without an error, a package outside the four is imported without its extra, or a plugin that only a
   `settings.yaml` names as trusted is used.
 - **Tests**: `tests/libs/test_json_text.py`, `tests/libs/test_json_load.py`, `tests/libs/schema/test_minimal_yaml.py`, `tests/test_dependencies.py`,
   `tests/backends/test_transport.py`, `tests/plugins/test_trust.py`, `tests/plugins/test_toml.py`.
