@@ -137,6 +137,8 @@ environment without the credentials in it. Give it a key it needs in `env`, or n
 ```
 
 So a file that somebody else wrote can name a variable of yours. Say in `command_allowlist` and `url_allowlist` what it may start and reach.
+A host in `url_allowlist` is reached over https, and one on another machine over plain http only when it is written so, as in
+`"http://gpu-box"`. Without the list every `http://` address is taken, one written by mistake too, and what is sent there can be read on the way.
 In `url` and `headers` the key of a model provider or of AWS, or a token such as `GITHUB_TOKEN`, is an error. To send one, copy it into a
 variable with a name of your own. A credential belongs in `headers`: what a server answers is shown without them, while an address can
 be in its answer and is in the log of `httpx`.

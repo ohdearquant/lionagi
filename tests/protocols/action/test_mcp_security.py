@@ -19,6 +19,9 @@ LISTED = MCPSecurityConfig(
     allow_urls=True,
     url_allowlist=frozenset({"api.example.com"}),
 )
+PLAIN = MCPSecurityConfig(
+    allow_urls=True, url_allowlist=frozenset({"http://gpu-box", "localhost", "::1"})
+)
 
 
 def test_nothing_is_allowed_that_is_not_said():
@@ -68,10 +71,15 @@ def test_which_variables_a_server_inherits(monkeypatch, config, left):
         (_validate_command, "/bin/bash", LISTED, (ValueError, "' not in allowlist")),
         (_validate_url, "https://a.com/mcp", MCPSecurityConfig.trusted(), None),
         (_validate_url, "wss://a.com/mcp", MCPSecurityConfig.trusted(), (ValueError, "an https")),
-        (_validate_url, "http://a.com", MCPSecurityConfig.trusted(), (ValueError, "an https")),
+        (_validate_url, "http://localhost:3000/mcp", MCPSecurityConfig.trusted(), None),
         (_validate_url, "https://", MCPSecurityConfig.trusted(), (ValueError, "an https")),
         (_validate_url, 5, MCPSecurityConfig.trusted(), (ValueError, "an https")),
         (_validate_url, "https://api.example.com/mcp", LISTED, None),
+        (_validate_url, "http://api.example.com/mcp", LISTED, (ValueError, "add 'http://api.exam")),
+        (_validate_url, "http://gpu-box:3000/mcp", PLAIN, None),
+        (_validate_url, "https://gpu-box/mcp", PLAIN, (ValueError, "not in allowlist")),
+        (_validate_url, "http://localhost:3000/mcp", PLAIN, None),
+        (_validate_url, "http://[::1]:3000/mcp", PLAIN, None),
         (_validate_url, "https://evil.example.org", LISTED, (ValueError, "not in allowlist")),
         (_validate_url, "https://api.example.com@evil.org", LISTED, (ValueError, "no user")),
     ],

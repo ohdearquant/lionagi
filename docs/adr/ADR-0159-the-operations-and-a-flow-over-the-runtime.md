@@ -119,7 +119,7 @@ again without knowing.
   Code leaves the text as it is and shows a warning in a list this library does not have.
 - In `url` and `headers` a key of a model provider or of AWS, or a token of a well-known service, is an error that names the variable. To send one, copy it
   into a variable with a name of your own. Claude Code reads such a variable as empty there, and the server says that the credential is wrong.
-- An address must be https and speak streamable HTTP. A server that is refused is shown as it was written, and one whose kind `mcp_security` does not allow is
+- An address is https or http (ADR-0157 D12) and speaks streamable HTTP. A server that is refused is shown as it was written, and one whose kind `mcp_security` does not allow is
   refused before a variable is looked up.
 - A server runs until the list is closed, or the event loop it was started in ends. One that ended by itself is started again by the next call. The call that
   was under way fails and is not sent again, because it may have run.
@@ -347,3 +347,15 @@ This comes from a failure that was measured on `main` at 8958ae62. The choice is
   objects, also for the calls beside it that it then cancelled, and one call after the other it ended the program's own task. Only `run` gave the result that D4 asks
   for. The task of the caller says which of the two was cancelled. A caller that caught a cancellation of its own before and did not call `uncancel()` still counts as
   cancelled, and there the tool's cancellation is raised.
+
+## Amendment 24 (2027-01-02): a declared MCP server may be at an http address
+
+D4 asked for an https address, and 1.x did as well. No reason was written down. So a server on the same machine could not be declared, as in
+`"url": "http://localhost:3000/mcp"`, while the client below took it. The page of the [format](https://code.claude.com/docs/en/mcp) states no such rule for a server's
+address.
+
+That an http address is taken is a proposal of this project. Whether any address is reached is still said by `allow_urls` and `url_allowlist`. A host in that list meant
+https, and still does: for plain http to another machine the list has it as `http://<host>`. What is given up: a header or an address that was filled from the environment
+can be read on the way to another machine, and without a list an `http://` that is written by mistake for a public address was an error and is taken now without a word.
+
+Which variables are not sent to an address is as before, but for `OLLAMA_API_KEY`. lionagi sends that key to a provider too, and it was missing among them.
