@@ -162,7 +162,7 @@ Give it a kind, the beginning of kinds up to a dot, such as `"command."`, or `"*
 `payload` and the time as `at`. `session.bus.events(pattern)` are those already told, the last 10,000 of them. They are
 in memory only.
 
-What a function raises stops nothing: it is kept in `session.bus.errors`. A function that is not async is called at
+What a function raises stops nothing: it is kept in `session.bus.errors`, and the first time it is logged as a warning. A function that is not async is called at
 once, and what told the event goes on after it. An async one is started and not waited for. `await session.bus.drain()` waits for those under way, and a flow does so before it returns. To hear one Branch
 alone, use `branch.actor.bus.on`.
 

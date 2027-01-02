@@ -2,14 +2,15 @@
 
 An in-process observer on one event loop. `emit` records the event, calls every matching handler,
 and schedules any coroutine a handler returns as a task the bus tracks. A handler that raises is
-recorded in `errors` and never breaks the emitter. `log` holds the last `keep` events and `errors` the
-last `keep` failures; a bus with `keep` 0 holds neither.
+recorded in `errors`, logged the first time, and never breaks the emitter. `log` holds the last `keep`
+events and `errors` the last `keep` failures; a bus with `keep` 0 holds neither, and logs each failure.
 """
 
 from __future__ import annotations
 
 import asyncio
 import inspect
+import logging
 import time
 from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
@@ -21,6 +22,8 @@ __all__ = (
     "Handler",
     "Bus",
 )
+
+_logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -96,6 +99,14 @@ class Bus:
         return event
 
     def _failed(self, event: Event, handler: Handler, error: BaseException) -> None:
+        # one line for a handler, and not one for each event it fails on
+        if not any(failed is handler for _, failed, _ in self.errors):
+            _logger.warning(
+                "%r raised on %r; what it raises again is in `errors` alone",
+                handler,
+                event.kind,
+                exc_info=error,
+            )
         # bounded like the log: a subscriber failing on every event of a resident agent would
         # otherwise grow this, and each exception keeps its traceback's frames alive
         if self.keep:

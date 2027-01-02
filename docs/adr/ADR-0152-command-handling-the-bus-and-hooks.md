@@ -55,12 +55,13 @@ The commands of a turn run side by side, and the turn waits for them together. W
 running then is cancelled. Without a time budget the turn waits as long as the command takes.
 
 `Bus.emit` keeps the event in a log, calls each subscriber, and makes a task of any coroutine one returns. What a subscriber raises is kept in `errors` and
-reaches nobody else. The log and `errors` keep the last 10,000 by default. `drain` waits for the tasks. A subscriber that blocks holds up the one who emits.
+reaches nobody else. The first time a subscriber raises it is logged as a warning too. The log and `errors` keep the last 10,000 by default. `drain` waits for
+the tasks. A subscriber that blocks holds up the one who emits.
 
 A subscriber names one kind of event, all kinds that begin the same way (`command.`), or every kind (`*`). The kinds are `run.started`, `run.completed`,
 `run.failed`, `turn.started`, `turn.retry`, `command.requested`, `command.settled`, `inbox.queued` and `inbox.answered`, and any that a handler emits.
 
-- **Violated when**: `emit` waits for a coroutine, or what a subscriber raises reaches the one who emits.
+- **Violated when**: `emit` waits for a coroutine, what a subscriber raises reaches the one who emits, or a subscriber fails and nothing is logged.
 - **Tests**: `tests/runtime/test_bus.py`.
 
 ### C3: a handler is called with its request and a `Context`
@@ -144,3 +145,8 @@ choice.
 C1 and C4. Found by running it: a command `look` with the fields `path` and `limit`, asked for as `look(path="x", limt=3)`, ran with the default `limit`, and
 neither the model nor the program was told. A function that is a tool has refused such a call all along. The same holds for the dict a before hook gives in
 place of the arguments.
+
+## Amendment 3 (2027-01-02): a subscriber that raises is logged
+
+C2. Found by running it: a function on the bus with a mistake in it raised at every event, and did nothing. That was in `bus.errors`, which only a program that
+suspects it reads. It is logged the first time, and not at each event, since one that listens to every kind would fill the log.

@@ -2379,7 +2379,8 @@ def _unread(run: Run, stray: list[str], commands: Operable) -> str:
     if stray:
         note += f"; <{stray[0]}> is not a command call, write {call.format(stray[0])}"
     if run.idle_turns >= 2 and commands:
-        example = call.format([*commands][-1])  # the actor's own commands come first
+        # the last one is a tool, if there is any: the runtime's own are registered first
+        example = call.format([*commands][-1])
         note += "; there is no tool-call API in this conversation, " + (
             f"a program is text in your reply, in one fenced block, for example\n```\n{example}\n```"
             if program
