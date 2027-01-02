@@ -104,6 +104,15 @@ def test_what_a_dotenv_file_can_hold(tmp_path, monkeypatch, text, value):
     assert AppSettings().dotenv_value("K") == value
 
 
+def test_a_line_that_is_not_read_is_named_once_without_its_text(tmp_path, caplog):
+    file = tmp_path / ".env"
+    file.write_text("# a comment\n\nGROQ_API_KEY=\"made.up\nK=v\n\nmade up\n='made.up'\nNAME\n")
+    made = AppSettings()
+    assert made.GROQ_API_KEY is None and made.dotenv_value("K") == "v"
+    assert [record.args for record in caplog.records] == [(file, 3), (file, 6), (file, 7)]
+    assert "made" not in caplog.text.replace(str(file), "")
+
+
 def test_a_name_without_a_value_leaves_the_default(tmp_path):
     (tmp_path / ".env").write_text("LIONAGI_CHAT_PROVIDER\n")
     assert AppSettings().LIONAGI_CHAT_PROVIDER == "openai"

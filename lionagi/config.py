@@ -2,9 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import codecs
+import logging
 import os
 import re
 from collections.abc import Iterable
+from functools import cache
 from inspect import getattr_static
 from pathlib import Path
 from typing import Any, ClassVar, get_args
@@ -12,6 +14,8 @@ from typing import Any, ClassVar, get_args
 from pydantic import BaseModel, ConfigDict, PrivateAttr, SecretStr
 
 from lionagi._paths import LIONAGI_HOME
+
+logger = logging.getLogger(__name__)
 
 _BLANK = re.compile(r"\s*(?:export[^\S\n]+)?")
 _KEY = re.compile(r"'([^']+)'|(?!['#])([^=\#\s]+)|(?=\#)")
@@ -26,11 +30,20 @@ _COMMENT = re.compile(r"\s+#.*")
 _REFERENCE = re.compile(r"\$\{([^\}:]*)(?::-([^\}]*))?\}")
 
 
-def _bindings(text: str) -> Iterable[tuple[str, str | None]]:
+@cache
+def _not_read(path: Path, line: int) -> None:
+    """Say once that a line is skipped. Its text may be a secret and is not shown."""
+    logger.warning(
+        "%s, line %d is skipped: it is no NAME=value, or its quote is not closed", path, line
+    )
+
+
+def _bindings(path: Path) -> Iterable[tuple[str, str | None]]:
     """Each name of a dotenv file with its text, None for a name without `=`. A line that is no binding is skipped."""
+    text = path.read_text(encoding="utf-8")
     at = 0
     while (at := _BLANK.match(text, at).end()) < len(text):
-        name = value = None
+        start, name, value = at, None, None
         if key := _KEY.match(text, at):
             name = key[1] or key[2]
             equals = _EQUALS.match(text, key.end())
@@ -46,6 +59,8 @@ def _bindings(text: str) -> Iterable[tuple[str, str | None]]:
         end = _END.match(text, at) if key else None
         if end and name:
             yield name, value
+        if not end:
+            _not_read(path, text.count("\n", 0, start) + 1)
         at = end.end() if end else _REST.match(text, at).end()
 
 
@@ -65,7 +80,7 @@ def _read_dotenv(paths: Iterable[Path]) -> dict[str, str | None]:
             found = known[name] if name in known else os.environ.get(name, default)
             return found or ""
 
-        for name, value in _bindings(path.read_text(encoding="utf-8")):
+        for name, value in _bindings(path):
             known[name] = value and _REFERENCE.sub(named, value)
         held.update((name.lower(), value) for name, value in known.items())
     return held
