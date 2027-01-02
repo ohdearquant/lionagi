@@ -1,12 +1,6 @@
 # Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
-"""Plugin trust: nothing executes before an explicit, content-pinned trust record.
-
-Content-pinned: any change to the manifest or a declared file reverts the
-plugin to ``changed`` and it stops loading until re-approved. Trust is
-recorded user-level (``settings.toml`` in ``LIONAGI_HOME``), never project-level.
-See docs/internals/plugin-runtime.md#trust-model for the full contract.
-"""
+"""The trust of a plugin: a hash of its manifest and of each file it declares, in the user's settings (ADR-0088)."""
 
 from __future__ import annotations
 
@@ -17,15 +11,13 @@ from typing import Any
 
 from lionagi.ln.types import Enum
 
-from ._user_settings import locked_user_settings, read_user_settings
+from ._user_settings import locked_user_settings
 from .discovery import DiscoveredPlugin
 
 __all__ = (
     "TrustState",
     "build_trust_disclosure",
     "compute_trust_hashes",
-    "gc_trust_records",
-    "read_trusted_plugins",
     "trust_plugin",
     "trust_state",
 )
@@ -37,18 +29,8 @@ class TrustState(str, Enum):
     CHANGED = "changed"
 
 
-def _sha256_bytes(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
 def _sha256_file(path: Path) -> str | None:
-    """Hash *path*, or ``None`` if it can't be read (deleted/renamed/permission-denied).
-
-    Callers treat ``None`` as "definitely not the previously-recorded hash" —
-    a missing pinned file must revert a plugin to ``changed``, not crash
-    every caller (the plugin list, a tool call) with an
-    unhandled ``OSError``.
-    """
+    """None where it cannot be read, which no record of a trusted file says."""
     try:
         with open(path, "rb") as file:
             return hashlib.file_digest(file, "sha256").hexdigest()
@@ -56,97 +38,33 @@ def _sha256_file(path: Path) -> str | None:
         return None
 
 
-def compute_manifest_hash(discovered: DiscoveredPlugin) -> str:
-    """sha256 of the canonical-JSON manifest, so a comment in the file changes nothing."""
-    assert discovered.manifest is not None
-    canonical = json.dumps(
-        discovered.manifest.model_dump(mode="json"),
-        sort_keys=True,
-        separators=(",", ":"),
-    )
-    return _sha256_bytes(canonical.encode())
-
-
 def compute_trust_hashes(discovered: DiscoveredPlugin) -> dict[str, Any]:
-    """Return ``{"manifest": <hash>, "targets": {<rel_path>: <hash-or-None>, ...}}``.
+    """``{"manifest": <sha256>, "targets": {<path>: <sha256, or None for a file that cannot be read>}}``.
 
-    A target hashes to ``None`` when its file can't be read right now — see
-    ``_sha256_file``. Never raises on a missing file.
+    The manifest is hashed by its values, so a comment in it changes nothing.
     """
-    targets = {rel: _sha256_file(discovered.bundle_dir / rel) for rel in discovered.declared_files}
-    return {"manifest": compute_manifest_hash(discovered), "targets": targets}
-
-
-def read_trusted_plugins() -> dict[str, Any]:
-    settings = read_user_settings()
-    trusted = settings.get("trusted_plugins", {})
-    return trusted if isinstance(trusted, dict) else {}
-
-
-def _bundle_dir_present(bundle_path: str) -> bool:
-    try:
-        return Path(bundle_path).is_dir()
-    except OSError:
-        return False
-
-
-def gc_trust_records(discovered: list[DiscoveredPlugin]) -> list[str]:
-    """Prune ``trusted_plugins`` entries whose bundle directory is confirmed gone.
-
-    Pruning is directory-presence, not manifest-parse-success — a plugin
-    whose manifest merely fails to parse right now is not "uninstalled".
-    Legacy records with no ``bundle_path`` key fall back to a
-    parsed-manifest-name check. See docs/internals/plugin-runtime.md#trust-model
-    for why presence (not parse success) is the bar.
-
-    Returns the pruned names, sorted; never prunes silently. Idempotent.
-    """
-    live_names = {d.manifest.name for d in discovered if d.manifest is not None}
-    with locked_user_settings() as settings:
-        trusted = settings.get("trusted_plugins", {})
-        if not isinstance(trusted, dict) or not trusted:
-            return []
-        stale: list[str] = []
-        for name, record in trusted.items():
-            bundle_path = record.get("bundle_path") if isinstance(record, dict) else None
-            if isinstance(bundle_path, str) and bundle_path:
-                if not _bundle_dir_present(bundle_path):
-                    stale.append(name)
-            elif name not in live_names:
-                stale.append(name)
-        stale.sort()
-        if not stale:
-            return []
-        for name in stale:
-            trusted.pop(name, None)
-        settings["trusted_plugins"] = trusted
-    return stale
-
-
-def trust_state(discovered: DiscoveredPlugin) -> TrustState:
-    """Compute the current trust state of *discovered* against the recorded trust hashes."""
     assert discovered.manifest is not None
-    record = read_trusted_plugins().get(discovered.manifest.name)
-    if record is None:
+    values = discovered.manifest.model_dump(mode="json")
+    written = json.dumps(values, sort_keys=True, separators=(",", ":"))
+    return {
+        "manifest": hashlib.sha256(written.encode()).hexdigest(),
+        "targets": {
+            path: _sha256_file(discovered.bundle_dir / path) for path in discovered.declared_files
+        },
+    }
+
+
+def trust_state(hashes: dict[str, Any], recorded: Any) -> TrustState:
+    """What ``compute_trust_hashes`` gave, against what the settings have under the plugin's name."""
+    if recorded is None:
         return TrustState.UNTRUSTED
-    if not isinstance(record, dict):
-        # A hand-edited settings.toml can put anything under a plugin's key;
-        # treat a non-dict the same as "hashes don't match" rather than
-        # raising and taking down every caller.
-        return TrustState.CHANGED
-    current = compute_trust_hashes(discovered)
-    if record.get("manifest") != current.get("manifest"):
-        return TrustState.CHANGED
-    if record.get("targets", {}) != current.get("targets", {}):
-        return TrustState.CHANGED
-    return TrustState.TRUSTED
+    # a file edited by hand may have anything there
+    same = isinstance(recorded, dict) and all(recorded.get(k) == v for k, v in hashes.items())
+    return TrustState.TRUSTED if same else TrustState.CHANGED
 
 
 def build_trust_disclosure(discovered: DiscoveredPlugin) -> dict[str, Any]:
-    """Everything a plugin declares, rendered before the trust approval prompt.
-
-    Complete and non-skippable: every tool with the file and the function it names.
-    """
+    """All that a plugin declares, to be shown before the user is asked to trust it."""
     assert discovered.manifest is not None
     manifest = discovered.manifest
     return {
@@ -159,30 +77,22 @@ def build_trust_disclosure(discovered: DiscoveredPlugin) -> dict[str, Any]:
 
 
 def trust_plugin(discovered: DiscoveredPlugin) -> dict[str, Any]:
-    """Record trust for *discovered*: pins the manifest + every declared file's content hash,
-    plus the bundle's resolved directory path (what ``gc_trust_records()`` checks for presence).
+    """Records the manifest and the declared files as they are now, and returns ``build_trust_disclosure``, which
+    the caller has shown before.
 
-    Returns the disclosure payload that was (or should be) shown to the
-    approver — callers render it before calling this, this call just persists
-    the resulting hashes.
-
-    Raises ``FileNotFoundError`` if a declared capability file can't be read:
-    trusting is pinning content, so a bundle missing a file it declares can't
-    be trusted rather than silently pinning a placeholder hash for it.
+    Raises ``FileNotFoundError`` for a declared file that cannot be read: there is nothing to trust.
     """
     assert discovered.manifest is not None
-    hashes = compute_trust_hashes(discovered)
-    missing = sorted(rel for rel, h in hashes["targets"].items() if h is None)
+    name, hashes = discovered.manifest.name, compute_trust_hashes(discovered)
+    missing = sorted(path for path, found in hashes["targets"].items() if found is None)
     if missing:
         raise FileNotFoundError(
-            f"cannot trust plugin {discovered.manifest.name!r}: declared file(s) "
-            f"missing or unreadable: {', '.join(missing)}"
+            f"cannot trust plugin {name!r}: declared file(s) missing or unreadable: {', '.join(missing)}"
         )
-    record = {**hashes, "bundle_path": str(discovered.bundle_dir.resolve())}
     with locked_user_settings() as settings:
-        trusted = settings.setdefault("trusted_plugins", {})
-        if not isinstance(trusted, dict):
-            trusted = {}
-            settings["trusted_plugins"] = trusted
-        trusted[discovered.manifest.name] = record
+        trusted = settings.get("trusted_plugins")
+        settings["trusted_plugins"] = {
+            **(trusted if isinstance(trusted, dict) else {}),
+            name: hashes,
+        }
     return build_trust_disclosure(discovered)

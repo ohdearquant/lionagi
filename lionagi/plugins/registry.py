@@ -1,30 +1,25 @@
 # Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
-"""The plugin registry: combines discovery + trust + settings into one
-snapshot. Two-stage laziness (scan-only, then per-call revalidated
-activation); nothing runs at ``import lionagi`` time. See docs/internals/runtime.md.
-"""
+"""The plugins of the process: which there are, which of them are on, and the function of a tool (ADR-0088)."""
 
 from __future__ import annotations
 
 import hashlib
 import sys
 import threading
-import types
-from collections.abc import Iterable
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
+from types import ModuleType
 from typing import Any, ClassVar
 
 from lionagi.ln.types import Enum
-from lionagi.version import __version__ as _lionagi_version
+from lionagi.version import __version__
 
-from ._user_settings import read_user_settings
-from .discovery import DiscoveredPlugin, _scan_one, discover_plugins
+from ._user_settings import read_user_settings, user_settings_revision
+from .discovery import DiscoveredPlugin, discover_plugins
 from .manifest import PluginManifest, parse_tool_target
-from .trust import TrustState
-from .trust import read_trusted_plugins as _read_trusted_plugins
-from .trust import trust_state as _trust_state
+from .trust import TrustState, compute_trust_hashes, trust_state
 
 __all__ = (
     "PluginActivationError",
@@ -32,7 +27,6 @@ __all__ = (
     "PluginRegistry",
     "PluginState",
     "PluginToolCollisionError",
-    "ToolTarget",
 )
 
 
@@ -42,438 +36,164 @@ class PluginState(str, Enum):
     UNTRUSTED = "untrusted"
     CHANGED = "changed"
     INCOMPATIBLE = "incompatible"
-    # Extensions beyond the core lifecycle vocabulary, so a broken/colliding
-    # bundle stays visible in `PluginRegistry.list_plugins` instead of vanishing silently.
     INVALID = "invalid"
-    COLLISION = "collision"
 
 
 @dataclass
 class PluginRecord:
-    """One plugin's resolved state, as ``PluginRegistry.list_plugins`` gives it."""
+    """A plugin and its state, as ``PluginRegistry.list_plugins`` gives it."""
 
     name: str
-    """Manifest `name` (the namespace), or the directory name when the manifest is invalid."""
-    dir_name: str
+    """The name in the manifest, or that of the directory when the manifest is invalid."""
     bundle_dir: Path
     manifest_path: Path
-    version: str | None
     state: PluginState
-    enabled: bool
     manifest: PluginManifest | None = None
     error: str | None = None
-    declared_files: tuple[str, ...] = ()
-    """Bundle-relative paths the manifest declares — carried through so a capability
-    chokepoint can recompute trust fresh without re-running discovery."""
-
-
-_CauseDetail = tuple[type[Exception], str]
+    """Why it is not active, where its state does not say so."""
+    files: Mapping[str, str | None] = field(default_factory=dict)
+    """The sha256 of each file a tool of an active plugin is in, as it was trusted."""
 
 
 class PluginActivationError(RuntimeError):
-    """Stage-2 activation failure: names the plugin and manifest path, not a bare ImportError."""
+    """The file of a plugin's tool changed since it was trusted, or did not run."""
 
-    def __init__(
-        self, plugin_name: str, target: str, message: str, cause_detail: _CauseDetail | None = None
-    ) -> None:
-        self._cause_detail = cause_detail
+    def __init__(self, plugin_name: str, target: str, message: str) -> None:
         self.plugin_name = plugin_name
         self.target = target
         super().__init__(message)
 
 
-@dataclass
-class ToolTarget:
-    """A plugin-declared tool resolved for a consumer (the tools of a Branch):
-    which plugin owns it, and its ``target`` string for ``activate_target``."""
-
-    plugin_name: str
-    target: str
-
-
-@dataclass(frozen=True, slots=True, repr=False)
-class _VerifiedTarget:
-    plugin: DiscoveredPlugin
-    module_path: str
-    attr: str
-    source_bytes: bytes
-    source_hash: str
-
-
 class PluginToolCollisionError(RuntimeError):
-    """ADR-0088 D6: two enabled plugins declare the same non-namespaced tool
-    name (called bare, no namespace to disambiguate) — a hard error, not a shadow."""
+    """Several plugins that are on declare the tool that is asked for. A model calls a tool by its bare name, so
+    nothing says which is meant."""
 
     def __init__(self, tool_name: str, message: str) -> None:
         self.tool_name = tool_name
         super().__init__(message)
 
 
-def _enabled_flag(name: str, settings: dict[str, Any]) -> bool:
-    plugins_block = settings.get("plugins", {})
-    if not isinstance(plugins_block, dict):
-        return True
-    entry = plugins_block.get(name, {})
-    if not isinstance(entry, dict):
-        return True
-    return bool(entry.get("enabled", True))
+def _table(settings: dict[str, Any], name: str) -> dict[str, Any]:
+    table = settings.get(name)
+    return table if isinstance(table, dict) else {}
 
 
-def _is_live_active(manifest: PluginManifest) -> bool:
-    """Compatible + enabled, read fresh from settings — never from a cached ``PluginRecord``."""
-    return manifest.is_compatible(_lionagi_version) and _enabled_flag(
-        manifest.name, read_user_settings()
+def _record(found: DiscoveredPlugin, settings: dict[str, Any]) -> PluginRecord:
+    manifest, error, files = found.manifest, found.error, {}
+    if manifest is None:
+        state = PluginState.INVALID
+    elif not manifest.is_compatible(__version__):
+        state = PluginState.INCOMPATIBLE
+        error = f"requires lionagi {manifest.lionagi!r}, installed {__version__!r}"
+    elif not _table(_table(settings, "plugins"), manifest.name).get("enabled", True):
+        state = PluginState.DISABLED
+    else:
+        hashes = compute_trust_hashes(found)
+        trust = trust_state(hashes, _table(settings, "trusted_plugins").get(manifest.name))
+        if trust is TrustState.TRUSTED:
+            state, files = PluginState.ACTIVE, hashes["targets"]
+        else:
+            state = PluginState(trust.value)
+            if trust is TrustState.CHANGED:
+                error = "the manifest or the file of a tool is not the one that was trusted under this name"
+    return PluginRecord(
+        name=manifest.name if manifest else found.dir_name,
+        bundle_dir=found.bundle_dir,
+        manifest_path=found.manifest_path,
+        state=state,
+        manifest=manifest,
+        error=error,
+        files=files,
     )
 
 
-def _tool_names(manifest: PluginManifest) -> list[str]:
-    return [t.name for t in manifest.capabilities.tools]
+def _scan() -> list[PluginRecord]:
+    found = discover_plugins()
+    # where there is no plugin the settings say nothing, and a file that cannot be read is no error
+    settings = read_user_settings() if any(d.manifest for d in found) else {}
+    records = [_record(d, settings) for d in found]
+    # One name is trusted with one content, so two that are on are copies. The last is used, as the user's own is:
+    # what the file of a tool reads beside it is in no hash, and a project could have put another there.
+    active = {record.name: record for record in records if record.state is PluginState.ACTIVE}
+    return [r for r in records if r.state is not PluginState.ACTIVE or active[r.name] is r]
 
 
-def _tool_owners(plugins: Iterable[DiscoveredPlugin | PluginRecord]) -> dict[str, list[str]]:
-    """The plugins that declare each tool; a plugin that declares one twice is there twice."""
-    owners: dict[str, list[str]] = {}
-    for plugin in plugins:
-        assert plugin.manifest is not None
-        for tool_name in _tool_names(plugin.manifest):
-            owners.setdefault(tool_name, []).append(plugin.manifest.name)
-    return owners
-
-
-def _shared_tool(tool_name: str, plugins: list[str]) -> str:
-    return (
-        f"tool {tool_name!r} is declared by multiple enabled plugins "
-        f"({', '.join(plugins)}) — disable one with enabled = false under [plugins.<name>] in the user settings"
-    )
-
-
-def _build_snapshot() -> list[PluginRecord]:
-    records: list[PluginRecord] = []
-
-    def add(
-        d: DiscoveredPlugin, state: PluginState, error: str | None = None, *, enabled: bool = True
-    ) -> None:
-        records.append(
-            PluginRecord(
-                name=d.manifest.name if d.manifest else d.dir_name,
-                dir_name=d.dir_name,
-                bundle_dir=d.bundle_dir,
-                manifest_path=d.manifest_path,
-                version=d.manifest.version if d.manifest else None,
-                state=state,
-                enabled=enabled,
-                manifest=d.manifest,
-                error=error,
-                declared_files=d.declared_files,
-            )
-        )
-
-    by_name: dict[str, list[DiscoveredPlugin]] = {}
-    for d in discover_plugins():
-        if d.manifest is None:
-            add(d, PluginState.INVALID, d.error, enabled=False)
-        else:
-            by_name.setdefault(d.manifest.name, []).append(d)
-    if not by_name:
-        return records  # and the settings file is not read: it says nothing about these
-    settings = read_user_settings()
-
-    candidates: dict[str, DiscoveredPlugin] = {}  # what nothing but a tool of the same name stops
-    for name, group in by_name.items():
-        enabled = _enabled_flag(name, settings)
-        if len(group) > 1:  # nothing else about them is well-defined until this is resolved
-            dirs = ", ".join(str(d.bundle_dir) for d in group)
-            for d in group:
-                msg = f"plugin name {name!r} declared by multiple bundles: {dirs}"
-                add(d, PluginState.COLLISION, msg, enabled=enabled)
-            continue
-        (d,) = group
-        assert d.manifest is not None
-        if not d.manifest.is_compatible(_lionagi_version):
-            msg = f"requires lionagi {d.manifest.lionagi!r}, installed {_lionagi_version!r}"
-            add(d, PluginState.INCOMPATIBLE, msg, enabled=enabled)
-        elif not enabled:
-            add(d, PluginState.DISABLED, enabled=False)
-        elif (trust := _trust_state(d)) is TrustState.UNTRUSTED:
-            add(d, PluginState.UNTRUSTED)
-        elif trust is TrustState.CHANGED:
-            msg = "manifest or a declared capability file changed since trust was recorded"
-            add(d, PluginState.CHANGED, msg)
-        else:
-            candidates[name] = d
-
-    # A tool is called by its bare name, so two that share one are refused.
-    collided: dict[str, str] = {}
-    for tool_name, owners in _tool_owners(candidates.values()).items():
-        if len(owners) > 1:
-            msg = (
-                f"capability {tool_name!r} on surface 'tools' declared by "
-                f"multiple enabled plugins: {', '.join(owners)}"
-            )
-            collided.update(dict.fromkeys(owners, msg))
-    for name, d in candidates.items():
-        if name in collided:
-            add(d, PluginState.COLLISION, collided[name])
-        else:
-            add(d, PluginState.ACTIVE)
-    return records
-
-
-def _rescan(record: PluginRecord) -> DiscoveredPlugin | None:
-    """Re-scan *record*'s bundle directory fresh, re-reading and re-parsing
-    ``plugin.toml`` itself rather than the cached ``record.manifest``.
-    Returns ``None`` if the manifest no longer parses. See docs/internals/runtime.md.
-    """
-    fresh = _scan_one(record.bundle_dir)
-    return fresh if fresh.manifest is not None else None
-
-
-def _fresh_active_plugins(
-    records: list[PluginRecord],
-) -> tuple[dict[str, DiscoveredPlugin], dict[str, list[str]]]:
-    """Rebuild live eligibility and tool ownership from freshly scanned
-    manifests; process-cached records are only bundle-directory candidates.
-    """
-    by_name: dict[str, list[DiscoveredPlugin]] = {}
-    for record in records:
-        if (fresh := _rescan(record)) is not None:
-            assert fresh.manifest is not None
-            by_name.setdefault(fresh.manifest.name, []).append(fresh)
-
-    candidates: dict[str, DiscoveredPlugin] = {}
-    for name, group in by_name.items():
-        fresh = group[0]
-        assert fresh.manifest is not None
-        if (
-            len(group) == 1
-            and _is_live_active(fresh.manifest)
-            and _trust_state(fresh) is TrustState.TRUSTED
-        ):
-            candidates[name] = fresh
-
-    tool_owners = _tool_owners(candidates.values())
-    collided = {name for owners in tool_owners.values() if len(owners) > 1 for name in owners}
-    return {name: d for name, d in candidates.items() if name not in collided}, tool_owners
-
-
-def _read_and_verify_target_bytes(
-    *, bundle_dir: Path, module_path: str, plugin_name: str
-) -> tuple[bytes, str]:
-    """Read the activation target's bytes exactly once, verify against the
-    trust hash, and return those same bytes to compile/exec with their hash —
-    the single read closes a TOCTOU window a hash-then-reopen sequence would
-    leave open.
-    """
-    file_path = bundle_dir / module_path
+def _module(record: PluginRecord, path: str) -> ModuleType:
+    """Runs the file. The bytes that are compared with what was trusted are the bytes that run, so neither
+    another reading of the file nor a compiled copy of it comes between."""
+    file = record.bundle_dir / path
+    source = file.read_bytes()
+    if hashlib.sha256(source).hexdigest() != record.files[path]:
+        raise PermissionError(f"{path} changed since the plugin was trusted")
+    module = ModuleType(f"_lionagi_plugin_{record.name}__{path.replace('/', '_')}")
+    module.__file__ = str(file)
+    sys.modules[module.__name__] = module
     try:
-        source_bytes = file_path.read_bytes()
-    except OSError as exc:
-        raise FileNotFoundError(f"target file not found: {file_path}") from exc
-
-    trusted_entry = _read_trusted_plugins().get(plugin_name)
-    targets = trusted_entry.get("targets", {}) if isinstance(trusted_entry, dict) else {}
-    recorded_hash = targets.get(module_path)
-    current_hash = hashlib.sha256(source_bytes).hexdigest()
-    if recorded_hash is None or recorded_hash != current_hash:
-        raise PermissionError(
-            f"{module_path!r} content does not match the trusted hash recorded for "
-            f"plugin {plugin_name!r} — trust it again with lionagi.plugins.trust_plugin"
-        )
-    return source_bytes, current_hash
-
-
-def _exec_bundle_module(source: bytes, *, file_path: Path, module_key: str) -> Any:
-    """Compile and exec pre-read *source* bytes into a fresh module. Takes
-    bytes, not a path (preserves the single-read guarantee), and compiles
-    directly rather than through importlib's mtime-cached ``.pyc`` path.
-    See docs/internals/runtime.md.
-    """
-    module = types.ModuleType(module_key)
-    module.__file__ = str(file_path)
-    sys.modules[module_key] = module
-    try:
-        code = compile(source, str(file_path), "exec")
-        exec(code, module.__dict__)  # noqa: S102 — the bundle content this trust model is built to gate
+        exec(compile(source, str(file), "exec"), module.__dict__)  # noqa: S102 - the user trusted it
     except BaseException:
-        sys.modules.pop(module_key, None)
+        del sys.modules[module.__name__]
         raise
     return module
 
 
 class PluginRegistry:
-    """Process-cached plugin inventory. Discovery runs on first access, never at import time."""
+    """The plugins that were found, for the whole process. They are looked for when they are first asked for, and
+    again once the user's settings changed, which say what is trusted and what is off."""
 
-    _snapshot: ClassVar[list[PluginRecord] | None] = None
-    _lock: ClassVar[threading.Lock] = threading.Lock()
-    # Monotonic counter bumped every time _snapshot is (re)built. id()-based
-    # tokens are reusable once the prior snapshot list is garbage-collected,
-    # so a rebuilt snapshot could get the SAME id() as an earlier one a
-    # caller had cached -- making a stale entry look current and skipping
-    # the post-reset trust/enablement/peer-collision recheck. A counter that
-    # only ever increases cannot repeat.
-    _generation: ClassVar[int] = 0
-    # Keyed by (plugin_name, target, content_hash) so re-trusted content is
-    # structurally a cache miss, not dependent on prior eviction.
-    _activation_cache: ClassVar[dict[tuple[str, str, str], Any]] = {}
-    _activation_errors: ClassVar[dict[tuple[str, str, str], tuple[str, _CauseDetail]]] = {}
-
-    @classmethod
-    def _ensure_loaded(cls) -> list[PluginRecord]:
-        if cls._snapshot is not None:
-            return cls._snapshot
-        with cls._lock:
-            if cls._snapshot is None:
-                cls._snapshot = _build_snapshot()
-                cls._generation += 1
-            return cls._snapshot
+    _records: ClassVar[list[PluginRecord] | None] = None
+    _revision: ClassVar[tuple[Any, ...] | None] = None
+    _modules: ClassVar[dict[tuple[Path, str | None], ModuleType]] = {}
+    # a file may ask for plugins while it runs
+    _lock: ClassVar[threading.RLock] = threading.RLock()
 
     @classmethod
     def reset(cls) -> None:
-        """Drop the cached scan and activation cache. For tests and CLI invocations that want a fresh read."""
+        """Looks for the plugins again at the next question, as after a change of a plugin's files."""
         with cls._lock:
-            cls._snapshot = None
-            cls._activation_cache = {}
-            cls._activation_errors = {}
-
-    @classmethod
-    def snapshot_generation(cls) -> int:
-        """Cheap process-lifetime token for the cached plugin scan: identical
-        across calls until ``reset()`` forces a rebuild, then strictly
-        increases. Lets a caller cheaply detect "nothing reset since" without
-        repeating the scan; never a substitute for ``activate_target()``'s
-        full per-target recheck whenever this token *does* change. A
-        monotonic counter, not ``id()`` of the snapshot list, so it can never
-        repeat even after ``id()`` recycling across many resets.
-        """
-        cls._ensure_loaded()
-        return cls._generation
+            cls._records = None
 
     @classmethod
     def list_plugins(cls) -> list[PluginRecord]:
-        return list(cls._ensure_loaded())
+        with cls._lock:
+            revision = user_settings_revision()
+            if cls._records is None or cls._revision != revision:
+                cls._records, cls._revision = _scan(), revision
+            return list(cls._records)
 
     @classmethod
-    def get(cls, name: str) -> PluginRecord | None:
-        for record in cls._ensure_loaded():
-            if record.name == name:
-                return record
-        return None
+    def tool(cls, name: str) -> Callable[..., Any] | None:
+        """The function of the tool *name* of a plugin that is on, or None where no such plugin declares one.
 
-    @classmethod
-    def resolve_tool_target(cls, tool_name: str) -> ToolTarget | None:
-        """ADR-0088 D3: a tool name that a Branch does not have. Returns
-        the target when exactly one live-eligible plugin declares *tool_name*,
-        ``None`` on a true miss, raises ``PluginToolCollisionError`` on >1 (D6).
+        A file runs when a tool of it is first asked for, and once: its tools share its module, and go on with
+        it when the file changes.
         """
-        active, tool_owners = _fresh_active_plugins(cls._ensure_loaded())
-        owners = tool_owners.get(tool_name, [])
-        plugins = list(dict.fromkeys(owners))
-        if len(plugins) > 1:
-            raise PluginToolCollisionError(tool_name, _shared_tool(tool_name, plugins))
-        if len(owners) != 1 or owners[0] not in active:
+        declared = [
+            (record, tool.target)
+            for record in cls.list_plugins()
+            if record.state is PluginState.ACTIVE and record.manifest
+            for tool in record.manifest.capabilities.tools
+            if tool.name == name
+        ]
+        if not declared:
             return None
-        manifest = active[owners[0]].manifest
-        assert manifest is not None
-        target = next(t.target for t in manifest.capabilities.tools if t.name == tool_name)
-        return ToolTarget(plugin_name=owners[0], target=target)
-
-    @classmethod
-    def _verified_target(cls, plugin_name: str, target: str) -> _VerifiedTarget:
-        def refused(msg: str) -> PluginActivationError:
-            return PluginActivationError(plugin_name, target, msg)
-
-        not_active = f"plugin {plugin_name!r} is not active (no such plugin, or untrusted/disabled/incompatible)"
-        not_trusted = (
-            f"plugin {plugin_name!r} is no longer trusted (the manifest or a "
-            f"declared file changed since the cached scan) — trust it again with lionagi.plugins.trust_plugin, "
-            "or call PluginRegistry.reset() to read it afresh"
-        )
-        records = cls._ensure_loaded()
-        named = [record for record in records if record.name == plugin_name]
-        if len(named) != 1:
-            raise refused(not_active)
-        fresh = _rescan(named[0])
-        if fresh is None:
-            raise refused(not_trusted)
-        manifest = fresh.manifest
-        assert manifest is not None
-        if not _is_live_active(manifest):
-            raise refused(not_active)
-        if manifest.name != plugin_name or _trust_state(fresh) is not TrustState.TRUSTED:
-            raise refused(not_trusted)
-        tool_names = _tool_names(manifest)
-        if len(tool_names) != len(set(tool_names)):
-            raise refused(not_active)
-
-        # ADR-0088 D6: a tool name shared with another live-eligible plugin is a
-        # hard error, not a shadow. Only the requested plugin is rescanned above;
-        # other plugins' tool ownership comes from their cached manifests, but
-        # enabled/compatible is still re-derived live (via _is_live_active) so
-        # disabling the other plugin resolves the collision without a reset().
-        others = _tool_owners(
-            other
-            for other in records
-            if other.name != plugin_name
-            and other.state in (PluginState.ACTIVE, PluginState.COLLISION)
-            and other.manifest is not None
-            and _is_live_active(other.manifest)
-        )
-        for tool_name in tool_names:
-            if tool_name in others:
-                owners = list(dict.fromkeys(others[tool_name]))
-                raise refused(_shared_tool(tool_name, [plugin_name, *owners]))
-
-        if all(target != tool.target for tool in manifest.capabilities.tools):
-            raise refused(f"target {target!r} is not declared by plugin {plugin_name!r}'s manifest")
-
-        module_path, attr = parse_tool_target(target)
-        try:
-            source_bytes, source_hash = _read_and_verify_target_bytes(
-                bundle_dir=fresh.bundle_dir, module_path=module_path, plugin_name=plugin_name
+        if len(declared) > 1:
+            names = ", ".join(record.name for record, _ in declared)
+            raise PluginToolCollisionError(
+                name,
+                f"tool {name!r} is declared by several plugins that are on ({names}): turn one off with "
+                "enabled = false under [plugins.<name>] in the user settings",
             )
-        except (FileNotFoundError, PermissionError) as exc:
-            raise refused(
-                f"failed to activate {target!r} from plugin {plugin_name!r} ({fresh.manifest_path}): {exc}"
-            ) from exc
-
-        return _VerifiedTarget(
-            plugin=fresh,
-            module_path=module_path,
-            attr=attr,
-            source_bytes=source_bytes,
-            source_hash=source_hash,
-        )
-
-    @classmethod
-    def activate_target(cls, plugin_name: str, target: str) -> Any:
-        """Stage 2: resolve a bundle-relative ``path.py:callable``
-        reference. Eligibility and trust are revalidated
-        fresh on every call by rescanning only the requested plugin; the
-        cached snapshot supplies its bundle-directory candidate, not a trust
-        verdict. See docs/internals/runtime.md for the single-read and
-        cache-key contract.
-        """
-        verified = cls._verified_target(plugin_name, target)
-        cache_key = (plugin_name, target, verified.source_hash)
-        if cache_key in cls._activation_errors:
-            raise PluginActivationError(plugin_name, target, *cls._activation_errors[cache_key])
-        if cache_key in cls._activation_cache:
-            return cls._activation_cache[cache_key]
-
+        ((record, target),) = declared
+        path, attribute = parse_tool_target(target)
+        key = (record.bundle_dir / path, record.files[path])
         try:
-            module = _exec_bundle_module(
-                verified.source_bytes,
-                file_path=verified.plugin.bundle_dir / verified.module_path,
-                module_key=f"_lionagi_plugin_{plugin_name}__{verified.module_path.replace('/', '_')}",
-            )
-            result = getattr(module, verified.attr)
-        except Exception as exc:
-            detail = str(exc)
-            msg = f"failed to activate {target!r} from plugin {plugin_name!r} ({verified.plugin.manifest_path}): {detail}"
-            # Retain the diagnostic without keeping the plugin exception's traceback and locals.
-            failure = (msg, (type(exc), detail))
-            cls._activation_errors[cache_key] = failure
-            raise PluginActivationError(plugin_name, target, *failure) from exc
-
-        cls._activation_cache[cache_key] = result
-        return result
+            with cls._lock:
+                if key not in cls._modules:
+                    cls._modules[key] = _module(record, path)
+                return getattr(cls._modules[key], attribute)
+        except Exception as e:
+            raise PluginActivationError(
+                record.name,
+                target,
+                f"cannot load {target!r} of plugin {record.name!r} ({record.manifest_path}): {type(e).__name__}: {e}",
+            ) from e

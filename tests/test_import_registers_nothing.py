@@ -17,9 +17,9 @@ from lionagi.plugins.registry import PluginRegistry
 def registered():
     return [
         sorted(_utils._ALLOWED_MODULE_PREFIXES),
-        PluginRegistry._snapshot,
-        PluginRegistry._generation,
-        len(PluginRegistry._activation_cache),
+        PluginRegistry._records,
+        PluginRegistry._revision,
+        len(PluginRegistry._modules),
     ]
 
 

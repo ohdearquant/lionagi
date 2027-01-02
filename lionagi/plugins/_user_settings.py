@@ -48,17 +48,11 @@ def _note_user_settings_write() -> None:
     _USER_SETTINGS_WRITE_GENERATION += 1
 
 
-def user_settings_revision() -> tuple[Any, ...] | None:
-    """Cheap process-aware token for settings mutations.
-
-    The in-process generation closes same-metadata rewrites through these
-    helpers; file metadata lets a long-running process notice writes made by
-    another process. Consumers that need a hard bound for adversarially
-    preserved metadata must pair this token with a refresh deadline.
-    """
-
+def user_settings_revision() -> tuple[Any, ...]:
+    """What is another once the settings file was written: by another process, as the file system tells it, or here,
+    where two writes may come within one tick of its clock."""
     try:
-        stat_result = user_settings_path().stat()
+        stat_result = user_settings_path(check=False).stat()
     except FileNotFoundError:
         return (_USER_SETTINGS_WRITE_GENERATION, "missing")
     except OSError as exc:

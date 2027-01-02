@@ -4,8 +4,7 @@
 
 Parsing a manifest imports nothing and executes nothing — every reference to
 bundle code (a ``target``) is a bundle-relative path resolved
-only when that specific capability is later activated. See ``registry.py`` for
-the two-stage discovery/activation split.
+only when that tool is asked for (``registry.py``).
 """
 
 from __future__ import annotations
@@ -26,7 +25,6 @@ __all__ = (
     "parse_tool_target",
 )
 
-_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 _CALLABLE_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _VERSION_RE = re.compile(r"(\d+(?:\.\d+)*)(?:(a|b|rc)(\d+))?(?:\.post(\d+))?(?:\.dev(\d+))?")
 _BOUND_RE = re.compile(r"\s*(~=|==|!=|<=|>=|<|>)\s*(\S+?)(\.\*)?\s*")
@@ -112,7 +110,7 @@ def parse_tool_target(target: str, *, label: str = "tool target") -> tuple[str, 
     """Split a bundle-relative ``path.py:callable`` reference into ``(path, callable)``.
 
     The single parser both declared-file collection (``discovery.py``) and
-    activation (``registry.py``) must use. Exactly one ``:`` is required (no
+    loading (``registry.py``) must use. Exactly one ``:`` is required (no
     ambiguity between first/last colon), and the callable part must be a
     plain Python identifier.
     """
@@ -174,32 +172,31 @@ class Capabilities(BaseModel):
 
     tools: list[ToolCapability] = Field(default_factory=list)
 
+    @field_validator("tools")
+    @classmethod
+    def _each_name_once(cls, tools: list[ToolCapability]) -> list[ToolCapability]:
+        names = [tool.name for tool in tools]
+        if twice := sorted({name for name in names if names.count(name) > 1}):
+            raise ValueError(f"declared more than once: {', '.join(twice)}")
+        return tools
+
 
 class PluginManifest(BaseModel):
     """``plugin.toml`` — the declarative capability manifest for a plugin bundle."""
 
     model_config = ConfigDict(extra="forbid")
 
-    name: str
-    version: str
+    name: str = Field(min_length=1)
+    version: str = ""
     description: str = ""
-    lionagi: str
+    lionagi: str = ""
+    """The versions of lionagi it runs with, such as ``>=2.0,<3``. Any, where it is empty."""
     capabilities: Capabilities = Field(default_factory=Capabilities)
 
     @model_validator(mode="before")
     @classmethod
     def _drop_vendor_keys(cls, data: Any) -> Any:
         return _reject_unknown_x_prefixed(data, where="manifest")
-
-    @field_validator("name")
-    @classmethod
-    def _validate_name(cls, v: str) -> str:
-        if not _NAME_RE.match(v):
-            raise ValueError(
-                f"invalid plugin name {v!r}: must match {_NAME_RE.pattern!r} "
-                "(lowercase alnum + hyphens, max 32 chars, starting with alnum)"
-            )
-        return v
 
     @field_validator("lionagi")
     @classmethod

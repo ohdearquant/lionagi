@@ -6,41 +6,29 @@ from __future__ import annotations
 
 import hashlib
 import json
-import shutil
 
 import pytest
 
-from lionagi.plugins._user_settings import locked_user_settings
+from lionagi.plugins import PluginRegistry, PluginState
+from lionagi.plugins._user_settings import read_user_settings
 from lionagi.plugins.discovery import discover_plugins
-from lionagi.plugins.registry import PluginState
-from lionagi.plugins.trust import (
-    TrustState,
-    build_trust_disclosure,
-    gc_trust_records,
-    read_trusted_plugins,
-    trust_plugin,
-    trust_state,
-)
+from lionagi.plugins.trust import build_trust_disclosure, trust_plugin
 
-from ._bundles import RANGE, STOPS, TARGET, manifest, trust, write
-
-CHANGES = {name: stop[0] for name, stop in STOPS.items() if stop[1] is PluginState.CHANGED}
+from ._bundles import RANGE, TARGET, manifest, set_record, trust, write
 
 
-def _trust_state():
-    (plugin,) = discover_plugins()
-    return trust_state(plugin)
+def _state():
+    PluginRegistry.reset()
+    (record,) = PluginRegistry.list_plugins()
+    return record.state
 
 
 def test_trust_is_recorded_in_the_settings_of_the_user(write_plugin, plugin_home):
-    bundle = write(write_plugin)
-    assert _trust_state() is TrustState.UNTRUSTED
-    trust(bundle)
-    assert _trust_state() is TrustState.TRUSTED
-
+    bundle = trust(write(write_plugin))
+    assert _state() is PluginState.ACTIVE
     assert (plugin_home / ".lionagi/settings.toml").is_file()
-    record = read_trusted_plugins()["p"]
-    assert record["bundle_path"] == str(bundle.resolve())
+    record = read_user_settings()["trusted_plugins"]["p"]
+    assert set(record) == {"manifest", "targets"}
     assert record["targets"] == {
         "tools/t.py": hashlib.sha256((bundle / "tools/t.py").read_bytes()).hexdigest()
     }
@@ -48,22 +36,15 @@ def test_trust_is_recorded_in_the_settings_of_the_user(write_plugin, plugin_home
 
 def test_what_1x_trusted_is_not_trusted(write_plugin, plugin_home):
     trust(write(write_plugin))
-    record = {"trusted_plugins": read_trusted_plugins()}
+    (plugin_home / ".lionagi/settings.yaml").write_text(json.dumps(read_user_settings()))  # is YAML
     (plugin_home / ".lionagi/settings.toml").unlink()
-    (plugin_home / ".lionagi/settings.yaml").write_text(json.dumps(record))  # YAML takes JSON
-    assert _trust_state() is TrustState.UNTRUSTED
-
-
-@pytest.mark.parametrize("change", CHANGES.values(), ids=CHANGES)
-def test_a_plugin_that_changed_is_no_longer_trusted(write_plugin, change):
-    change(trust(write(write_plugin)))
-    assert _trust_state() is TrustState.CHANGED
+    assert _state() is PluginState.UNTRUSTED
 
 
 def test_a_comment_in_the_manifest_changes_nothing(write_plugin):
     bundle = trust(write(write_plugin))
     (bundle / "plugin.toml").write_text("# a comment\n\n" + manifest())
-    assert _trust_state() is TrustState.TRUSTED
+    assert _state() is PluginState.ACTIVE
 
 
 def test_a_plugin_without_a_file_it_declares_cannot_be_trusted(write_plugin):
@@ -71,7 +52,7 @@ def test_a_plugin_without_a_file_it_declares_cannot_be_trusted(write_plugin):
     (bundle / "tools/t.py").unlink()
     with pytest.raises(FileNotFoundError, match=r"'p'.*tools/t\.py"):
         trust(bundle)
-    assert read_trusted_plugins() == {}
+    assert read_user_settings() == {}
 
 
 def test_all_that_a_plugin_declares_is_shown_before_it_is_trusted(write_plugin):
@@ -90,46 +71,10 @@ def test_all_that_a_plugin_declares_is_shown_before_it_is_trusted(write_plugin):
         "tools": [{"name": name, "target": target} for name, target in tools],
     }
     assert trust_plugin(plugin) == shown
-    assert set(read_trusted_plugins()["p"]["targets"]) == set(files)
+    assert set(read_user_settings()["trusted_plugins"]["p"]["targets"]) == set(files)
 
 
-# --- the records of plugins that are gone (ADR-0088 D7)
-
-
-@pytest.mark.parametrize("has_path", [True, False])  # a record of an early version has no path
-@pytest.mark.parametrize("what", ["stays", "gone"])
-def test_the_record_of_a_plugin_goes_with_its_folder(write_plugin, has_path, what):
-    bundle = trust(write(write_plugin))
-    trust(write(write_plugin, "other"))
-    if not has_path:
-        with locked_user_settings() as settings:
-            del settings["trusted_plugins"]["p"]["bundle_path"]
-    if what == "gone":
-        shutil.rmtree(bundle)
-
-    gone = ["p"] if what == "gone" else []
-    assert gc_trust_records(discover_plugins()) == gone
-    assert set(read_trusted_plugins()) == {"p", "other"} - set(gone)
-    assert gc_trust_records(discover_plugins()) == []
-
-    write(write_plugin)  # the same files again: trusted only where the record stayed
-    plugin = next(d for d in discover_plugins() if d.dir_name == "p")
-    assert trust_state(plugin) is (TrustState.UNTRUSTED if gone else TrustState.TRUSTED)
-
-
-def test_a_manifest_that_cannot_be_read_now_is_not_a_plugin_that_is_gone(write_plugin):
-    bundle = trust(write(write_plugin))
-    (bundle / "plugin.toml").write_text("not = [toml")
-    (plugin,) = discover_plugins()
-    assert plugin.manifest is None
-    assert gc_trust_records([plugin]) == []
-    assert "p" in read_trusted_plugins()
-
-
-@pytest.mark.parametrize("trusted", [None, "no table"])
-def test_where_nothing_is_trusted_nothing_is_removed(plugin_home, trusted):
-    if trusted is not None:
-        with locked_user_settings() as settings:
-            settings["trusted_plugins"] = trusted
-    assert gc_trust_records([]) == []
-    assert read_trusted_plugins() == {}
+def test_the_trust_of_one_plugin_leaves_that_of_another(write_plugin):
+    set_record("other", {"manifest": "a", "targets": {}})
+    trust(write(write_plugin))
+    assert set(read_user_settings()["trusted_plugins"]) == {"other", "p"}

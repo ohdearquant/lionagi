@@ -42,9 +42,18 @@ def test_a_manifest_is_read_without_the_files_it_names(tmp_path):
     }
 
 
+def test_a_name_is_all_a_manifest_needs(tmp_path):
+    path = tmp_path / "plugin.toml"
+    for name in ("web_research", "Web.Research 2", "a" * 100):
+        path.write_text(f"name = '{name}'\n")
+        read = parse_manifest(path)
+        assert read.name == name
+        assert read.is_compatible(__version__)
+
+
 HEAD = "version = '1.0'\nlionagi = '>=0.0'\n"
 TWO_COLONS = "[[capabilities.tools]]\nname = 't'\ntarget = 'tools/t.py:safe:run'\n"
-NAMES = ["Web-Research", "web_research", "-web", "a" * 33, "", "web research"]
+TWICE = "[[capabilities.tools]]\nname = 't'\ntarget = 'tools/t.py:run'\n" * 2
 
 
 @pytest.mark.parametrize(
@@ -58,7 +67,9 @@ NAMES = ["Web-Research", "web_research", "-web", "a" * 33, "", "web research"]
         (f"name = 'x'\n{HEAD}capabilities.agents = []\n".encode(), "agents"),
         (f"name = 'x'\n{HEAD}{TWO_COLONS}".encode(), "exactly one"),
         (b"name = 'x'\nversion = '1.0'\nlionagi = 'not a range!!'\n", "version specifier"),
-        *((f"name = '{name}'\n{HEAD}".encode(), "invalid plugin name") for name in NAMES),
+        (f"name = 'x'\n{HEAD}{TWICE}".encode(), "declared more than once: t"),
+        (f"name = ''\n{HEAD}".encode(), "name"),
+        (HEAD.encode(), "name"),
     ],
 )
 def test_a_manifest_that_is_refused_is_named_with_the_reason(tmp_path, text, told):

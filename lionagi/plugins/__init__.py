@@ -18,9 +18,8 @@ from .registry import (
     PluginRegistry,
     PluginState,
     PluginToolCollisionError,
-    ToolTarget,
 )
-from .trust import TrustState, build_trust_disclosure, gc_trust_records, trust_plugin, trust_state
+from .trust import TrustState, build_trust_disclosure, trust_plugin
 
 __all__ = (
     "Capabilities",
@@ -32,12 +31,9 @@ __all__ = (
     "PluginRegistry",
     "PluginState",
     "PluginToolCollisionError",
-    "ToolTarget",
     "TrustState",
     "build_trust_disclosure",
     "discover_plugins",
-    "gc_trust_records",
     "parse_manifest",
     "trust_plugin",
-    "trust_state",
 )
