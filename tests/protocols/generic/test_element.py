@@ -91,6 +91,18 @@ def test_metadata_is_a_dict_of_what_it_is_given():
     assert Element(metadata={"a": 1}).metadata == {"a": 1}
     assert Element(metadata=None).metadata == {}
     assert Element(metadata=Item(id=ONE)).metadata["id"] == str(ONE)
+    assert Element(metadata='{"a": 1}').metadata == {"a": 1}
+    assert Element(metadata=MappingProxyType({"a": 1})).metadata == {"a": 1}
+
+
+@pytest.mark.parametrize(
+    "given", [5, 0, "", "text", "5", "[1]", b"{}", [], [1], ("a",), {"a"}, Item]
+)
+def test_metadata_that_is_no_mapping_is_refused_and_not_dropped(given):
+    with pytest.raises(
+        ValidationError, match=f"metadata must be a mapping, got {type(given).__name__}"
+    ):
+        Element(metadata=given)
 
 
 def test_a_class_is_named_alone_or_with_its_module():
@@ -187,3 +199,9 @@ def test_saved_metadata_that_is_no_mapping_is_refused(key, metadata):
     with pytest.raises(ValueError, match="^saved metadata must be a mapping, got (int|str|list)$"):
         Element.from_dict({key: metadata})
     assert Element.from_dict({key: None}).metadata == Element.from_dict({key: {}}).metadata == {}
+
+
+def test_of_two_keys_the_one_that_holds_something_is_read():
+    both = {"metadata": {"a": 1}, "node_metadata": None}
+    assert Element.from_dict(both).metadata == {"a": 1}
+    assert Element.from_dict({**both, "node_metadata": {"b": 2}}).metadata == {"b": 2}

@@ -5,7 +5,7 @@
 - **Implementation-status**: implemented with this record
 - **Area**: core-data-model
 - **Date**: 2026-12-31
-- **Relations**: amends [ADR-0001](ADR-0001-element-identity-and-polymorphic-serialization-envelope.md) (Amendment 1, "Limits"); builds on
+- **Relations**: amends [ADR-0001](ADR-0001-element-identity-and-polymorphic-serialization-envelope.md) (D3, what the prefix does not stop); builds on
   [ADR-0164](ADR-0164-a-flow-without-a-graph-class.md) D4; answers #6069
 
 ## Context
@@ -13,7 +13,7 @@
 `Element.to_dict` writes the full name of the class into the metadata, under `lion_class`. `from_dict` reads it back and hands the data to the
 class of that name. The name is data, so whoever writes the data chooses the class. Two rules hold it today:
 
-- **No import of a name nobody allowed** (ADR-0001 Amendment 1). A module is imported for a name only under `lionagi.` or a prefix the program
+- **No import of a name nobody allowed** (ADR-0001 D3). A module is imported for a name only under `lionagi.` or a prefix the program
   gave to `lionagi.ln.register_type_prefix()`. Any other name is looked for in the modules that are already imported.
 - **Only an `Element`.** A class that is found and is no `Element` is refused before it is called.
 
@@ -35,7 +35,7 @@ Two things are left:
 
 ### D1: a program does not list its classes
 
-The rule of ADR-0001 Amendment 1 stays: a class in a module that is imported can be loaded with no further step.
+The rule of ADR-0001 D3 stays: a class in a module that is imported can be loaded with no further step.
 
 A list would protect a program that loads data from someone it does not trust, has a subclass of `Element` whose construction does harm, and did
 not think of either. It would cost every program that saves a class of its own one more call, and it would refuse data that loads today, a class

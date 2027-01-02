@@ -173,7 +173,6 @@ def to_dict(
     max_recursive_depth: int | None = None,
     recursive_python_only: bool = True,
     use_enum_values: bool = False,
-    use_model_dump: bool | None = None,  # deprecated
     **kwargs: Any,
 ) -> dict[str, Any]:
     """Convert various input types to a dictionary.
@@ -186,9 +185,6 @@ def to_dict(
     ``to_dict`` and the like. Strings inside the structure are left as they are, even when they
     hold JSON: ``to_dict({"a": '{"b": 1}'}, recursive=True)`` returns ``{"a": '{"b": 1}'}``.
     """
-    if use_model_dump is not None:
-        prioritize_model_dump = use_model_dump
-
     try:
         if not isinstance(max_recursive_depth, int):
             max_depth = 5

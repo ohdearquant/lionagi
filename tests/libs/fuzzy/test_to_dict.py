@@ -108,9 +108,8 @@ def test_xml_is_read():
 
 
 def test_which_method_of_a_model_is_asked():
-    for asked in ({"prioritize_model_dump": False}, {"use_model_dump": False}):
-        assert to_dict(Model(), **asked) == {"by": "to_dict"}
-    assert to_dict(Model(), prioritize_model_dump=False, use_model_dump=True) == {"name": "model"}
+    assert to_dict(Model(), prioritize_model_dump=False) == {"by": "to_dict"}
+    assert to_dict(Model()) == {"name": "model"}
 
 
 def test_an_enum_class_gives_its_members_or_their_values():

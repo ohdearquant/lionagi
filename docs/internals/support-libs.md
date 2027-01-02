@@ -26,8 +26,8 @@ order:
 
 Any other name raises `ValueError`, and a name with an empty part (`.Foo`, `pkg.`, `pkg..Foo`) does
 before any import. The error says where a class is looked for and why loading the name failed, and
-is chained from that failure. For a `Node`, an `Edge` or a `Graph` of 1.x it names the guide on
-stored data. At most 160 characters of the name and of the reason are shown.
+is chained from that failure. What a program does with a `Node`, an `Edge` or a `Graph` that 1.x
+saved is in the [guide](../migration/1.x-to-2.0.0-data.md#a-saved-graph-edge-or-node). At most 160 characters of the name and of the reason are shown.
 
 `from_dict` takes from this lookup only the class it was called on or one under it, so
 `Element.from_dict` takes any Element. It looks for no class when the saved name is that of the

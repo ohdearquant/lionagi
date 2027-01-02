@@ -36,7 +36,7 @@ def fuzzy_validate_mapping(
             except Exception:
                 dict_input = to_dict(d, str_type="json", fuzzy_parse=True, suppress=True)
         else:
-            dict_input = to_dict(d, use_model_dump=True, fuzzy_parse=True, suppress=True)
+            dict_input = to_dict(d, fuzzy_parse=True, suppress=True)
 
         if not isinstance(dict_input, dict):
             raise ValueError(type(dict_input))

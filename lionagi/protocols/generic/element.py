@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import datetime as dt
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, ClassVar, Generic, Literal, TypeAlias, TypeVar
 from uuid import UUID, uuid4
 
@@ -62,17 +62,16 @@ class Element(BaseModel):
     )
 
     @field_validator("metadata", mode="before")
-    def _validate_meta_integrity(cls, val: dict) -> dict:
-        """Coerce to dict; reject lion_class mismatch."""
-        if not val:
+    def _validate_meta_integrity(cls, val: Any) -> dict:
+        """A mapping, or what has the form of one: an object with fields, or the JSON text of an object.
+        Reject lion_class mismatch."""
+        if val is None:
             return {}
         if not isinstance(val, dict):
-            val = to_dict(val, recursive=True, suppress=True)
+            val = _as_mapping(val)
         if "lion_class" in val:
             if val["lion_class"] != cls.class_name(full=True):
                 raise ValueError("Metadata class mismatch.")
-        if not isinstance(val, dict):
-            raise ValueError("Invalid metadata.")
         return val
 
     @field_validator("created_at", mode="before")
@@ -173,12 +172,8 @@ class Element(BaseModel):
         # Shallow copy so we don't mutate the caller's dict; metadata is popped from below.
         data = dict(data)
 
-        metadata = {}
-
-        if "node_metadata" in data:
-            metadata = _mapping(data.pop("node_metadata"))
-        elif "metadata" in data:
-            metadata = _mapping(data.pop("metadata"))
+        saved, of_a_row = data.pop("metadata", None), data.pop("node_metadata", None)
+        metadata = _mapping(saved if of_a_row is None else of_a_row)
         if "lion_class" in metadata:
             subcls: str = metadata.pop("lion_class")
             if subcls not in (Element.class_name(full=True), cls.class_name(full=True)):
@@ -257,6 +252,23 @@ def _lion_class_type(lion_class: Any, asked: type[Element]) -> type[Element]:
             "load it with Element.from_dict, or with its own class"
         )
     return resolved
+
+
+def _as_mapping(given: Any) -> dict[str, Any]:
+    """`given` as a dict. `to_dict` numbers the values of a list, which is no mapping, so none is asked of it."""
+    read, why = None, None
+    if isinstance(given, str):
+        listed = not given  # `to_dict` makes an empty dict of an empty text
+    else:
+        listed = isinstance(given, Iterable) and not isinstance(given, Mapping | BaseModel)
+    if not listed:
+        try:
+            read = to_dict(given, recursive=True)
+        except Exception as e:  # noqa: BLE001 - a method of the object may raise anything
+            why = e
+    if not isinstance(read, dict):
+        raise ValueError(f"metadata must be a mapping, got {_cut(type(given).__name__)}") from why
+    return read
 
 
 def _mapping(metadata: Any) -> dict[str, Any]:

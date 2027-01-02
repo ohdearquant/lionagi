@@ -98,7 +98,7 @@ builder.add_operation(
 
 - `Graph`, `Edge`, `EdgeCondition`, `Node` and the package `lionagi.protocols.graph` leave. `Session` and `Message` are `Element`s. They were `Node`s, which gave them an `embedding` that
   nothing in lionagi read.
-- No class is registered. Which class a saved element may become is [ADR-0001](ADR-0001-element-identity-and-polymorphic-serialization-envelope.md)'s Amendment 1 and
+- No class is registered. Which class a saved element may become is [ADR-0001](ADR-0001-element-identity-and-polymorphic-serialization-envelope.md) D3 and
   [ADR-0166](ADR-0166-what-class-a-saved-element-may-become.md). One case of 1.x is lost by it: a subclass of `Node` made inside a function or another class, loaded by its name in
   the process that made it.
 - A Session or a message that 1.x saved loads. Its `embedding`, and the `content` of a Session, go to its `metadata` when they are not empty. A saved `Node`, `Edge` or `Graph` is

@@ -5,8 +5,7 @@
 
 import os.path
 from datetime import UTC, datetime, timedelta
-from types import SimpleNamespace
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import pytest
 
@@ -29,9 +28,9 @@ def test_whether_a_package_is_installed(name, there):
 
 def test_a_type_is_loaded_by_its_path_and_kept(monkeypatch):
     monkeypatch.setattr(_utils, "_TYPE_CACHE", {})
-    assert _utils.load_type_from_string("lionagi.ln._utils.UUID") is UUID
-    assert _utils._TYPE_CACHE == {"lionagi.ln._utils.UUID": UUID}
-    assert _utils.load_type_from_string("lionagi.ln._utils.UUID") is UUID
+    assert _utils.load_type_from_string("lionagi.ln._utils.datetime") is datetime
+    assert _utils._TYPE_CACHE == {"lionagi.ln._utils.datetime": datetime}
+    assert _utils.load_type_from_string("lionagi.ln._utils.datetime") is datetime
 
 
 @pytest.mark.parametrize(
@@ -58,19 +57,6 @@ def test_a_prefix_is_allowed_once_it_is_registered(monkeypatch):
         _utils.load_type_from_string("uuid.UUID")
     _utils.register_type_prefix("uuid.")
     assert _utils.load_type_from_string("uuid.UUID") is UUID
-
-
-def test_to_uuid_reads_an_id_and_names_what_replaces_it():
-    one = uuid4()
-    for value in (one, str(one), SimpleNamespace(id=one), SimpleNamespace(id=str(one))):
-        with pytest.warns(
-            DeprecationWarning, match=r"protocols\.ids\.to_uuid.*canonical_id"
-        ) as told:
-            assert _utils.to_uuid(value) == one
-        assert [w.filename for w in told] == [__file__]
-    for value in (42, SimpleNamespace(id=42)):
-        with pytest.warns(DeprecationWarning), pytest.raises(ValueError, match="Cannot get ID"):
-            _utils.to_uuid(value)
 
 
 def test_a_copy_is_deep_unless_asked_and_many_come_as_a_list():
