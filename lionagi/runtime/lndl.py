@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import contextlib
 import io
 import math
 import operator
@@ -146,6 +147,9 @@ class Program:
     repairs: list[str] = field(
         default_factory=list
     )  # each repair a call's reading applied, by name
+    declared: list[tuple[str, str]] = field(
+        default_factory=list
+    )  # the output and the field each tag names, that of a tag which was left out too
 
     @property
     def aliases(self) -> set[str]:
@@ -979,12 +983,17 @@ def _parse_constructs(text: str, repairs: list[str]) -> Program:
     lvars: list[Lvar] = []
     lacts: list[Lact] = []
     problems: list[str] = []
+    declared: list[tuple[str, str]] = []
     seen: set[str] = set()
 
     outs: list[str] = []
-    for what, m, _ in _constructs(text):
+    for what, m, (start, _) in _constructs(text):
         if what == "problem":
             problems.append(m)
+            if opener := _OPEN_TAG.match(text, start):  # one without its closing tag
+                with contextlib.suppress(LNDLError):
+                    _, spec, fld = _header(opener.group(2), opener.group(1))
+                    declared += [(spec, fld)] if fld else []
             continue
         if what == "out":
             if m.strip():
@@ -992,6 +1001,7 @@ def _parse_constructs(text: str, repairs: list[str]) -> Program:
             continue
         tag, header, body = m
         alias, spec, fld = _header(header, tag)
+        declared += [(spec, fld)] if fld else []
         if alias in seen:  # the first one stands; the rest of the turn is not lost over it
             problems.append(
                 f"alias {alias!r} is used twice in one turn; the second <{tag}> was dropped"
@@ -1034,7 +1044,9 @@ def _parse_constructs(text: str, repairs: list[str]) -> Program:
             out = parse_out(outs[0])
         except LNDLError as e:
             problems.append(f"OUT{{...}} could not be read, so this turn ran without it: {e}")
-    return Program(lvars=lvars, lacts=lacts, out=out, problems=problems, repairs=repairs)
+    return Program(
+        lvars=lvars, lacts=lacts, out=out, problems=problems, repairs=repairs, declared=declared
+    )
 
 
 def guidance(
