@@ -3,6 +3,7 @@
 
 """The form of an answer: the class a model is asked for, and a text read into it."""
 
+import json
 import re
 from collections.abc import Callable, Mapping
 from typing import Annotated, Any, TypeVar
@@ -24,13 +25,14 @@ from lionagi.ln import (
     BoundedLRUCache,
     copy,
     extract_json,
+    fuzzy_json,
     fuzzy_validate_mapping,
     is_pydantic_model_class,
     to_list,
 )
 from lionagi.ln.fuzzy import FuzzyMatchKeysParams
 from lionagi.ln.types import Undefined
-from lionagi.runtime.spec import misspelled, read_keys, spec_name, words
+from lionagi.runtime.spec import field_keys, misspelled, none_read, read_keys, spec_name, words
 
 from .fields import ActionRequestModel, ActionResponseModel, Reason
 from .types import ExtractionError, ParseError, SchemaRejectedError
@@ -313,25 +315,85 @@ def _same_words(one: str, other: str) -> float:
     return float(words(one) == words(other))
 
 
-def _json_in(text: str) -> Any:
-    """The first value written as JSON in `text`, or None."""
+def _values_in(text: str, form: Any) -> list[Any]:
+    """The values written as JSON in `text`. A list is the values in it, unless the form is a class that may be one."""
+    if _is_root(form):
+        for load in (json.loads, fuzzy_json):  # the second reads no plain value, such as a number
+            try:
+                return [load(text)]
+            except (TypeError, ValueError):
+                pass
+        return extract_json(text, fuzzy_parse=True, return_one_if_single=False)
     found = extract_json(text, fuzzy_parse=True, return_one_if_single=False)
-    return to_list(found, flatten=True)[0] if found else None
+    return to_list(found, flatten=True) if found else []
+
+
+def _is_root(form: Any) -> bool:
+    return is_pydantic_model_class(form) and issubclass(form, RootModel)
+
+
+def _the_one(values: list[Any], read: Callable[[Any], Any], valid: Callable[[Any], Any]) -> Any:
+    """What is `read` from the value that is `valid`. An example that does not fit may stand beside the answer. Of two
+    answers that differ neither is taken: the other would be lost without a word."""
+    if len(values) == 1:
+        return read(values[0])
+    fit, said, why = [], [], None
+    for value in values:
+        try:
+            one = valid(got := read(value))
+        except ValueError as e:
+            why = why or e
+            continue
+        if one not in fit:
+            fit.append(one)
+            said.append(got)
+    if len(fit) > 1:
+        raise ExtractionError(f"the text holds {len(fit)} answers where one is wanted")
+    if not fit:
+        raise why
+    return said[0]
+
+
+def _unwrapped(value: Any, form: type[BaseModel]) -> Any:
+    """`value` without the name of the output, which some models write around its fields."""
+    if not isinstance(value, dict) or len(value) != 1:
+        return value
+    ((key, inner),) = value.items()
+    root = _is_root(form)
+    if not isinstance(key, str) or words(key) not in (words(spec_name(form)), root and "root"):
+        return value
+    if root:
+        inner = _unwrapped(inner, form)
+        for one in (inner, value):  # of a mapping the key may be one of its own: {"root": 1}
+            try:
+                form.model_validate(one)
+            except ValidationError:
+                continue
+            return one
+        return inner
+    own = {*form.model_fields, *(str(one[0]) for one in field_keys(form).values())}
+    return value if words(key) in map(words, own) else inner
 
 
 def in_form(text: str, form: Any, params: FuzzyMatchKeysParams | dict | None = None) -> Any:
     """What `text` holds, as an instance of the class `form` or, with keys for a form, as a dict. A `ParseError` says
     why it holds none."""
+    a_class = is_pydantic_model_class(form)
+
+    def read(value: Any) -> Any:
+        return _read_fields(_unwrapped(value, form) if a_class else value, form, params)
+
     try:
-        found = _read_fields(_json_in(text), form, params)
-        if not is_pydantic_model_class(form):
-            return found
-        try:
-            return form.model_validate(found)
-        except ValidationError as e:  # there was JSON, and the class refuses what it says
-            raise SchemaRejectedError(f"Failed to parse text: {e}", validation_error=e) from e
+        found = _the_one(
+            _values_in(text, form) or [None],
+            read,
+            form.model_validate if a_class else lambda one: one,
+        )
+        return form.model_validate(found) if a_class else found
     except ParseError:
         raise
+    except ValidationError as e:  # there was JSON, and the class refuses what it says
+        raise SchemaRejectedError(f"Failed to parse text: {e}", validation_error=e) from e
     except Exception as e:
         raise ExtractionError(f"Failed to parse text: {e}") from e
 
@@ -345,7 +407,7 @@ def _read_fields(
         params = matching(**params)
     elif params and not isinstance(params, FuzzyMatchKeysParams):
         params = matching(handle_unmatched="force")
-    if not params:
+    if not params or _is_root(response_format):
         return reply
     if not isinstance(reply, dict | None):
         kind = type(reply).__name__
@@ -355,8 +417,13 @@ def _read_fields(
     by_words = params.similarity_algo is _same_words and params.fuzzy_match
     a_class = is_pydantic_model_class(response_format)
     if by_words and isinstance(reply, dict):
-        if not a_class and (why := misspelled(reply, _keys(response_format))):
-            raise SchemaRejectedError(why)
+        if not a_class:
+            keys = list(map(str, _keys(response_format)))
+            why = misspelled(reply, keys)
+            if reply and not why and {*map(words, map(str, reply))}.isdisjoint(map(words, keys)):
+                why = none_read(reply, keys)
+            if why:
+                raise SchemaRejectedError(why)
         if a_class:
             try:
                 keys = read_keys(response_format, reply)
@@ -365,7 +432,12 @@ def _read_fields(
             reply = {keys[key]: value for key, value in reply.items()}
     if a_class and any(i.validation_alias for i in response_format.model_fields.values()):
         return reply  # the class reads other keys than the names of its fields
-    return _by_field(reply, response_format, params.to_dict())
+    found = _by_field(reply, response_format, params.to_dict())
+    if (
+        a_class and by_words and params.handle_unmatched == "force"
+    ):  # the class says what becomes of the rest
+        found |= {k: v for k, v in reply.items() if k not in response_format.model_fields}
+    return found
 
 
 def _keys(response_format: Any) -> Any:
@@ -403,19 +475,17 @@ def reader(
     when that is a dict, and else to the fields of the form, as `params` say. With `commands` a call written as a field
     of the answer, as 1.x asked for it, is an error that says how one is made."""
     keys = wanted if isinstance(wanted, Mapping) else form
-    said = spec_name(form)
 
-    def read(text: str) -> Any:
-        found = _json_in(text)
-        if found is None:
-            return None
-        # some models name the output around its fields
-        if isinstance(found, dict) and found.keys() == {said} and said not in form.model_fields:
-            found = found[said]
+    def one(value: Any) -> Any:
+        found = _unwrapped(value, form)
         if commands and isinstance(found, dict):
             calls = [found.pop(name, None) for name in _CALLS if name not in form.model_fields]
             if any(calls):
                 raise ValueError(_NO_CALL)
         return _read_fields(found, keys, params)
+
+    def read(text: str) -> Any:
+        values = _values_in(text, form)
+        return _the_one(values, one, form.model_validate) if values else None
 
     return read

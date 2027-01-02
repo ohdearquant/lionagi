@@ -30,6 +30,7 @@ __all__ = (
     "words",
     "misspelled",
     "read_keys",
+    "none_read",
     "unread",
     "render_guidance",
     "Operable",
@@ -147,7 +148,7 @@ def _of_two(written: Iterable[object], fields: Iterable[str]) -> str | None:
 def read_keys(spec: Spec, written: Iterable[object]) -> dict[object, object]:
     """For each key a model wrote, the one `spec` reads: another writing of a field's key is that key, and any other
     stays as it is, and so do two that are the same field's. A `ValueError` says which one is `misspelled`, or may be
-    either of two fields'."""
+    either of two fields', or that none is a field's: an object of defaults is not what the model said."""
     keys = list(written)
     if issubclass(spec, RootModel):  # the keys are the value
         return {key: key for key in keys}
@@ -171,7 +172,15 @@ def read_keys(spec: Spec, written: Iterable[object]) -> dict[object, object]:
         strays = [key for key in found.values() if key not in read]
         if why := _of_two(found, map(str, read)) or misspelled(strays, left_out):
             raise ValueError(why)
+        if one and found and len(stray := unread(spec, found.values())) == len(found):
+            raise ValueError(none_read(stray, one.values()))
     return found
+
+
+def none_read(written: Iterable[object], fields: Iterable[object]) -> str:
+    """What is wrong with an object that has none of the `fields`."""
+    named, known = (", ".join(map(repr, keys)) for keys in (written, fields))
+    return f"{named} is the name of no field. The fields are {known}"
 
 
 def unread(spec: Spec, written: Iterable[str]) -> list[str]:

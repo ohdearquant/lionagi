@@ -5,7 +5,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
+
+from pydantic import BaseModel
+
+from lionagi.ln import is_pydantic_model_class
 
 __all__ = ("refuse_form",)
 
@@ -44,6 +49,19 @@ def refuse_form(form: object, *, read: bool = True) -> None:
     if isinstance(form, Operable):
         raise TypeError(
             "response_format takes a pydantic class or a dict, and an Operable is the commands of an actor"
+        )
+    if not (
+        form is None
+        or isinstance(form, (BaseModel, Mapping))
+        or is_pydantic_model_class(form)
+        or (
+            isinstance(form, (list, tuple, set, frozenset))
+            and all(isinstance(k, str) for k in form)
+        )
+    ):
+        raise TypeError(
+            f"response_format takes a pydantic class, or a dict or a list with the keys of the answer, got {form!r}. "
+            "Give a class that has the type, such as `class Answer(BaseModel): value: list[int]`"
         )
     if read and isinstance(form, dict) and _is_schema(form):
         raise TypeError(

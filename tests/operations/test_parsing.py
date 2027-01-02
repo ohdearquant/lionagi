@@ -4,11 +4,13 @@
 """A text read into a form, and why one is not: it holds no JSON, or the form refuses the JSON it holds."""
 
 import copy
+import enum
 import json
 import pickle
+import typing
 
 import pytest
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, RootModel, create_model
 
 from lionagi import Branch
 from lionagi.operations._forms import in_form
@@ -90,6 +92,145 @@ def test_the_keys_of_a_dict_are_filled_and_may_be_matched_by_likeness():
     assert in_form('{"a": 1}', {"a": int, "b": int}, True) == {"a": 1, "b": None}
     params = {"similarity_threshold": 0.6, "handle_unmatched": "ignore"}
     assert in_form('{"nam": "Charlie"}', {"name": str}, params) == {"name": "Charlie"}
+
+
+@pytest.mark.parametrize("key", ["Course", "course", "COURSE"])
+def test_the_name_of_the_class_may_stand_around_its_fields(key):
+    one = {"name": "Algebra", "credits": 4}
+    assert in_form(json.dumps({key: one}), Course, True) == Course(**one)
+    own = create_model("Name", name=(dict, ...))  # here it is a field
+    assert in_form(json.dumps({"name": one}), own, True).name == one
+
+
+@pytest.mark.parametrize("extra", ["allow", "forbid", "ignore"])
+def test_the_class_says_what_becomes_of_a_key_that_is_no_field(extra):
+    form = create_model("Form", __config__={"extra": extra}, name=(str, ...))
+    text = '{"Name": "a", "color": "red"}'
+    if extra == "forbid":
+        with pytest.raises(SchemaRejectedError, match="color"):
+            in_form(text, form, True)
+    else:
+        left = {"color": "red"} if extra == "allow" else {}
+        assert in_form(text, form, True).model_dump() == {"name": "a", **left}
+
+
+# --- two answers, and answers that are no object -----------------------------------------------------
+
+
+def blocks(*values):
+    return "\nor\n".join(f"```json\n{json.dumps(value)}\n```" for value in values)
+
+
+class Names(RootModel[list[str]]):
+    pass
+
+
+class Score(RootModel[int]):
+    pass
+
+
+class Counts(RootModel[dict[str, int]]):
+    pass
+
+
+class Options(RootModel[dict[str, typing.Any]]):
+    pass
+
+
+DRAFT, FINAL = {"name": "draft", "credits": 1}, {"name": "final", "credits": 2}
+
+
+@pytest.mark.parametrize(
+    ("form", "text"),
+    [
+        (Course, blocks(DRAFT, FINAL)),
+        (Course, json.dumps([DRAFT, FINAL])),
+        (["name", "credits"], blocks(DRAFT, FINAL)),
+        (Names, blocks(["a"], ["b"])),
+    ],
+)
+async def test_of_two_answers_that_differ_none_is_taken(form, text):
+    with pytest.raises(ExtractionError, match="holds 2 answers where one is wanted"):
+        in_form(text, form, True)
+    right = json.dumps(["b"] if form is Names else FINAL)
+    said = iter([text, right])
+    got = await Branch(chat_model=lambda _: next(said)).communicate("go", response_format=form)
+    assert got == in_form(right, form, True) and next(said, None) is None
+
+
+def test_the_one_that_fits_is_taken_and_so_is_one_that_is_said_twice():
+    shape = {"name": "its name", "credits": "a number"}
+    for text in (blocks(shape, FINAL), blocks(FINAL, shape), blocks(FINAL, FINAL)):
+        assert in_form(text, Course, True) == Course(**FINAL)
+    with pytest.raises(SchemaRejectedError, match="credits"):
+        in_form(blocks(shape, shape), Course, True)
+
+
+@pytest.mark.parametrize(
+    ("want", "texts"),
+    [
+        (
+            Names(["a", "b"]),
+            [
+                '["a", "b"]',
+                blocks(["a", "b"]),
+                '{"root": ["a", "b"]}',
+                '{"Names": ["a", "b"]}',
+                'OUT{names: ["a", "b"]}',
+                'OUT{names: {root: ["a", "b"]}}',
+                '<lvar v>["a", "b"]</lvar>\nOUT{names: [v]}',
+                '<lvar names.root v>["a", "b"]</lvar>\nOUT{names: [v]}',
+                "<lvar v>a</lvar><lvar w>b</lvar>\nOUT{names: [v, w]}",
+            ],
+        ),
+        (Names(["a"]), ['["a"]', "<lvar v>a</lvar>\nOUT{names: [v]}"]),
+        (Names([]), ["[]", "OUT{names: []}"]),
+        (Score(5), ["5", '{"score": 5}', "OUT{score: 5}", "<lvar v>5</lvar>\nOUT{score: [v]}"]),
+        (Counts({"x": 1}), ['{"x": 1}', '{"counts": {"x": 1}}', "OUT{counts: {x: 1}}"]),
+        (Counts({"root": 1}), ['{"root": 1}', "OUT{counts: {root: 1}}"]),
+        (Counts({"counts": 1}), ['{"counts": 1}']),
+        (Options({"options": 1}), ['{"options": 1}', '{"Options": {"options": 1}}']),
+        (
+            Options({"x": {"y": 1}}),
+            [
+                '{"x": {"y": 1}}',
+                '{"options": {"x": {"y": 1}}}',
+                '{"Options": {"x": {"y": 1}}}',
+                '{"root": {"x": {"y": 1}}}',
+            ],
+        ),
+    ],
+    ids=repr,
+)
+async def test_an_answer_that_is_no_object_is_read(want, texts):
+    for text in texts:
+        branch, sent = _branch(text)
+        got = await branch.operate(instruction="go", response_format=type(want))
+        assert (got, len(sent)) == (want, 1), text
+        assert await branch.parse(text, response_format=type(want)) == want, text
+
+
+async def test_an_answer_that_a_root_model_refuses_is_told():
+    branch, sent = _branch('{"heading": ["a"]}')
+    got = await branch.operate(instruction="go", response_format=Names)
+    assert type(got) is UnparsedResponse and len(sent) == 5
+    assert "should be a valid list" in sent[1]
+
+
+@pytest.mark.parametrize(
+    "form", [int, list[str], enum.Enum("Color", "RED"), typing.Literal["a"], [Course], "name", 5]
+)
+async def test_what_cannot_be_a_form_is_refused_before_the_model_is_asked(form):
+    branch, sent = _branch("5")
+    for call in (
+        branch.operate(instruction="go", response_format=form),
+        branch.communicate("go", response_format=form),
+        branch.ReAct(instruction="go", response_format=form),
+        branch.parse("5", response_format=form),
+    ):
+        with pytest.raises(TypeError, match="response_format takes a pydantic class"):
+            await call
+    assert sent == []
 
 
 # --- Branch.parse ------------------------------------------------------------------------------------
