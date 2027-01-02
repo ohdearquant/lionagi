@@ -499,9 +499,7 @@ class Flow:
         arguments = self._called.pop(operation.id, None)
         if arguments is None:  # it was not called, or did not succeed, or the flow is not reactive
             return []
-        spawns: list[SpawnRequest] = []
-        escalations: list[EscalationRequest] = []
-        _requests_in(operation.response, spawns, escalations)
+        spawns, escalations = _requests_in(operation.response)
         for request in spawns:
             self._spawn(request, operation)
         tries, seen = [], []
@@ -771,23 +769,22 @@ def _refusal(operation: Operation) -> dict[str, Any] | None:
     }
 
 
-def _requests_in(
-    value: Any, spawns: list[SpawnRequest], escalations: list[EscalationRequest], depth: int = 0
-) -> None:
-    """The requests a result is or holds, in its lists and fields."""
-    if isinstance(value, SpawnRequest):
-        spawns.append(value)
-    elif isinstance(value, EscalationRequest):
-        escalations.append(value)
-    elif depth < 5:
-        if isinstance(value, BaseModel):
-            value = value.__dict__
-        if isinstance(value, dict):
-            value = value.values()
-        elif not isinstance(value, list | tuple):
-            return
-        for held in value:
-            _requests_in(held, spawns, escalations, depth + 1)
+def _requests_in(result: Any) -> tuple[list[SpawnRequest], list[EscalationRequest]]:
+    """The requests a result is or holds, in its lists and fields, each kind in its order."""
+    spawns: list[SpawnRequest] = []
+    escalations: list[EscalationRequest] = []
+    left, seen = [result], set()
+    while left:
+        value = left.pop()
+        if isinstance(value, SpawnRequest):
+            spawns.append(value)
+        elif isinstance(value, EscalationRequest):
+            escalations.append(value)
+        elif isinstance(value, BaseModel | dict | list | tuple) and id(value) not in seen:
+            seen.add(id(value))  # one may hold itself
+            held = value.__dict__ if isinstance(value, BaseModel) else value
+            left.extend(reversed(held.values() if isinstance(held, dict) else held))
+    return spawns, escalations
 
 
 def _built(request: SpawnRequest, _: Operation) -> Operation:
