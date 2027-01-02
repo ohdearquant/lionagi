@@ -81,6 +81,12 @@ class ContextProviderRegistry:
         name = name or getattr(provider, "name", None) or type(provider).__name__
         self._entries.append(_Entry(provider, priority, _limit("max_tokens", max_tokens), name))
 
+    def copy(self) -> ContextProviderRegistry:
+        """The same providers and limits, in a registry that changes by itself."""
+        copy = ContextProviderRegistry(self._budget)
+        copy._entries = self._entries.copy()
+        return copy
+
     def __bool__(self) -> bool:
         return bool(self._entries)
 

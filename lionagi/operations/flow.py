@@ -239,6 +239,7 @@ class Flow:
 
     def _clone(self, branch: Branch) -> Branch:
         clone = branch.clone(sender=self._session.id)
+        clone._memory = branch._memory  # its own, if it came with one: it is the same work
         self._session.include_branches(clone)
         return clone
 

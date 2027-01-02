@@ -129,7 +129,8 @@ assert len(branch.messages) == 2
 `instruction.content.instruction` is what you asked. A provider that has nothing to say returns `None`. All are asked at
 the same time. One that raises is logged, and the model is asked without it. `branch.providers.budget = 4000` limits
 what they may say together, in tokens: those with the highest `priority=` of `register` are taken first, and the names of
-the others are in `branch.last_context_report.skipped`. A clone has no providers until you register them.
+the others are in `branch.last_context_report.skipped`. A clone has the same providers, so each operation of a flow is
+shown what they say.
 
 ## Read an answer you already have
 

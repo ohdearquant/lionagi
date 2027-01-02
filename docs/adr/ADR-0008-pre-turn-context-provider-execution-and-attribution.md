@@ -21,13 +21,15 @@ next. Kept as a message, it would be sent again long after it stopped being true
 `provide(branch, instruction)` returns a text, or None when it has nothing to say. `branch.providers.register(provider)` has it asked when an operation of that Branch is about to
 ask its model.
 
-- **Each Branch has its own.** The registry is made when `providers` is first read, and a Branch without one does no work for it. A clone begins without providers, and what is
-  saved of a Branch has none.
+- **Each Branch has its own.** The registry is made when `providers` is first read, and a Branch without one does no work for it. What is saved of a Branch has none.
+- **A clone has the same providers and limits**, in a registry of its own. They are asked with the clone as `branch`. A flow runs operations on clones, and whether one does depends
+  on what else may run beside it ([ADR-0164](ADR-0164-a-flow-without-a-graph-class.md) D5). What a model is shown must not depend on that.
 - **Where a text comes from** is the provider's matter: a file, a search, `branch.memory`. So are its credentials, what it keeps and whether it tries again.
 - **When they are asked.** Once for each run: a `chat`, a `parse` that asks a model, a `communicate` or an `operate` with every turn it takes, and each round of a `ReAct`. All
   requests of a run show the same texts.
 
-- **Violated when**: lionagi calls something else on a provider, asks one for another Branch, or asks it again within a run.
+- **Violated when**: lionagi calls something else on a provider, asks one for a Branch that neither has it nor is a clone of one that does, or asks it again within a run.
+  Or when an operation of a flow is not shown what the providers of the flow's Branch say.
 - **Tests**: `tests/operations/test_context_providers.py`, `tests/conversation/test_branch.py`.
 
 ### D2: all are asked at the same time, and one that fails keeps nobody out
@@ -108,3 +110,15 @@ replaces the record of 2026-07-09 and its two amendments of 2027-01-01, whose co
   function. So are the counters of the registry and `degradation_reason`, with which a provider said that it gave less than it should have: the program of 1.x that used all three
   has no part in 2.0.
 - **Left without another place**: the deltas that asked for a reason beside each skipped name, for a stored report and for a limit on the cost of asking; and the consequences.
+
+## Amendment 2 (2027-01-02): a clone has the providers
+
+D1 changes: a clone began without providers, as in 1.x, and no record gave a reason.
+
+- **Origin**: a failure that was measured. Of three operations of a flow that wait for nothing, none was shown the provider's text. With `max_concurrent=1` all three were. Nothing
+  told the program.
+- **What it costs**: a provider is asked once for each operation of a flow, where it was asked for those alone that ran on the flow's own Branch. One that keeps a state per Branch
+  sees more of them.
+- **The memory goes with it**: a provider may read `branch.memory`, so a clone that a flow makes has that of its Branch
+  ([ADR-0092](ADR-0092-minimal-branch-and-session-memory-store.md) D3). It had the Session's.
+- `on_turn` stays with the one Branch it was given to (ADR-0158 D8): it hears of a conversation and changes nothing a model is shown.

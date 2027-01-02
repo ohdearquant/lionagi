@@ -51,9 +51,12 @@ searched, differs from one program to another. What a program can share is the p
   after it leaves. So nothing it remembered is lost, and nothing is shown to others that they were not meant to see.
 - **It is set once.** `memory` cannot be assigned, so a store is not changed under a call that uses it.
 - **A clone** begins without the memory of its Branch, and takes that of the Session it joins. What is saved of a Branch or a Session has no memory in it.
+- **A clone that a flow makes** has the memory of the Branch it is made from: it does a part of that Branch's work, and whether an operation runs on a clone depends on what else may
+  run beside it.
 
-- **Violated when**: joining or leaving a Session changes the memory of a Branch that had one.
-- **Tests**: `tests/conversation/test_session.py`, `tests/conversation/test_state.py`.
+- **Violated when**: joining or leaving a Session changes the memory of a Branch that had one, or an operation of a flow finds another
+  memory than that of the Branch it was given to.
+- **Tests**: `tests/conversation/test_session.py`, `tests/conversation/test_state.py`, `tests/operations/test_context_providers.py`.
 
 ### D4: lionagi does not use it by itself
 
@@ -61,7 +64,7 @@ No operation stores a message there or looks for something in it. A program does
 model should be shown, is known to the program alone.
 
 - **Violated when**: an operation reads or writes the memory and the program did not ask for it.
-- **Test**: none. No module of `lionagi/operations` names it.
+- **Test**: none. The one line of `lionagi/operations` that names it hands it to the clone of a flow (D3).
 
 ## Alternatives considered
 
@@ -81,3 +84,12 @@ replaces the record of 2026-07-09.
   which are in 1.x.
 - **Left without another place**: the second delta, which asked for filters that mean the same in every store, and D1 says that each store says it for itself; the consequences;
   the notes; and of the alternatives a manager between a Branch and its store, and the settings as a way to choose one.
+
+## Amendment 2 (2027-01-02): the clone of a flow has the memory of its Branch
+
+D3 changes: such a clone had the Session's memory, also when the flow's Branch came with its own.
+
+- **Origin**: a failure that was measured. A context provider that reads `branch.memory` found nothing in the operations a flow ran on clones, and with `max_concurrent=1` it found
+  what the program had stored.
+- **What it gives up**: an operation that stores something from a clone stores it in the Branch's own memory, where the Session's other Branches do not find it.
+- A clone that the program makes is as before.

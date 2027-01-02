@@ -8,8 +8,9 @@ import logging
 
 import pytest
 
-from lionagi import Branch
+from lionagi import Branch, Builder, Session
 from lionagi.protocols.context_providers import ContextProviderRegistry, ProviderReport
+from lionagi.protocols.memory import InMemoryStore, MemoryItem, MemoryQuery
 
 
 class Says:
@@ -154,4 +155,43 @@ async def test_a_branch_makes_its_registry_when_it_is_asked_for_it():
     registry.register(Says())
     assert registry and len(registry) == 3
     assert registry.names == ["its own", "given", "Says"]
-    assert not branch.clone().providers
+    assert branch.clone().providers.names == registry.names
+
+
+def test_a_clone_has_the_providers_and_a_list_of_its_own():
+    branch = Branch()
+    assert branch.clone()._context_providers is None
+    branch.providers.budget = 5
+    branch.providers.register(Named(), priority=2, max_tokens=3)
+    clone = branch.clone()
+    assert clone.providers.budget == 5 and clone.providers._entries == branch.providers._entries
+    clone.providers.register(Says())
+    branch.providers.budget = None
+    assert (len(branch.providers), len(clone.providers), clone.providers.budget) == (1, 2, 5)
+
+
+@pytest.mark.parametrize("at_once", [None, 1])
+async def test_each_operation_of_a_flow_is_shown_what_they_say(at_once):
+    asked, shown = [], []
+
+    class Notes:
+        async def provide(self, branch, instruction):
+            asked.append(branch)
+            return (await branch.memory.search(MemoryQuery(text="door")))[0].content
+
+    def model(messages):
+        shown.append("the door is open" in str([m.content for m in messages]))
+        return "x"
+
+    branch, builder = Branch(chat_model=model, memory=InMemoryStore()), Builder()
+    await branch.memory.store(MemoryItem(content="the door is open"))
+    branch.providers.register(Notes())
+    first = builder.add_operation("communicate", instruction="a")
+    builder.add_operation("communicate", instruction="b", depends_on=[])
+    builder.add_operation("communicate", instruction="c", depends_on=[first])
+    session = Session(default_branch=branch)
+    await session.flow(builder.get_graph(), max_concurrent=at_once)
+    assert shown == [True] * 3
+    assert len({id(one) for one in asked}) == (
+        3 if at_once is None else 2
+    )  # each for its own Branch
