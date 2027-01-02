@@ -28,7 +28,7 @@ from lionagi.runtime.spec import spec_name
 from ._forms import form_of, in_form, reader
 from .act import _act, _cut_off, _refused, unrecorded
 from .fields import ActionRequestModel, ActionResponseModel
-from .run import ToolError, _Acting, _offered
+from .run import ToolError, _Acting
 from .types import ExtractionError, HandleValidation, SchemaRejectedError, UnparsedResponse
 
 if TYPE_CHECKING:
@@ -353,7 +353,7 @@ class _Answering(_Acting):
         self._value: BaseModel | None = None
         # only the turns bound it, whatever they hold
         bounds = {"max_turns": turns, "max_idle": turns, "max_refusals": turns + 1}
-        tools = _offered(branch, calls.tools) if calls else []
+        tools = branch._action_manager.offered(calls.tools) if calls else []
         super().__init__(branch, _Unread(), tools, model, options, bounds, shown)
 
     def answer(self) -> Answer:

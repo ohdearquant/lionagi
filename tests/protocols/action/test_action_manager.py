@@ -86,28 +86,52 @@ def test_what_is_no_request_is_refused(tools):
         tools.match_tool("add")
 
 
-def test_the_schemas_of_all_tools_of_none_and_of_those_named(tools):
-    of_add, of_say = (tool.tool_schema for tool in tools.registry.values())
-    assert tools.schema_list == [of_add, of_say]
-    assert tools.get_tool_schema(True) == {"tools": [of_add, of_say]}
-    assert tools.get_tool_schema(False) == []
-    for one in ("add", add, tools.registry["add"], ["add"], of_add):
-        assert tools.get_tool_schema(one) == {"tools": of_add}
-    assert tools.get_tool_schema(["say", add]) == {"tools": [of_say, of_add]}
-    with pytest.raises(ValueError, match="Tool nobody is not registered"):
-        tools.get_tool_schema("nobody")
-    with pytest.raises(TypeError, match="Unsupported type"):
-        tools.get_tool_schema(123)
+def test_the_tools_offered_are_all_none_or_those_asked_for(tools):
+    of_add, of_say = tools.registry.values()
+    assert tools.offered(True) == tools.offered(tools.registry) == [of_add, of_say]
+    assert tools.offered(None) == tools.offered(False) == tools.offered([]) == []
+    for one in ("add", add, of_add, ["add"], (add,), {"add"}, ["add", add, of_add]):
+        assert tools.offered(one) == [of_add]
+    for both in (["say", add], (say, "add"), iter([of_say, of_add])):
+        assert tools.offered(both) == [of_say, of_add]
+    with pytest.raises(ValueError, match="no tool 'nobody'; it has: add, say"):
+        tools.offered(["add", "nobody"])
+    for none in (123, [None]):
+        with pytest.raises(TypeError, match="a tool is a function"):
+            tools.offered(none)
+    assert list(tools.registry) == ["add", "say"]
 
 
-@pytest.mark.parametrize("asked", [fails, ["add", fails]])
-def test_a_function_that_is_named_is_registered_unless_that_is_turned_off(tools, asked):
-    with pytest.raises(ValueError, match="Tool fails is not registered"):
-        tools.get_tool_schema(asked, auto_register=False)
-    assert "fails" not in tools
-    shown = tools.get_tool_schema(asked)["tools"]
-    assert (shown[-1] if isinstance(shown, list) else shown)["function"]["name"] == "fails"
-    assert "fails" in tools
+@pytest.mark.parametrize("new", [fails, Tool(func_callable=fails)])
+def test_a_tool_that_is_asked_for_and_new_is_registered(tools, new):
+    (_, first), (_, second) = tools.offered(["add", new]), tools.offered(["add", new])
+    assert first is second is tools.registry["fails"]
+
+
+@pytest.mark.parametrize("another", [other, Tool(func_callable=other), Tool(func_callable=add)])
+def test_another_tool_under_a_name_that_is_taken_is_not_offered(tools, another):
+    with pytest.raises(ValueError, match="Tool add is already registered"):
+        tools.offered([another])
+
+
+def test_a_method_is_the_same_tool_each_time():
+    class Counts:
+        def count(self) -> int:
+            return 1
+
+    counts, tools = Counts(), Branch()._action_manager
+    assert tools.offered(counts.count) == tools.offered(counts.count)
+    with pytest.raises(ValueError, match="already registered"):
+        tools.offered(Counts().count)
+
+
+def test_a_tool_is_written_without_what_is_no_data():
+    tool = Tool(func_callable=add, request_options=ActionRequestModel)
+    written = tool.to_dict(mode="json")
+    assert set(written) == {"id", "created_at", "metadata", "tool_schema", "function"}
+    assert "arguments" in written["tool_schema"]["function"]["parameters"]["properties"]
+    with pytest.raises(NotImplementedError):
+        Tool.from_dict(written)
 
 
 @pytest.mark.parametrize(

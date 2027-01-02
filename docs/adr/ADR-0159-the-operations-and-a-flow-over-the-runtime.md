@@ -122,8 +122,8 @@ again without knowing.
 
 ### D5: `Branch.run` gives a conversation as it goes, and with tools the model acts
 
-`run` records each message on the Branch and then gives it. Without `tools` it is one chat: the instruction, then the answer. With `tools=`, names or `True` for
-all the Branch has, the model takes one turn after the other.
+`run` records each message on the Branch and then gives it. Without `tools` it is one chat: the instruction, then the answer. With `tools=`, which
+all operations take alike (ADR-0011 D3), the model takes one turn after the other.
 
 - Each turn is one `AssistantResponse`, which holds what the model said without the calls it wrote. One that holds no text is left out of a later request. Each
   call is a request and then a response, and a step of the run. The calls are native tool calls where the model was made with `native_tools=True`, and reach a

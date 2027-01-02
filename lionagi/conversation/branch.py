@@ -44,7 +44,7 @@ if TYPE_CHECKING:
     from lionagi.protocols.context_providers import ContextProviderRegistry, ProviderReport
     from lionagi.protocols.memory import MemoryStore
     from lionagi.protocols.messages import ActionRequest
-    from lionagi.runtime.actor import Actor, AfterFn, Backend, BeforeFn
+    from lionagi.runtime.actor import Actor, AfterFn, Backend, BeforeFn, Handler
     from lionagi.runtime.bus import Event
     from lionagi.runtime.parts import AnswerPart
     from lionagi.runtime.runstore import RunStore
@@ -160,7 +160,11 @@ class Branch(Element):
         system_sender: SenderRecipient | None = None,
         chat_model: Model | None = None,
         parse_model: Model | None = None,
-        tools: FuncTool | LionTool | list[FuncTool | LionTool] | None = None,
+        tools: FuncTool
+        | LionTool
+        | Handler
+        | Iterable[FuncTool | LionTool | Handler]
+        | None = None,
         system_datetime: bool | str | None = None,
         memory: MemoryStore | None = None,
         store: RunStore | None = None,
@@ -252,16 +256,14 @@ class Branch(Element):
         return self._action_manager.registry
 
     def register_tools(
-        self, tools: FuncTool | LionTool | list[FuncTool | LionTool], update: bool = False
+        self,
+        tools: FuncTool | LionTool | Handler | Iterable[FuncTool | LionTool | Handler],
+        update: bool = False,
     ) -> None:
-        """Adds one tool or a list of them. A name that is taken is refused unless `update` is true."""
-        from lionagi.protocols.action.lion_tool import LionTool
+        """Adds one tool or several. A name that is taken is refused unless `update` is true."""
+        from ._tools import each
 
-        for tool in tools if isinstance(tools, list) else [tools]:
-            if isinstance(tool, type) and issubclass(tool, LionTool):
-                tool = tool()
-            if isinstance(tool, LionTool):
-                tool = tool.to_tool()
+        for tool in each(tools):
             self._action_manager.register_tool(tool, update=update)
 
     @property
@@ -685,7 +687,7 @@ class Branch(Element):
         self,
         instruction: Instruction | JsonValue = "",
         *,
-        tools: str | Iterable[str] | bool | None = None,
+        tools: ToolRef | None = None,
         max_turns: int | None = None,
         time_budget: float | None = None,
         cost_budget: float | None = None,
@@ -703,7 +705,7 @@ class Branch(Element):
     ) -> AsyncGenerator[RoledMessage | AnswerPart, None]:
         """Asks the model, and gives each message once the Branch has it: the instruction, then the answer.
 
-        With `tools`, the names of tools the Branch has or True for all of them, the model may call those. It
+        With `tools`, those to offer or True for all the Branch has, the model may call those. It
         has one turn after the other, and the first that calls nothing is its answer. A turn is given as what
         it says, without the calls it makes, and each call as a request and then a response. A call is made
         once the message after its request is asked for. The run raises when it ends without an answer: after

@@ -11,8 +11,7 @@ __all__ = ("LionTool",)
 
 
 class LionTool(ABC):
-    is_lion_system_tool: bool = True
-    system_tool_name: str
+    """An object that gives a tool. A Branch takes it, or its class, where it takes a tool."""
 
     @abstractmethod
     def to_tool(self) -> Tool:

@@ -37,6 +37,7 @@ if TYPE_CHECKING:
     from lionagi.protocols.flow_requests import SpawnRequest
     from lionagi.protocols.memory import MemoryStore
     from lionagi.runtime.actor import AfterFn, BeforeFn
+    from lionagi.runtime.actor import Handler as ToolHandler
     from lionagi.runtime.bus import Bus, Event, Handler
     from lionagi.runtime.runstore import RunStore
 
@@ -217,7 +218,11 @@ class Session(Element):
         user: SenderRecipient | None = None,
         name: str | None = None,
         messages: Iterable[RoledMessage] | None = None,
-        tools: FuncTool | LionTool | list[FuncTool | LionTool] | None = None,
+        tools: FuncTool
+        | LionTool
+        | ToolHandler
+        | Iterable[FuncTool | LionTool | ToolHandler]
+        | None = None,
         as_default_branch: bool = False,
         **kwargs: Any,
     ) -> Branch:

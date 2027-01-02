@@ -2,12 +2,17 @@
 # SPDX-License-Identifier: Apache-2.0
 
 
-from collections.abc import Callable
-from typing import Any, Literal, Self, TypeAlias
+from collections.abc import Callable, Iterable
+from typing import TYPE_CHECKING, Any, Literal, Self, TypeAlias
 
 from pydantic import BaseModel, Field, PrivateAttr, model_validator
 
 from lionagi.protocols.generic.element import Element
+
+if TYPE_CHECKING:
+    from lionagi.runtime.actor import Handler
+
+    from .lion_tool import LionTool
 
 __all__ = (
     "ActionGovernanceDeniedError",
@@ -51,6 +56,7 @@ class Tool(Element):
     request_options: type | None = Field(
         default=None,
         description="Optional Pydantic model for validating the function's input",
+        exclude=True,
     )
 
     _spec: type[BaseModel] | None = PrivateAttr(default=None)
@@ -116,5 +122,7 @@ FuncTool: TypeAlias = Tool | Callable[..., Any]
 FuncToolRef: TypeAlias = FuncTool | str
 """FuncTool or function name string."""
 
-ToolRef: TypeAlias = FuncToolRef | list[FuncToolRef] | bool
+ToolRef: TypeAlias = (
+    "FuncToolRef | LionTool | Handler | Iterable[FuncToolRef | LionTool | Handler] | bool"
+)
 """One or more tool references, or a bool (True=all, False=none)."""

@@ -23,8 +23,8 @@ assert kinds[-3:] == ["ActionRequest", "ActionResponse", "AssistantResponse"]
 An `ActionResponse` has the tool's name as `message.function` and what it gave as `message.output`. A model's turn that
 only calls a tool is an `AssistantResponse` with no text.
 
-`tools` names the tools to offer, or is `True` for all the Branch has. With none to offer a run is one question and one
-answer, and the limits below are not read.
+`tools` are the tools to offer, by name or as you gave them to the Branch, or `True` for all it has. With none to offer a
+run is one question and one answer, and the limits below are not read.
 
 ## An answer as it is written
 

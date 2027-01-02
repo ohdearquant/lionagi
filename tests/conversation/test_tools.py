@@ -319,16 +319,14 @@ async def test_a_handler_is_a_tool():
         await called(b, "look", text="it")
 
 
-async def test_a_handler_may_be_named_as_the_tools_to_show():
+async def test_a_handler_may_be_among_the_tools_to_offer():
     b, _ = a_branch()
-    shown = b._action_manager.get_tool_schema([Handler(Look, lambda req, ctx: "")])["tools"]
-    assert shown["function"]["name"] == "look" and list(b.tools) == ["look"]
+    handler = Handler(Look, look_nowhere)
+    for _ in range(2):
+        assert b._action_manager.offered([handler]) == [b.tools["look"]]
     with pytest.raises(ValueError, match="already registered"):
-        b.register_tools(Handler(Look, lambda req, ctx: ""))
-    b, _ = a_branch()
-    with pytest.raises(ValueError, match="not registered"):
-        b._action_manager.get_tool_schema([Handler(Look, look_nowhere)], auto_register=False)
-    assert b.tools == {}
+        b._action_manager.offered([Handler(Look, lambda req, ctx: "")])
+    assert await called(b, "look", text="it") == "nothing"
 
 
 async def test_an_answer_another_actor_owes_is_waited_for():
@@ -404,6 +402,7 @@ def unknown(a: "Nowhere"):  # noqa: F821
         (unknown, "Nowhere"),
         ({"server": {"command": "x"}}, "a tool of an MCP server"),
         (5, "a function, a pydantic model, a Tool or a Handler, not 5"),
+        (None, "a Handler, not None"),
     ],
 )
 def test_a_tool_that_could_not_be_called_is_refused_as_it_is_registered(tool, why):
@@ -419,6 +418,43 @@ def other(a: str) -> str:
 
 
 other.__name__ = "add"
+
+
+@pytest.mark.parametrize("operation", ["run", "operate", "ReAct"])
+async def test_an_operation_offers_the_function_it_is_given_or_none(operation):
+    b = Branch(chat_model=echo, tools=[add], store=Kept())
+    more = {"actions": True} if operation == "operate" else {}
+    asked = getattr(b, operation)(instruction="Add.", tools=[other], **more)
+    with pytest.raises(ValueError, match="Tool add is already registered"):
+        [m async for m in asked] if operation == "run" else await asked
+    assert b.tools["add"].func_callable is add and not b.messages
+
+
+class Alike:
+    """A function object that is equal to every other."""
+
+    def __init__(self, name: str) -> None:
+        self.__name__ = name
+
+    def __call__(self, a: str) -> str:
+        return self.__name__
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, Alike)
+
+    __hash__ = None
+
+    def read(self, a: str) -> str:
+        return a
+
+
+async def test_a_tool_that_only_equals_another_is_not_taken_for_it():
+    one, two = Alike("one"), Alike("two")
+    branch, _ = a_branch(one, one.read)
+    offered = branch._action_manager.offered
+    assert [t.function for t in offered([two, one, one.read])] == ["two", "one", "read"]
+    with pytest.raises(ValueError, match="read is already registered"):
+        offered(two.read)
 
 
 async def test_a_tool_put_in_the_place_of_another_is_the_one_called():
