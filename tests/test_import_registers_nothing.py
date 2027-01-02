@@ -18,7 +18,7 @@ def registered():
     return [
         sorted(_utils._ALLOWED_MODULE_PREFIXES),
         PluginRegistry._records,
-        PluginRegistry._revision,
+        PluginRegistry._settings,
         len(PluginRegistry._modules),
     ]
 

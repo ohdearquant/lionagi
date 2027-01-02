@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 import lionagi.plugins.registry as registry
+from lionagi.plugins._user_settings import user_settings_path
 from lionagi.plugins.registry import (
     PluginActivationError,
     PluginRegistry,
@@ -61,6 +62,19 @@ def test_a_tool_that_was_loaded_goes_on_and_a_new_search_sees_what_changed(
     (record,) = PluginRegistry.list_plugins()
     assert record.state is state
     assert record.error
+
+
+def test_what_another_program_writes_holds_though_the_file_looks_the_same(
+    write_plugin, monkeypatch
+):
+    trust(write(write_plugin))
+    path = user_settings_path()
+    path.write_text(path.read_text() + "\n[plugins.p]\nenabled = true \n")
+    stat, before = Path.stat, path.stat()
+    monkeypatch.setattr(Path, "stat", lambda p, **given: before if p == path else stat(p, **given))
+    assert PluginRegistry.tool("greet")() == 1
+    path.write_text(path.read_text().replace("true ", "false"))
+    assert PluginRegistry.tool("greet") is None
 
 
 def test_many_questions_read_the_plugins_once(write_plugin, monkeypatch):

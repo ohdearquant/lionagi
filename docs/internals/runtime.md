@@ -7,8 +7,8 @@ by module path.
 ## lionagi/plugins/registry.py
 
 `PluginRegistry` holds the plugins of the process, each with its state (ADR-0088). `_scan` reads the manifests, the user's
-settings and the hash of each file a tool is in. It is made when something is first asked, and again when
-`user_settings_revision()` is another or after `reset()`. One `stat` of the settings file is what a later question costs.
+settings and the hash of each file a tool is in. It is made when something is first asked, and again
+after `reset()` or when the settings file holds something else. A later question costs one reading of that file, unparsed.
 
 `tool(name)` gives the function. `_module` reads the file once, compares the hash of these bytes with the one that is trusted,
 and compiles the same bytes. Python's own loader would read the file again, and could take a compiled copy in its place: it

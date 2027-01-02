@@ -14,9 +14,10 @@ from types import ModuleType
 from typing import Any, ClassVar
 
 from lionagi.ln.types import Enum
+from lionagi.settings import SettingsError
 from lionagi.version import __version__
 
-from ._user_settings import read_user_settings, user_settings_revision
+from ._user_settings import read_user_settings, user_settings_bytes
 from .discovery import DiscoveredPlugin, discover_plugins
 from .manifest import PluginManifest, parse_tool_target
 from .trust import TrustState, compute_trust_hashes, trust_state
@@ -141,7 +142,7 @@ class PluginRegistry:
     again once the user's settings changed, which say what is trusted and what is off."""
 
     _records: ClassVar[list[PluginRecord] | None] = None
-    _revision: ClassVar[tuple[Any, ...] | None] = None
+    _settings: ClassVar[bytes | None] = None
     _modules: ClassVar[dict[tuple[Path, str | None], ModuleType]] = {}
     # a file may ask for plugins while it runs
     _lock: ClassVar[threading.RLock] = threading.RLock()
@@ -155,9 +156,13 @@ class PluginRegistry:
     @classmethod
     def list_plugins(cls) -> list[PluginRecord]:
         with cls._lock:
-            revision = user_settings_revision()
-            if cls._records is None or cls._revision != revision:
-                cls._records, cls._revision = _scan(), revision
+            try:
+                # what it holds, for its size and its times may be the same after another program wrote it
+                settings = user_settings_bytes(check=False)
+            except SettingsError:  # an error where there is a plugin, which the search knows
+                settings = None
+            if cls._records is None or settings is None or cls._settings != settings:
+                cls._records, cls._settings = _scan(), settings
             return list(cls._records)
 
     @classmethod

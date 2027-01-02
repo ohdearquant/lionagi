@@ -66,8 +66,8 @@ write to its directory with everything the program may do.
 - **A file is a module by itself.** It can import what is installed, and no other file of its plugin.
 - **A file that fails** is a `PluginActivationError` that names the plugin, the manifest and the error. It is run again when the tool is asked for again, as Python does with an
   import.
-- **Settings that cannot be read** end the operation that asks for a plugin's tool with a `SettingsError`, since nobody knows then what is trusted. Where there is no plugin they
-  are not read.
+- **Settings that cannot be read** end the operation that asks for a plugin's tool with a `SettingsError`, since nobody knows then what is trusted. Where there is no plugin it is
+  no error.
 
 - **Violated when**: importing lionagi or listing the plugins runs code of one, a tool of a plugin is given to a model after the settings turned the plugin off, or the time of a
   call grows with the number of plugins.
