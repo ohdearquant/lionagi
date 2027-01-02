@@ -12,6 +12,7 @@ from typing import Any, ClassVar
 
 from pydantic import BaseModel, ConfigDict, PrivateAttr, SecretStr
 
+from lionagi._errors import ConfigurationError
 from lionagi._paths import LIONAGI_HOME
 
 logger = logging.getLogger(__name__)
@@ -39,7 +40,13 @@ def _not_read(path: Path, line: int) -> None:
 
 def _bindings(path: Path) -> Iterable[tuple[str, str | None]]:
     """Each name of a dotenv file with its text, None for a name without `=`. A line that is no binding is skipped."""
-    text = path.read_text(encoding="utf-8")
+    text, line = "", None
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError as e:
+        line = e.object.count(b"\n", 0, e.start) + 1
+    if line:  # raised here, for the other error holds all of the file, and with it the secrets
+        raise ConfigurationError(f"{path}, line {line} is not UTF-8. Save the file as UTF-8")
     at = 0
     while (at := _BLANK.match(text, at).end()) < len(text):
         start, name, value = at, None, None

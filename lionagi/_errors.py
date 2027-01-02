@@ -17,10 +17,13 @@ __all__ = (
 )
 
 
+def _read_back(kind: type[LionError], args: tuple[Any, ...]) -> LionError:
+    return kind.__new__(kind, *args)
+
+
 class LionError(Exception):
     default_message: ClassVar[str] = "LionAGI error"
     default_status_code: ClassVar[int] = 500
-    __slots__ = ("message", "details", "status_code")
 
     def __init__(
         self,
@@ -36,6 +39,11 @@ class LionError(Exception):
         self.message = message or self.default_message
         self.details = details or {}
         self.status_code = status_code or type(self).default_status_code
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        """A copy and what is read back from a pickle hold the same. `__init__` is not run again, for that of a subclass
+        may take other arguments."""
+        return _read_back, (type(self), self.args), self.__dict__
 
     def to_dict(self, *, include_cause: bool = False) -> dict[str, Any]:
         data = {
@@ -58,7 +66,6 @@ class NotFoundError(LionError):
 
     default_message = "Item not found"
     default_status_code = 404
-    __slots__ = ()
 
 
 class OperationError(LionError, ValueError):
@@ -75,7 +82,6 @@ class RequestRefusedError(ExecutionError):
 
     default_message = "A hook refused the request"
     default_status_code = 403
-    __slots__ = ()
 
 
 class ConfigurationError(LionError, ValueError):
@@ -83,7 +89,6 @@ class ConfigurationError(LionError, ValueError):
 
     default_message = "Invalid configuration"
     default_status_code = 500
-    __slots__ = ()
 
 
 class EmptyOutgoingContentError(LionError, ValueError):
@@ -92,7 +97,6 @@ class EmptyOutgoingContentError(LionError, ValueError):
 
     default_message = "Assembled outgoing message content is empty"
     default_status_code = 500
-    __slots__ = ()
 
 
 class InputTokenCapError(ExecutionError):
@@ -101,4 +105,3 @@ class InputTokenCapError(ExecutionError):
 
     default_message = "Request input exceeds max_input_tokens"
     default_status_code = 400
-    __slots__ = ()

@@ -6,6 +6,7 @@
 import pytest
 from pydantic import SecretStr, ValidationError
 
+from lionagi._errors import ConfigurationError
 from lionagi._paths import LIONAGI_HOME
 from lionagi.config import AppSettings, settings
 
@@ -112,6 +113,21 @@ def test_a_line_that_is_not_read_is_named_once_without_its_text(tmp_path, caplog
     assert made.GROQ_API_KEY is None and made.dotenv_value("K") == "v"
     assert [record.args for record in caplog.records] == [(file, 3), (file, 6), (file, 7)]
     assert "made" not in caplog.text.replace(str(file), "")
+
+
+def test_a_byte_order_mark_is_no_part_of_the_first_name(tmp_path):
+    (tmp_path / ".env").write_text(f"{MODEL}=mine\n", encoding="utf-8-sig")
+    assert AppSettings().LIONAGI_CHAT_MODEL == "mine"
+
+
+@pytest.mark.parametrize(("encoding", "line"), [("utf-16", 1), ("latin-1", 2)])
+def test_a_file_that_is_not_utf_8_is_named_without_its_text(tmp_path, encoding, line):
+    (tmp_path / ".env").write_text("GROQ_API_KEY=made.up\nK=\u00e9\n", encoding=encoding)
+    with pytest.raises(ConfigurationError) as caught:
+        AppSettings()
+    assert f"{tmp_path / '.env'}, line {line} is not UTF-8" in str(caught.value)
+    # the error of the codec holds the bytes of the file
+    assert caught.value.__context__ is None
 
 
 def test_a_name_without_a_value_leaves_the_default(tmp_path):

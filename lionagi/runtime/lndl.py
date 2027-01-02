@@ -1214,6 +1214,9 @@ class UnknownCommand(LNDLError):  # noqa: N818 -- the name the runtime's exports
         super().__init__(message)
         self.names = names
 
+    def __reduce__(self) -> tuple[Any, ...]:
+        return type(self), (str(self), self.names), self.__dict__
+
 
 @dataclass(frozen=True)
 class Command:

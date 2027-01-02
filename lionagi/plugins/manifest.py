@@ -142,6 +142,9 @@ class ManifestError(ValueError):
         self.message = message
         super().__init__(f"{self.path}: {message}")
 
+    def __reduce__(self) -> tuple[Any, ...]:
+        return type(self), (self.path, self.message), self.__dict__
+
 
 def _reject_unknown_x_prefixed(data: Any, *, where: str) -> Any:
     """Drop top-level ``x-``-prefixed keys (reserved for vendor/user annotation)."""
