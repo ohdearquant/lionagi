@@ -6,10 +6,11 @@ not a shell: a command reads and writes whatever this process's user may, and re
 when the host does. Confinement is the host's job (a container, a virtual machine, a user of its
 own), so an application turns `bash` on by name only on a host that provides it.
 
-The shell is handed a short list of this process's environment and no credential, but that does
-not hide one from it: a process of the same user can read this process's environment
-(`/proc/<pid>/environ` on Linux, the process arguments on macOS). A credential the shell must not
-reach is kept out of this process too, by the host that confines it.
+The shell is handed a short list of this process's environment and no credential, or the environment
+the application gives it as `env`. Leaving a credential out does not hide it: a process of the same
+user can read this process's environment (`/proc/<pid>/environ` on Linux, the process arguments on
+macOS). A credential the shell must not reach is kept out of this process too, by the host that
+confines it.
 
 The line runs in a process group of its own. When it ends, when its deadline passes, or when the
 call is cancelled, the whole group is killed, so nothing it started in the background outlives the
@@ -26,6 +27,7 @@ from __future__ import annotations
 import asyncio
 import os
 import time
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -91,10 +93,12 @@ async def _keep(stream: asyncio.StreamReader, kept: _Kept) -> None:
         kept.add(data)
 
 
-async def _run(command: str, cwd: Path, timeout: float) -> dict[str, Any]:
+async def _run(
+    command: str, cwd: Path, env: dict[str, str] | None, timeout: float
+) -> dict[str, Any]:
     started = time.monotonic()
     shell = await _child.start(
-        "bash", "-o", "pipefail", "-c", command, cwd=cwd, env=_child.environment()
+        "bash", "-o", "pipefail", "-c", command, cwd=cwd, env=_child.environment(env)
     )
     out, err = _Kept(), _Kept()
     reading = [
@@ -133,14 +137,17 @@ async def _run(command: str, cwd: Path, timeout: float) -> dict[str, Any]:
     }
 
 
-def bash_handler(root: str | os.PathLike[str]) -> Handler:
+def bash_handler(root: str | os.PathLike[str], *, env: Mapping[str, str] | None = None) -> Handler:
     """A `bash` handler that runs each line from the directory `root`. It writes (effect "write").
-    The line is not confined to `root`; see this module's description."""
+    The line is not confined to `root`; see this module's description. `env` is the line's whole
+    environment; without it the line has this process's `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`,
+    `TMPDIR`, `TZ` and locale."""
     cwd = Path(root).resolve()
     if not cwd.is_dir():
         raise NotADirectoryError(f"{root} is not a directory")
+    given = None if env is None else dict(env)
 
     async def bash(req: Bash, ctx: Context) -> dict[str, Any]:
-        return await _run(req.command, cwd, req.timeout)
+        return await _run(req.command, cwd, given, req.timeout)
 
     return Handler(Bash, bash, effect="write")

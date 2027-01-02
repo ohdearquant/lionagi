@@ -1,7 +1,8 @@
 """The coding tools over a tree (lionagi ADR-0157 D13): a file whole or by line
-number, a directory's names, a search, and an edit that lands only where its text occurs once.
+number, a directory's names, a search, an edit that lands where its text occurs once or, when
+asked to, everywhere it occurs, and a file written whole.
 
-They work through a `Tree`. `LocalTree` is a directory on this machine, so an edit is a write there;
+They work through a `Tree`. `LocalTree` is a directory on this machine, so an edit or a write changes it;
 a tree held somewhere else implements the same four calls. Nothing is registered by importing this
 module: `builtin` registers the ones an application names.
 
@@ -17,9 +18,9 @@ import contextlib
 import difflib
 import os
 import re
+import secrets
 import shutil
 import stat
-import tempfile
 from pathlib import Path
 from typing import Protocol
 
@@ -39,6 +40,7 @@ __all__ = (
     "ReadLines",
     "Search",
     "Tree",
+    "Write",
     "numbered",
     "reend",
     "replace_once",
@@ -90,17 +92,27 @@ class Search(BaseModel):
 class Edit(BaseModel):
     """Replace `old` with `new` in a file. `old` must occur exactly once, verbatim, so the edit lands
     where it was read; an `old` that occurs twice (overlapping counts) or not at all, or a `new` equal
-    to it, is refused and the file untouched."""
+    to it, is refused and the file untouched. With `replace_all` every `old` is replaced."""
 
     path: str = Field(description=_PATH)
     old: str = Field(min_length=1, description="the exact text to replace, as read_lines showed it")
     new: str = Field(
         description="what replaces it, its lines ended by \\n or \\r\\n; empty deletes"
     )
+    replace_all: bool = Field(default=False, description="replace every `old`, not one alone")
+
+
+class Write(BaseModel):
+    """Write a file whole: a new one, with the directories it needs, or in place of one that is there,
+    whose text is then gone. To change a part of a file use edit."""
+
+    path: str = Field(description=_PATH)
+    text: str = Field(description="all the file will hold, written as given")
 
 
 class Tree(Protocol):
-    """Where the code is. `search` returns `file:line:text` lines, empty for no match, and raises on
+    """Where the code is. `write` replaces a file, or makes one that is not there, with its
+    directories. `search` returns `file:line:text` lines, empty for no match, and raises on
     a bad pattern; `list_dir` returns names, sorted, with `/` after a directory."""
 
     async def read(self, path: str) -> str: ...
@@ -129,7 +141,8 @@ class LocalTree:
 
     A file is read and written as UTF-8 with its own line endings, so an edit changes its span and
     nothing else. A write goes to a temporary file beside the target, which then replaces it, so a
-    write that fails (text that cannot be encoded, a full disk, a kill) leaves the file as it was.
+    write that fails (text that cannot be encoded, a full disk, a kill) leaves the file as it was. A
+    file that was there keeps its mode, and a new one has the mode this process gives its files.
     Only a regular file is read: a FIFO, a socket or a device is refused before anything waits on it.
     A hard link inside the tree to a file outside it is read as the tree's own file, and an edit
     replaces it in the tree without touching the file's other name.
@@ -156,7 +169,7 @@ class LocalTree:
     async def write(self, path: str, text: str) -> None:
         target = self.inside(path)
         with _named(path):
-            await asyncio.to_thread(_write, target, text)
+            await asyncio.to_thread(_write, target, path, text)
 
     async def list_dir(self, path: str) -> list[str]:
         target = self.inside(path)
@@ -292,20 +305,27 @@ def _read(target: Path, path: str) -> str:
     return data.decode("utf-8")  # newline untranslated, as the file has it
 
 
-def _write(target: Path, text: str) -> None:
+def _write(target: Path, path: str, text: str) -> None:
     # text that cannot be encoded fails here, before any file is touched
     data = text.encode("utf-8")
     try:
-        mode = stat.S_IMODE(target.stat().st_mode)
+        found = target.stat().st_mode
     except FileNotFoundError:
-        mode = 0o644
-    fd, temp = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
+        found = None
+        target.parent.mkdir(parents=True, exist_ok=True)
+    if found is not None and not stat.S_ISREG(found):
+        raise ValueError(f"{path} is not a regular file; the tools write files")
+    mode = 0o666 if found is None else stat.S_IMODE(found)
+    temp = target.with_name(f".{target.name}.{secrets.token_hex(4)}.tmp")
+    # opened with the mode it will have, less the umask, so its text is never open to more readers
+    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode & 0o666)
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(data)
             f.flush()
             os.fsync(f.fileno())
-        os.chmod(temp, mode)
+        if found is not None:
+            os.chmod(temp, mode)
         os.replace(temp, target)
     except BaseException:
         with contextlib.suppress(FileNotFoundError):
@@ -389,7 +409,8 @@ def replace_once(text: str, old: str, new: str) -> str:
         at = text.find(old, at + 1)
     if len(starts) != 1:
         raise ValueError(
-            f"`old` occurs {len(starts)} times; it must occur exactly once (widen it with a line around)"
+            f"`old` occurs {len(starts)} times; it must occur exactly once (widen it with a line around"
+            ", or set replace_all to replace each)"
         )
     return text[: starts[0]] + new + text[starts[0] + len(old) :]
 
@@ -417,6 +438,25 @@ def _edited(before: str, old: str, new: str) -> str:
     return "".join([*head, middle, *tail])
 
 
+def _edited_everywhere(before: str, old: str, new: str) -> tuple[str, int]:
+    """`before` with each `old` replaced, from the first on, and how many there were. `old` is matched as
+    `read_lines` shows the file. A new line ends as the text it is part of did, or as the line it is in."""
+
+    def put(found: re.Match[str]) -> str:
+        end = before.find("\n", found.start())
+        if end < 0:  # on the last line, which has no ending: as the line above it
+            end = before.rfind("\n")
+        return new.replace("\n", "\r\n") if end > 0 and before[end - 1] == "\r" else new
+
+    pattern = re.escape(old).replace("\\\n", "\r?\n")
+    if old.endswith("\r"):  # a CR that is text, not half of a line's ending
+        pattern += "(?!\n)"
+    after, count = re.subn(pattern, put, before)
+    if not count:
+        raise ValueError("`old` occurs 0 times")
+    return after, count
+
+
 def _shown(text: str, what: str) -> str:
     """`text` when it fits in `SHOWN` characters, else refused naming `what` to use instead."""
     if len(text) > SHOWN:
@@ -429,8 +469,9 @@ def _as_tree(tree: Tree | str | os.PathLike[str]) -> Tree:
 
 
 def _handlers(code: Tree) -> dict[str, Handler]:
-    """Each tool over `code`, by name. `edit` writes and every other one only reads. An edit reads
-    the file, replaces its text and writes it back, so two edits made here run one after the other."""
+    """Each tool over `code`, by name. `edit` and `write` write and every other one only reads. An edit
+    reads the file, replaces its text and writes it back, so what is written here is written one call
+    after the other."""
     edits = asyncio.Lock()
 
     async def read(req: Read, ctx: Context) -> str:
@@ -440,6 +481,10 @@ def _handlers(code: Tree) -> dict[str, Handler]:
         return await code.list_dir(req.path)
 
     async def read_lines(req: ReadLines, ctx: Context) -> str:
+        if req.end is not None and req.end < req.start:
+            raise ValueError(
+                f"the span ends at line {req.end}, before its start at line {req.start}"
+            )
         text = await code.read(req.path)
         body, start, end, total = await asyncio.to_thread(numbered, text, req.start, req.end)
         if total == 0:  # numbered's (1, 0, 0) names no line; say what the file is instead
@@ -473,9 +518,20 @@ def _handlers(code: Tree) -> dict[str, Handler]:
             raise ValueError("`old` and `new` are the same text; the edit would change nothing")
         async with edits:
             before = await code.read(req.path)
-            after = await asyncio.to_thread(_edited, before, req.old, new)
+            where = ""
+            if req.replace_all:
+                after, count = await asyncio.to_thread(_edited_everywhere, before, req.old, new)
+                where = f" in {count} place{'s' * (count > 1)}"
+            else:
+                after = await asyncio.to_thread(_edited, before, req.old, new)
             await code.write(req.path, after)
-        return f"edited {req.path}: {before.count(chr(10))} -> {after.count(chr(10))} lines"
+        lines = f"{before.count(chr(10))} -> {after.count(chr(10))} lines"
+        return f"edited {req.path}{where}: {lines}"
+
+    async def write(req: Write, ctx: Context) -> str:
+        async with edits:
+            await code.write(req.path, req.text)
+        return f"wrote {req.path}: {len(_physical(req.text))} lines"
 
     made = (
         Handler(Read, read, effect="read"),
@@ -483,5 +539,6 @@ def _handlers(code: Tree) -> dict[str, Handler]:
         Handler(ReadLines, read_lines, effect="read"),
         Handler(Search, search, effect="read"),
         Handler(Edit, edit, effect="write"),
+        Handler(Write, write, effect="write"),
     )
     return {h.name: h for h in made}

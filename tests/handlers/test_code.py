@@ -65,13 +65,14 @@ def results(store, tree, *turns: str) -> dict:
     return {e.alias: e.content for e in run.record if e.kind is Kind.RESULT}
 
 
-def test_every_tool_is_named_for_its_spec_and_only_edit_writes(tmp_path, store):
+def test_every_tool_is_named_for_its_spec_and_only_edit_and_write_write(tmp_path, store):
     actor = Actor("c", store=store)
     assert builtin(actor, tmp_path, enable=CODE) == frozenset(CODE)
     assert {name: actor.handlers[name].effect for name in CODE} == {
         "read_lines": "read",
         "search": "read",
         "edit": "write",
+        "write": "write",
         "read": "read",
         "list_dir": "read",
     }
@@ -525,6 +526,37 @@ def test_a_write_that_fails_leaves_the_file_as_it_was(tmp_path, store, monkeypat
     assert stat.S_IMODE(f.stat().st_mode) == 0o640  # the file keeps its mode
 
 
+@pytest.mark.parametrize(
+    ("before", "old", "new", "after", "places"),
+    [
+        (b"a b a\na\n", "a", "c", b"c b c\nc\n", "3 places"),
+        (b"a\n", "a", "", b"\n", "1 place"),
+        (b"}\n}\n}\n", "}\n}", "x", b"x\n}\n", "1 place"),  # from the first on
+        (b"a.b\r\nacb\r\na.b", "a.b", "x\ny", b"x\r\ny\r\nacb\r\nx\r\ny", "2 places"),
+        (b"a\r\nb\r\na\nb\n", "a\nb\n", "c\n", b"c\r\nc\n", "2 places"),  # each as it was
+        (b"a\r\nb\r\n", "\n", " ", b"a b ", "2 places"),  # no CR is left behind
+        (b"a\\1\n", "a", "\\1", b"\\1\\1\n", "1 place"),  # text, not a pattern
+    ],
+)
+def test_an_edit_with_replace_all_replaces_every_occurrence(
+    tmp_path, before, old, new, after, places
+):
+    (tmp_path / "a.txt").write_bytes(before)
+    edit = c._handlers(LocalTree(tmp_path))["edit"].fn
+    said = asyncio.run(edit(Edit(path="a.txt", old=old, new=new, replace_all=True), None))
+    assert (tmp_path / "a.txt").read_bytes() == after
+    assert said.startswith(f"edited a.txt in {places}: ")
+
+
+@pytest.mark.parametrize(("before", "old"), [(b"a\n", "b"), (b"a\r\n", "a\r")])
+def test_replace_all_of_a_text_that_is_not_there_is_refused(tmp_path, before, old):
+    (tmp_path / "a.txt").write_bytes(before)
+    edit = c._handlers(LocalTree(tmp_path))["edit"].fn
+    with pytest.raises(ValueError, match="occurs 0 times"):
+        asyncio.run(edit(Edit(path="a.txt", old=old, new="x", replace_all=True), None))
+    assert (tmp_path / "a.txt").read_bytes() == before
+
+
 def test_an_edit_that_changes_nothing_is_refused(tmp_path, store):
     (tmp_path / "a.py").write_text("x = 1\n")
     r = results(
@@ -546,6 +578,96 @@ def test_read_lines_past_the_end_says_there_is_no_such_line(tmp_path, store):
     (tmp_path / "six.py").write_text("".join(f"{n}\n" for n in range(6)))
     r = results(store, tmp_path, '<lact r>read_lines(path="six.py", start=99)</lact>', "done")
     assert r["r"].ok and r["r"].value == "six.py has 6 lines; there is no line 99"
+
+
+@pytest.mark.parametrize("lines", [0, 2, 6])
+def test_read_lines_whose_end_is_before_its_start_is_an_error(tmp_path, store, lines):
+    (tmp_path / "six.py").write_text("x\n" * lines)
+    r = results(store, tmp_path, '<lact r>read_lines(path="six.py", start=5, end=3)</lact>', "done")
+    assert r["r"].ok is False and "ends at line 3, before its start at line 5" in r["r"].error
+
+
+def test_write_makes_a_file_and_its_directories_and_replaces_one_that_is_there(tmp_path, store):
+    r = results(
+        store,
+        tmp_path,
+        '<lact w>write(path="new/pkg/m.py", text="x = 1\\r\\ny = 2")</lact>',
+        '<lact l>read_lines(path="new/pkg/m.py")</lact>',
+        "done",
+    )
+    made = tmp_path / "new" / "pkg" / "m.py"
+    assert r["w"].value == "wrote new/pkg/m.py: 2 lines"
+    assert r["l"].value == "new/pkg/m.py lines 1-2 of 2\n1: x = 1\n2: y = 2"
+    assert made.read_bytes() == b"x = 1\r\ny = 2"  # as given, its line endings too
+    made.chmod(0o750)
+    r = results(store, tmp_path, '<lact w>write(path="new/pkg/m.py", text="")</lact>', "done")
+    assert r["w"].value == "wrote new/pkg/m.py: 0 lines" and made.read_bytes() == b""
+    assert stat.S_IMODE(made.stat().st_mode) == 0o750
+    assert [p.name for p in made.parent.iterdir()] == ["m.py"]  # no temporary file is left
+
+
+@pytest.mark.parametrize(
+    ("path", "said"),
+    [
+        ("../x.txt", "outside the tree"),
+        ("out/x.txt", "outside the tree"),
+        (".", "not a regular file"),
+        ("pkg", "not a regular file"),
+        ("pipe", "not a regular file"),
+        ("notes.txt/x.txt", "Not a directory"),
+    ],
+)
+def test_write_refuses_what_is_no_file_of_the_tree_and_makes_nothing(tmp_path, store, path, said):
+    root, outside = tmp_path / "root", tmp_path / "outside"
+    root.mkdir()
+    outside.mkdir()
+    sample(root)
+    os.mkfifo(root / "pipe")
+    (root / "out").symlink_to(outside)
+    before = sorted(tmp_path.rglob("*"))
+    r = results(store, root, f'<lact w>write(path="{path}", text="x")</lact>', "done")
+    assert r["w"].ok is False and said in r["w"].error and str(tmp_path) not in r["w"].error
+    assert sorted(tmp_path.rglob("*")) == before
+
+
+def test_text_that_cannot_be_written_makes_no_directory(tmp_path):
+    with pytest.raises(UnicodeEncodeError):
+        asyncio.run(LocalTree(tmp_path).write("new/a.txt", "\ud800"))
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_new_file_has_the_mode_the_umask_leaves(tmp_path):
+    old = os.umask(0o077)
+    try:
+        asyncio.run(LocalTree(tmp_path).write("a.txt", "x"))
+    finally:
+        os.umask(old)
+    assert stat.S_IMODE((tmp_path / "a.txt").stat().st_mode) == 0o600
+
+
+def test_a_write_and_an_edit_of_one_file_run_one_after_the_other():
+    class Slow:
+        text = "a\n"
+
+        async def read(self, path: str) -> str:
+            text = self.text
+            await asyncio.sleep(0.01)
+            return text
+
+        async def write(self, path: str, text: str) -> None:
+            self.text = text
+
+    tree = Slow()
+    tools = c._handlers(tree)
+
+    async def both():
+        await asyncio.gather(
+            tools["edit"].fn(Edit(path="f", old="a", new="b"), None),
+            tools["write"].fn(c.Write(path="f", text="whole\n"), None),
+        )
+
+    asyncio.run(both())
+    assert tree.text == "whole\n"  # not the edit of what was read before it
 
 
 def test_a_fifo_in_the_tree_is_refused_without_waiting_on_it(tmp_path, store):
