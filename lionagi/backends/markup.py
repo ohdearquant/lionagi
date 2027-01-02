@@ -53,6 +53,11 @@ _DSML_INVOKE = re.compile(
     rf"(?:(</｜DSML｜\s*invoke\s*>)|(?={_INVOKE_OPEN})|(?=</｜DSML｜\s*\w*calls\b)|\Z)",
     re.DOTALL,
 )
+# what a call without its closing tag may hold: whole parameters and text, up to the first tag or OUT{} of LNDL
+_DSML_HELD = re.compile(
+    rf"(?:{_PARAM_OPEN}{_HEAD}*+>{_VALUE}{_PARAM_CLOSE}|(?!<l(?:act|var)\s|\bOUT\s*\{{).)*+",
+    re.DOTALL,
+)
 _DSML_NAME = re.compile(r"""\s+name\s*=\s*(["']?)([^"']+?)\1\s*""")
 
 
@@ -77,10 +82,16 @@ def _finite(text: str) -> float:
     return value
 
 
+def _end(call: re.Match) -> int:
+    """Where a native call ends. One without its closing tag takes nothing of LNDL that was written after it."""
+    return call.end() if call.group(4) else _DSML_HELD.match(call.string, *call.span(3)).end()
+
+
 def _dsml_call(m: re.Match, seen: dict[str, int]) -> str:
     """A whole native tool call, `invoke name="run"` with `parameter` children, as one <lact>. One whose tags are not closed, or
     with text that is no parameter, is refused: some of its arguments may be in what was not read."""
-    head, begun, body, closed = m.groups()
+    head, begun, _, closed = m.groups()
+    body = m.group(3) if closed else m.string[m.start(3) : _end(m)]
     named = _DSML_NAME.fullmatch(head)
     name = named.group(2) if named else head.strip()
     whole = begun and closed and not _DSML_PARAM.sub("", body).strip()
@@ -133,8 +144,8 @@ def normalize(text: str) -> str:
     for what, _, (start, end) in _constructs(text):
         if what == "problem" or start < i:
             continue
-        while call and call.end() <= start:
-            call = _DSML_INVOKE.search(text, call.end())
+        while call and _end(call) <= start:
+            call = _DSML_INVOKE.search(text, _end(call))
         if call and call.start() < start:
             continue
         if call and call.start() < end:
@@ -155,7 +166,7 @@ def _normalize_gap(text: str, seen: dict[str, int]) -> str:
 
     def aside(m: re.Match) -> str:
         whole.append(_dsml_call(m, seen))
-        return f"\0{len(whole) - 1}\0"
+        return f"\0{len(whole) - 1}\0{m.string[_end(m) : m.end()]}"
 
     text = _DSML_TAG.sub(r"<\1 \2>", _DSML_INVOKE.sub(aside, text))
     text = _DSML_NOISE.sub("", _UNCLOSED.sub(_close_tag, text))

@@ -466,6 +466,37 @@ def test_a_call_in_deepseeks_markup_that_is_not_closed_takes_no_later_call_with_
     assert not p.problems
 
 
+@pytest.mark.parametrize("cut", ["", "\n" + Q], ids=["no-argument", "after-an-argument"])
+@pytest.mark.parametrize(
+    ("after", "calls", "out"),
+    [
+        ("<lact b>echo(x=1)</lact>", [("echo", {"x": 1})], None),
+        ("<lact b>echo(x=1)", [("echo", {"x": 1})], None),
+        (
+            "<lact b>echo(x=1)</lact>\nOUT{answer: [b]}",
+            [("echo", {"x": 1})],
+            {"answer": ["b"]},
+        ),
+        ('OUT{answer: "done"}', [], {"answer": "done"}),
+    ],
+    ids=["a-tag", "an-open-tag", "a-tag-and-the-output", "the-output"],
+)
+def test_a_call_in_deepseeks_markup_that_is_not_closed_ends_before_lndl(cut, after, calls, out):
+    p = parse(normalize(f'<｜DSML｜invoke name="search">{cut}\n{after}'))
+    assert [(la.name, la.args) for la in p.lacts] == [
+        ("unread_arguments", {"name": "search", "arguments": cut.strip()}),
+        *calls,
+    ]
+    assert (p.out and p.out.fields) == out
+    assert not p.problems
+
+
+def test_lndl_in_a_closed_call_of_deepseeks_markup_is_that_calls_text():
+    body = "<lact b>echo(x=1)</lact>"
+    (la,) = parse(normalize(_invoke('name="search"', body))).lacts
+    assert (la.name, la.args) == ("unread_arguments", {"name": "search", "arguments": body})
+
+
 def test_a_call_in_deepseeks_markup_without_the_end_of_an_argument_is_refused():
     body = '<｜DSML｜parameter name="q" string="true">cats\n' + _parameter(
         3, 'name="n" string="false"'
