@@ -992,7 +992,7 @@ def _parse_constructs(text: str, repairs: list[str]) -> Program:
         elif not _CALLISH.match(body.strip()):
             # a shell line, a script, a paragraph of prose, written in <lact>: it is a value, not a request,
             # kept under the alias rather than lost to a wasted turn, so a later turn can point at the
-            # alias it used (ADR-0151/A1)
+            # alias it used (ADR-0151/C3)
             lvars.append(Lvar(alias=alias, value=body.strip(), spec=spec, field=fld))
             problems.append(
                 f"<lact {alias}> held a value, not a call, so it was kept as <lvar {alias}>; to act on "
