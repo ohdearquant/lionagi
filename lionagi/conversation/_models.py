@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any, TypeAlias
 
@@ -15,6 +16,9 @@ if TYPE_CHECKING:
 __all__ = ("Models", "named")
 
 
+_MAKING = threading.Lock()  # clones may run on different threads, and each asks for the one model
+
+
 class _Later:
     """A model given as data, or the one the settings name where `data` is None. It is made when it is first asked
     for, once for a Branch and the clones of it, so that they share its `concurrency_limit`."""
@@ -25,16 +29,17 @@ class _Later:
         self.data, self._model = data, None
 
     def made(self, role: str) -> iModel:
-        if self._model is None:
-            from .model import iModel
+        from .model import iModel
 
-            if self.data is not None and set(self.data) == {"backend"}:
-                raise ValueError(
-                    f"this Branch was saved with {self.data['backend']} as its {role} model, a backend, which is "
-                    f"not saved with it: give it as {role}_model"
-                )
-            self._model = iModel() if self.data is None else iModel.from_dict(self.data)
-        return self._model
+        with _MAKING:
+            if self._model is None:
+                if self.data is not None and set(self.data) == {"backend"}:
+                    raise ValueError(
+                        f"this Branch was saved with {self.data['backend']} as its {role} model, a backend, "
+                        f"which is not saved with it: give it as {role}_model"
+                    )
+                self._model = iModel() if self.data is None else iModel.from_dict(self.data)
+            return self._model
 
 
 class Models:
@@ -68,7 +73,7 @@ class Models:
 
     def copy(self) -> Models:
         """The models of a clone, which are the same ones."""
-        made = Models()
+        made = Models.__new__(Models)
         made._held = self._held.copy()
         return made
 

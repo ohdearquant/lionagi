@@ -1,7 +1,9 @@
 """`iModel`, the way to name a model (ADR-0158 D6)."""
 
 import json
+import time
 import traceback
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import pytest
@@ -438,6 +440,22 @@ async def test_the_operations_of_a_flow_stay_in_the_limit_of_their_model(monkeyp
     ]
     told = await Session(default_branch=branch).flow(builder.get_graph())
     assert [told["operation_results"][uid] for uid in asked] == ["ok"] * 5 and most == limit
+
+
+def test_clones_on_several_threads_ask_first_and_get_one_model(monkeypatch):
+    read = iModel.from_dict
+
+    def slowly(data):
+        time.sleep(0.02)
+        return read(data)
+
+    monkeypatch.setattr(iModel, "from_dict", slowly)
+    saved = Branch(chat_model=iModel(model="openai/m", concurrency_limit=1)).to_dict()
+    branch = Branch.from_dict(saved)
+    clones = [branch.clone() for _ in range(4)]
+    with ThreadPoolExecutor(4) as threads:
+        made = list(threads.map(lambda clone: clone.chat_model, clones))
+    assert {id(model) for model in made} == {id(branch.chat_model)}
 
 
 def test_what_a_run_read_of_the_agents_program_is_kept(tmp_path):
