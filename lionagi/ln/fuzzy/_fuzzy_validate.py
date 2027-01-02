@@ -24,7 +24,11 @@ def fuzzy_validate_mapping(
     strict: bool = False,
     suppress_conversion_errors: bool = False,
 ) -> dict[str, Any]:
-    """Convert any dict-like input, then fuzzy-match its keys against keys; returns corrected dict."""
+    """Convert any dict-like input, then fuzzy-match its keys against keys; returns corrected dict.
+
+    One that cannot be converted is a ``ValueError``, or has no keys with ``suppress_conversion_errors``.
+    An empty text has none either way.
+    """
     if d is None:
         raise TypeError("Input cannot be None")
 
@@ -34,9 +38,9 @@ def fuzzy_validate_mapping(
                 json_result = extract_json(d, fuzzy_parse=True, return_one_if_single=True)
                 dict_input = json_result[0] if isinstance(json_result, list) else json_result
             except Exception:
-                dict_input = to_dict(d, str_type="json", fuzzy_parse=True, suppress=True)
+                dict_input = to_dict(d, str_type="json", fuzzy_parse=True)
         else:
-            dict_input = to_dict(d, fuzzy_parse=True, suppress=True)
+            dict_input = to_dict(d, fuzzy_parse=True)
 
         if not isinstance(dict_input, dict):
             raise ValueError(type(dict_input))

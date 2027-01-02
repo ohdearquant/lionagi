@@ -1407,7 +1407,7 @@ def test_a_core_profile_runs_nothing_from_a_fenced_program():
 
 def test_a_turn_without_a_block_is_idle_and_under_a_conversation_is_the_reply():
     run = _run(_actor("idle", []), "thinking out loud", "still thinking")
-    assert "your last turn contained no LNDL" in _notices(run)
+    assert "your last turn held no program, so nothing was executed" in _notices(run)
     replies: list = []
 
     async def wait(run):

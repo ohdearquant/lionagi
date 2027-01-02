@@ -160,6 +160,7 @@ def deep():
 
 
 @pytest.mark.parametrize("make, kept", [(NoText, "<NoText>"), (deep, None)])
+@pytest.mark.usefixtures("no_collection")
 async def test_a_result_the_run_cannot_hold_is_still_the_tools_result(make, kept):
     made = make()
 

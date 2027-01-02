@@ -14,6 +14,9 @@ from ._fuzzy_json import fuzzy_json
 # Matched by name, so that pydantic is not imported for it
 _UNDEFINED = {"Undefined", "UndefinedType", "PydanticUndefined", "PydanticUndefinedType"}
 
+# The methods that give an object's fields, in the order they are asked
+_METHODS = ("to_dict", "dict", "to_json", "json", "model_dump")
+
 
 def _is_enum(obj: Any) -> bool:
     return isinstance(obj, type) and issubclass(obj, _Enum)
@@ -59,7 +62,7 @@ def _object_to_mapping_like(
     if prioritize_model_dump and hasattr(obj, "model_dump"):
         return obj.model_dump(**kwargs)
 
-    for name in ("to_dict", "dict", "to_json", "json", "model_dump"):
+    for name in _METHODS:
         if hasattr(obj, name):
             res = getattr(obj, name)(**kwargs)
             return json_loads(res) if isinstance(res, str) else res

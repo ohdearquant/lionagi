@@ -187,7 +187,7 @@ def validate_mcp_tool_admission(
     registered_as = registered_as or tool_name
     # the first `__` after `mcp__` ends the server's name, so a name here is that of one tool of one server
     _, _, read_as = registered_as.removeprefix("mcp__").partition("__")
-    alone = tool_name in (registered_as, read_as)
+    alone = tool_name.replace(".", "_") in (registered_as, read_as)
     if alone and registered_as in frozenset(allowed):
         return
     if (why := _why_not(tool_name, input_schema, description)) is not None:

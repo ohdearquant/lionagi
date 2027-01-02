@@ -107,7 +107,7 @@ again without knowing.
 
 **The tools of MCP servers** come from `load_mcp_tools`, which starts the servers a file declares and returns a list for `tools=` or `register_tools`.
 
-- A tool is named `mcp__<server>__<tool>` and has the server's own JSON schema. What it returns is its text, or its structured content when there is no text.
+- A tool is named `mcp__<server>__<tool>` (ADR-0112) and has the server's own JSON schema. What it returns is its text, or its structured content when there is no text.
 - Without `mcp_security` nothing is started or reached. Every server the call names is checked before any is started. When one fails, or one tool of it is
   refused (D11), none is left running.
 - A server has the program's environment without the credentials of other services, what `pass_env` names, and `env`. A name that looks like a credential is

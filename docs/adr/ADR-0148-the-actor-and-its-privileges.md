@@ -71,13 +71,13 @@ The system message is the prose of the role with that of the conversation, how t
 request names any. The prose is the program's own and can say anything. The rest is made from the profile's Specs and the request. Under `plain` the message is the prose alone. A
 command the model was not told of is refused all the same when it is asked for. Under `plain` a reply is not read for commands, so there is none to refuse.
 
-Some notices of a later turn are not made from the profile. A model that keeps writing no command is shown `list_dir` as an example, and the notices about entries that are folded
-or out of view name `context.show`, whether the profile has them or not.
+The notices of a later turn hold to this too. A model that keeps writing no command is shown a call of one of the profile's commands, in the profile's language, and the notices
+about entries that are folded or out of view name `context.show` to a model that has it.
 
 This holds for commands that the runtime runs. A backend with tools of its own could act beside it, and [ADR-0157](ADR-0157-backends-and-integrations-on-the-runtime.md) has
 what is done about that.
 
-- **Violated when**: the message names a command outside the profile, or leaves one of the profile out.
+- **Violated when**: the message or an example in a notice names a command outside the profile, or the message leaves one of the profile out.
 - **Tests**: `tests/runtime/test_lndl_guidance.py`, `tests/runtime/test_actor.py`.
 
 ## Alternatives considered
@@ -99,3 +99,9 @@ This comes from the maintainer's request of 2027-01-01 to remove the constraints
   second is no longer so, since the runtime uses `lionagi.ln`. S2: all that a model may say can be read from its prompt. A2: a model seldom asks for a command it was not told of.
   A3: privileges are few and named by a person. Nothing in the code rests on these three, and none was measured.
 - **The lines about notes have left**, because the runtime keeps none (ADR-0147 D3).
+
+## Amendment 2 (2027-01-02): a notice names only what the model has
+
+C5 had two exceptions, which the record of 2027-01-01 wrote down as they were in the code. Run on that code, both failed the model. Under the language `program` a model that had
+written nothing twice was told to write `<lact a1>list_dir(path=".")</lact>`, a tag that this language does not have and a command that its actor did not have. A model without
+`context.show` was told to reopen an entry with it, and the call would have been refused. The exceptions have left.

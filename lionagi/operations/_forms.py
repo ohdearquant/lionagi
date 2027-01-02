@@ -347,6 +347,11 @@ def _read_fields(
         params = matching(handle_unmatched="force")
     if not params:
         return reply
+    if not isinstance(reply, dict | None):
+        kind = type(reply).__name__
+        raise SchemaRejectedError(
+            f"the JSON holds {kind} where an object with the fields is wanted"
+        )
     by_words = params.similarity_algo is _same_words and params.fuzzy_match
     a_class = is_pydantic_model_class(response_format)
     if by_words and isinstance(reply, dict):

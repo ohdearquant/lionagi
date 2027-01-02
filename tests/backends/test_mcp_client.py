@@ -31,6 +31,7 @@ from lionagi.backends.mcp_client import (
     handlers,
     qualified_name,
     register,
+    registered_name,
 )
 from lionagi.runtime import Actor, Kind, Profile, RunRequest
 from lionagi.runtime.spec import render_guidance
@@ -295,13 +296,23 @@ def test_names_that_would_collide_or_run_long_refuse_the_whole_server(tmp_path):
 
 
 def test_server_and_tool_names_are_checked_where_they_are_given():
-    assert qualified_name("fs", "read-file") == "mcp__fs__read_file"
+    for tool, on_a_branch, on_an_actor in (
+        ("read-file", "mcp__fs__read-file", "mcp__fs__read_file"),
+        ("admin.tools.list", "mcp__fs__admin_tools_list", "mcp__fs__admin_tools_list"),
+    ):
+        assert registered_name("fs", tool) == on_a_branch
+        assert qualified_name("fs", tool) == on_an_actor
     for server in ("my__fs", "1fs", "fs-x", "", "fs.x"):
         with pytest.raises(MCPError, match="load the server under another name"):
             MCPClient(server, sys.executable)
-    for tool in ("read file", "", "a.b", "é"):
-        with pytest.raises(MCPError, match="a tool name is letters"):
-            qualified_name("fs", tool)
+    assert registered_name("my__fs-x", "a") == "mcp__my__fs-x__a"  # a Branch takes more of them
+    for server in ("", "fs.x", "my fs"):
+        with pytest.raises(MCPError, match="load the server under another name"):
+            registered_name(server, "a")
+    for tool in ("read file", "", "a/b", "é"):
+        for name in (registered_name, qualified_name):
+            with pytest.raises(MCPError, match="a tool name is letters"):
+                name("fs", tool)
     assert len(qualified_name("fs", "t" * 55)) == 64  # the longest taken
     with pytest.raises(MCPError, match="65 characters, over 64"):
         qualified_name("fs", "t" * 56)

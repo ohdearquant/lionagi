@@ -77,7 +77,8 @@ async def communicate(
         if skip_validation or request_fields is None:
             return said
         how = matching(**{"handle_unmatched": "force", **settings}).to_dict()
-        found = fuzzy_validate_mapping(said, request_fields, **{"fill_value": Undefined, **how})
+        how = {"fill_value": Undefined, **how, "suppress_conversion_errors": True}
+        found = fuzzy_validate_mapping(said, request_fields, **how)
         return {key: value for key, value in found.items() if value != Undefined}
 
     if parser is None:  # a parse model of the Branch's own reads the answers of any model
