@@ -6,7 +6,6 @@ reached and with what environment, and which of their tools are taken."""
 from __future__ import annotations
 
 import json
-import logging
 import os
 import re
 from collections.abc import Iterable, Mapping
@@ -17,8 +16,6 @@ from typing import Any
 from urllib.parse import urlparse
 
 from lionagi.ln import _env
-
-logger = logging.getLogger(__name__)
 
 __all__ = (
     "MCPSecurityConfig",
@@ -210,19 +207,40 @@ def _pass_env_names(names: object) -> frozenset[str]:
     return frozenset(names)
 
 
-def _filter_env(env: dict[str, str], config: MCPSecurityConfig) -> dict[str, str]:
-    """Remove env vars matching deny-listed substrings (case-insensitive)."""
-    if not config.filter_sensitive_env:
-        return env
+def _server_env(passed: Iterable[str], config: MCPSecurityConfig) -> dict[str, str]:
+    """The program's environment without credentials, and the variables the server's `pass_env` names."""
+    patterns = config.env_denylist_patterns if config.filter_sensitive_env else ()
+    named = {name: os.environ[name] for name in passed if name in os.environ}
+    return _env._scrub_env(os.environ, patterns) | named
 
-    if any(not isinstance(name, str) for name in env):
-        raise ValueError("MCP server env names must be strings for uppercase matching")
-    filtered = _env._scrub_env(env, patterns=config.env_denylist_patterns)
-    if logger.isEnabledFor(logging.DEBUG):
-        for name in env:
-            if name not in filtered:
-                logger.debug("Filtered sensitive env var: %s", name)
-    return filtered
+
+_VARIABLE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
+_FILLED = ("command", "args", "env", "url", "headers")
+
+
+def _filled(server: str, config: Mapping[str, Any]) -> dict[str, Any]:
+    """*config* with `${VAR}` and `${VAR:-default}` filled from the environment, where Claude Code, whose file it
+    is, fills them: https://code.claude.com/docs/en/mcp."""
+
+    def one(found: re.Match[str]) -> str:
+        value = os.environ.get(found[1], found[2])
+        if value is None:
+            raise ValueError(
+                f"MCP server {server!r}: its configuration takes {found[1]} from the environment, which has "
+                f"none. Set it, or write ${{{found[1]}:-}} with a default after the dash"
+            )
+        return value
+
+    def fill(value: Any) -> Any:
+        if isinstance(value, str):
+            return _VARIABLE.sub(one, value)
+        if isinstance(value, list):
+            return [fill(each) for each in value]
+        if isinstance(value, dict):
+            return {name: fill(each) for name, each in value.items()}
+        return value
+
+    return {name: fill(value) if name in _FILLED else value for name, value in config.items()}
 
 
 def _validate_command(command: str, config: MCPSecurityConfig) -> None:
@@ -255,19 +273,21 @@ def _validate_command(command: str, config: MCPSecurityConfig) -> None:
         )
 
 
-def _validate_url(url: str, config: MCPSecurityConfig) -> None:
-    """Fail-closed: deny unless allow_urls=True and scheme is https/wss."""
+def _validate_url(url: str, config: MCPSecurityConfig, shown: str | None = None) -> None:
+    """Fail-closed: deny unless allow_urls=True and scheme is https/wss. An error has *shown*, the address
+    before a credential was filled in."""
+    shown = url if shown is None else shown
     if not config.allow_urls:
         raise PermissionError(
             f"MCP URL transport is disabled (allow_urls=False). "
             f"Set MCPSecurityConfig(allow_urls=True) to permit URL-based MCP servers. "
-            f"Blocked URL: '{url}'"
+            f"Blocked URL: '{shown}'"
         )
 
     parsed = urlparse(url)
     if parsed.scheme not in ("https", "wss"):
         raise ValueError(
-            f"MCP URL transport requires https or wss scheme. Got '{parsed.scheme}' in URL: '{url}'"
+            f"MCP URL transport requires https or wss scheme. Got '{parsed.scheme}' in URL: '{shown}'"
         )
 
     if config.url_allowlist is not None:
@@ -295,7 +315,11 @@ def read_mcp_config(path: str | Path, server_names: list[str] | None = None) -> 
     if not isinstance(data, dict):
         raise ValueError("MCP config must be a JSON object")
 
-    servers = data.get("mcpServers", {})
+    if "mcpServers" not in data:
+        raise ValueError(
+            f"MCP config file {config_path} has no 'mcpServers'. It has: {', '.join(data)}"
+        )
+    servers = data["mcpServers"]
     if not isinstance(servers, dict):
         raise ValueError("mcpServers must be a dictionary")
 

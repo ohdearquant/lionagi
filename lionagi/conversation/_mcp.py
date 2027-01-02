@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 from collections.abc import Callable, Iterable, Mapping
 from functools import partial
 from typing import Any, Self
@@ -18,11 +17,11 @@ from lionagi.backends.mcp_client import (
     handlers,
     registered_name,
 )
-from lionagi.ln._env import _mcp_server_env
 from lionagi.protocols.action.mcp_config import (
     MCPSecurityConfig,
-    _filter_env,
+    _filled,
     _pass_env_names,
+    _server_env,
     _validate_command,
     _validate_url,
     read_mcp_config,
@@ -68,13 +67,12 @@ async def load_mcp_tools(
     `register_tools`.
 
     `server_names` picks servers of the file, which is `.mcp.json` in the working directory when
-    `config_path` is not given. `request_options_map` gives, by server and then by the server's own name for
-    a tool, the pydantic model that tool's arguments are validated with. Without `mcp_security` no server is started or reached; `MCPSecurityConfig.trusted()` allows all
-    of them.
+    `config_path` is not given. `${VAR}` and `${VAR:-default}` in it are filled from the environment.
+    `request_options_map` gives, by server and then by the server's own name for a tool, the pydantic model
+    that tool's arguments are validated with. Without `mcp_security` no server is started or reached;
+    `MCPSecurityConfig.trusted()` allows all of them.
 
     Every server is loaded, or none is left running and the first failure is raised."""
-    if not config_path and server_names is None:
-        raise ValueError("Either provide server_names or config_path to discover servers")
     declared = read_mcp_config(config_path or ".mcp.json", server_names)
     names = list(declared if server_names is None else server_names)
     if len(set(names)) < len(names):
@@ -178,9 +176,10 @@ def _connection(name: str, config: Any, security: MCPSecurityConfig) -> Callable
     """How to connect to the server `config` describes, once `security` allows it."""
     if not isinstance(config, dict):
         raise ValueError("Config must be a dictionary")
+    written, config = config, _filled(name, config)
     timeout = _seconds(name, config.get("timeout"))
     if "url" in config:
-        _validate_url(config["url"], security)
+        _validate_url(config["url"], security, shown=written["url"])
         from lionagi.backends.mcp_http import MCPHTTPClient
 
         headers = config.get("headers")
@@ -193,9 +192,8 @@ def _connection(name: str, config: Any, security: MCPSecurityConfig) -> Callable
         raise ValueError("Config 'args' must be a list")
     if cwd is not None and not isinstance(cwd, str):
         raise ValueError("Config 'cwd' must be a string")
-    granted = _pass_env_names(config.get("pass_env", []))
-    env = _mcp_server_env(os.environ, granted=granted)
-    env = _filter_env({**env, **config.get("env", {})}, security)
+    passed = _pass_env_names(config.get("pass_env", []))
+    env = {**_server_env(passed, security), **config.get("env", {})}
     return partial(MCPClient, "server", config["command"], args, env=env, cwd=cwd, timeout=timeout)
 
 

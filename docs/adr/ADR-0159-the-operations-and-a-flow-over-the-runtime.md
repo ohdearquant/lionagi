@@ -110,13 +110,18 @@ again without knowing.
 - A tool is named `mcp__<server>__<tool>` (ADR-0112) and has the server's own JSON schema. What it returns is its text, or its structured content when there is no text.
 - Without `mcp_security` nothing is started or reached. Every server the call names is checked before any is started. When one fails, or one tool of it is
   refused (D11), none is left running.
-- A server has the program's environment without the credentials of other services, what `pass_env` names, and `env`. A name that looks like a credential is
-  left out wherever it came from, unless `filter_sensitive_env` is false. An address must be https and speak streamable HTTP.
+- A server inherits the program's environment without the variables whose names look like a credential. What `pass_env` names and `env` sets is given to it
+  whatever its name is. `filter_sensitive_env=False` lets it inherit those that `env_denylist_patterns` has in it, and never the tokens of well-known services.
+- `${VAR}` and `${VAR:-default}` in `command`, `args`, `env`, `url` and `headers` are filled from the program's environment, since the file is
+  [Claude Code's](https://code.claude.com/docs/en/mcp) and it fills them there. A variable that is not set and has no default is an error that names it: Claude
+  Code leaves the text as it is and shows a warning in a list this library does not have. An error about an address shows it as it was written.
+- An address must be https and speak streamable HTTP.
 - A server runs until the list is closed, or the event loop it was started in ends. One that ended by itself is started again by the next call. The call that
   was under way fails and is not sent again, because it may have run.
 - A server's configuration given as a tool is refused, since there is no place beside it to say what is allowed.
 
-- **Violated when**: a tool runs for a name its model was not offered, a call goes past the actor, or a server is started that `mcp_security` does not allow.
+- **Violated when**: a tool runs for a name its model was not offered, a call goes past the actor, a server is started that `mcp_security` does not allow, or
+  something a server's configuration says is left out without a word.
 - **Tests**: `tests/conversation/test_tools.py`, `tests/conversation/test_run.py`, `tests/conversation/test_rounds.py`,
   `tests/conversation/test_run_over_the_runtime.py`, `tests/conversation/test_shipped_tools.py`, `tests/conversation/test_mcp.py`.
 
@@ -288,6 +293,8 @@ the servers used there, both refuse 111 and take 20, and 25 are refused by this 
 - **Count the calls of a command-line agent at the turn's tool server, in place of refusing `max_turns`.** Neither program says there which calls came in one
   response of its model.
 - **Take a tool with a shell's name when its schema is closed.** Naming the tool says the same in one word.
+- **Read a model provider's key as empty in `url` and `headers`**, as Claude Code does with its own. Who writes `${OPENAI_API_KEY}` there wants it sent, and a file
+  by somebody else can already have a command take it. `url_allowlist` says where anything may go.
 - **Refuse a tool of a server by its name only.** A server calls its tool what it likes.
 - **A callback on `Branch` for the parts of an answer.** `run` already is the operation that gives items as they come.
 - **A part as a message of a new role, or with the whole text so far in each.** A message is recorded and a part is not, and a reader of a long answer would
@@ -308,3 +315,12 @@ choice.
   13 in D7; 14 in D5; 15 in D3 and D5; 16 in D4 and D6; 17 in D11; 18 in D3; 19 in D12. 5 and 8 were rows of D8. 11 and 12 said that `lionagi.models`, the
   capability grant and the adapters leave. They have left, and the guide names them. Their text, and that of the first record, is in the [history of this
   file](https://github.com/ohdearquant/lionagi/commits/main/docs/adr/ADR-0159-the-operations-and-a-flow-over-the-runtime.md).
+
+## Amendment 21 (2027-01-02): a server gets what its configuration says
+
+This too comes from the maintainer's request of 2027-01-01 to remove the constraints this project had set for itself, and from the published format of `.mcp.json`.
+
+- **A name that looks like a credential was left out wherever it came from** (D4), `env` and `pass_env` included, and only a debug log said so. A server with
+  `"env": {"BRAVE_API_KEY": ...}` started without its key, also under `MCPSecurityConfig.trusted()`, while `GITHUB_TOKEN` went through. The rule held nothing
+  back: who wrote the file had named the variable, and a command that may be started can read more than its environment. What is inherited is filtered as before.
+- **`${VAR}` was sent as it stood** (D4). A server answered that the credential was wrong, and nothing said why.

@@ -1,12 +1,13 @@
 """What an MCP server may be started with: nothing that the configuration does not allow."""
 
 import dataclasses
+import os
 
 import pytest
 
 from lionagi.protocols.action.mcp_config import (
     MCPSecurityConfig,
-    _filter_env,
+    _server_env,
     _validate_command,
     _validate_url,
 )
@@ -41,14 +42,17 @@ def test_nothing_is_allowed_that_is_not_said():
     ],
     ids=["default", "own-patterns", "off"],
 )
-def test_which_variables_a_server_is_given(config, left):
+def test_which_variables_a_server_inherits(monkeypatch, config, left):
     env = dict.fromkeys(
         ["PATH", "CUSTOM_NAME", "OPENAI_API_KEY", "openai_api_key", "AWS_SECRET_ACCESS_KEY"]
         + ["DATABASE_URL"],
         "value",
     )
     left = {*env} if left is ... else left or {*env} - {"CUSTOM_NAME"}
-    assert _filter_env(env, config) == dict.fromkeys(left, "value")
+    monkeypatch.setattr(os, "environ", {**env, "gh_token": "value"})  # which no pattern has
+    assert _server_env((), config) == dict.fromkeys(left, "value")
+    named = ["OPENAI_API_KEY", "gh_token", "NOT_SET"]
+    assert _server_env(named, config).keys() == {*left, *named[:2]}
 
 
 @pytest.mark.parametrize(

@@ -141,16 +141,18 @@ async def test_a_tool_is_described_as_its_server_describes_it(declare):
         assert await named["mcp__fake-one__shape"](n=1) == "doubled"
 
 
-async def test_a_server_gets_the_environment_1_x_gives_it(declare, monkeypatch):
-    for name in ("GH_TOKEN", "HF_TOKEN", "SOME_API_KEY", "ORDINARY"):
+async def test_a_server_gets_what_its_configuration_gives_and_inherits_no_credential(
+    declare, monkeypatch
+):
+    for name in ("GH_TOKEN", "OTHER_API_KEY", "HF_TOKEN", "SOME_API_KEY", "ORDINARY"):
         monkeypatch.setenv(name, "made up")
     passed = ["HF_TOKEN", "SOME_API_KEY"]
     path = declare(fake={"pass_env": passed, "env": {"OWN": "1", "OWN_PASSWORD": "2"}})
     async with await load_mcp_tools(path, mcp_security=TRUSTED) as tools:
         (env,) = [t for t in tools if t.function == "mcp__fake__env"]
         has = set(json.loads(await env.func_callable()))
-    assert {"HF_TOKEN", "ORDINARY", "OWN"} <= has
-    assert not {"GH_TOKEN", "SOME_API_KEY", "OWN_PASSWORD"} & has
+    assert {"HF_TOKEN", "SOME_API_KEY", "ORDINARY", "OWN", "OWN_PASSWORD"} <= has
+    assert not {"GH_TOKEN", "OTHER_API_KEY"} & has
 
 
 async def test_a_server_that_ended_is_started_again_by_the_next_call(declare, tmp_path):
@@ -380,8 +382,8 @@ async def test_which_servers_are_loaded(declare, monkeypatch, tmp_path):
     assert await load_mcp_tools(path, []) == []
     with pytest.raises(ValueError, match="not declared in the selected config: \\['three'\\]"):
         await load_mcp_tools(path, ["one", "three"], mcp_security=TRUSTED)
-    with pytest.raises(ValueError, match="Either provide server_names or config_path"):
-        await load_mcp_tools()
+    async with await load_mcp_tools(mcp_security=TRUSTED) as tools:
+        assert {t.function.split("__")[1] for t in tools} == {"one", "two"}
     with pytest.raises(ValueError, match="named twice"):
         await load_mcp_tools(path, ["one", "one"], mcp_security=TRUSTED)
 
@@ -417,6 +419,46 @@ def test_a_server_run_as_a_command_is_given_what_the_file_says():
     client = _mcp._connection("near", config, TRUSTED)()
     assert (client.command, client.args, client.cwd) == ("serve", ("a",), "/srv")
     assert client.timeout == 5.0
+
+
+def test_variables_in_a_configuration_are_filled_from_the_environment(monkeypatch):
+    monkeypatch.setenv("TOOL_KEY", "a.made.up.key")
+    monkeypatch.setenv("EMPTY", "")
+    monkeypatch.delenv("NOT_SET", raising=False)
+    config = {
+        "command": "${NOT_SET:-serve}",
+        "args": ["--at=${NOT_SET:-/srv}/${EMPTY:-x}", "$TOOL_KEY", "${not a name}"],
+        "env": {"OWN_API_KEY": "${TOOL_KEY}", "NONE": "${NOT_SET:-}"},
+    }
+    client = _mcp._connection("near", config, TRUSTED)()
+    assert (client.command, client.args) == ("serve", ("--at=/srv/", "$TOOL_KEY", "${not a name}"))
+    assert (client.env["OWN_API_KEY"], client.env["NONE"]) == ("a.made.up.key", "")
+    far = {"url": "https://${NOT_SET:-mcp.example}/mcp", "headers": {"X-Key": "Bearer ${TOOL_KEY}"}}
+    client = _mcp._connection("far", far, TRUSTED)()
+    assert str(client._url) == "https://mcp.example/mcp"
+    assert client._headers == {"X-Key": "Bearer a.made.up.key"}
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {"command": "serve", "env": {"KEY": "${NOT_SET}"}},
+        {"url": "https://mcp.example", "headers": {"X-Key": "${NOT_SET}"}},
+    ],
+)
+def test_a_variable_that_is_not_set_is_named(monkeypatch, config):
+    monkeypatch.delenv("NOT_SET", raising=False)
+    with pytest.raises(ValueError, match=r"'fake'.* takes NOT_SET from .*\$\{NOT_SET:-\}"):
+        _mcp._connection("fake", config, TRUSTED)
+
+
+def test_an_address_that_is_refused_is_shown_as_it_was_written(monkeypatch):
+    monkeypatch.setenv("TOOL_KEY", "a.made.up.key")
+    config = {"url": "http://mcp.example/${TOOL_KEY}"}
+    for security in (TRUSTED, MCPSecurityConfig()):
+        with pytest.raises((ValueError, PermissionError), match=r"\$\{TOOL_KEY\}") as refused:
+            _mcp._connection("fake", config, security)
+        assert "made.up" not in str(refused.value)
 
 
 @pytest.mark.parametrize("timeout", [0, -1, True, "5"])
