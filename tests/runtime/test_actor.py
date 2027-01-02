@@ -248,7 +248,7 @@ def _echo_actor(name: str) -> Actor:
 
 
 def test_a_program_the_reader_refuses_is_a_retry_that_runs_nothing_like_an_unreadable_call(store):
-    # two fenced blocks: a program profile's reader refuses the message whole (ADR-0149/C1, fourth row)
+    # two fenced blocks: a program profile's reader refuses the message whole (ADR-0149/C1)
     ran: list[str] = []
     actor = Actor("t3p", store=store)
 
@@ -2649,7 +2649,7 @@ class Halt(BaseException):
 
 
 def test_a_defect_in_a_command_out_did_not_name_is_raised_before_the_run_returns():
-    # ADR-0149/S5: a task out by a door the loop does not watch is seen through by the reap, never dropped
+    # ADR-0149/C4: a task out by a door the loop does not watch is seen through by the reap, never dropped
     actor = _echo_actor("t-defect-unnamed")
     runs = []
     actor.bus.subscribe("run.started", lambda ev: runs.append(actor.runs[ev.payload["run"]]))

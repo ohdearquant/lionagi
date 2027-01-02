@@ -546,6 +546,9 @@ class Run:
         ] = {}  # alias -> the output field it was declared for, for the whole run
         self.pending: dict[str, asyncio.Task] = {}
         self.tasks: set[asyncio.Task] = set()  # every command task no settle saw through
+        self.calls: set[asyncio.Future] = (
+            set()
+        )  # one for each `Actor.call` at work, done when it is
         # the time limits of the walks and settles waiting now, which a grant of time by `run.more` moves
         self.timeouts: set[asyncio.Timeout] = set()
         self.entered: set[str] = set()  # pending aliases whose handler has been called
@@ -1023,7 +1026,13 @@ class Actor:
         if task is None:
             raise RuntimeError("Actor.call runs inside a task")
         run.pending[chosen] = task  # the name is held while it runs: a twin takes the next one
-        await self._perform(run, la, self.subset(run.profile), admitted, handler)
+        ended = asyncio.get_running_loop().create_future()
+        run.calls.add(ended)
+        try:
+            await self._perform(run, la, self.subset(run.profile), admitted, handler)
+        finally:
+            run.calls.discard(ended)
+            ended.set_result(None)
         entry = run.record.get(chosen)
         if entry is None or not isinstance(entry.content, Result):
             return Result(
@@ -3050,12 +3059,16 @@ def _unasked(run: Run) -> None:
 
 async def _reap(run: Run) -> None:
     """At the run's end, whatever is still pending is cancelled and waited for, so its cancelled
-    RESULT is on the record when `run` returns and no command task outlives it (ADR-0149/C1); every
+    RESULT is on the record when `run` returns and no command task outlives it (ADR-0149/C4); every
     task no settle saw through is seen through here, so a defect in one `OUT{}` did not name is raised
-    before the run returns (ADR-0149/S5)."""
+    before the run returns (ADR-0149/C4)."""
     for task in run.pending.values():
         task.cancel()
     await _settle(run, list(run.tasks), by_deadline=False)
+    if (
+        run.calls
+    ):  # each in a task of its caller, which goes on after the call and is not waited for
+        await asyncio.wait(run.calls)
 
 
 async def _reaped(run: Run) -> asyncio.CancelledError | None:
