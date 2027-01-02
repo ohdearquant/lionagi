@@ -1887,7 +1887,7 @@ def test_a_handler_running_at_the_deadline_is_cancelled_with_the_one_waiting_on_
             scripted("<lact a1>nap(seconds=2)</lact><lact a2>echo(text=*a1)</lact>"),
         )
     )
-    # the nap outlives the budget: cancelled at the deadline beside the turn's wait (ADR-0150/S3), and
+    # the nap outlives the budget: cancelled at the deadline beside the turn's wait (ADR-0150/C2), and
     # the echo waiting on it with it; the cost check before a start is what refuses (the cost test below)
     assert run.resolve("a1") == Result(
         "nap", False, error="cancelled before it finished", reason="cancelled"

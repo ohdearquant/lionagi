@@ -174,7 +174,7 @@ class Reply(str):
 
 
 def reported_cost(cost: object) -> float:
-    """A cost a backend reported, as the caps read it (ADR-0150/S7): the float of an int or float,
+    """A cost a backend reported, as the caps read it (ADR-0150/C5): the float of an int or float,
     exactly those types, finite and zero or more. Anything else is NaN, never room: a negative figure
     would hand back what was spent, a subclass's comparison could say anything, a bool or a `Decimal`
     is not the figure owed, and an int past a float's range has no figure to sum."""
@@ -1411,7 +1411,7 @@ class Actor:
                             return Output(fields=fields)
                         if isinstance(verdict, str):
                             return verdict
-                        # an answer it does not know, `False` among them, refuses (ADR-0150/S8)
+                        # an answer it does not know, `False` among them, refuses (ADR-0150/C4)
                         return (
                             f"{_hook_name(accept)} returned {type(verdict).__name__}, "
                             "neither None, True nor a text"
@@ -3025,7 +3025,7 @@ def _defect(tasks: list[asyncio.Task]) -> BaseException | None:
 
 
 def _left(run: Run) -> float | None:
-    """What the time budget leaves: the deadline beside a settle (ADR-0150/S3); None without one."""
+    """What the time budget leaves: the deadline beside a settle (ADR-0150/C2); None without one."""
     if run.bounds["time_budget"] is None:
         return None
     return max(0.0, run.bounds["time_budget"] - run.elapsed)
