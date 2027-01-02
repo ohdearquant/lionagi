@@ -109,10 +109,26 @@ def test_a_name_with_a_dot_is_turned_off_in_quotes(write_plugin):
     assert _states() == [("a.b", PluginState.DISABLED)]
 
 
+def test_settings_that_change_during_a_search_and_back_are_not_held_for_what_they_were(
+    write_plugin, monkeypatch
+):
+    trust(write(write_plugin))
+    path, discover = user_settings_path(), registry.discover_plugins
+    trusted = path.read_text()
+    path.write_text(off := f"[plugins.p]\nenabled = false\n{trusted}")
+    monkeypatch.setattr(
+        registry, "discover_plugins", lambda: path.write_text(trusted) and discover()
+    )
+    PluginRegistry.list_plugins()
+    path.write_text(off)
+    assert _states() == [("p", PluginState.DISABLED)]
+    assert PluginRegistry.tool("greet") is None
+
+
 def test_many_questions_read_the_plugins_once(write_plugin, monkeypatch):
     trust(write(write_plugin))
     scans, scan = [], registry._scan
-    monkeypatch.setattr(registry, "_scan", lambda: scans.append(1) or scan())
+    monkeypatch.setattr(registry, "_scan", lambda read: scans.append(1) or scan(read))
     for _ in range(3):
         assert PluginRegistry.tool("greet")() == 1
         assert PluginRegistry.tool("ghost") is None

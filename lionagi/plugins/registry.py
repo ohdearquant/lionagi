@@ -125,10 +125,11 @@ def _record(found: DiscoveredPlugin, trusted: dict[str, Any], off: set[str]) -> 
     )
 
 
-def _scan() -> list[PluginRecord]:
+def _scan(read: bytes | None) -> list[PluginRecord]:
+    """The plugins by the settings that were read: they hold for these and for no later ones."""
     found = discover_plugins()
     # where there is no plugin the settings say nothing, and a file that cannot be read is no error
-    settings = read_user_settings() if any(d.manifest for d in found) else {}
+    settings = read_user_settings(read) if any(d.manifest for d in found) else {}
     trusted, off = settings.get("trusted_plugins"), _turned_off(settings)
     records = [_record(d, trusted if isinstance(trusted, dict) else {}, off) for d in found]
     # One name is trusted with one content, so two that are on are copies. The user's own is used: what the file of a
@@ -185,7 +186,7 @@ class PluginRegistry:
             except SettingsError:  # an error where there is a plugin, which the search knows
                 settings = None
             if cls._records is None or settings is None or cls._settings != settings:
-                cls._records, cls._settings = _scan(), settings
+                cls._records, cls._settings = _scan(settings), settings
             return list(cls._records)
 
     @classmethod

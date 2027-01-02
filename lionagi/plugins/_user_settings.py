@@ -91,8 +91,9 @@ def user_settings_bytes(*, check: bool = True) -> bytes:
         raise SettingsError(f"cannot read the settings file {path}: {exc}") from exc
 
 
-def read_user_settings() -> dict[str, Any]:
-    return _load(user_settings_path(), user_settings_bytes())
+def read_user_settings(read: bytes | None = None) -> dict[str, Any]:
+    """What the file says, or what *read* of it said, which ``user_settings_bytes`` gave."""
+    return _load(user_settings_path(), user_settings_bytes() if read is None else read)
 
 
 @contextlib.contextmanager
