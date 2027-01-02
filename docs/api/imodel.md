@@ -118,9 +118,9 @@ A header the request has already is refused: `Content-Type`, `Host`, `anthropic-
 one is `Authorization`, or `x-api-key` for Anthropic and `x-goog-api-key` for Gemini. Give a key as `api_key=`. A server that
 wants something else in that header is named with `openai_compatible=True` and no key.
 
-A value of eight characters or more is taken out of every error and of what is recorded of a call. An answer is left as the
-model wrote it. `to_dict` writes the names and no value, so a saved model is made again with
-`iModel.from_dict(data, headers={...})`, and is refused without them. Command-line agents take no headers.
+A value of eight characters or more is taken out of every error and of what is recorded of a call, where it stands whole. An
+answer is left as the model wrote it. `to_dict` writes the names and no value, so a saved model is made again with
+`iModel.from_dict(data, headers={...})`, and is refused without `headers=`. Command-line agents take no headers.
 
 ## A function as the model
 

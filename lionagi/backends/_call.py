@@ -21,7 +21,7 @@ from lionagi.runtime.actor import Message, Reply
 from lionagi.runtime.parts import AnswerPart, Parts
 from lionagi.runtime.spec import Spec, spec_name
 
-from ._headers import WRITTEN, checked
+from ._headers import WRITTEN, checked, through, without
 from ._transport import (
     _KEY,
     _KEY_FORM,
@@ -30,15 +30,14 @@ from ._transport import (
     _deadline,
     _endpoint,
     _extra,
+    _hidden,
     _input_estimate,
     _over_ceiling,
     _passed,
     _past,
     _retries,
     _wait,
-    _whole_forms,
     _why,
-    _without,
 )
 from .credentials import CredentialError, CredentialProvider, Key, ask, named
 from .markup import (
@@ -305,6 +304,8 @@ class HTTPBackend:
                     )
             key, account = await self._asked()
             payload = json.dumps(body).encode()
+            # what is taken out of all that is told of an answer, and not out of the answer
+            hidden = _hidden(self._given(), key)
         except CancelledError:
             # cancelled while the provider was asked: nothing was sent, and the envelope says so
             self._bill_failure([], _why(limit, self.deadline), 0, t0)
@@ -333,7 +334,7 @@ class HTTPBackend:
             headers = got
 
         def paid(got: dict) -> None:
-            spent.append(self._spend(got))
+            spent.append(through(self._spend(got), hidden))
 
         def failed(error: str, attempts: int, message: Any = None) -> None:
             self._bill_failure(spent, error, attempts, t0, headers, account, message)
@@ -372,7 +373,7 @@ class HTTPBackend:
                         if isinstance(data["error"], dict)
                         else {"message": data["error"]}
                     )
-                    error = _without(_told_of(err), _whole_forms(self._given()))
+                    error = without(_told_of(err), hidden)
                     if attempt < self.retries and _transient(f"HTTP {err.get('code')}"):
                         await asyncio.sleep(2.0 * 2**attempt)
                         continue
@@ -381,7 +382,7 @@ class HTTPBackend:
                     raise self._error(error, status=int(code) if code.isdecimal() else None)
                 said = self._said(data)
                 if said.fault:
-                    said = replace(said, fault=_without(said.fault, _whole_forms(self._given())))
+                    said = replace(said, fault=without(said.fault, hidden))
                 if said.fault and not said.again:
                     failed(said.fault, attempt + 1, said.message)
                     raise self._error(said.fault, declined=said.declined)
@@ -415,13 +416,13 @@ class HTTPBackend:
                     continue
                 came = "no whole" if text.strip() else "empty"
                 why = said.fault or f"finish_reason={said.finish}"
-                error = f"{came} answer after {attempt + 1} attempts, {why}"
+                error = f"{came} answer after {attempt + 1} attempts, {without(why, hidden)}"
                 failed(error, attempt + 1, said.message)
                 raise self._error(error)
             envelope = {
-                **said.kept,
-                "finish_reason": said.finish,
-                "native_finish_reason": said.native_finish,
+                **through(said.kept, hidden),
+                "finish_reason": through(said.finish, hidden),
+                "native_finish_reason": through(said.native_finish, hidden),
                 "attempts": attempt + 1,
                 "duration_api_ms": int((time.monotonic() - t0) * 1000),  # retries and backoff too
                 **self._bill(spent, spent[-1]),

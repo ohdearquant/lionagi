@@ -140,9 +140,10 @@ backend. Left out, the model is the one the settings name.
   `api_key` is refused. It would spend on an account the program did not choose.
 - **`headers`** go with every request, the model's and beside them those of one chat. A chat that gives None for them sends none of the model's. 1.x's two other
   names for them are taken. One the backend writes itself is refused, and so is the one the key goes in where a key is sent. A value may be a credential, and no
-  table of names can tell which is. So none is written by `to_dict`, which holds the names, and a model read back without its headers is refused, one that 1.x
-  saved with any of the three names included. None of eight characters or more is in an error or in what is recorded of a call's response. A shorter one is left
-  there, where it may be a number of the provider's own. An answer is not looked through: a header may be a word of it.
+  table of names can tell which is. So none is written by `to_dict`, which holds the names, and a model read back without `headers=` is refused, one that 1.x
+  saved with any of the three names included. One of eight characters or more is taken out of an error and of what is recorded of a call's response, where it
+  stands whole: in any case, with characters escaped as a URL or JSON does, in base64 or in hex. A shorter one is left there, where it may be a number of the
+  provider's own. An answer is not looked through, and neither are the names of a response's fields: a header may be a word of them.
 - **Options**, of the model or of one chat, are the backend's settings where it has one of that name, and otherwise fields of the request. A name the backend
   writes itself, such as `messages`, is refused. A command-line agent has no request body, so it refuses an option it does not know.
 - **`concurrency_limit`** is the most calls the model has in flight at once in the process, over every Branch and every event loop, the clones a flow makes
@@ -151,8 +152,8 @@ backend. Left out, the model is the one the settings name.
 - **`native_tools=True`** offers the tools through the provider's own tool calling (ADR-0157 D3). A plain chat has none to offer.
 - A call has one time limit, `timeout`: 600 seconds, and 3,600 for a command-line agent, as in 1.x.
 
-- **Violated when**: a model with a wrong name is made without an error, a key or the value of a header is in a representation, an error or a saved model, or more
-  calls of a model are under way than its `concurrency_limit`.
+- **Violated when**: a model with a wrong name is made without an error, a key or the value of a header is in a representation or a saved model, a key or a
+  header's value of eight characters or more is in an error as it was sent, or more calls of a model are under way than its `concurrency_limit`.
 - **Tests**: `tests/conversation/test_model.py`, `tests/conversation/test_slots.py`, `tests/backends/test_another_server.py`,
   `tests/backends/test_given_headers.py`.
 
@@ -271,7 +272,7 @@ Anthropic names in `anthropic-beta`.
 1.x wrote every header into a saved model with its value, and left out those whose names read like a credential's when it read the model back. A name does not
 tell it, so 2.0 keeps the names of all of them and no value.
 
-A value is taken out of an error whole, in the forms a key is looked for in, and so are the word after a scheme, as in `Bearer <word>`, and each value it names, as
-in `token=<value>; scope=read`. Any other part of one is not, as it is of a key: it is often an ordinary word.
+A value is taken out of an error whole, and so are the word after a scheme, as in `Bearer <word>`, and each value it names, as in `token=<value>; scope=read`. Any
+other part of one is not, as it is of a key: it is often an ordinary word. One that is encoded twice, or split, is not found.
 
 What is given up: a saved model that had headers is not made again without the program's help, also where no value of them was a secret.

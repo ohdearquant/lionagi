@@ -25,7 +25,7 @@ from lionagi.ln import _http
 from lionagi.ln._tokens import count_tokens
 from lionagi.runtime.record import IMAGE_TOKENS
 
-from ._headers import merged, secrets
+from ._headers import merged, secrets, small, without
 
 # what a header value takes: one line of printable ASCII, no space, and a length no key form approaches;
 # at least the eight characters `_redact` matches by, so a shorter value cannot turn ordinary text into
@@ -120,17 +120,16 @@ async def _post(
     are the program's own headers, sent where `headers` has none of the name; their values are taken out of
     the errors and of the response's headers, and not out of an answer, whose words they may be."""
     given = given or {}
-    theirs = _whole_forms(given)
     windows = _windows(key) if key else {}
+    theirs = _hidden(given, key, windows)
     # a header's name is case-insensitive and kept lowered, so it is matched in any case in one pass:
     # a hop may hand the key in it case-folded, and lowering only after redacting would let it through
     folded = {w: frozenset(f.lower() for f in fs) for w, fs in windows.items()}
 
     def red(text: str) -> str:
         # with no key sent there is nothing of it to find; an empty key would match everywhere
-        # and a header's value goes first, whole: the key may share a run of characters with it
-        text = _without(text, theirs)
-        return _redact(text, key, windows) if key else text
+        # the key goes first: a header's value may be a run of its characters, and would break it up
+        return without(_redact(text, key, windows) if key else text, theirs)
 
     def unreadable(raw: str) -> _Answer:
         # an answer nothing can read: transient like a cut body, and the billed attempts before it stay
@@ -257,17 +256,19 @@ def _redact(text: str, key: str, windows: dict[int, frozenset[str]] | None = Non
     return "".join(out) + text[at:]
 
 
-def _whole_forms(given: Mapping[str, str]) -> list[str]:
-    """How what `secrets` finds in these headers would stand in a text, each whole, in the forms a key is
-    looked for in (`_forms`), the longest first. No run of its characters is: it is often an ordinary word."""
-    found = {f for word in secrets(given.values()) for fs in _forms(word).values() for f in fs}
-    return sorted((f for f in found if len(f) >= 8), key=len, reverse=True)
-
-
-def _without(text: str, forms: list[str]) -> str:
-    for form in forms:
-        text = text.replace(form, "[header]")
-    return text
+def _hidden(
+    given: Mapping[str, str], key: str | None, windows: dict[int, frozenset[str]] | None = None
+) -> frozenset[str]:
+    """How what `secrets` finds in these headers would stand in a text the key was taken out of, for
+    `without`: each whole, in the forms a key is looked for in (`_forms`), and one that holds the key as
+    `_redact` leaves it. No run of its characters is looked for: it is often an ordinary word."""
+    found: set[str] = set()
+    for word in secrets(given.values()):
+        forms = {f for fs in _forms(word).values() for f in fs if len(f) >= 8}
+        if key and _redact(word, key, windows) != word:
+            forms |= {_redact(f, key, windows) for f in forms} - {"[key]"}
+        found |= forms
+    return frozenset(map(small, found))
 
 
 def _spans(text: str, windows: dict[int, frozenset[str]]) -> list[list[int]]:

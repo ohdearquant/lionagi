@@ -11,7 +11,7 @@ from lionagi.backends._call import BackendError
 from lionagi.backends.credentials import Key
 from tests.wire import answer_with
 
-from .test_another_server import MADE, ask, make
+from .test_another_server import MADE, THERE, ask, make
 from .test_conformance import BACKENDS
 
 VALUE = "Bearer not+a/real=word-3f9a77c1"
@@ -156,6 +156,82 @@ def test_no_error_shows_a_credential_that_is_one_part_of_a_value(monkeypatch, va
     assert "[header]" in str(refused.value)
     for echo in echoes(WORD):
         assert echo not in str(refused.value)
+
+
+def refusal(monkeypatch, text, status=401, **settings):
+    answer_with(monkeypatch, lambda _: httpx.Response(status, text=text))
+    model = make("openrouter", retries=0, **settings)
+    with pytest.raises(BackendError, match="refused") as refused:
+        ask(model)
+    assert model.calls[-1]["error"] == str(refused.value)
+    return str(refused.value)
+
+
+SPLIT = "made/up&by+hand-5c1d90"
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        SPLIT.upper(),
+        SPLIT.replace("&", r"\u0026").replace("+", r"\u002B"),
+        SPLIT.replace("/", r"\/"),
+        SPLIT.replace("/", "%2f").replace("&", "%26"),
+        SPLIT.encode().hex().upper(),
+    ],
+)
+def test_a_value_is_found_in_any_case_and_where_a_text_escapes_it(monkeypatch, written):
+    given = {"credentials": None, "headers": {"X-Gateway-Auth": SPLIT}}
+    assert refusal(monkeypatch, f"refused {written}, twice {written}.", **given) == (
+        "HTTP 401: refused [header], twice [header]."
+    )
+
+
+def test_a_value_with_an_escape_of_its_own_is_found_where_a_text_escapes_it(monkeypatch):
+    value = 'made"up%41by\\hand'
+    given = {"credentials": None, "headers": {"X-Gateway-Auth": value}}
+    told = f"{value} {json.dumps(value)} {urllib.parse.quote(value)}"
+    assert refusal(monkeypatch, f"refused {told}", **given) == (
+        'HTTP 401: refused [header] "[header]" [header]'
+    )
+
+
+def test_a_value_that_shares_characters_with_the_key_shows_no_more_of_either(monkeypatch):
+    key = "a.made.up.key.5c1d90b7"
+    given = {"credentials": lambda: Key(key)}
+    run = {**given, "headers": {"X-Part": key[7:15]}}
+    assert refusal(monkeypatch, f"refused {key}", **run) == "HTTP 401: refused [key]"
+    whole = f"blue-{key}-green"
+    around = {**given, "headers": {"X-Whole": whole}}
+    assert refusal(monkeypatch, f"refused {whole}", **around) == "HTTP 401: refused [header]"
+    body = json.dumps({"error": {"code": 401, "message": f"refused {whole} {key}"}})
+    assert refusal(monkeypatch, body, 200, **around) == "error 401: refused [header] [key]"
+
+
+@pytest.mark.parametrize("name", MADE)
+def test_what_is_kept_of_an_answer_holds_no_value_and_the_answer_is_whole(
+    monkeypatch, backend, name
+):
+    body = backend.answer(f"It is {WORD}.", 40)
+    for told in ("id", "responseId", "model", "modelVersion"):
+        body[told] = f"r-{WORD}"
+    answer_with(monkeypatch, lambda _: httpx.Response(200, json=body))
+    model = make(name, headers={"X-Gateway-Auth": VALUE})
+    assert ask(model) == f"It is {WORD}."
+    (call,) = model.calls
+    assert "r-[header]" in call.values() and WORD not in json.dumps(call)
+    assert call["usage"]["output_tokens"] and call["usage_complete"]
+
+
+def test_a_value_that_is_a_name_of_the_providers_own_changes_no_bill(monkeypatch):
+    body = {
+        "choices": [{"message": {"content": "fine"}, "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": 40, "completion_tokens": 2},
+    }
+    answer_with(monkeypatch, lambda _: httpx.Response(200, json=body))
+    model = make("openrouter", credentials=None, headers={"X-Count": "prompt_tokens"}, url=THERE)
+    assert ask(model) == "fine"
+    assert model.calls[-1]["usage"]["prompt_tokens"] == 40
 
 
 def test_a_short_value_is_left_where_it_stands_and_an_answer_is_not_touched(monkeypatch):
