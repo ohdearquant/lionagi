@@ -167,7 +167,7 @@ def entry_of(row: dict) -> Entry | None:
             refs=tuple(d["refs"]),
             text=d.get("text", ""),
             at=int(d.get("at", 0)),
-            seqs=tuple(d["seqs"]) if d.get("seqs") is not None else None,
+            seqs=tuple(d["seqs"]),
         )
 
     def known(d: Any) -> bool:

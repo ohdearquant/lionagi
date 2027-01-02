@@ -2228,12 +2228,7 @@ class Actor:
                 latest = None
             newest_input = r.latest(Kind.INPUT)
             since = 0 if latest is None else latest.seq
-            back = {
-                seq
-                for d in directives(r)
-                if d.op == "show" and d.at > since
-                for seq in d.seqs or ()
-            }
+            back = {seq for d in directives(r) if d.op == "show" and d.at > since for seq in d.seqs}
             old = [
                 v.entry
                 for v in view

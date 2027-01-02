@@ -182,20 +182,10 @@ def test_entry_of_reads_a_log_row_back_as_its_entry_and_skips_a_row_of_another_k
     assert e.meta == {"limited": True, "messages": ("m1", "m2")}
     e = entry_of({"seq": 0, "kind": "INPUT", "content": "hi", "meta": {"messages": "m1"}})
     assert e.meta == {}
-    # a directive as data: pinned, or from a log written before pins existed
+    # a directive as data
     pinned = {"op": "hide", "refs": ["_m1", "g1"], "text": "", "at": 4, "seqs": [1, 2]}
     d = entry_of({"seq": 4, "kind": "SYSTEM", "content": "folded", "meta": {"directive": pinned}})
     assert d.meta == {"directive": Directive("hide", ("_m1", "g1"), text="", at=4, seqs=(1, 2))}
-    older = {"op": "summarize", "refs": ["_m1"], "text": "s"}
-    o = entry_of(
-        {
-            "seq": 4,
-            "kind": "RESULT",
-            "content": {"spec": "context", "ok": True},
-            "meta": {"directive": older},
-        }
-    )
-    assert o.meta["directive"] == Directive("summarize", ("_m1",), text="s", at=0, seqs=None)
     # the note versions a row carries from when the runtime kept notes are not read back
     read = {"seq": 5, "kind": "RESULT", "content": {"spec": "look", "ok": True}}
     for kept in ({"cursor": 3, "spend": 1}, [3], {}, {"cursor": "3"}, "cursor"):
