@@ -154,7 +154,7 @@ class HTTPBackend:
     _input_scale: float = field(default=1.0, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
-        _endpoint(self.url, anywhere=True)
+        _endpoint(self.url)
         if self._strays():
             raise ValueError(
                 "credentials are given for any url but the provider's own: a provider, or None for a "

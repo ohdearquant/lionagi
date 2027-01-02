@@ -190,9 +190,11 @@ command-line agent works in that workspace and nowhere else. It is handed the tu
 
 For a server at an address:
 
-- The address is https, or http on this machine. A redirect is refused, because it would carry the credential to an address nobody named.
-- The credential is a header. It is in no error, record or printed form of the client. The application gives it together with the address, and the client does not know whom
-  it was issued for. So an address that came from elsewhere than the application's own configuration is checked by the application before it is given.
+- The address is https or http. Over plain http to another machine a credential can be read on the way, and so can every call and result. A redirect is refused, because
+  it would carry the credential to an address nobody named.
+- The credential is a header. It is in no error, record or printed form of the client, and neither is one that a header names, as in `token=<value>; scope=read`. The
+  application gives it together with the address, and the client does not know whom it was issued for. So an address that came from elsewhere than the application's own
+  configuration is checked by the application before it is given.
 - A call is sent once. When the connection fails after the server may have it, the call fails and says that it may have run.
 - When the server no longer knows the session, that call and every later one fail. The client opens no other session under a run.
 - A call that is given up on is cancelled at the server, which may not stop it.
@@ -313,3 +315,16 @@ Two things in D2 come from the providers' own pages, and the code did not do the
 - **The id of a request.** D2 says that the envelope has the limits and the request id the provider sent, and only Anthropic's had them. OpenAI
   [asks](https://developers.openai.com/api/docs/api-reference/) programs to keep `x-request-id` for its support. Each backend over HTTP keeps it now, with the `x-ratelimit-`
   headers, and an error has the headers of its response.
+
+## Amendment 22 (2027-01-02): an MCP server may be on the local network
+
+D12 took plain http on this machine alone. No failure and no contract stood behind that: it was this project's own caution, and it cost every program whose server runs on
+another machine of its network or in another container. That an http address is taken anywhere is a proposal of this project.
+
+A model's provider has a key that stands in a variable, and [ADR-0158](ADR-0158-branch-and-session-over-the-runtime.md) D6 does not send that one over plain http
+unasked. This client looks for no key. It sends the headers the program gives beside the address, and the cookies that server sets while the client is open. For another
+machine httpx takes a proxy and the certificates to trust from the environment, and a proxy sees all that goes over plain http. What is given up: a credential given for
+such a server can be read on the way, and an `http://` that is written by mistake for a public address was an error and is taken now without a word.
+
+A server that repeated only the value in a header such as `token=<value>; scope=read` put it into an error, and so did one that wrote a header's value in another case.
+Both are taken out now, as for a model's headers in ADR-0158 D6.

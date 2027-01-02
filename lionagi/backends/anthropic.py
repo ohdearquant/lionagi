@@ -484,7 +484,7 @@ async def _post(
 ) -> dict:
     """One request under the key, if there is one: the parsed body, redacted of the key. `heard` takes the
     response's headers, lowercased and redacted too, as soon as they are read."""
-    _endpoint(url, anywhere=True)
+    _endpoint(url)
     sent = {"anthropic-version": VERSION, "content-type": "application/json"}
     if key:
         sent["x-api-key"] = key

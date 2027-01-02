@@ -442,6 +442,28 @@ def test_a_header_that_begins_with_another_is_taken_out_whole():
     assert client._without("sent blue-3f9a77c1 by blue") == "sent [header] by [header]"
 
 
+@pytest.mark.parametrize(
+    "value",
+    [
+        "token=blue-3f9a77c1; scope=read",
+        'Digest username="me", response="blue-3f9a77c1", nc=1',
+        "session=blue-3f9a77c1",
+    ],
+)
+def test_a_value_that_a_header_names_is_taken_out_and_a_short_word_is_left(value):
+    client = MCPHTTPClient("far", "https://example.com/mcp", headers={"X-Key": value})
+    held = "blue-3f9a77c1"
+    for shown in (held, held.upper(), quote(held).replace("-", "%2d"), held.encode().hex()):
+        assert client._without(f"read by me: {shown}!") == "read by me: [header]!"
+
+
+def test_a_header_is_taken_out_in_any_case_and_a_short_one_as_it_was_given():
+    given = {"X-Team": "blue", "Authorization": "Bearer Made.Up.3f9a77c1"}
+    client = MCPHTTPClient("far", "https://example.com/mcp", headers=given)
+    text = "BLUE and blue: made.up.3f9a77c1 MADE.UP.3F9A77C1"
+    assert client._without(text) == "BLUE and [header]: [header] [header]"
+
+
 ODD = "q7+Zk/9d-T%x=="  # a token with characters an encoder changes
 
 
@@ -775,9 +797,8 @@ def test_an_answer_that_is_no_message_refuses_the_start(monkeypatch, first, why)
 @pytest.mark.parametrize(
     "url",
     [
-        "http://example.com/mcp",
-        "http://127.0.0.1.example.com/mcp",
         "https://user:tok-3f9a77c1@example.com/mcp",
+        "http://user:tok-3f9a77c1@127.0.0.1/mcp",
         "ftp://127.0.0.1/mcp",
         " http://127.0.0.1/mcp",  # the two readings of an address differ on this one
         "/mcp",
@@ -785,10 +806,15 @@ def test_an_answer_that_is_no_message_refuses_the_start(monkeypatch, first, why)
         None,
     ],
 )
-def test_an_address_that_would_show_the_credential_is_refused(url):
+def test_an_address_that_is_none_or_has_a_credential_in_it_is_refused(url):
     with pytest.raises(ValueError) as refused:
         MCPHTTPClient("far", url)
     assert TOKEN not in str(refused.value)
+
+
+@pytest.mark.parametrize("url", ["http://10.0.0.7:8000/mcp", "http://tools:8000/mcp"])
+def test_a_server_of_the_local_network_is_taken(url):
+    assert str(MCPHTTPClient("near", url, headers={"X-Key": TOKEN})._url) == url
 
 
 @pytest.mark.parametrize(

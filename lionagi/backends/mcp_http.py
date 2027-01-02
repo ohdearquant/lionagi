@@ -19,7 +19,7 @@ from typing import Any, Self
 
 import httpx
 
-from lionagi.backends._headers import WRITTEN, checked, sendable
+from lionagi.backends._headers import WRITTEN, checked, secrets, sendable
 from lionagi.backends._transport import _endpoint, _loopback
 from lionagi.backends.mcp_client import _GRACE, _LIMIT, MCPConnection, MCPError
 from lionagi.ln import _http
@@ -59,14 +59,17 @@ def _open(url: httpx.URL, timeout: float) -> httpx.AsyncClient:
 
 
 class MCPHTTPClient(MCPConnection):
-    """One MCP server at `url`, an https address or http to a loopback one; `async with` opens and
-    ends the session with it.
+    """One MCP server at `url`, an https or an http address; `async with` opens and ends the session
+    with it.
 
     `headers` go with every request to that address, and are where a credential belongs: no error of
     this client's and no printed form of it holds a value given there, as it was sent or
     percent-encoded, escaped, in base64 or in hex. One of a single character may take ordinary words out
-    with it. `timeout` bounds the start and each listing, every page of it together; `call_timeout`,
-    when given, each tool call.
+    with it. Of a value that names others, such as `token=<value>; scope=read`, each of eight characters
+    or more is held back too. Over plain http to another machine all of it can be read on the way.
+
+    `timeout` bounds the start and each listing, every page of it together; `call_timeout`, when given,
+    each tool call.
 
     A call is sent once. One whose connection fails after the server may have it fails, saying it may
     have run; the next call opens a connection of its own. A server that no longer knows the session
@@ -351,9 +354,11 @@ class MCPHTTPClient(MCPConnection):
 def _shown(values: Iterable[str]) -> tuple[re.Pattern[str], re.Pattern[str], int]:
     """What matches one of `values` as an error could show it, what matches one in base64 or hex, and
     the most characters either takes. A value is matched whole or without its scheme (the token of
-    `Bearer <token>`), as it stands or quoted by Python or JSON, with any of its characters spelled as
-    `_spelled` says. One encoded twice over, or split, is not recognised."""
+    `Bearer <token>`), and so is one it names (`secrets`), as it stands or quoted by Python or JSON, with
+    any of its characters spelled as `_spelled` says. One encoded twice over, or split, is not recognised."""
+    values = list(values)
     parts = {part for value in values for part in (value, value.rpartition(" ")[2])}
+    parts |= secrets(values)
     forms = {form for part in parts for form in (part, repr(part)[1:-1], json.dumps(part)[1:-1])}
     longest = max(map(len, forms), default=0) * len(r"\u0000")
     coded = "|".join(code for part in parts for code in _within(part.encode())) or "(?!)"
@@ -362,9 +367,11 @@ def _shown(values: Iterable[str]) -> tuple[re.Pattern[str], re.Pattern[str], int
 
 def _any(forms: Iterable[str]) -> re.Pattern[str]:
     """Matches any of `forms`, the longest first, so that one which begins with another is matched
-    whole; nothing when there are none."""
+    whole; nothing when there are none. One of eight characters or more is matched in any case: a shorter
+    one may be a word."""
     ordered = sorted(set(forms), key=len, reverse=True)
-    return re.compile("|".join("".join(map(_spelled, form)) for form in ordered) or "(?!)")
+    ways = (f"(?{'i' * (len(form) >= 8)}:{''.join(map(_spelled, form))})" for form in ordered)
+    return re.compile("|".join(ways) or "(?!)")
 
 
 def _within(raw: bytes) -> Iterator[str]:
