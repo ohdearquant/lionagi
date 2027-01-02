@@ -194,7 +194,7 @@ Beside what the table lists, each payload on the Session's bus has `branch`, the
 A refused call is `command.settled` with `ok` false and `reason` `refused`, or `privilege` when the Branch may not use the
 tool. `reason` is `unknown` when no tool the model was offered has the name, `invalid` when the arguments do not fit,
 `cancelled` when its run ended first, and `failed` when an error did. `execution` says whether the tool had begun:
-`not executed`, `started`, or `completion unknown` for one cut off at its work. `run` is `None` for a call that ended before it had one. `model.answered` may come after the event that ends its run. `error` of `model.answered` and of `run.failed` is the class of the error. A request that a hook refused is told by both `model.` kinds, with the status `error` and `RequestRefusedError`. `ending` is `failed`, `timed_out` or
+`not executed`, `started`, or `completion unknown` for one cut off at its work. `run` is `None` for a call that ended before it had one. `model` and `provider` are `None` for a model without these, such as a function of yours. `model.answered` may come after the event that ends its run. `error` of `model.answered` and of `run.failed` is the class of the error. A request that a hook refused is told by both `model.` kinds, with the status `error` and `RequestRefusedError`. `ending` is `failed`, `timed_out` or
 `cancelled`.
 
 ## Messages, and refusing a prompt

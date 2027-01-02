@@ -2440,9 +2440,10 @@ def _unanswered(stray: list[str], doubted: bool) -> str:
 
 
 def _model(backend: Any) -> str:
-    """What the call row names: the backend's model when it says, else the backend by its class."""
+    """What the call row names: the backend's model when it says, else the backend by its name,
+    or that of its class."""
     model = getattr(backend, "model", None)
-    return model if isinstance(model, str) and model else type(backend).__name__
+    return model if isinstance(model, str) and model else _hook_name(backend)
 
 
 def _counted(run: Run) -> str:

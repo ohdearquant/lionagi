@@ -563,8 +563,8 @@ async def test_a_model_call_is_told_by_names_and_counts(fails):
     asked, answered = session.bus.events("model.")
     names = {
         "branch": str(session.default_branch.id),
-        "model": "unknown",
-        "provider": "unknown",
+        "model": None,
+        "provider": None,
     }
     assert asked.payload == names
     latency = answered.payload.pop("latency_ms")

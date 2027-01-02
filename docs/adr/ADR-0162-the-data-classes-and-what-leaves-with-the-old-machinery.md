@@ -136,7 +136,7 @@ Two statements about imports are corrected with it: the runtime, the backends an
 
 The runtime of lionagi 2 (`lionagi/runtime`) imports nothing of the older packages. `Branch`, `Session`, the operations and
 a flow run on it, and still take their data classes, and part of their machinery, from three packages of 1.x. The lines are
-counted without what ADR-0161 D5 removes:
+counted without the observer, the signals and the hook bus, which left with ADR-0161:
 
 | Package | Lines | What it holds |
 | --- | --- | --- |
