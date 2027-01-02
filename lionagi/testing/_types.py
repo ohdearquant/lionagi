@@ -61,23 +61,16 @@ class StructuredResponse(_BaseResponse):
 
 
 class StreamChunkSpec(BaseModel):
-    """One chunk inside a StreamResponse."""
+    """One piece of the text of a ``StreamResponse``."""
 
     model_config = {"extra": "forbid"}
 
-    type: Literal["system", "thinking", "text", "tool_use", "tool_result", "result", "error"]
-    content: str | None = None
-    tool_name: str | None = None
-    tool_id: str | None = None
-    tool_input: dict[str, Any] | None = None
-    tool_output: Any = None
-    is_error: bool = False
-    is_delta: bool = False
-    metadata: dict[str, Any] = Field(default_factory=dict)
+    type: Literal["text"] = "text"
+    content: str
 
 
 class StreamResponse(_BaseResponse):
-    """A reply in parts. The model answers with the text of its ``text`` chunks, joined, and ``Branch.run``
+    """A reply in parts. The model answers with the text of its chunks, joined, and ``Branch.run``
     with ``parts=True`` gives each of them as it comes."""
 
     type: Literal["stream"] = "stream"
@@ -108,12 +101,10 @@ class RecordedCall:
 
     index: int
     payload: dict[str, Any]
-    headers: dict[str, Any]
     response_type: str
     response: Any
     was_streamed: bool = False
     matched_by: str = "positional"
-    when_index: int | None = None  # if matched via when:, the response entry's index
 
     @property
     def last_user_message(self) -> str | None:

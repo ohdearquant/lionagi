@@ -15,6 +15,10 @@ def _text(content, **when):
     return {"type": "text", "content": content, **({"when": when} if when else {})}
 
 
+def _stream(chunk):
+    return {"type": "stream", "chunks": [{"type": "text", "content": "It is "}, chunk]}
+
+
 def _play(script, *prompts):
     """The answer to each prompt and why it was that one. Every call has the tool `lookup`."""
     return [
@@ -101,6 +105,13 @@ def test_a_script_shares_nothing_with_what_it_was_made_of(kind):
     [
         ([{"type": "made_up"}], ValidationError, "made_up' found using 'type'"),
         ([{**_text("x"), "typo": 1}], ValidationError, "typo"),
+        (
+            [_stream({"type": "tool_use", "tool_name": "lookup"})],
+            ValidationError,
+            "should be 'text'",
+        ),
+        ([_stream({"type": "thinking", "content": "hm"})], ValidationError, "should be 'text'"),
+        ([_stream({"type": "text"})], ValidationError, "content"),
         ([1], ValidationError, "responses"),
         (1, TypeError, "cannot coerce int"),
     ],

@@ -66,9 +66,10 @@ assert said[-1].response == "It is 5."
 assert len(TestBranch.scripted(branch).calls) == 2
 ```
 
-`StructuredResponse(data={...})` answers with an object, as JSON, and `ErrorResponse(kind="rate_limit")` with an error. A
-script that has no answer left fails the call. An entry with a `when` waits for the call it describes, and is given before
-the next one in order:
+`StructuredResponse(data={...})` answers with an object, as JSON, and `ErrorResponse(kind="rate_limit")` with an error.
+`StreamResponse(chunks=[{"content": "It is "}, {"content": "5."}])` answers with a text in pieces, for a program that reads
+`branch.run(..., parts=True)`. A script that has no answer left fails the call. An entry with a `when` waits for the call it
+describes, and is given before the next one in order:
 
 ```python
 from lionagi.testing import TestBranch
