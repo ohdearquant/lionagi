@@ -37,7 +37,8 @@ called once for a turn.
 - Only a failure that may pass is tried again: a 429, a 5xx, a transport failure, an answer that is empty, broken off or an error. A `Retry-After` is waited for, up to
   two minutes. A 401 or a 403 is not tried again.
 - An answer the provider says it broke off, and one the model declined, is an error and not the turn, whatever was written before it ended. One the model declined is
-  asked for once, and the error says so in `declined`. An answer that ends at a limit of tokens is the turn, marked as cut.
+  asked for once, and the error says so in `declined`. An answer that ends at a limit, of tokens or of the provider's time, is the
+  turn, marked as cut.
 - A turn that Anthropic paused is carried on within the attempt, in up to five requests. The usage and cost are those of all of them, and a failure on the way begins the
   turn again.
 - Blocks of text that stand side by side in an answer of Anthropic's are one text. Where another block stands between two, the second begins a line.
@@ -283,7 +284,12 @@ of their own, which cut sentences and JSON where a citation begins.
 A model that uses a tool Anthropic runs itself, such as its web search, can work longer than one request takes. The answer then ends with `pause_turn`, and Amendment 18 made
 that an error. Anthropic's page on [server tools](https://platform.claude.com/docs/en/agents-and-tools/tool-use/server-tools) says how to go on: send the same request with
 what came as the assistant's message, unchanged, and the id of the `container` if there is one, and put a cap on how often. So a streamed answer keeps the signatures and
-citations of its blocks too. The cap of five requests is the one in the provider's example.
+citations of its blocks too. The cap of five requests is the one in the example on the page on
+[stop reasons](https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons).
+
+That page has one more reason, `server_timeout`, and says of it: "Treat the response as truncated". So it is read as a limit, and the text is the turn, marked as cut. It comes
+only to a request that enables Resumable Messages, a beta. Such a turn is resumed with a token, which nothing here does, so a program that enables them through `extra` can have
+its second request refused.
 
 With it goes a fault that such tools had before. Anthropic counts what they brought as input, and that count raised the estimate of every later request, so that one which fits
 the model could be refused.
