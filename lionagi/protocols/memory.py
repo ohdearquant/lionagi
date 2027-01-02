@@ -1,15 +1,15 @@
 # Copyright (c) 2023-2025, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
-"""Minimal memory contract: a typed item, a typed query, a Protocol, and a
-zero-dependency in-process default backend that keeps its items in a dict by id."""
+"""What a program remembers beside the messages: an item, a query, the methods of a store, and a store that
+keeps its items in a dict (ADR-0092)."""
 
 from __future__ import annotations
 
 from typing import Any, Protocol, runtime_checkable
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from .generic.element import ID, Element
 
@@ -30,12 +30,14 @@ class MemoryItem(Element):
 
 
 class MemoryQuery(BaseModel):
-    """Search parameters, kept as data rather than a query-string DSL."""
+    """What to search for. How it is matched, and in which order, each store says for itself."""
+
+    model_config = ConfigDict(extra="forbid")
 
     text: str | None = None
     tags: list[str] | None = None
     filters: dict[str, Any] | None = None
-    limit: int = 20
+    limit: int = Field(default=20, ge=0)
 
 
 @runtime_checkable

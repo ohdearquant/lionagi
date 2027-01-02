@@ -186,8 +186,8 @@ its area block.
 
 ### substrates (0090-0095)
 
-- [ADR-0092](ADR-0092-minimal-branch-and-session-memory-store.md) — Minimal Branch and session
-  memory store
+- [ADR-0092](ADR-0092-minimal-branch-and-session-memory-store.md) — The memory of a Branch and
+  of a Session
 - [ADR-0088](ADR-0088-plugin-system.md) — Plugins, which are tools in a directory the
   user trusts (number from the adjacent free gap: the substrates block is exhausted)
 
