@@ -4,7 +4,6 @@ arguments are validated and its result is on the run of the operation it was mad
 from __future__ import annotations
 
 import asyncio
-import inspect
 import logging
 import time
 from collections.abc import Callable, Iterable
@@ -309,7 +308,7 @@ class Tools:
         )
 
     async def _run(self, branch: Branch, calling: FunctionCalling) -> Any:
-        from lionagi.runtime.actor import Handle, Handler, captured
+        from lionagi.runtime.actor import Handle, Handler, _ended, captured
 
         from ._chat import actor_of, inside
 
@@ -320,8 +319,7 @@ class Tools:
 
         async def act(request: BaseModel, context: Context) -> Any:
             try:
-                value = command.run(command.arguments(request), request, context)
-                value = await value if inspect.isawaitable(value) else value
+                value = await _ended(command.run(command.arguments(request), request, context))
                 # what a Handle stands for is the result, once it is there
                 if not isinstance(value, Handle):
                     returned.append(value)

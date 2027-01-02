@@ -208,14 +208,15 @@ The older transport, with one address for events and another for messages, is no
 the tree it starts in, and comes only by its name.
 
 A function becomes a handler whose spec is read from its signature. A parameter with a default is optional. One that can only be given by position, `*args` and
-`**kwargs` are refused, because a call gives its arguments by name.
+`**kwargs` are refused, because a call gives its arguments by name. The result is what the function returns, awaited where it can be, and the list of what it yields where
+it is a generator.
 
 What a tool returns is data and reaches the model as the result of its command. Nothing keeps a page from asking the model to do something, so a program that turns on
 the web tools beside `bash`, `edit` or `write` gives text from the internet a reader that holds them. Such a program approves these commands in a `before` hook, or runs
 `bash` where it is confined. `edit` and `write` write from the program's own process, so confining `bash` does not bound them.
 
-- **Violated when**: a tool is registered that was not named.
-- **Tests**: `tests/handlers/test_builtin.py`, `tests/handlers/test_function.py`, `tests/handlers/test_shell.py`.
+- **Violated when**: a tool is registered that was not named, or a call is recorded as done and the function has not run.
+- **Tests**: `tests/conversation/test_tools.py`, `tests/handlers/test_builtin.py`, `tests/handlers/test_function.py`, `tests/handlers/test_shell.py`.
 
 ## Alternatives considered
 
@@ -293,3 +294,9 @@ its second request refused.
 
 With it goes a fault that such tools had before. Anthropic counts what they brought as input, and that count raised the estimate of every later request, so that one which fits
 the model could be refused.
+
+## Amendment 20 (2027-01-02): a tool that yields runs
+
+This comes from a failure that was measured on `main` at 591d63c1, and is in D13 now. A call of a function with `yield` in it makes a generator and runs nothing. The command was
+recorded as done, and the model read `<generator object gen at 0x...>`, or the same of an async one. It is asked now for all it yields, as `list()` does, and one that never
+ends does not end here either. That it gives a list, and is not refused when it is registered, is the project's own choice.

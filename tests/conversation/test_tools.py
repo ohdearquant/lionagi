@@ -65,6 +65,39 @@ async def results(store, run):
 # --- what a call returns and records -------------------------------------------------------------
 
 
+@pytest.mark.parametrize("later", [False, True])
+async def test_a_tool_that_yields_runs_and_gives_all_that_it_yielded(later):
+    ran = []
+
+    def lines(n: int):
+        """Some lines."""
+        for i in range(n):
+            yield f"line {i}"
+        ran.append(n)
+
+    async def lines_later(n: int):
+        """Some lines."""
+        for line in lines(n):
+            await asyncio.sleep(0)
+            yield line
+
+    tool = lines_later if later else lines
+    branch, _ = a_branch(tool)
+    assert await called(branch, tool.__name__, n=2) == ["line 0", "line 1"]
+    assert ran == [2]
+
+
+async def test_a_tool_that_raises_after_it_yielded_has_failed():
+    def halfway(n: int):
+        """Fails after the first."""
+        yield n
+        raise LookupError("no more")
+
+    branch, _ = a_branch(halfway)
+    with pytest.raises(LookupError, match="no more"):
+        await called(branch, "halfway", n=1)
+
+
 @pytest.mark.parametrize(
     "asked, outputs",
     [
