@@ -3,6 +3,7 @@
 parsed out into `tool_calls`, into the tags the parser reads."""
 
 import json
+import time
 
 import pytest
 from hypothesis import given
@@ -189,15 +190,20 @@ def test_two_identical_native_calls_in_one_turn_are_two_calls():
     assert len(p.lacts) == 2 and len({la.alias for la in p.lacts}) == 2
 
 
-def test_arguments_nested_past_the_parsers_depth_are_kept_as_text():
-    # only ValueError and TypeError were caught, so the RecursionError ended the call unread
-    deep = "[" * 100_000 + "]" * 100_000
-    try:
-        value = json.loads(deep)  # an interpreter whose parser has no depth limit reads it whole
-    except RecursionError:
-        value = deep  # where the parser stops short of the depth, the call keeps the text
-    (text,) = tool_calls_text([{"function": {"name": "run", "arguments": deep}}]).splitlines()
-    assert text.startswith("<lact ") and text.endswith(f">run(value={value!r})</lact>")
+@pytest.mark.parametrize(
+    "arguments",
+    ["[1, 2]", '{"x": NaN}', "ls -l", "[" * 100_000 + "]" * 100_000],
+    ids=["list", "nan", "text", "deep"],
+)
+def test_with_no_tools_offered_arguments_that_cannot_be_read_reach_no_command(arguments):
+    text = tool_calls_text([{"function": {"name": "run", "arguments": arguments}}])
+    assert text.endswith(f">unread_arguments(name='run', arguments={arguments!r})</lact>")
+
+
+@pytest.mark.parametrize("arguments", ["", None, "{}", {}])
+def test_with_no_tools_offered_a_call_without_arguments_has_none(arguments):
+    text = tool_calls_text([{"function": {"name": "stop", "arguments": arguments}}])
+    assert text.endswith(">stop()</lact>")
 
 
 def test_native_calls_become_the_answers_text_then_each_call_as_its_command():
@@ -368,3 +374,190 @@ def test_a_call_to_a_name_lndl_does_not_read_is_one_unknown_command(name):
         ("find", {"q": "y"}),
     ]
     assert not program.lvars and not program.problems
+
+
+def _parameter(value, head='name="q" string="true"'):
+    return f"<｜DSML｜parameter {head}>{value}</｜DSML｜parameter>"
+
+
+def _invoke(head, body, end="</｜DSML｜invoke>"):
+    return (
+        f"<｜DSML｜function_calls>\n<｜DSML｜invoke {head}>{body}{end}\n</｜DSML｜function_calls>"
+    )
+
+
+Q = _parameter("cats")
+
+
+@pytest.mark.parametrize(
+    ("head", "name"),
+    [
+        ('name="web-search"', "web-search"),
+        ('name="web search"', "web search"),
+        ("name='functions:search'", "functions:search"),
+        ('name="from"', "from"),
+        ('tool="search"', 'tool="search"'),
+    ],
+)
+def test_a_call_in_deepseeks_markup_under_a_name_lndl_does_not_read_is_one_unknown_command(
+    head, name
+):
+    p = parse(normalize("Looking.\n" + _invoke(head, Q)))
+    assert [(la.name, la.args) for la in p.lacts] == [
+        ("unoffered_tool", {"name": name, "arguments": Q})
+    ]
+    assert not p.problems
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        _parameter("cats", 'string="true" name="q"'),
+        _parameter("cats", "name=q"),
+        '{"q": "cats"}',
+        "cats",
+        Q + '<｜DSML｜parameter name="n" string="false">3',
+    ],
+    ids=["order", "bare", "json", "text", "open"],
+)
+def test_a_call_in_deepseeks_markup_is_not_made_without_an_argument_it_came_with(body):
+    (la,) = parse(normalize(_invoke('name="search"', body))).lacts
+    assert (la.name, la.args) == ("unread_arguments", {"name": "search", "arguments": body})
+
+
+@pytest.mark.parametrize("head", ["name=search", 'name="search"', " name = 'search' "])
+def test_a_call_in_deepseeks_markup_has_its_name_in_quotes_or_bare(head):
+    (la,) = parse(normalize(_invoke(head, f"\n{Q}\n"))).lacts
+    assert (la.name, la.args) == ("search", {"q": "cats"})
+
+
+def test_a_call_in_deepseeks_markup_that_is_not_closed_is_refused_and_what_follows_it_is_read():
+    text = _invoke('name="search"', Q, end="") + "\n<lact b>echo(x=1)</lact>"
+    p = parse(normalize(text))
+    assert [(la.name, la.args) for la in p.lacts] == [
+        ("unread_arguments", {"name": "search", "arguments": Q}),
+        ("echo", {"x": 1}),
+    ]
+    cut = f'Looking.\n<｜DSML｜function_calls>\n<｜DSML｜invoke name="search">\n{Q}'
+    assert [la.name for la in parse(normalize(cut)).lacts] == ["unread_arguments"]
+
+
+@pytest.mark.parametrize(
+    "cut",
+    ["", "\n" + Q, '<｜DSML｜parameter name="q" string="true">cats'],
+    ids=["no-argument", "after-an-argument", "in-an-argument"],
+)
+@pytest.mark.parametrize(
+    "second",
+    [
+        '<｜DSML｜invoke name="echo">'
+        + _parameter(1, 'name="x" string="false"')
+        + "</｜DSML｜invoke>",
+        '<｜DSML｜invoke name="lact b>echo(x=1)</lact>',
+    ],
+    ids=["a-call", "a-tag"],
+)
+def test_a_call_in_deepseeks_markup_that_is_not_closed_takes_no_later_call_with_it(cut, second):
+    p = parse(normalize(f'<｜DSML｜invoke name="search">{cut}\n{second}'))
+    assert [(la.name, la.args) for la in p.lacts] == [
+        ("unread_arguments", {"name": "search", "arguments": cut.strip()}),
+        ("echo", {"x": 1}),
+    ]
+    assert not p.problems
+
+
+@pytest.mark.parametrize("cut", ["", "\n" + Q], ids=["no-argument", "after-an-argument"])
+@pytest.mark.parametrize(
+    ("after", "calls", "out"),
+    [
+        ("<lact b>echo(x=1)</lact>", [("echo", {"x": 1})], None),
+        ("<lact b>echo(x=1)", [("echo", {"x": 1})], None),
+        (
+            "<lact b>echo(x=1)</lact>\nOUT{answer: [b]}",
+            [("echo", {"x": 1})],
+            {"answer": ["b"]},
+        ),
+        ('OUT{answer: "done"}', [], {"answer": "done"}),
+    ],
+    ids=["a-tag", "an-open-tag", "a-tag-and-the-output", "the-output"],
+)
+def test_a_call_in_deepseeks_markup_that_is_not_closed_ends_before_lndl(cut, after, calls, out):
+    p = parse(normalize(f'<｜DSML｜invoke name="search">{cut}\n{after}'))
+    assert [(la.name, la.args) for la in p.lacts] == [
+        ("unread_arguments", {"name": "search", "arguments": cut.strip()}),
+        *calls,
+    ]
+    assert (p.out and p.out.fields) == out
+    assert not p.problems
+
+
+def test_lndl_in_a_closed_call_of_deepseeks_markup_is_that_calls_text():
+    body = "<lact b>echo(x=1)</lact>"
+    (la,) = parse(normalize(_invoke('name="search"', body))).lacts
+    assert (la.name, la.args) == ("unread_arguments", {"name": "search", "arguments": body})
+
+
+def test_a_call_in_deepseeks_markup_without_the_end_of_an_argument_is_refused():
+    body = '<｜DSML｜parameter name="q" string="true">cats\n' + _parameter(
+        3, 'name="n" string="false"'
+    )
+    (la,) = parse(normalize(_invoke('name="search"', body))).lacts
+    assert (la.name, la.args) == ("unread_arguments", {"name": "search", "arguments": body})
+
+
+@pytest.mark.parametrize(
+    "text", ['<｜DSML｜invoke name="x">', '<｜DSML｜invoke name="lact a>x()</lact>']
+)
+def test_deepseeks_markup_in_an_argument_is_that_arguments_text(text):
+    (la,) = parse(normalize(_invoke('name="search"', _parameter(text)))).lacts
+    assert (la.name, la.args) == ("search", {"q": text})
+
+
+def test_deepseeks_markup_in_an_argument_hides_no_later_call():
+    quoted = """<lact a>echo(text='<｜DSML｜invoke name="x">')</lact>"""
+    text = f"{quoted}\n<lact b>echo(x=1)</lact>\n" + _invoke('name="search"', Q)
+    p = parse(normalize(text))
+    assert [(la.name, la.args) for la in p.lacts] == [
+        ("echo", {"text": '<｜DSML｜invoke name="x">'}),
+        ("echo", {"x": 1}),
+        ("search", {"q": "cats"}),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("text", "calls"),
+    [
+        (
+            '<｜DSML｜function_calls\n<｜DSML｜invoke name="search">' + Q + "</｜DSML｜invoke>",
+            [("search", {"q": "cats"})],
+        ),
+        (
+            "<｜DSML｜function_calls\n<｜DSML｜invoke name=\"lact a>search(q='cats')</lact>",
+            [("search", {"q": "cats"})],
+        ),
+        (
+            _invoke('name="search"', Q).replace('"search">', '"search"'),
+            [("unread_arguments", {"name": "search", "arguments": Q})],
+        ),
+    ],
+    ids=["before-a-call", "before-a-tag", "of-the-call"],
+)
+def test_a_tag_of_deepseeks_markup_cut_before_its_end_takes_no_call_with_it(text, calls):
+    assert [(la.name, la.args) for la in parse(normalize(text)).lacts] == calls
+
+
+@pytest.mark.parametrize(
+    "tag",
+    [
+        "<｜DSML｜ parameter ",
+        '<｜DSML｜invoke name="search" ',
+        '<｜DSML｜invoke name="lact a ',
+        "<｜DSML｜ x ",
+        "</｜DSML｜invoke ",
+    ],
+)
+def test_deepseeks_markup_that_never_ends_is_read_in_the_time_its_length_takes(tag):
+    """The time for each grew with the square of the length: seven seconds and more at this one."""
+    begun = time.process_time()
+    normalize(tag * 50_000)
+    assert time.process_time() - begun < 5

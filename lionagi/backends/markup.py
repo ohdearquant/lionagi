@@ -19,25 +19,46 @@ from lionagi.runtime.lndl import _constructs
 __all__ = ("native_calls_text", "normalize", "tool_calls_text")
 
 
+# one character of a tag's header. A header ends at the latest where the next tag begins: one that never closes
+# is no tag, and takes neither the tags after it nor the time to read past them
+_HEAD = r"(?:(?!</?｜DSML｜|<l(?:act|var)\s)[^>\0])"
 # DeepSeek wraps tag-shaped text in its native tool-call markup: `<lact a1>` arrives as
 # `<｜DSML｜ invoke name="lact a1>` under a `<｜DSML｜ calls>` line. The intent is legible, so it is read.
 _DSML_TAG = re.compile(
-    r"""<｜DSML｜\s*invoke\s+name\s*=\s*["']?(lvar|lact)\s+([^"'>]+?)["']?\s*>"""
+    rf"""<｜DSML｜\s*invoke\s+name\s*=\s*["']?(lvar|lact)\s+((?:(?!["']){_HEAD})++)["']?\s*>"""
 )
-_DSML_NOISE = re.compile(r"</?｜DSML｜[^>]*>")
+_DSML_NOISE = re.compile(rf"</?｜DSML｜{_HEAD}*+>")
 # where such markup may begin in a text that is still coming
 _MARKED = re.compile(r"</?(?:｜|\Z)")
 
 
-_DSML_INVOKE = re.compile(
-    r"""<｜DSML｜\s*invoke\s+name\s*=\s*["']([A-Za-z_][\w.]*)["']\s*>(.*?)</｜DSML｜\s*invoke\s*>""",
-    re.DOTALL,
-)
+# where a parameter and a native call begin, whatever their names
+_PARAM_OPEN = r"<｜DSML｜\s*parameter\b"
+_INVOKE_OPEN = r"<｜DSML｜\s*invoke\b"
+# the rest of a parameter. No other begins in its value: where one does, the first was not closed
+_VALUE = rf"(?:(?!{_PARAM_OPEN}).)*?"
+_PARAM_CLOSE = r"</｜DSML｜\s*parameter\s*>"
 _DSML_PARAM = re.compile(
-    r"""<｜DSML｜\s*parameter\s+name\s*=\s*["']([^"']+)["'](?:\s+string\s*=\s*["'](true|false)["'])?\s*>"""
-    r"""(.*?)</｜DSML｜\s*parameter\s*>""",
+    rf"""{_PARAM_OPEN}\s+name\s*=\s*["']([^"']+)["'](?:\s+string\s*=\s*["'](true|false)["'])?\s*>"""
+    rf"({_VALUE}){_PARAM_CLOSE}",
     re.DOTALL,
 )
+# the whole call
+_DSML_INVOKE = re.compile(
+    # a tag in the place of the name (`name="lact a1>`) is no call: `_DSML_TAG` reads it
+    rf"""{_INVOKE_OPEN}(?!\s+name\s*=\s*["']?l(?:act|var)\s)({_HEAD}*+)(?:(>)|(?=</?｜DSML｜))"""
+    # its parameters, each passed over whole since a value may hold any text, and what stands between them
+    rf"((?:{_PARAM_OPEN}{_HEAD}*+>{_VALUE}{_PARAM_CLOSE}|(?!{_INVOKE_OPEN}).)*?)"
+    # its closing tag, or for a call without one the next call, the end of the block of calls or of the text
+    rf"(?:(</｜DSML｜\s*invoke\s*>)|(?={_INVOKE_OPEN})|(?=</｜DSML｜\s*\w*calls\b)|\Z)",
+    re.DOTALL,
+)
+# what a call without its closing tag may hold: whole parameters and text, up to the first tag or OUT{} of LNDL
+_DSML_HELD = re.compile(
+    rf"(?:{_PARAM_OPEN}{_HEAD}*+>{_VALUE}{_PARAM_CLOSE}|(?!<l(?:act|var)\s|\bOUT\s*\{{).)*+",
+    re.DOTALL,
+)
+_DSML_NAME = re.compile(r"""\s+name\s*=\s*(["']?)([^"']+?)\1\s*""")
 
 
 def _alias(key: str, seen: dict[str, int]) -> str:
@@ -61,9 +82,29 @@ def _finite(text: str) -> float:
     return value
 
 
+def _end(call: re.Match) -> int:
+    """Where a native call ends. One without its closing tag takes nothing of LNDL that was written after it."""
+    return call.end() if call.group(4) else _DSML_HELD.match(call.string, *call.span(3)).end()
+
+
+def _next_call(text: str, start: int) -> tuple[int, int] | None:
+    """Where the next native call from `start` on begins and ends."""
+    call = _DSML_INVOKE.search(text, start)
+    return (call.start(), _end(call)) if call else None
+
+
 def _dsml_call(m: re.Match, seen: dict[str, int]) -> str:
-    """A whole native tool call, `invoke name="run"` with `parameter` children, as one <lact>."""
-    name, body = m.group(1), m.group(2)
+    """A whole native tool call, `invoke name="run"` with `parameter` children, as one <lact>. One whose tags are not closed, or
+    with text that is no parameter, is refused: some of its arguments may be in what was not read."""
+    head, begun, _, closed = m.groups()
+    body = m.group(3) if closed else m.string[m.start(3) : _end(m)]
+    named = _DSML_NAME.fullmatch(head)
+    name = named.group(2) if named else head.strip()
+    whole = begun and closed and not _DSML_PARAM.sub("", body).strip()
+    return f"<lact {_alias(m.group(0), seen)}>{_call(name, _parameters(body) if whole else None, body.strip())}</lact>"
+
+
+def _parameters(body: str) -> str:
     args = []
     for pm in _DSML_PARAM.finditer(body):
         key, kind, raw = pm.group(1), pm.group(2), pm.group(3)
@@ -86,7 +127,7 @@ def _dsml_call(m: re.Match, seen: dict[str, int]) -> str:
             args.append(f"{_name(key)}={raw!r}")
         else:
             args.append(f"{_name(key)}={raw.strip()}")
-    return f"<lact {_alias(m.group(0), seen)}>{name}({', '.join(args)})</lact>"
+    return ", ".join(args)
 
 
 def normalize(text: str) -> str:
@@ -103,12 +144,18 @@ def normalize(text: str) -> str:
     # text between such constructs, which is where a wrapped tag stands. A construct that stands
     # inside a whole native call is that call's argument text, not a construct of its own: the call
     # owns it and converts it as data.
-    calls = [m.span() for m in _DSML_INVOKE.finditer(text)]
+    call = _next_call(text, 0)
     seen: dict[str, int] = {}
     out, i = [], 0
     for what, _, (start, end) in _constructs(text):
-        if what == "problem" or start < i or any(s <= start and end <= e for s, e in calls):
+        if what == "problem" or start < i:
             continue
+        while call and call[1] <= start:
+            call = _next_call(text, call[1])
+        if call and call[0] < start:
+            continue
+        if call and call[0] < end:
+            call = _next_call(text, end)
         out.append(_normalize_gap(text[i:start], seen))
         out.append(text[start:end])
         i = end
@@ -119,16 +166,15 @@ def normalize(text: str) -> str:
 def _normalize_gap(text: str, seen: dict[str, int]) -> str:
     if "｜DSML｜" not in text:
         return text
-    text = _DSML_TAG.sub(r"<\1 \2>", text)
     # a whole call converts to a finished <lact> whose argument may hold tag-shaped text: it is set
     # aside while the unclosed-tag repair runs, which would otherwise read that text as a new tag
     whole: list[str] = []
 
     def aside(m: re.Match) -> str:
         whole.append(_dsml_call(m, seen))
-        return f"\0{len(whole) - 1}\0"
+        return f"\0{len(whole) - 1}\0{m.string[_end(m) : m.end()]}"
 
-    text = _DSML_INVOKE.sub(aside, text)
+    text = _DSML_TAG.sub(r"<\1 \2>", _DSML_INVOKE.sub(aside, text))
     text = _DSML_NOISE.sub("", _UNCLOSED.sub(_close_tag, text))
     return re.sub(r"\0(\d+)\0", lambda m: whole[int(m.group(1))], text)
 
@@ -136,7 +182,7 @@ def _normalize_gap(text: str, seen: dict[str, int]) -> str:
 # a tag opened in native markup whose `</lact>` the provider swallowed as its own parameter close:
 # the body runs to the next native tag, the next LNDL tag or the end
 _UNCLOSED = re.compile(
-    r"(<(lact|lvar)\s+[^>]+>)(.*?)(?=</?｜DSML｜|<(?:lact|lvar)\s|\0|\Z)", re.DOTALL
+    rf"(<(lact|lvar)\s+{_HEAD}++>)(.*?)(?=</?｜DSML｜|<(?:lact|lvar)\s|\0|\Z)", re.DOTALL
 )
 
 
@@ -168,21 +214,10 @@ def tool_calls_text(calls: list[dict]) -> str:
         if ">" in name or _CUT.match(name):
             parts.append("<" + name + ("" if str(raw).strip() in ("", "{}") else str(raw)))
             continue
-        try:
-            args = json.loads(raw) if isinstance(raw, str) else dict(raw)
-        except (
-            ValueError,
-            TypeError,
-            RecursionError,
-        ):  # nested past the parser's depth: kept as text
-            args = {"value": raw}
-        if not isinstance(args, dict):
-            args = {"value": args}
+        args, raw = _arguments(raw)
         alias = _alias(json.dumps(call, sort_keys=True), seen)
-        written = _written(args)
-        if not _made_up(name, {}):
-            name, written = _UNOFFERED, f"name={name!r}, arguments={raw!r}"
-        parts.append(f"<lact {alias}>{name}({written})</lact>")
+        written = None if args is None else _written(args)
+        parts.append(f"<lact {alias}>{_call(name, written, raw)}</lact>")
     return "\n".join(parts)
 
 
@@ -199,6 +234,32 @@ _UNOFFERED = "unoffered_tool"
 # command it named and the text it gave: no backend offers a tool of this name either, so the runtime
 # refuses it as unknown and the named command never sees arguments it did not ask for
 _UNREAD = "unread_arguments"
+
+
+def _call(name: str, written: str | None, raw: str) -> str:
+    """The call of a model that was offered no tools, by the name it gave. `written` is None for arguments that cannot
+    be read, and `raw` is their text."""
+    if not _made_up(name, {}):
+        return _refusal(_UNOFFERED, name, raw)
+    return _refusal(_UNREAD, name, raw) if written is None else f"{name}({written})"
+
+
+def _refusal(command: str, name: str, raw: str) -> str:
+    return f"{command}(name={name!r}, arguments={raw!r})"
+
+
+def _arguments(raw: Any) -> tuple[dict[str, Any] | None, str]:
+    """A call's arguments and their text. They are None when the text is no JSON object or holds a number with no
+    literal. A call to a command with no fields often comes with no text at all."""
+    try:
+        if not isinstance(raw, str):
+            # already parsed by the transport: read again as the text it was, so a value with no
+            # literal (NaN, an infinity) is refused here as it is in the text
+            raw = "" if raw is None else json.dumps(raw)
+        args = json.loads(raw.strip() or "{}", parse_constant=_refused, parse_float=_finite)
+    except (ValueError, TypeError, RecursionError):
+        args = None
+    return (args if isinstance(args, dict) else None), raw
 
 
 def _written(args: dict[str, Any]) -> str:
@@ -246,24 +307,15 @@ def native_calls_text(content: str, calls: list[dict], names: dict[str, str]) ->
         fn = call.get("function") or {}
         offered = str(fn.get("name") or "")
         name = names.get(offered)
-        raw = fn.get("arguments")
-        try:
-            if not isinstance(raw, str):
-                # already parsed by the transport: read again as the text it was, so a value with no
-                # literal (NaN, an infinity) is refused here as it is in the text
-                raw = "" if raw is None else json.dumps(raw)
-            # a call to a command with no fields often comes with no arguments at all
-            args = json.loads(raw.strip() or "{}", parse_constant=_refused, parse_float=_finite)
-        except (ValueError, TypeError, RecursionError):
-            args = None
-        if name is None and isinstance(args, dict) and _made_up(offered, names):
-            name, written = offered, _written(args)
+        args, raw = _arguments(fn.get("arguments"))
+        if name is None and args is not None and _made_up(offered, names):
+            command = f"{offered}({_written(args)})"
         elif name is None:
-            name, written = _UNOFFERED, f"name={offered!r}, arguments={raw!r}"
-        elif not isinstance(args, dict):
-            name, written = _UNREAD, f"name={name!r}, arguments={raw!r}"
+            command = _refusal(_UNOFFERED, offered, raw)
+        elif args is None:
+            command = _refusal(_UNREAD, name, raw)
         else:
-            written = _written(args)
+            command = f"{name}({_written(args)})"
         ident = call.get("id")
         if (
             isinstance(ident, str)
@@ -278,5 +330,5 @@ def native_calls_text(content: str, calls: list[dict], names: dict[str, str]) ->
             while alias in used:
                 alias = _alias(key, seen)
         used.add(alias)
-        parts.append(f"<lact {alias}>{name}({written})</lact>")
+        parts.append(f"<lact {alias}>{command}</lact>")
     return "\n".join(parts)
