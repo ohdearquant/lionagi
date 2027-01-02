@@ -27,10 +27,10 @@ A **bound** is a limit a run is held to. What the caller hands to a run is its `
 | `max_refusals` | outputs in a row that a hook or `accept` refused | 3 |
 | `time_budget` | seconds since the run began | no bound |
 | `cost_budget` | what its calls cost (C5) | no bound |
-| `context_budget` | the tokens the next request will stand in ([ADR-0153](ADR-0153-the-notification.md) C4) | 200,000 |
+| `context_budget` | the tokens of the request, as the last notification told them ([ADR-0153](ADR-0153-the-notification.md) C4) | 200,000 |
 
 The request's value holds, else the one in the profile's `defaults`, else the one in the table. They are put on the run as `run.bounds` before its first turn, and nothing
-reads the profile again. The caller knows how large the task is, and the profile what is usual for the role.
+reads the profile again. The caller knows how large the task is, and the profile what is usual for the role. A run whose commands a program makes itself has none of them set.
 
 The size at which the view folds, `view_budget`, is a field of the request and no bound ([ADR-0154](ADR-0154-the-record-the-view-and-the-notes.md)).
 
@@ -44,7 +44,8 @@ In this order: time, cost, turns, idle turns, context. So a deadline that falls 
 
 - **A command that is running when the time is up is cancelled**, and the run ends as `Exhausted` by time, unless the turn's output was accepted or refused for the last time.
 - **A call to the model is not cut.** A bound that is spent during it ends the run at the next look.
-- **Nothing is set aside.** Commands that start together can each spend what is left of the cost.
+- **Nothing is set aside.** Commands that start together can each spend all that is left.
+- **The context is compared by what the last notification told.** A turn whose own request goes over the bound is still sent, and the next turn ends the run.
 - **A request that is over its `context_budget` before the first call** is a `JobError`, for it is the caller's mistake and no run that came to an end.
 
 - **Violated when**: a turn or a command's handler starts after the bound that should have held it was spent.
@@ -72,7 +73,7 @@ that time. One that is running ends with its turn.
 ### C4: `OUT{}` is a command, and `accept` is the last of its hooks
 
 `OUT{}` is assembled from what it points at and held to the outputs of the request: no field that is none of theirs, none missing but one that could be made of its defaults
-alone, each value valid. Then it goes through the hooks as every command does ([ADR-0152](ADR-0152-command-handling-the-bus-and-hooks.md)). What a hook makes of it is held to the
+alone, each value valid. Where the request has one output, a lone key of any name is taken for it, and the model is told. Then it goes through the hooks as every command does ([ADR-0152](ADR-0152-command-handling-the-bus-and-hooks.md)). What a hook makes of it is held to the
 outputs again, and then the request's `accept` is asked.
 
 - **`accept` approves with None or True.** A text refuses and is the reason. Any other answer refuses too, `False` among them, and the reason names its class.
@@ -92,9 +93,11 @@ That shows only in the reply, so such a run starts, and a warning is logged once
 - **A cost is exactly an `int` or a `float`, finite, and zero or more.** Anything else counts as spent and never as room. `True`, a `Decimal` or a subclass of the two is not the
   figure that is owed, and a negative one would hand back what was spent.
 - **A call that fails gives no reply**, and what it was billed is not in the sum.
-- **The row of the run keeps the cost that is known**, and none when the sum is zero and a call did not say. Zero would read as free. The rows of the calls say which did not.
+- **The row of the run keeps the cost that is known**, and none when the sum is zero and a call did not say, or when a faulty figure has counted as spent. Zero would read as free. The rows
+  of the calls say which did not.
+- **The notification shows what counts against the budget**, so it shows a cost of 0 after calls that did not say.
 
-- **Violated when**: a run is told or stored as free because nobody said what it cost, or a faulty figure leaves room in the budget.
+- **Violated when**: the row of a run or of a call has a cost of zero because nobody said what it cost, or a faulty figure leaves room in the budget.
 - **Tests**: `tests/runtime/test_actor.py`, `tests/runtime/test_runstore.py`.
 
 ## Alternatives considered
@@ -108,6 +111,9 @@ That shows only in the reply, so such a run starts, and a warning is logged once
 
 This comes from the maintainer's request of 2027-01-01 to remove the constraints this project had set for itself. What takes their place is the project's own choice.
 
-- **D1 to D4 and S1 to S9 have left as sections.** D1 is in C1, D2 in C3, D3, D4 and S8 in C4. Of the rest, S1 and S3 are in C2, S2, S5 and S6 in C3, S4 in C3 and C5, S7 and
+- **D1 to D4 and S1 to S9 have left as sections.** D1 is in C1, D2 in C3, D3, D4 and S8 in C4. Of the rest, S1 and S3 are in C2, S5 and S6 in C3, S4 in C3 and C5, S7 and
   S9 in C5.
-- **The two assumptions have left.** They were about how often a model would ask for more, and nobody has measured that.
+- **Who answers a `run.more` is the program's affair.** S2 said that the `extend` which says yes belongs to an actor with the authority and never to a person. The runtime asks a
+  function and cannot tell who is behind it.
+- **The two assumptions have left.** One was that a model asks for more in good faith, and the default that says yes goes by it still. The other was that it seldom asks. Nobody
+  has measured either.
