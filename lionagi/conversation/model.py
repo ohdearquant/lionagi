@@ -607,12 +607,12 @@ def _from_1x(data: Mapping[str, Any]) -> dict[str, Any]:
     }
     # 1.x kept these where the program gave them, with the values of some
     tables = [config.get("default_headers"), *(options.pop(n, None) for n in _HEADERS)]
-    headers = {name for table in tables for name in table or ()} - {"anthropic-version"}
+    headers = {name for table in tables for name in table or ()}
     options |= {
         "timeout": config.get("timeout"),
         # 1.x writes its 3 of every model, and it is no agent's to have
         "retries": None if config.get("max_retries") == 3 else config.get("max_retries"),
-        "headers": sorted(headers) or None,
+        "headers": sorted(k for k in headers if k.lower() != "anthropic-version") or None,
         **{
             name: config.get(name) or None for name in ("params", "client_kwargs", "context_window")
         },

@@ -258,8 +258,8 @@ def _redact(text: str, key: str, windows: dict[int, frozenset[str]] | None = Non
 
 
 def _whole_forms(given: Mapping[str, str]) -> list[str]:
-    """How the values of these headers would stand in a text, each whole, in the forms a key is looked for
-    in (`_forms`), the longest first. No part of one is looked for: it is often an ordinary word."""
+    """How what `secrets` finds in these headers would stand in a text, each whole, in the forms a key is
+    looked for in (`_forms`), the longest first. No run of its characters is: it is often an ordinary word."""
     found = {f for word in secrets(given.values()) for fs in _forms(word).values() for f in fs}
     return sorted((f for f in found if len(f) >= 8), key=len, reverse=True)
 

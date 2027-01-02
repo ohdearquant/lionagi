@@ -8,6 +8,7 @@ import re
 from collections.abc import Collection, Iterable, Mapping
 
 _NAME = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")  # a header's name (RFC 9110)
+_NAMED = re.compile(r'=\s*"?([^\s";,]+)')  # the value in `token=<value>; scope=read`
 # the headers every request has from the client or from the connection
 WRITTEN = frozenset({
     "accept-encoding", "connection", "content-length", "content-type", "host", "transfer-encoding",
@@ -44,7 +45,7 @@ def merged(under: Mapping[str, str], over: Mapping[str, str]) -> dict[str, str]:
 
 def secrets(values: Iterable[str]) -> list[str]:
     """What of these values may be a credential: each of eight characters or more, which is the least a key
-    has, as JSON writes it too, and without its scheme (the word of `Bearer <word>`). A shorter one may be a
-    number or a word of the provider's own."""
-    parts = {part for value in values for part in (value, value.rpartition(" ")[2])}
+    has, as JSON writes it too, without its scheme (the word of `Bearer <word>`), and each value it names
+    (`token=<value>; scope=read`). A shorter one may be a number or a word of the provider's own."""
+    parts = {part for v in values for part in (v, v.rpartition(" ")[2], *_NAMED.findall(v))}
     return sorted({f for p in parts if len(p) >= 8 for f in (p, json.dumps(p)[1:-1])})

@@ -138,6 +138,26 @@ def test_no_error_shows_a_value_a_server_repeats(monkeypatch, backend, name, sta
         assert echo not in shown
 
 
+@pytest.mark.parametrize(
+    "value",
+    [
+        f"token={WORD}; scope=read",
+        f"session={WORD}",
+        f'Digest username="blue", response="{WORD}", nc=1',
+        f"Signed by=blue,signature={WORD}, at=1",
+    ],
+)
+def test_no_error_shows_a_credential_that_is_one_part_of_a_value(monkeypatch, value):
+    answer_with(
+        monkeypatch, lambda _: httpx.Response(401, text="refused " + ", ".join(echoes(WORD)))
+    )
+    with pytest.raises(BackendError, match="refused") as refused:
+        ask(make("openrouter", credentials=None, headers={"X-Gateway-Auth": value}, retries=0))
+    assert "[header]" in str(refused.value)
+    for echo in echoes(WORD):
+        assert echo not in str(refused.value)
+
+
 def test_a_short_value_is_left_where_it_stands_and_an_answer_is_not_touched(monkeypatch):
     given = {"X-Attempt": "1", "X-Title": "the weather of today"}
     made = {"credentials": None, "headers": given, "retries": 0}

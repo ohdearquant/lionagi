@@ -419,8 +419,9 @@ def test_a_model_saved_with_headers_is_made_with_those_given_again():
     saved = _changed(default_headers={"X-A": "old", "anthropic-version": "2023-06-01"})
     made = iModel.from_dict(saved, headers={"X-A": "new"})
     assert made.backend().headers == {"X-A": "new"}
-    sole = _changed("anthropic", default_headers={"anthropic-version": "2023-06-01"})
-    assert iModel.from_dict(sole).backend().headers is None
+    for name in ("anthropic-version", "Anthropic-Version"):
+        sole = _changed("anthropic", default_headers={name: "2023-06-01"})
+        assert iModel.from_dict(sole).backend().headers is None
 
 
 @pytest.mark.parametrize("name", ["headers", "extra_headers"])
