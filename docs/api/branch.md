@@ -79,7 +79,8 @@ it should go on from there. When it calls none, you get its text. With `invoke_a
 `reason=True` also asks for the model's reasoning, and a model that leaves it out is asked again. `field_models=[Mood]`
 asks for the fields of a pydantic class beside those of the answer. A class with a model validator, a serializer or a
 computed field is refused there: give it as the `response_format`. That may also be a dict, such as
-`{"verdict": "good or bad"}`, which names the keys and says what belongs there. The answer is then a dict.
+`{"verdict": "good or bad"}`, which names the keys and says what belongs there. The answer is then a dict. For a
+list or a plain value give a class that holds it, such as `class Names(RootModel[list[str]])`.
 
 `tools` names the tools to offer, all of them when left out and none for an empty list. A `parse_model` is asked in place
 of the further turns when an answer does not have the form, four times at most.

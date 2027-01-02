@@ -28,7 +28,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, get_args
 
-from pydantic import BaseModel, Field, TypeAdapter, ValidationError
+from pydantic import BaseModel, Field, RootModel, TypeAdapter, ValidationError
 
 from lionagi.ln.fuzzy._string_similarity import levenshtein_distance
 
@@ -2045,7 +2045,9 @@ class Actor:
                     continue
                 required = [n for n, f in spec.model_fields.items() if f.is_required()]
                 try:
-                    if isinstance(value, dict):  # a pointed-at lvar is text; the field decides
+                    if issubclass(spec, RootModel):
+                        out[key] = _of_root(spec, value)
+                    elif isinstance(value, dict):  # a pointed-at lvar is text; the field decides
                         out[key] = _filled(spec, value)
                     elif len(spec.model_fields) == 1 or len(required) == 1:
                         out[key] = spec.model_validate(
@@ -2074,7 +2076,10 @@ class Actor:
                 out[key] = fields if fields else (whole[0] if len(whole) == 1 else whole)
                 continue
             try:
-                if fields:
+                if issubclass(spec, RootModel):
+                    said = [fields] if fields else [*(whole if len(whole) == 1 else ()), whole]
+                    out[key] = _of_root(spec, *said)
+                elif fields:
                     out[key] = _filled(spec, fields)
                 elif len(whole) == 1:
                     out[key] = _validate_whole(spec, whole[0])
@@ -2882,6 +2887,19 @@ def _validate_whole(spec: Spec, value: Any) -> BaseModel:
     else:
         value = _by_key(spec, value)
     return spec.model_validate(value)
+
+
+def _of_root(spec: Spec, *said: Any) -> Any:
+    """The first of `said` that is a value of a `RootModel`. It may stand under `root`, the one field the class has."""
+    why = None
+    for value in said:
+        under = isinstance(value, dict) and value.keys() == {"root"}
+        for one in (value, value["root"]) if under else (value,):
+            try:
+                return spec.model_validate(_coerce(spec, "root", one))
+            except ValidationError as e:
+                why = e if under or why is None else why
+    raise why
 
 
 def _request(spec: Spec, args: dict[str, Any]) -> BaseModel:

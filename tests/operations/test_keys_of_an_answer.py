@@ -149,6 +149,25 @@ EACH_WAY = pytest.mark.parametrize(
 )
 
 
+@pytest.mark.parametrize("name", ["operate", "communicate", "ReAct"])
+@pytest.mark.parametrize("wrong", [{"heading": "x"}, {"result": {"name": "x"}}])
+async def test_an_object_of_defaults_is_not_what_the_model_said(name, wrong):
+    before = [{"analysis": "Look.", "extension_needed": False}] if name == "ReAct" else []
+    branch = a_branch(*before, wrong, {"name": "x"})
+    assert await ask(branch, name, Ship) == Ship(name="x")
+    (key,) = wrong
+    told = str(TestBranch.calls(branch)[-1].payload)
+    assert f"{key!r} is the name of no field. The fields are 'name', 'can_ship', 'note'" in told
+
+
+@EACH_WAY
+async def test_keys_that_are_no_fields_are_told_in_each_way_of_writing_an_answer(way):
+    got, calls = await operated(Ship, way({"color": "red"}), way({"name": "x"}))
+    assert got == Ship(name="x") and len(calls) == 2
+    got, calls = await operated({"verdict": "good or bad"}, way({"color": 1}), way({"verdict": 2}))
+    assert got == {"verdict": 2} and len(calls) == 2
+
+
 @EACH_WAY
 async def test_a_key_that_may_be_either_of_two_fields_is_told(way):
     class Two(BaseModel):
