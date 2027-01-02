@@ -20,6 +20,7 @@ from lionagi.runtime import (
 )
 from lionagi.runtime.actor import Continue, Result
 from lionagi.runtime.chat import chat
+from lionagi.runtime.record import Directive
 from tests.runtime.stores import store as fresh_store
 
 __all__ = ()
@@ -150,10 +151,48 @@ def test_a_request_that_names_an_output_is_refused_before_the_run_opens(named):
     assert started == [] and actor.runs == {}
 
 
-def test_a_history_that_holds_more_than_questions_and_answers_is_refused():
-    history = (Entry(0, Kind.INPUT, "q"), Entry(1, Kind.SYSTEM, "<system turn=1>"))
-    with pytest.raises(ValueError, match="history entry 1 is a notice of a run that acted"):
-        talk("a", history=history, inputs=("q",))
+def _gone_on(language):
+    """A run with a head, and a plain chat that goes on from what the store gives back of it."""
+    actor, seen = Actor("plain", store=fresh_store()), []
+    replies = iter(['OUT{answer: "one"}', "two"])
+
+    async def backend(messages):
+        seen.append([(m.role, m.content) for m in messages])
+        return next(replies)
+
+    async def both():
+        request = RunRequest(inputs=("first?",), history=(HEAD,))
+        first = await actor.run(Profile("p", language=language), request, backend)
+        held = tuple(await actor.store.history(first.id))
+        return held, await actor.run(PLAIN, RunRequest(inputs=("second?",), history=held), backend)
+
+    return *asyncio.run(both()), seen
+
+
+@pytest.mark.parametrize("language", ["plain", "core"])
+def test_a_chat_goes_on_from_the_store_and_is_sent_no_notice(language):
+    held, run, seen = _gone_on(language)
+    assert held[0] == HEAD and held[-1].content.startswith("<system closure")
+    assert seen[1] == [
+        ("system", "You count."),
+        ("user", "first?"),
+        ("assistant", 'OUT{answer: "one"}'),
+        ("user", "second?"),
+    ]
+    assert run.outcome == Success("two")
+    assert run.record.entries[: len(held)] == held  # the record has the notices all the same
+
+
+@pytest.mark.parametrize("op", ["hide", "summarize"])
+def test_what_an_earlier_run_took_out_of_its_view_is_sent_whole(op):
+    away = Directive(op, ("a",), "it was 3", at=2, seqs=(1,))
+    history = (
+        Entry(0, Kind.INPUT, "q"),
+        Entry(1, Kind.RESULT, Result("add(a=1)", True, 3), alias="a"),
+        Entry(2, Kind.SYSTEM, "<system turn=2>", meta={"directive": away}),
+    )
+    _, _, seen = talk("3", history=history, inputs=("so?",))
+    assert seen == [[("user", "q"), ("user", "[add(a=1)] 3"), ("user", "so?")]]
 
 
 def test_a_reply_cut_at_the_output_limit_is_the_reply_and_its_entry_says_so():
