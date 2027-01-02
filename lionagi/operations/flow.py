@@ -359,7 +359,7 @@ class Flow:
             else:
                 execution.status, execution.response = EventStatus.SKIPPED, why
         except Exception as error:
-            execution.add_error(error)
+            execution.error = error
             execution.status = EventStatus.FAILED
             self._results[operation.id] = {"error": str(error)}
             if (refusal := unrecorded_in(error)) is not None:
@@ -371,7 +371,7 @@ class Flow:
             return
         except BaseException as error:
             self._ending = True
-            execution.add_error(error)
+            execution.error = error
             execution.status = EventStatus.CANCELLED
             self._tell_over(operation)
             raise

@@ -32,6 +32,23 @@ class EventStatus(str, ln.types.Enum):
     ABORTED = "aborted"
 
 
+# How many groups inside each other are written with their members. `ln.json_dumps` refuses what is nested some hundreds
+# of levels deep, and past Python's recursion limit no record would be written at all.
+_MAX_GROUPS = 100
+
+
+def _written(error: BaseException, groups: int = _MAX_GROUPS) -> dict[str, Any]:
+    """The name and the message of an error, and those of the errors in a group. Of a group in too many others the
+    number of its members is written."""
+    written: dict[str, Any] = {"error": type(error).__name__, "message": str(error)}
+    if isinstance(error, BaseExceptionGroup):
+        if groups:
+            written["exceptions"] = [_written(one, groups - 1) for one in error.exceptions]
+        else:
+            written["nested_count"] = len(error.exceptions)
+    return written
+
+
 class Execution:
     """Mutable execution state for an event (status, duration, response, error)."""
 
@@ -85,86 +102,10 @@ class Execution:
         if res_ is Unset and not json_serializable:
             res_ = "<unserializable>"
 
-        error_value = self.error
-        if isinstance(self.error, BaseException):
-            if isinstance(self.error, ExceptionGroup):
-                error_value = self._serialize_exception_group(self.error)
-            else:
-                error_value = {
-                    "error": type(self.error).__name__,
-                    "message": str(self.error),
-                }
-
         return {
             "status": self.status.value,
             "duration": self.duration if not_sentinel(self.duration) else None,
             "response": res_ if not_sentinel(res_) else self.response,
-            "error": error_value,
+            "error": _written(self.error) if isinstance(self.error, BaseException) else self.error,
             "retryable": self.retryable if not_sentinel(self.retryable) else None,
         }
-
-    def _serialize_exception_group(
-        self,
-        eg: ExceptionGroup,
-        depth: int = 0,
-        _seen: set[int] | None = None,
-    ) -> dict[str, Any]:
-        max_depth = 100
-        if depth > max_depth:
-            return {
-                "error": "ExceptionGroup",
-                "message": f"Max nesting depth ({max_depth}) exceeded",
-                "nested_count": len(eg.exceptions),
-            }
-
-        if _seen is None:
-            _seen = set()
-
-        eg_id = id(eg)
-        if eg_id in _seen:
-            return {
-                "error": "ExceptionGroup",
-                "message": "Circular reference detected",
-            }
-
-        _seen.add(eg_id)
-
-        try:
-            exceptions = []
-            for exc in eg.exceptions:
-                if isinstance(exc, ExceptionGroup):
-                    exceptions.append(self._serialize_exception_group(exc, depth + 1, _seen))
-                else:
-                    exceptions.append(
-                        {
-                            "error": type(exc).__name__,
-                            "message": str(exc),
-                        }
-                    )
-
-            return {
-                "error": type(eg).__name__,
-                "message": str(eg),
-                "exceptions": exceptions,
-            }
-        finally:
-            _seen.discard(eg_id)
-
-    _MAX_ERRORS: int = 100
-
-    def add_error(self, exc: BaseException) -> None:
-        """Accumulate errors, grouping into ExceptionGroup. Capped at _MAX_ERRORS."""
-        if self.error is None:
-            self.error = exc
-        elif isinstance(self.error, ExceptionGroup):
-            if len(self.error.exceptions) >= self._MAX_ERRORS:
-                return
-            self.error = ExceptionGroup(
-                self.error.message,
-                [*self.error.exceptions, exc],  # type: ignore[arg-type]
-            )
-        elif isinstance(self.error, BaseException):
-            self.error = ExceptionGroup("multiple errors", [self.error, exc])  # type: ignore[list-item]
-        else:
-            # error is a string or other non-exception type
-            self.error = exc

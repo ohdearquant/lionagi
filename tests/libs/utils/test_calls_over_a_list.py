@@ -1,6 +1,7 @@
 """`lcall` and `alcall`: one function called with each item of a list."""
 
 import asyncio
+import inspect
 import threading
 import time
 from unittest.mock import AsyncMock, call, patch
@@ -112,18 +113,17 @@ def test_lcall_can_take_the_values_of_a_mapping():
     assert lcall({"a": 1, "b": 2}, _same, input_use_values=True) == [1, 2]
 
 
-def test_lcall_ends_at_an_error_and_keeps_what_it_has_when_interrupted():
-    def fails(error):
-        def function(x):
-            if x == 2:
-                raise error
-            return [x]
+@EITHER
+@pytest.mark.parametrize("error", [OSError("broken"), InterruptedError("broken")])
+def test_an_error_ends_the_list_and_no_part_of_it_is_given(run, error):
+    def function(x):
+        if x == 2:
+            raise error
+        return [x]
 
-        return function
-
-    with pytest.raises(OSError, match="broken"):
-        lcall([1, 2, 3], fails(OSError("broken")))
-    assert lcall([1, 2, 3], fails(InterruptedError()), output_flatten=True) == [[1]]
+    with pytest.raises(type(error), match="broken") as raised:
+        run([1, 2, 3], function)
+    assert raised.value is error
 
 
 async def test_results_are_in_the_order_of_the_input():
@@ -324,6 +324,47 @@ async def test_a_thread_that_outlives_its_timeout_still_gives_its_outcome(fails)
     assert started.is_set()
 
 
+async def _ten_times(x):
+    await asyncio.sleep(0)
+    return x * 10
+
+
+async def test_what_a_function_returns_to_be_awaited_is_awaited():
+    assert await alcall([1, 2], lambda x: _ten_times(x)) == [10, 20]
+
+
+async def test_an_awaited_result_is_tried_again_and_timed_like_any_call():
+    tried = []
+
+    async def fails_once(x):
+        tried.append(x)
+        if len(tried) == 1:
+            raise OSError
+        return x
+
+    async def never(x):
+        await asyncio.Event().wait()
+
+    assert await alcall([1], lambda x: fails_once(x), retry_attempts=1) == [1]
+    assert tried == [1, 1]
+    with pytest.raises(TimeoutError, match="timed out after 0.05s"):
+        await alcall([1], lambda x: never(x), retry_timeout=0.05)
+
+
+@pytest.mark.filterwarnings("error")
+async def test_a_coroutine_that_came_after_the_timeout_is_closed():
+    given = []
+
+    def late(x):
+        time.sleep(0.1)
+        given.append(_ten_times(x))
+        return given[0]
+
+    with pytest.raises(TimeoutError, match="timed out after 0.02s"):
+        await alcall([1], late, retry_timeout=0.02)
+    assert inspect.getcoroutinestate(given[0]) == inspect.CORO_CLOSED
+
+
 async def test_a_sync_call_that_never_started_is_timed_out(monkeypatch):
     async def no_thread_is_free(*args, **kwargs):
         await asyncio.Event().wait()
@@ -367,8 +408,9 @@ async def test_a_call_that_cancels_itself_cancels_the_others():
         raise asyncio.CancelledError("by itself")
 
     function, cancelled, _ = _with_a_waiting_peer(first)
-    answer = await alcall([0, 1], function)
-    assert [type(one) for one in answer] == [asyncio.CancelledError] * 2
+    with pytest.raises(asyncio.CancelledError, match="by itself"):
+        await alcall([0, 1], function)
+    assert not asyncio.current_task().cancelling()
     assert cancelled == [1]
 
 
@@ -394,7 +436,7 @@ async def test_cancelling_alcall_cancels_its_calls(return_exceptions):
 
 async def test_params_hold_arguments_for_later_and_those_of_the_call_win():
     params = AlcallParams(retry_default="kept", retry_timeout=None, kw={"add": 1})
-    assert params.to_dict() == {"retry_default": "kept", "kw": {"add": 1}}
+    assert params.to_dict() == {"retry_default": "kept", "retry_timeout": None, "kw": {"add": 1}}
 
     async def function(x, add):
         if x == 2:
@@ -403,3 +445,8 @@ async def test_params_hold_arguments_for_later_and_those_of_the_call_win():
 
     assert await params([1, 2], function) == [2, "kept"]
     assert await params([1, 2], function, add=5, retry_default=0) == [6, 0]
+
+
+async def test_params_that_are_none_are_handed_on():
+    options = dict.fromkeys(AlcallParams.field_names()) | {"kw": {}}
+    assert await AlcallParams(**options)([1, 2], _fails) == [None, None]

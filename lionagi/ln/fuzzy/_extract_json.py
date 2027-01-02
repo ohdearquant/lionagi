@@ -17,7 +17,7 @@ _JSON_FENCED_BLOCK_PATTERN = re.compile(
 )
 # Any ```json ... ``` span, a fence on the same line included. Read in place beside the blocks
 # above where it lies outside them, and over the whole text when none of those parses.
-_JSON_BLOCK_PATTERN = re.compile(r"```json\s*(.*?)\s*```", re.DOTALL)
+_JSON_BLOCK_PATTERN = re.compile(r"```json(.*?)```", re.DOTALL)
 
 
 def extract_json(
@@ -56,7 +56,9 @@ def extract_json(
     fenced = [
         (m.start(), m.end(), m.group(2)) for m in _JSON_FENCED_BLOCK_PATTERN.finditer(input_str)
     ]
-    spans = [(m.start(), m.end(), m.group(1)) for m in _JSON_BLOCK_PATTERN.finditer(input_str)]
+    spans = [
+        (m.start(), m.end(), m.group(1).strip()) for m in _JSON_BLOCK_PATTERN.finditer(input_str)
+    ]
     beside = [
         span
         for span in spans
