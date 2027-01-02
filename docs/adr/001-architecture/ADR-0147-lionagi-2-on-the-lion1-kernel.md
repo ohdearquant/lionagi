@@ -46,9 +46,13 @@ of it, the bus, and the language a model writes its commands in. Its records are
 The package has `InMemoryRunStore`, which is the default, and `SqliteStore`, over Python's own `sqlite3`. Both also have `runs()`, which lists runs and
 flows with the latest first, a page at a time. It is not in the protocol, so a program that takes any store asks whether it has the method.
 
+A file that `SqliteStore` makes can be read and written by its owner alone, since it holds whole conversations. One that is already there keeps its
+permissions.
+
 A store for another service is an adapter outside the package, which the user installs and passes in.
 
-- **Violated when**: a store of the package needs another program or the network, or a write that is tried again is written twice.
+- **Violated when**: a store of the package needs another program or the network, a write that is tried again is written twice, or another
+  user of the machine can read a file that `SqliteStore` made.
 - **Tests**: `tests/runtime/test_runstore.py`.
 
 ### D3: what a host offers comes in as handlers
@@ -137,3 +141,7 @@ constraints this project had set for itself. What takes their place is the proje
   Python could not raise, such as a file left open, even when the runtime caused it. A run of `tests/runtime` alone does.
 - **The list of 1.x records that were to be carried over has left D5.** ADR-0157 says what became of each.
 - **Appendix A has left.** It named, for sixteen concerns, what lionagi does and what a host may do. What matters of it is in D2, D3, D5 and D8.
+
+**Amendment 5 (2027-01-02): the file of a store is its owner's.** This comes from a failure that a review found on 2027-01-02: `SqliteStore` made its file
+with the default permissions of the process, so on most systems every user of the machine could read the conversations in it. What takes its place is the
+project's own choice, and is in D2. Permissions that a user has given a file are not touched.

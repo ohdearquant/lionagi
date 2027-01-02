@@ -26,6 +26,9 @@ An answer names its run in `metadata["run"]`. `result` gives the run's row: how 
 its cost, `None` when none is known. `history` gives what the model was shown in
 it and what was said, in order, so earlier turns are in it too. A run the store does not have raises a `StoreError`.
 
+The file holds the conversations as they were. `SqliteStore` makes it for its owner alone, and leaves the permissions of a
+file that is already there as they are: `chmod 600 runs.db*` changes those of one that was made before.
+
 The cost is the sum of what the answered calls are known to have cost. A call that failed, or one the provider named no
 cost for, adds nothing, so the real cost can be higher.
 
