@@ -19,6 +19,9 @@ LISTED = MCPSecurityConfig(
     allow_urls=True,
     url_allowlist=frozenset({"api.example.com"}),
 )
+PLAIN = MCPSecurityConfig(
+    allow_urls=True, url_allowlist=frozenset({"http://gpu-box", "localhost", "::1"})
+)
 
 
 def test_nothing_is_allowed_that_is_not_said():
@@ -68,10 +71,23 @@ def test_which_variables_a_server_inherits(monkeypatch, config, left):
         (_validate_command, "/bin/bash", LISTED, (ValueError, "' not in allowlist")),
         (_validate_url, "https://a.com/mcp", MCPSecurityConfig.trusted(), None),
         (_validate_url, "wss://a.com/mcp", MCPSecurityConfig.trusted(), (ValueError, "an https")),
-        (_validate_url, "http://a.com", MCPSecurityConfig.trusted(), (ValueError, "an https")),
+        (_validate_url, "http://localhost:3000/mcp", MCPSecurityConfig.trusted(), None),
+        (_validate_url, "http://127.0.0.1/mcp", MCPSecurityConfig.trusted(), None),
+        (_validate_url, "http://10.0.0.7/mcp", MCPSecurityConfig.trusted(), (ValueError, "<host>")),
+        (
+            _validate_url,
+            "http://localhost.a.com",
+            MCPSecurityConfig.trusted(),
+            (ValueError, "<host"),
+        ),
         (_validate_url, "https://", MCPSecurityConfig.trusted(), (ValueError, "an https")),
         (_validate_url, 5, MCPSecurityConfig.trusted(), (ValueError, "an https")),
         (_validate_url, "https://api.example.com/mcp", LISTED, None),
+        (_validate_url, "http://api.example.com/mcp", LISTED, (ValueError, "add 'http://api.exam")),
+        (_validate_url, "http://gpu-box:3000/mcp", PLAIN, None),
+        (_validate_url, "https://gpu-box/mcp", PLAIN, (ValueError, "not in allowlist")),
+        (_validate_url, "http://localhost:3000/mcp", PLAIN, None),
+        (_validate_url, "http://[::1]:3000/mcp", PLAIN, None),
         (_validate_url, "https://evil.example.org", LISTED, (ValueError, "not in allowlist")),
         (_validate_url, "https://api.example.com@evil.org", LISTED, (ValueError, "no user")),
     ],
@@ -83,6 +99,13 @@ def test_which_commands_and_addresses_are_refused(check, value, config, refused)
         with pytest.raises(refused[0], match=refused[1]) as error:
             check(value, config, "${IT}")
         assert str(value) not in str(error.value)
+
+
+def test_the_entry_that_allows_plain_http_to_another_machine_is_told_and_works():
+    url = "http://GPU-box:3000/mcp"
+    with pytest.raises(ValueError, match="add 'http://gpu-box' to url_allowlist"):
+        _validate_url(url, MCPSecurityConfig(allow_urls=True), url)
+    _validate_url(url, PLAIN, url)
 
 
 @pytest.mark.parametrize(

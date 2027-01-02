@@ -29,7 +29,10 @@ class MCPSecurityConfig:
     """What `load_mcp_tools` may start, reach and take. Nothing is allowed that is not said here.
 
     A tool that runs any command a model writes is refused, and its server with it, unless `command_tools` has
-    the name it is registered as, `mcp__<server>__<tool>`."""
+    the name it is registered as, `mcp__<server>__<tool>`.
+
+    A server is reached over https, and over plain http on this machine alone. To allow plain http to another, write
+    it out in `url_allowlist`, as in `"http://gpu-box"`. With the list, no host is reached that is not in it."""
 
     allow_commands: bool = False
     command_allowlist: frozenset[str] | None = None
@@ -230,6 +233,7 @@ _KEPT_HERE = frozenset(
         "GEMINI_API_KEY",
         "GROQ_API_KEY",
         "NVIDIA_NIM_API_KEY",
+        "OLLAMA_API_KEY",
         "OPENAI_API_KEY",
         "OPENROUTER_API_KEY",
         "PERPLEXITY_API_KEY",
@@ -316,22 +320,31 @@ def _validate_command(command: str, config: MCPSecurityConfig, shown: str) -> No
 
 
 def _validate_url(url: str, config: MCPSecurityConfig, shown: str) -> None:
-    """Refuse an address that is not https or not on the allowlist. An error has *shown*, the address before a
+    """Refuse what is no https or http address, or is not on the allowlist. An error has *shown*, the address before a
     variable was filled in, and no part of the one it is."""
     try:
         parsed = urlparse(url)
         host = parsed.hostname
     except (AttributeError, TypeError, ValueError):  # no text, or a host that cannot be one
         host = None
-    if not host or parsed.scheme != "https":
-        raise ValueError(f"MCP URL transport requires an https address: '{shown}'")
+    if not host or parsed.scheme not in ("https", "http"):
+        raise ValueError(f"MCP URL transport requires an https or http address: '{shown}'")
     if parsed.username or parsed.password:
         raise ValueError(
             "an MCP URL has no user and no password in it: a credential goes in 'headers'"
         )
-    if config.url_allowlist is not None and host not in config.url_allowlist:
+    listed = config.url_allowlist
+    if listed is not None:
+        if f"{parsed.scheme}://{host}" in listed:
+            return
+        if host not in listed:
+            raise ValueError(f"MCP URL host not in allowlist: '{shown}'. Allowed: {sorted(listed)}")
+    if parsed.scheme == "http" and host not in ("localhost", "127.0.0.1", "::1"):
+        # a host that a variable was filled with is not told
+        told = host if listed is not None or host in shown.lower() else "<host>"
         raise ValueError(
-            f"MCP URL host not in allowlist: '{shown}'. Allowed: {sorted(config.url_allowlist)}"
+            f"MCP URL '{shown}' is plain http to another machine, where a credential can be read on the way. "
+            f"To allow it, add 'http://{told}' to url_allowlist"
         )
 
 
