@@ -75,7 +75,7 @@ model should be shown, is known to the program alone.
 This comes from the maintainer's request of 2027-01-01 to remove the constraints this project had set for itself. What takes their place is the project's own choice. This text
 replaces the record of 2026-07-09.
 
-- **A query is checked.** A misspelled field was left out without a word, so that `MemoryQuery(tag=["a"])` found every item. A `limit` of -1 gave all items but the last.
+- **A query is checked.** A misspelled field was left out without a word, so that `MemoryQuery(tag=["a"])` found items of any tag. A `limit` of -1 gave all items but the last.
 - **A dict holds the items** in place of a `Pile`, which is gone (ADR-0162 D2).
 - **Left with what they were about**: the settings for storage and embedding, the column of the message table for an embedding, and the state database (D5, and the first delta),
   which are in 1.x.
