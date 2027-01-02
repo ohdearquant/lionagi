@@ -83,7 +83,7 @@ With `Context`, a handler reads a value of the run by its name (`get`), emits an
 | raises, or gives arguments the Spec refuses  | it is refused. The model reads the class of the error, the record has its text |
 
 The hooks are asked in the order they were registered, and each sees the request as the one before it left it. Each has a copy, so only what it returns counts.
-The output of a run goes through them like any command, and the run's `accept` is asked last ([ADR-0150](ADR-0150-the-bounds.md) D3).
+The output of a run goes through them like any command, and the run's `accept` is asked last ([ADR-0150](ADR-0150-the-bounds.md) C4).
 
 - **Violated when**: a handler runs after a hook refused, raised or answered something else.
 - **Tests**: `tests/runtime/test_actor_hooks.py`.

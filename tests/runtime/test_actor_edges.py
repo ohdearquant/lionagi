@@ -7,7 +7,6 @@ door the loop does not watch."""
 import asyncio
 import dataclasses
 import gc
-import re
 from types import SimpleNamespace
 from typing import Any
 
@@ -497,7 +496,7 @@ def test_a_result_json_cannot_carry_is_shown_by_its_repr():
 
 
 def test_a_command_task_ending_in_neither_a_result_nor_a_cancel_aborts_the_run(store):
-    # ADR-0149/S5: the turn's settle raises it and never drops it
+    # ADR-0149/C4: the turn's settle raises it and never drops it
     actor = Actor("edge-halt", store=store)
     live = []
 
@@ -624,13 +623,7 @@ def test_an_answer_whose_asking_run_has_ended_comes_back_as_a_reply_and_only_a_s
     ask_once("second")
     answered = answer('OUT{answer: "42"}')
     (reply,) = asker.inbox
-    assert (reply.handle, reply.content, reply.origin_actor, reply.origin_run, reply.reply) == (
-        handles[1],
-        answered.output,
-        "edge-late-peer",
-        answered.id,
-        True,
-    )
+    assert reply == Inbound(handles[1], answered.output, "edge-late-peer", reply=True)
     assert [e.payload["handle"] for e in peer.bus.log if e.kind == "inbox.answered"] == [
         handles[1].id
     ]
@@ -643,27 +636,59 @@ def test_an_answer_whose_asking_run_has_ended_comes_back_as_a_reply_and_only_a_s
     assert not any(e.kind == "inbox.answered" for e in asker.bus.log)
 
 
-def test_an_inbound_from_an_actor_no_longer_in_the_registry_is_consumed_and_answered_to_nobody(
-    store,
-):
+def test_an_inbound_nobody_waits_on_is_consumed_and_answered_to_nobody(store):
     actor = Actor("edge-orphan", store=store)
-    actor.inbox.append(
-        Inbound(
-            handle=Handle("orphan01"),
-            content="are you there",
-            origin_actor="edge-never-registered",
-            origin_run="r0",
-            origin_alias="q1",
-        )
-    )
+    actor.inbox.append(Inbound(Handle("orphan01"), "are you there", "a console"))
     request = RunRequest(emits=(Answer,), max_turns=1)
     run = asyncio.run(actor.run(Profile("p"), request, scripted('OUT{answer: "yes"}')))
     assert run.outcome == Success({"answer": Answer(text="yes")})
-    assert "request from edge-never-registered (handle orphan01)" in notices(run)[0]
+    assert "request from a console (handle orphan01)" in notices(run)[0]
     assert actor.inbox == [] and not any(e.kind == "inbox.answered" for e in actor.bus.log)
 
 
-def test_a_late_answer_to_an_ask_whose_command_was_cancelled_leaves_the_peers_run_whole(store):
+def test_an_answer_goes_to_the_actor_that_asked_whoever_else_has_its_name(store):
+    peer, asker, tasks = Actor("edge-same-peer", store=store), Actor("edge-same", store=store), []
+
+    @asker.handler(Ask)
+    async def ask(req: Ask, ctx):
+        other = Actor("edge-same", store=store)
+        handle = peer.queue(req, ctx)
+        said = scripted('OUT{answer: "42"}')
+        request = RunRequest(emits=(Answer,), max_turns=1)
+        tasks.append((asyncio.create_task(peer.run(Profile("p"), request, said)), other))
+        return handle
+
+    async def main():
+        said = scripted('<lact q1>ask(question="x")</lact>', "done")
+        return await asyncio.wait_for(asker.run(Profile("p"), RunRequest(max_turns=2), said), 5)
+
+    assert asyncio.run(main()).resolve("q1") == {"answer": {"text": "42"}}
+    assert tasks[0][1].inbox == []
+
+
+def test_an_answer_that_lands_while_the_asking_run_is_closed_is_a_reply():
+    peer = Actor("edge-closing-peer", store=InMemoryRunStore())
+
+    class Closing(InMemoryRunStore):
+        async def close(self, run):
+            said = scripted('OUT{answer: "42"}')
+            request = RunRequest(emits=(Answer,), max_turns=1)
+            await peer.run(Profile("p"), request, said)
+            return await super().close(run)
+
+    asker = Actor("edge-closing", store=Closing())
+
+    @asker.handler(Ask)
+    async def ask(req: Ask, ctx) -> str:
+        peer.queue(req, ctx)
+        return "queued"
+
+    once(asker, Profile("p"), '<lact q>ask(question="x")</lact>')
+    (reply,) = asker.inbox
+    assert reply.reply and reply.content == {"answer": Answer(text="42")}
+
+
+def test_a_late_answer_to_an_ask_whose_command_was_cancelled_is_a_reply_in_the_next_turn(store):
     peer, asker = (
         Actor("edge-cancelled-ask-peer", store=store),
         Actor("edge-cancelled-ask-asker", store=store),
@@ -698,6 +723,7 @@ def test_a_late_answer_to_an_ask_whose_command_was_cancelled_leaves_the_peers_ru
     assert answered[0].output == {"answer": Answer(text="late")}
     ((alias, answer),) = run.asked.values()
     assert alias == "q1" and answer.cancelled()
+    assert "answer from edge-cancelled-ask-peer" in notices(run)[1]
 
 
 class Hold(BaseModel):
@@ -765,7 +791,7 @@ def test_an_out_literal_with_an_unhashable_key_is_a_retry_that_names_the_field(s
 )
 def test_a_value_nested_past_what_the_reader_walks_is_a_retry(turn, emits, store):
     # json.loads and ast.literal_eval raise RecursionError, or MemoryError, on text this deep: it is
-    # a value the output refuses, told to the model, never an end of the run (ADR-0149/S1)
+    # a value the output refuses, told to the model, never an end of the run (ADR-0149/C1)
     finish = (
         'OUT{done: {summary: "ok", files: ["a"]}}' if emits is Done else "OUT{tally: {value: 3}}"
     )
@@ -859,49 +885,6 @@ def test_a_history_that_does_not_replay_leaves_no_live_run(twice, store):
         asyncio.run(actor.run(Profile("p"), request, backend))
         assert calls == [1]
     assert actor.runs == {}
-
-
-def test_two_live_runs_of_one_actor_never_share_an_id(monkeypatch, store):
-    # the registry is keyed by the run id: a second live run with the first's id would take its place
-    # there, and the second's end would then remove the first
-    import uuid
-
-    class Drawn:
-        hex = "5eed5eed" + "0" * 24
-
-    real, forced = uuid.uuid4, iter([Drawn, Drawn])  # the first two draws are the same id
-    # the actor's own `uuid` only: the store's double draws its row ids from the module itself
-    monkeypatch.setattr(
-        "lionagi.runtime.actor.uuid", SimpleNamespace(uuid4=lambda: next(forced, None) or real())
-    )
-    actor = Actor("ids", store=store)
-
-    async def both():
-        first_in, release = asyncio.Event(), asyncio.Event()
-
-        async def held(messages):
-            first_in.set()
-            await release.wait()
-            return 'OUT{answer: "a"}'
-
-        first = asyncio.ensure_future(actor.run(Profile("p"), RunRequest(inputs=("a",)), held))
-        await first_in.wait()
-        second = await actor.run(
-            Profile("p"), RunRequest(inputs=("b",)), scripted('OUT{answer: "b"}')
-        )
-        live = dict(actor.runs)
-        release.set()
-        return await first, second, live
-
-    first, second, live = asyncio.run(both())
-    assert first.id == Drawn.hex and second.id != first.id
-    assert re.fullmatch(r"[0-9a-f]{32}", second.id)  # a whole UUID4, as the store keys rows by it
-    assert live == {first.id: first}  # the second run's end left the first where it was
-    assert (
-        isinstance(first.outcome, Success)
-        and isinstance(second.outcome, Success)
-        and actor.runs == {}
-    )
 
 
 # --- a wait on a task the waiter does not own --------------------------------------------------------

@@ -16,7 +16,7 @@ from ._sentinel import (
     is_sentinel,
     not_sentinel,
 )
-from .base import DataClass, Enum, KeysDict, KeysLike, Meta, ModelConfig, Params
+from .base import DataClass, Enum, KeysDict, KeysLike, ModelConfig, Params
 
 __all__ = (
     # Sentinel types
@@ -35,7 +35,6 @@ __all__ = (
     "Enum",
     "Params",
     "DataClass",
-    "Meta",
     "KeysDict",
     "KeysLike",
     "T",

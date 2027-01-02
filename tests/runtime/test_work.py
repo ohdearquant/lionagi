@@ -256,6 +256,30 @@ def test_a_call_still_running_when_the_body_ends_is_cancelled():
     assert run.outcome == Success(None) and run.pending == {}
 
 
+def test_a_run_waits_for_the_call_it_cancels_and_its_result_is_stored():
+    actor, left = Actor("w", store=fresh_store()), []
+
+    @actor.handler(Wait)
+    async def wait(req, ctx):
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await asyncio.sleep(0.01)
+            left.append(True)
+
+    async def main():
+        async with actor.work(WORK, RunRequest(inputs=("go",))) as run:
+            calling = asyncio.create_task(actor.call(run, "wait", {}))
+            await asyncio.sleep(0)
+        assert left == [True]
+        held = await actor.store.history(run.id)
+        await asyncio.wait([calling])
+        return held
+
+    held = asyncio.run(main())
+    assert [e.content.reason for e in held if e.kind is Kind.RESULT] == ["cancelled"]
+
+
 def test_a_cancel_is_raised_on_as_it_arrived():
     """A timeout knows its own cancel by the message, so one raised in its place would be nobody's."""
     actor = an_actor()

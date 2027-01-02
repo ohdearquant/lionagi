@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import json
-import logging
 import re
 import sys
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
@@ -15,7 +14,6 @@ from typing import TYPE_CHECKING, Any, ClassVar, Literal
 from pydantic import BaseModel, Field, create_model, field_validator
 from pydantic_core import to_jsonable_python
 
-from lionagi._errors import ExecutionError
 from lionagi.conversation._models import named
 from lionagi.libs.schema.minimal_yaml import minimal_yaml
 from lionagi.libs.validate.common_field_validators import validate_model_to_type
@@ -24,7 +22,6 @@ from lionagi.protocols.messages.instruction import Instruction
 
 from ._forms import MayReason
 from ._guards import refuse_form
-from .act import unrecorded
 from .fields import _FORM
 from .operate import operate
 
@@ -37,9 +34,7 @@ if TYPE_CHECKING:
 
 __all__ = ("Analysis", "ReAct", "ReActAnalysis", "ReActStream")
 
-logger = logging.getLogger(__name__)
 
-_MOST_ROUNDS = 100
 # what a terminal obeys instead of showing it, what turns the order of a text around, and half a character, which
 # cannot be printed; a line break and a tab are text
 _CONTROL = re.compile(
@@ -249,9 +244,6 @@ async def ReActStream(  # noqa: N802
         # As `operate` shows one. YAML ends a bare number with a line of dots.
         instruction = minimal_yaml(instruction).strip().removesuffix("\n...")
     model = named(analysis_model, made=True) or branch.chat_model
-    if max_extensions and max_extensions > _MOST_ROUNDS:
-        logger.warning("max_extensions should not exceed 100; defaulting to 100.")
-        max_extensions = _MOST_ROUNDS
     left = most = max_extensions or 0 if extension_allowed else 0
 
     # Every round's instruction holds the caller's context, so a later call's history
@@ -342,21 +334,12 @@ async def ReActStream(  # noqa: N802
         "response_format": final_format,
         "instruction": ReActAnalysis.ANSWER_PROMPT.format(instruction=instruction),
     }
-    try:
-        if "context" in of_answer:  # the answer's own context, not the caller's
-            said = await operate(branch, **last)
-        else:
-            said = await shown_once(**last)
-        empty = isinstance(said, dict) and all(value is None for value in said.values())
-        if empty and not continue_after_failed_response:
-            said = branch.msgs.last_response.response
-    except ExecutionError:
-        # The provider, a hook or the input cap before the send refused the final call; an earlier
-        # round's reply is not its answer.
-        raise
-    except Exception as error:
-        if unrecorded(error):  # the store did not take what the call did: that is no answer either
-            raise
+    if "context" in of_answer:  # the answer's own context, not the caller's
+        said = await operate(branch, **last)
+    else:
+        said = await shown_once(**last)
+    empty = isinstance(said, dict) and all(value is None for value in said.values())
+    if empty and not continue_after_failed_response:
         said = branch.msgs.last_response.response
     yield heard("Final Answer", said)
 

@@ -248,7 +248,7 @@ def _echo_actor(name: str) -> Actor:
 
 
 def test_a_program_the_reader_refuses_is_a_retry_that_runs_nothing_like_an_unreadable_call(store):
-    # two fenced blocks: a program profile's reader refuses the message whole (ADR-0149/C1, fourth row)
+    # two fenced blocks: a program profile's reader refuses the message whole (ADR-0149/C1)
     ran: list[str] = []
     actor = Actor("t3p", store=store)
 
@@ -1195,6 +1195,36 @@ def test_a_peer_whose_backend_raises_settles_the_ask_as_failed_instead_of_hangin
     assert run.asked == {}
 
 
+def test_a_peer_whose_run_cannot_be_closed_settles_the_ask_as_failed(monkeypatch):
+    kind = type(fresh_store())
+    asker, tasks = _pair("cl", scripted('OUT{answer: "42"}'))
+    close = kind.close
+
+    async def full(self, run):
+        if run.actor.name == "cl-peer":
+            raise OSError("disk full")
+        await close(self, run)
+
+    monkeypatch.setattr(kind, "close", full)
+
+    async def main():
+        asking = asker.run(
+            Profile("p"),
+            RunRequest(inputs=("go",), max_turns=2),
+            scripted('<lact q1>ask(question="x")</lact>', "done"),
+        )
+        run = await asyncio.wait_for(asking, 5)
+        with pytest.raises(OSError, match="disk full"):
+            await tasks[0]
+        return run
+
+    res = asyncio.run(main()).record.get("q1").content
+    assert not res.ok
+    assert (
+        res.error == "RuntimeError: cl-peer ended in error (OSError: disk full) without answering"
+    )
+
+
 @pytest.mark.parametrize(
     "bound, reason", [({"max_turns": 0}, "turns"), ({"time_budget": 0}, "time")]
 )
@@ -1637,13 +1667,6 @@ def test_a_command_written_inside_an_out_string_is_a_string_and_never_runs(store
     assert run.output["reply"].answer == literal
 
 
-@pytest.mark.parametrize("name", ["./reviewer", "../reviewer", "a/b", "", "reviewer\n"])
-def test_a_profile_name_is_a_file_name(name):
-    with pytest.raises(ProfileError, match="names a file"):
-        Profile(name)
-    assert Profile("reviewer.v2-draft_1").name == "reviewer.v2-draft_1"
-
-
 def test_every_message_to_the_backend_names_the_run(store):
     seen: list[list[Message]] = []
 
@@ -1887,7 +1910,7 @@ def test_a_handler_running_at_the_deadline_is_cancelled_with_the_one_waiting_on_
             scripted("<lact a1>nap(seconds=2)</lact><lact a2>echo(text=*a1)</lact>"),
         )
     )
-    # the nap outlives the budget: cancelled at the deadline beside the turn's wait (ADR-0150/S3), and
+    # the nap outlives the budget: cancelled at the deadline beside the turn's wait (ADR-0150/C2), and
     # the echo waiting on it with it; the cost check before a start is what refuses (the cost test below)
     assert run.resolve("a1") == Result(
         "nap", False, error="cancelled before it finished", reason="cancelled"
@@ -2656,7 +2679,7 @@ class Halt(BaseException):
 
 
 def test_a_defect_in_a_command_out_did_not_name_is_raised_before_the_run_returns():
-    # ADR-0149/S5: a task out by a door the loop does not watch is seen through by the reap, never dropped
+    # ADR-0149/C4: a task out by a door the loop does not watch is seen through by the reap, never dropped
     actor = _echo_actor("t-defect-unnamed")
     runs = []
     actor.bus.subscribe("run.started", lambda ev: runs.append(actor.runs[ev.payload["run"]]))

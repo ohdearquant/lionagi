@@ -23,7 +23,6 @@ import re
 import time
 import unicodedata
 import uuid
-import weakref
 from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
@@ -174,7 +173,7 @@ class Reply(str):
 
 
 def reported_cost(cost: object) -> float:
-    """A cost a backend reported, as the caps read it (ADR-0150/S7): the float of an int or float,
+    """A cost a backend reported, as the caps read it (ADR-0150/C5): the float of an int or float,
     exactly those types, finite and zero or more. Anything else is NaN, never room: a negative figure
     would hand back what was spent, a subclass's comparison could say anything, a bool or a `Decimal`
     is not the figure owed, and an int past a float's range has no figure to sum."""
@@ -206,7 +205,7 @@ Backend = Callable[[list[Message]], "Awaitable[str] | str"]
 size (lion1 ADR-0009/C1, lion1 ADR-0009/C2). One that sends a message's images says so with an attribute
 `images = True`; any other is never handed a view that holds one (ADR-0158 D7). One that gives its answer
 as it is written says so with `parts = True`: a run that wants the parts calls it as `backend(view,
-on_part=...)`, and it calls that with each `AnswerPart` and still returns the whole (ADR-0159 Amendment 19)."""
+on_part=...)`, and it calls that with each `AnswerPart` and still returns the whole (ADR-0159 D12)."""
 
 
 # --- agents and handlers -----------------------------------------------------------------------
@@ -235,11 +234,6 @@ class Profile:
     defaults: dict[str, float] = field(default_factory=dict, hash=False)
 
     def __post_init__(self) -> None:
-        # the name keys the profile's runs in the store and names it on the command line, so it is one word
-        if not _PROFILE_NAME.fullmatch(self.name) or ".." in self.name:
-            raise ProfileError(
-                f"profile name {self.name!r}: letters, digits, _ . - only, it names a file"
-            )
         if self.language not in _LANGUAGES:
             raise ProfileError(
                 f"profile language {self.language!r} is not one of {', '.join(_LANGUAGES)}"
@@ -252,11 +246,6 @@ class Profile:
         unknown = sorted(set(self.defaults) - set(_BOUNDS))
         if unknown:
             raise ProfileError(f"profile {self.name!r} defaults name no bound: {unknown}")
-
-
-_PROFILE_NAME = re.compile(
-    r"[A-Za-z0-9_][A-Za-z0-9_.-]*"
-)  # whole: `$` matches before a final newline
 
 
 HandlerFn = Callable[[BaseModel, "Context"], "Awaitable[Any] | Any"]
@@ -515,9 +504,10 @@ class Inbound:
     handle: Handle
     content: Any
     origin_actor: str
-    origin_run: str
-    origin_alias: str | None
     reply: bool = False
+    # the run that asked, which the answer goes to. None when nobody waits for one: this is an answer, or
+    # what a program put here itself
+    asker: Run | None = field(default=None, repr=False)
 
 
 class Run:
@@ -525,8 +515,6 @@ class Run:
         # a whole UUID4: the store keys rows by this id across every run it has held, and an open that
         # matches a held row is read as a retry, so a shorter id would let two runs share one record
         self.id = uuid.uuid4().hex
-        while self.id in actor.runs:  # an answer finds a live run by this id: no two share one
-            self.id = uuid.uuid4().hex
         self.actor = actor
         self.profile = profile
         self.request = request
@@ -556,6 +544,9 @@ class Run:
         ] = {}  # alias -> the output field it was declared for, for the whole run
         self.pending: dict[str, asyncio.Task] = {}
         self.tasks: set[asyncio.Task] = set()  # every command task no settle saw through
+        self.calls: set[asyncio.Future] = (
+            set()
+        )  # one for each `Actor.call` at work, done when it is
         # the time limits of the walks and settles waiting now, which a grant of time by `run.more` moves
         self.timeouts: set[asyncio.Timeout] = set()
         self.entered: set[str] = set()  # pending aliases whose handler has been called
@@ -574,7 +565,6 @@ class Run:
         ] = []  # (alias, what) an after hook raised, this turn
         self.hook_failures: list[str] = []  # in full, those of an `out`, for the next system entry
         self.consumed: list[Inbound] = []  # inbound items this run took as INPUT
-        self.inbox: list[Inbound] = []  # answers addressed to this run, taken at its next turn
         self.asked: dict[str, tuple[str, asyncio.Future]] = {}  # handle id -> (alias, the answer)
         self.retry_error: str | None = None
         self.unfit: ValidationError | None = None  # why the last OUT{} that was read did not fit
@@ -860,10 +850,6 @@ _OUT = Handler(Output, _out)
 
 # --- the actor ---------------------------------------------------------------------------------
 
-_ACTORS: weakref.WeakValueDictionary[str, Actor] = weakref.WeakValueDictionary()
-"""Actors by name, so an answer can go back to whoever queued (one process, one registry). The table keeps
-no actor alive: what holds an actor, a run of it included, does (ADR-0158 D5)."""
-
 
 class Actor:
     def __init__(
@@ -889,7 +875,7 @@ class Actor:
         self.inbox: list[
             Inbound
         ] = []  # unaddressed inbound, taken by the next run that starts a turn
-        self.runs: dict[str, Run] = {}  # live runs by id, so an answer reaches the run that asked
+        self.runs: dict[str, Run] = {}  # live runs by id
         self.sections: list[Callable[[Run], Awaitable[str | None] | str | None]] = []
         self.befores: list[BeforeFn] = []
         self.afters: list[AfterFn] = []
@@ -898,7 +884,6 @@ class Actor:
         self.shared: tuple[list[BeforeFn], list[AfterFn]] = ([], [])
         for h in DEFAULT_HANDLERS:
             self.register(h)
-        _ACTORS[name] = self
 
     # registration
 
@@ -985,15 +970,7 @@ class Actor:
         the asking run's next turn starts when the answer is in. Running the other actor is not this
         method's business; something has to run it."""
         handle = Handle(uuid.uuid4().hex[:8])
-        self.inbox.append(
-            Inbound(
-                handle=handle,
-                content=content,
-                origin_actor=context.actor.name,
-                origin_run=context.run.id,
-                origin_alias=context.alias,
-            )
-        )
+        self.inbox.append(Inbound(handle, content, context.actor.name, asker=context.run))
         context.run.asked[handle.id] = (context.alias, asyncio.get_running_loop().create_future())
         self.bus.emit("inbox.queued", actor=self.name, handle=handle.id, origin=context.actor.name)
         return handle
@@ -1033,7 +1010,13 @@ class Actor:
         if task is None:
             raise RuntimeError("Actor.call runs inside a task")
         run.pending[chosen] = task  # the name is held while it runs: a twin takes the next one
-        await self._perform(run, la, self.subset(run.profile), admitted, handler)
+        ended = asyncio.get_running_loop().create_future()
+        run.calls.add(ended)
+        try:
+            await self._perform(run, la, self.subset(run.profile), admitted, handler)
+        finally:
+            run.calls.discard(ended)
+            ended.set_result(None)
         entry = run.record.get(chosen)
         if entry is None or not isinstance(entry.content, Result):
             return Result(
@@ -1411,7 +1394,7 @@ class Actor:
                             return Output(fields=fields)
                         if isinstance(verdict, str):
                             return verdict
-                        # an answer it does not know, `False` among them, refuses (ADR-0150/S8)
+                        # an answer it does not know, `False` among them, refuses (ADR-0150/C4)
                         return (
                             f"{_hook_name(accept)} returned {type(verdict).__name__}, "
                             "neither None, True nor a text"
@@ -1557,7 +1540,9 @@ class Actor:
         _unasked(run)
         try:
             cancelled = await seen_through(self.store.close(run))
-        except BaseException as e:
+        except BaseException as e:  # it is over all the same, and whoever waits for it hears that
+            self.runs.pop(run.id, None)
+            self._deliver(run, error=e)
             self._failed(run, e)
             raise
         self.runs.pop(run.id, None)
@@ -1647,7 +1632,7 @@ class Actor:
         run.retry_error = error
 
     def _take_inbox(self, run: Run) -> None:
-        items, self.inbox, run.inbox = self.inbox + run.inbox, [], []
+        items, self.inbox = self.inbox, []
         for item in items:
             run.consumed.append(item)
             run.record.append(
@@ -1775,7 +1760,11 @@ class Actor:
         await (
             admitted
         )  # set once the whole turn is in `pending`; already set under the default factory
-        self.bus.emit("command.requested", run=run.id, alias=la.alias, name=la.name, args=la.args)
+        try:
+            told = captured(la.args)  # a copy: one who hears of the call does not change it
+        except RecursionError:  # too deep to copy, for which `_execute` refuses it
+            told = {}
+        self.bus.emit("command.requested", run=run.id, alias=la.alias, name=la.name, args=told)
         cancelled: asyncio.CancelledError | None = None
         provenance: dict[
             str, Any
@@ -2135,7 +2124,8 @@ class Actor:
             raise lndl.LNDLError(str(e)) from None
 
     def _deliver(self, run: Run, error: BaseException | None = None) -> None:
-        """An answered inbound goes back to its origin under the same handle (ADR-0160/C3)."""
+        """What this run took from others goes back to them under the same handle (ADR-0160/C2, C3): to the
+        command that waits for it, or, when none does any more, an answer to the actor's inbox."""
         done = error is None and isinstance(run.outcome, Success)
         how = (
             f"in error ({type(error).__name__}: {error})"
@@ -2143,39 +2133,24 @@ class Actor:
             else type(run.outcome).__name__
         )
         for item in run.consumed:
-            if item.reply:
+            asker = item.asker
+            if asker is None:
                 continue
-            origin = _ACTORS.get(item.origin_actor)
-            if origin is None:
-                continue
-            asker = origin.runs.get(item.origin_run)
-            if asker is not None and item.handle.id in asker.asked:
-                _alias, answer = asker.asked[
-                    item.handle.id
-                ]  # the asking command pops it when it reads it
-                if answer.done():
-                    continue
+            # the asking command pops its ask when it reads it, and one cut short or whose run has ended
+            # has cancelled it
+            _alias, answer = asker.asked.get(item.handle.id, (None, None))
+            if answer is not None and not answer.done():
                 if done:
                     answer.set_result(_plain(run.output))
                 else:
                     answer.set_exception(RuntimeError(f"{self.name} ended {how} without answering"))
-                self.bus.emit(
-                    "inbox.answered", actor=origin.name, handle=item.handle.id, by=self.name
-                )
+            elif done:
+                asker.actor.inbox.append(Inbound(item.handle, run.output, self.name, reply=True))
+            else:
                 continue
-            if not done:
-                continue
-            origin.inbox.append(
-                Inbound(
-                    handle=item.handle,
-                    content=run.output,
-                    origin_actor=self.name,
-                    origin_run=run.id,
-                    origin_alias=None,
-                    reply=True,
-                )
+            self.bus.emit(
+                "inbox.answered", actor=asker.actor.name, handle=item.handle.id, by=self.name
             )
-            self.bus.emit("inbox.answered", actor=origin.name, handle=item.handle.id, by=self.name)
 
     # what the model sees
 
@@ -2440,9 +2415,10 @@ def _unanswered(stray: list[str], doubted: bool) -> str:
 
 
 def _model(backend: Any) -> str:
-    """What the call row names: the backend's model when it says, else the backend by its class."""
+    """What the call row names: the backend's model when it says, else the backend by its name,
+    or that of its class."""
     model = getattr(backend, "model", None)
-    return model if isinstance(model, str) and model else type(backend).__name__
+    return model if isinstance(model, str) and model else _hook_name(backend)
 
 
 def _counted(run: Run) -> str:
@@ -3025,7 +3001,7 @@ def _defect(tasks: list[asyncio.Task]) -> BaseException | None:
 
 
 def _left(run: Run) -> float | None:
-    """What the time budget leaves: the deadline beside a settle (ADR-0150/S3); None without one."""
+    """What the time budget leaves: the deadline beside a settle (ADR-0150/C2); None without one."""
     if run.bounds["time_budget"] is None:
         return None
     return max(0.0, run.bounds["time_budget"] - run.elapsed)
@@ -3055,12 +3031,16 @@ def _unasked(run: Run) -> None:
 
 async def _reap(run: Run) -> None:
     """At the run's end, whatever is still pending is cancelled and waited for, so its cancelled
-    RESULT is on the record when `run` returns and no command task outlives it (ADR-0149/C1); every
+    RESULT is on the record when `run` returns and no command task outlives it (ADR-0149/C4); every
     task no settle saw through is seen through here, so a defect in one `OUT{}` did not name is raised
-    before the run returns (ADR-0149/S5)."""
+    before the run returns (ADR-0149/C4)."""
     for task in run.pending.values():
         task.cancel()
     await _settle(run, list(run.tasks), by_deadline=False)
+    if (
+        run.calls
+    ):  # each in a task of its caller, which goes on after the call and is not waited for
+        await asyncio.wait(run.calls)
 
 
 async def _reaped(run: Run) -> asyncio.CancelledError | None:

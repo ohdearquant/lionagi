@@ -2,175 +2,100 @@
 
 - **Status**: Accepted
 - **Kind**: Retrospective
-- **Implementation-status**: implemented; lion1 recorded it as operating (the profile's `defaults` and the `run.more` handler landed with ADR-0150)
+- **Implementation-status**: implemented
 - **Area**: agent-roles
 - **Date**: 2026-09-23
-- **Relations**: migrated whole from lion1's record 0001 by [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) Amendment 1 A7
-
-> **Superseded in part by [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) D3.** The runtime keeps no notes; a host offers them as a tool. Where this record names a profile's note store, the note commands among the default handlers or the actor's note stores, it describes lion1's.
+- **Relations**: taken over from lion1 by [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md); the full text of 2026 is on
+  [`release/1.x`](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0148-the-actor-and-its-privileges.md)
 
 ## Context
 
-An agent is software that solves a problem on its own, and its harness is what lets it act on an
-environment and keep state. Agents do more when several work together, and as their number grows
-each one has to be identifiable and distinct from the others, or there is no way to control any of
-them precisely. This record fixes that unit: one named party, what it may be asked, and what it is
-permitted to do.
+A program that lets a model act has to say who acts, what the model may ask for and what it is allowed to do. When several models work at once, each has to be told from the
+others, or none of them can be held to anything. This record is about that unit. What it does with one task is the run ([ADR-0149](ADR-0149-the-run.md)).
 
-The run is [ADR-0149](ADR-0149-the-run.md), the job and its bounds [ADR-0150](ADR-0150-the-bounds.md),
-the order a command goes through [ADR-0152](ADR-0152-command-handling-the-bus-and-hooks.md). Source: `lionagi/runtime/spec.py`
-and the actor half of `lionagi/runtime/actor.py`, in the v1 implementation that follows these records into
-this repository.
+- **actor**: one party that runs, with a name, its handlers, its privileges, its hooks and its inbox.
+- **command**: what a model asks for by name, with arguments.
+- **Spec**: the Pydantic class of a command or of an output. Its instance is the request.
+- **handler**: the function that does what a command asks for.
+- **Operable**: the Specs an actor has handlers for, by name.
+- **privilege**: a name that a handler asks for and an actor or a profile holds. It means nothing beyond that.
+- **profile**: the hat an actor wears for one run: some of its Specs, some of its privileges, the prose of the role, the language, and defaults for the bounds.
 
-## Definitions
+## Decision
 
-- **actor**: one addressable principal at runtime.
-- **request**: a signal the model produces that the system can react to; in the language it is a
-  command (`<lact>`), a value declaration (`<lvar>`) or the output (`OUT{}`)
-  ([ADR-0151](ADR-0151-the-language.md)).
-- **Spec**: the named type of a request, modelled as a Pydantic class with descriptions.
-- **handler**: how the system reacts to a request, matched by the Spec the model asked for.
-- **Operable**: the allowed space of Specs an actor can work with.
-- **privilege**: a name that says whether an actor may reach a handler or a resource at runtime; it
-  has no meaning beyond the handlers that require it.
-- **profile**: a configuration of the model for one run of an actor: a name, a subset of the
-  Operable, a subset of the actor's privileges, the role's prose, optionally a note store, and
-  `defaults` for the job's bounds.
-- **prompt**: the instruction to the model, controlled by the harness.
+### C1: the Spec's class is what the model is told and what its arguments are held to
 
-## Assumptions
+The name of a Spec is its `__spec_name__`, or else the name of the class in snake_case. The guidance is made from the class: its name, the first line of its docstring, and each
+field with type, default, description and limits. A model that a field holds is told the same way, once, however deep it lies, since by its name alone its fields would be a
+guess. A dataclass, a TypedDict, a named tuple and an alias of a type are told as their JSON schema, and by their name if they have none. An `Enum` and a `Literal`
+are told by their values, a union by its members, and any other type by its name.
 
-| #  | statement                                                                                                  | source                                                                                     | if false                                          |
-| -- | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------- |
-| A1 | A Pydantic class's name, docstring and field descriptions are enough guidance for a model to call it well. | 50-instance SWE-bench runs: five Specs, 1976 calls in 952 turns, 3 output field errors    | C1 needs a second guidance form beside the class  |
-| A2 | A command never presented is attempted rarely enough that the runtime refusal is a backstop, not a gate.   | assumption; unknown-name refusals were not counted on the bench                            | C5's prompt is no longer the first gate           |
-| A3 | Privileges are few and named by the operator; a handler's `requires` is read by a person, not computed.    | the code holds opaque strings and set inclusion, nothing more | the names need an owner and a review; C4 is unchanged |
+The arguments of a command are validated by the same class. What it finds wrong is the text the model reads next.
 
-## Claims
+A Spec's validators run before the privilege is looked at (C4). So they look at the arguments and at nothing else: whether a path exists or a service answers is the handler's
+question. Built again from its own fields a request stays the same, since it is built again when a hook replaces it ([ADR-0152](ADR-0152-command-handling-the-bus-and-hooks.md)).
 
-### C1: The Spec class is the only guidance and the only validator _(enforced: mechanical)_ ^c1
+- **Violated when**: the model is told of a field that the class does not have, or arguments are held to anything but the class.
+- **Tests**: `tests/runtime/test_spec.py`.
 
-- **Subject**: every Spec registered on an actor.
-- **Violated when**: a schema not derived from the class describes a Spec, or a handler's arguments
-  are validated by anything but the class.
+### C2: what an actor can be asked is what it has handlers for
 
-A Spec's name is `__spec_name__` when the class sets one, else the snake_case of the class name.
-`render_guidance` prints the name, the docstring's first line, and each field with its type, default,
-description and bounds. A model a field holds, at any depth, is printed after them the same way, once:
-told by its name alone, its fields would be the reader's guess. A held type that is no model (a
-dataclass, a TypedDict, a named tuple, an alias) is printed as its JSON schema, and one that has none by
-its name. That text is the whole of what the model is told about the Spec. At dispatch the
-same class validates the arguments with `model_validate`, and a validation error is the refusal text
-the model reads next turn.
+`register` adds the Spec and its handler in one step, and a second class under a name that is taken is refused. Four commands come with every actor: `context.hide`,
+`context.show`, `context.summarize` ([ADR-0154](ADR-0154-the-record-the-view-and-the-notes.md)) and `run.more` ([ADR-0150](ADR-0150-the-bounds.md)).
 
-### C2: The Operable is exactly the handler set, and a name is taken once _(enforced: mechanical)_ ^c2
+- **Violated when**: a name is in the Operable without a handler, or stands for two classes.
+- **Tests**: `tests/runtime/test_spec.py`, `tests/runtime/test_actor.py`.
 
-- **Subject**: every actor.
-- **Violated when**: a name is in the Operable with no handler, a handler is registered without its
-  Spec entering the Operable, or two classes register under one name.
+### C3: a profile asks for nothing its actor does not have
 
-`register` adds the Spec and the handler in one step; a second class under a taken name is refused.
-The default handlers arrive with the actor: the context commands, the note commands
-([ADR-0154](ADR-0154-the-record-the-view-and-the-notes.md)), and `run.more` ([ADR-0150](ADR-0150-the-bounds.md)). What is not
-in the Operable does not exist in the model's world.
+A Spec that is not in the Operable, or a privilege the actor does not hold, is a `ProfileError` before the run has a row. Without `specs` a profile has all of the actor's
+commands, and under the language `plain` none ([ADR-0158](ADR-0158-branch-and-session-over-the-runtime.md) D2). Its name is any text, and is on the row of each of its runs.
 
-### C3: A profile never exceeds its actor, and is checked before the first turn _(enforced: mechanical)_ ^c3
+A profile has no address, no key and no model: the backend is an argument of `run`. Two of its runs at once are two runs of one actor, which share its handlers, hooks and bus,
+and neither waits for the other.
 
-- **Subject**: every run.
-- **Violated when**: a profile naming a Spec outside the Operable or a privilege the actor lacks is
-  admitted to a run, or a profile carries an address, credentials or a model of its own.
+- **Violated when**: a run begins under a profile that asks for more than its actor has.
+- **Tests**: `tests/runtime/test_actor.py`, `tests/runtime/test_actor_edges.py`, `tests/runtime/test_plain.py`.
 
-`Actor.check` refuses, with `ProfileError`, one whose Specs are not in the Operable or whose
-privileges are not a subset of the actor's; the check runs before any turn. A profile whose `specs`
-is None presents the actor's whole Operable, so only its privileges are checked. One whose language is
-`plain` is told of no command, so it presents none
-([ADR-0158](ADR-0158-branch-and-session-over-the-runtime.md) D2).
+### C4: a handler runs only under a profile that holds what it requires
 
-The profile has no address, no credentials and no model; the backend is the caller's argument to
-`run`. Two profiles running at once are two concurrent runs of one actor: they share its registry,
-its bus and its note stores, and nothing serialises them. A job value set explicitly overrides the
-profile's `defaults` ([ADR-0150](ADR-0150-the-bounds.md)).
+The privileges a handler requires are compared with those of the profile once the arguments are valid and before any hook. So the refusal is about a request that makes sense, and
+a hook sees no command that the profile could not run. The result's reason is `privilege`, and it names what is missing.
 
-### C4: A handler runs only under a profile holding what it requires _(enforced: mechanical)_ ^c4
+- **Violated when**: a handler runs under a profile without one of its privileges, or a hook is asked before this is known.
+- **Tests**: `tests/runtime/test_actor_execution.py`.
 
-- **Subject**: every dispatched command whose handler has a non-empty `requires`.
-- **Violated when**: a handler runs under a profile missing one of its privileges, or the privilege
-  check runs before the arguments are validated or after a hook.
+### C5: the system message tells the model of the profile's commands and of no others
 
-The check compares the handler's `requires` with the run's profile's privileges, after validation
-and before any hook, so a privilege refusal names a well-formed request and a hook never sees a
-command the profile could not run. The refusal carries `reason="privilege"` and the missing names,
-and the model reads it next turn.
+The system message is the prose of the role with that of the conversation, how to write commands in the profile's language, the profile's commands, and the outputs when the
+request names any. The prose is the program's own and can say anything. The rest is made from the profile's Specs and the request. Under `plain` the message is the prose alone. A
+command the model was not told of is refused all the same when it is asked for. Under `plain` a reply is not read for commands, so there is none to refuse.
 
-### C5: The prompt is generated from the profile's subset alone _(enforced: mechanical)_ ^c5
+Some notices of a later turn are not made from the profile. A model that keeps writing no command is shown `list_dir` as an example, and the notices about entries that are folded
+or out of view name `context.show`, whether the profile has them or not.
 
-- **Subject**: every run.
-- **Violated when**: the prompt's COMMANDS section names a command outside the profile's subset, or
-  a name in the subset is missing from it.
+This holds for commands that the runtime runs. A backend with tools of its own could act beside it, and [ADR-0157](ADR-0157-backends-and-integrations-on-the-runtime.md) has
+what is done about that.
 
-The prompt is the profile's prose, then the LNDL guidance, then COMMANDS rendered from the subset's
-Specs, then OUTPUT when the job declares `emits`. The profile's prose is the operator's and may say
-anything; the guarantee is over the generated section. A name outside the subset is never presented;
-the runtime refusal of an unknown name ([ADR-0152](ADR-0152-command-handling-the-bus-and-hooks.md)) is the backstop. Two
-gates, then: the subset decides what is presented, and privilege (C4) decides what a presented name
-may do.
+- **Violated when**: the message names a command outside the profile, or leaves one of the profile out.
+- **Tests**: `tests/runtime/test_lndl_guidance.py`, `tests/runtime/test_actor.py`.
 
-Both gates hold over the commands the runtime dispatches. A backend given tools of its own acts
-outside them (lion1 ADR-0009/C6).
+## Alternatives considered
 
-## Decisions
+- **A schema of its own beside the class**, with an adapter for each provider. The class has all of it, and two descriptions come apart.
+- **Refuse at the call and tell the model of everything.** A call that is refused costs a turn. A name that was not told costs nothing.
+- **Privileges on the profile alone.** It could then hold what its actor was never given.
+- **Levels of privilege, or a language for policies.** Sets of names, and whether one holds another, answer all that the runtime asks. A policy is the program's, in a hook.
 
-### D1: Specs enter the Operable by handler registration; profiles are checked at run start ^d1
+## Amendment 1 (2027-01-01): the record holds what is true of 2.0 and no more
 
-Serves C2 and C3. `Operable.add` refuses name collisions, `Operable.subset` builds a profile's
-registry in the order the names are asked, and `Actor.check` raises `ProfileError` for over-asking
-profiles before any turn.
+This comes from the maintainer's request of 2027-01-01 to remove the constraints this project had set for itself. What takes their place is the project's own choice.
 
-- **Landing evidence**: `tests/runtime/test_spec.py`,
-  `test_a_second_class_under_a_taken_name_is_refused_and_the_first_stays`,
-  `test_a_subset_holds_the_named_specs_in_the_order_asked`, `test_a_subset_reads_a_generator_once`,
-  and in `tests/runtime/test_actor_edges.py`
-  `test_a_profile_asking_beyond_its_actor_is_refused_before_the_run_starts`.
-
-### D2: The system prompt is generated in four parts ^d2
-
-Serves C5. `_render` joins the profile's prose, the LNDL guidance, COMMANDS from the subset's
-guidance, and the output guidance when the job declares `emits`. Nothing else enters the system
-message.
-
-- **Landing evidence**: the first backend call of any recorded run, whose system message is those
-  parts.
-
-### D3: Privilege is checked once per command, after validation and before the hooks ^d3
-
-Serves C4. `Handler.requires` is a frozenset; the dispatch path validates the arguments, then
-compares `requires` with the profile's privileges, then runs the before hooks.
-
-- **Landing evidence**: `tests/runtime/test_actor_execution.py`, the privilege cases; the `Result.reason`
-  vocabulary in `lionagi/runtime/actor.py`.
-
-## Alternatives
-
-| approach                                                | rejected because                                                                                     |
-| ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| A framework-neutral field IR with per-provider adapters | more than this runtime needs; the class already is the guidance and the validator                    |
-| A runtime refusal as the only gate                      | a presented name that fails costs the model a turn; a name not presented costs nothing              |
-| A profile as a principal with its own address           | two profiles are two concurrent runs of one actor; credentials and the inbox belong to the actor     |
-| Privileges as a hierarchy or a policy language          | three sets and inclusion answer every question the runtime asks; a policy is the operator's, outside |
-| Privileges on the profile alone                         | a profile could then hold what its actor was never given; the actor is the principal                 |
-
-## Consequences
-
-- **S1**: Adding a capability is one class and one function; nothing in the loop changes. Pydantic
-  is the runtime's one dependency.
-- **S2**: Everything the model may say is readable from its prompt; a presented name is never
-  refused as unknown, and validation, privilege and the before hooks still gate it
-  ([ADR-0152](ADR-0152-command-handling-the-bus-and-hooks.md)).
-- **S3**: A privilege's meaning lives in the handlers that require it and the operator who grants
-  it; the runtime enforces inclusion and nothing else.
-- **S4**: Validation precedes the privilege check, so a Spec's validators run for a request the
-  profile could not run. A validator is therefore shape only: local, effect-free, reading nothing
-  outside its arguments; whether a path exists, an id is the caller's or a service answers is the
-  handler's question, behind the gate. A validator is also stable: built again from a canonical
-  instance's fields it yields the same fields, so how many times a Spec was built changes nothing
-  (ADR-0152/C4).
+- **A profile may have any name.** It had to be ASCII letters, digits, `_`, `.` and `-`, because lion1 kept profiles as files. 2.0 keeps none. The rule had a cost: an operation that a
+  program registered as `分析` was in the store as `operation.__`, and so was every other name of two such characters.
+- **D1 to D3, S1 to S4 and the assumptions have left as sections.** D1 is in C2 and C3, D2 in C5, D3 in C4, S3 in the definition of a privilege and S4 in C1. A1 was
+  about what a benchmark of lion1 had shown.
+- **Four of them have no other place.** S1: a new command is one class and one function, and Pydantic is the one dependency of the runtime. The first is what `register` does, and the
+  second is no longer so, since the runtime uses `lionagi.ln`. S2: all that a model may say can be read from its prompt. A2: a model seldom asks for a command it was not told of.
+  A3: privileges are few and named by a person. Nothing in the code rests on these three, and none was measured.
+- **The lines about notes have left**, because the runtime keeps none (ADR-0147 D3).

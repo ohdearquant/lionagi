@@ -48,7 +48,7 @@ def test_non_finite_inside_a_set_is_rejected():
 
 def test_non_finite_dict_key_is_rejected():
     with pytest.raises(ValueError, match="non-finite float"):
-        json_dumps({float("inf"): 1}, allow_non_str_keys=True, check_non_finite=True)
+        json_dumps({float("inf"): 1}, check_non_finite=True)
 
 
 def test_non_finite_reached_through_the_default_hook_is_rejected():
@@ -99,7 +99,7 @@ def test_string_containing_null_still_serializes():
 
 
 def test_finite_float_key_still_serializes():
-    assert json_dumps({1.5: 1, "z": None}, allow_non_str_keys=True) == '{"1.5":1,"z":null}'
+    assert json_dumps({1.5: 1, "z": None}) == '{"1.5":1,"z":null}'
 
 
 def test_finite_element_round_trips():

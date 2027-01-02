@@ -4,7 +4,6 @@ running (`Branch.control`)."""
 from __future__ import annotations
 
 import asyncio
-import re
 from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine
 from contextlib import aclosing, nullcontext
 from dataclasses import dataclass
@@ -25,13 +24,11 @@ __all__ = (
     "LoopControl",
     "LoopDirective",
     "given",
-    "named_operation",
     "operation",
     "streamed",
 )
 
 _END = object()
-_UNFIT = re.compile(r"[^A-Za-z0-9_.-]|\.(?=\.)")  # for a profile's name
 
 
 async def operation(
@@ -60,13 +57,6 @@ async def operation(
                 finally:  # the messages of a turn are on the Branch, whatever came after it
                     await over(branch, admission)
         return run.output
-
-
-def named_operation(
-    branch: Branch, name: str, asked: Any, call: Callable[[], Awaitable[Any]]
-) -> Coroutine[Any, Any, Any]:
-    """`operation` under a name a program chose."""
-    return operation(branch, _UNFIT.sub("_", name), asked, call)
 
 
 class LoopDirective(Enum):

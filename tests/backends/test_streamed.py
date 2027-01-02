@@ -1,5 +1,5 @@
 """An answer that comes as a stream is the answer that would have come whole, given part by part as well
-(ADR-0159 Amendment 19). Every case runs against every backend of the conformance suite."""
+(ADR-0159 D12). Every case runs against every backend of the conformance suite."""
 
 import asyncio
 import json

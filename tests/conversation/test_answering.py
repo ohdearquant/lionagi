@@ -178,7 +178,7 @@ async def test_the_turns_that_call_tools_count_too():
     assert isinstance(got, UnparsedResponse) and got.reason and outputs(made.branch) == [3] * 5
 
 
-@pytest.mark.parametrize("retries, asked", [(0, 2), (1, 3), (3, 5)])
+@pytest.mark.parametrize("retries, asked", [(0, 2), (1, 3), (3, 5), (10, 12)])
 async def test_communicate_asks_again_as_often_as_it_is_told(retries, asked):
     made = New(*[PROSE] * asked)
     with pytest.raises(ValueError):

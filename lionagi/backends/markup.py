@@ -1,4 +1,4 @@
-"""A provider's own markup around LNDL, rewritten to the tags the parser reads (ADR-0151/D2: the
+"""A provider's own markup around LNDL, rewritten to the tags the parser reads (ADR-0151/C4: the
 parser knows no provider; the backend adapts a provider's output). Two shapes come from models
 trained on function calling: their native tool-call markup wrapped around a tag in the text, and a
 turn the provider parsed out of the content into `tool_calls`."""
@@ -179,7 +179,10 @@ def tool_calls_text(calls: list[dict]) -> str:
         if not isinstance(args, dict):
             args = {"value": args}
         alias = _alias(json.dumps(call, sort_keys=True), seen)
-        parts.append(f"<lact {alias}>{name}({_written(args)})</lact>")
+        written = _written(args)
+        if not _made_up(name, {}):
+            name, written = _UNOFFERED, f"name={name!r}, arguments={raw!r}"
+        parts.append(f"<lact {alias}>{name}({written})</lact>")
     return "\n".join(parts)
 
 

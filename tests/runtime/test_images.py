@@ -160,7 +160,7 @@ def test_a_run_that_acts_sends_an_input_under_its_name():
 
 def test_a_message_that_arrives_may_hold_images_and_a_pointer_to_it_is_its_text():
     actor = Actor("seer", store=fresh_store())
-    actor.inbox.append(Inbound(Handle("h1"), ("look", CAT), "console", "-", None))
+    actor.inbox.append(Inbound(Handle("h1"), ("look", CAT), "console"))
     _, run, sent = ask(profile=Profile("p"), backend=Seeing("OUT{said: *_in0}"), actor=actor)
     assert next(m for m in sent if m.parts).parts == ("[_in0 from console] look", CAT)
     assert run.output == {"said": "look"}
@@ -182,7 +182,7 @@ def test_a_backend_that_sends_no_images_is_not_asked(language, says):
         blind.images = says
     profile = Profile("p", language=language)
     with pytest.raises(
-        JobError, match=r"holds an image, .*\(function\) sends none: it was not called"
+        JobError, match=r"holds an image, .*\(blind\) sends none: it was not called"
     ):
         asyncio.run(actor.run(profile, RunRequest(inputs=(("what?", PNG),)), blind))
     (run,) = runs

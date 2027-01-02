@@ -1,4 +1,4 @@
-"""The tools of MCP servers, as a Branch registers them (ADR-0159 D4 and Amendment 4)."""
+"""The tools of MCP servers, as a Branch registers them (ADR-0159 D4)."""
 
 from __future__ import annotations
 

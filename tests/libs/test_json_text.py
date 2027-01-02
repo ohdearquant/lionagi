@@ -1,21 +1,19 @@
 # Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
-"""The text ``json_dumps`` writes, byte for byte.
-
-lionagi 1.x wrote JSON with orjson. The texts here were recorded from orjson 3.11.8, so a hash of a saved value and a
-message a model reads stay what they were.
-"""
+"""The text ``json_dumps`` writes."""
 
 import collections
 import dataclasses
 import datetime as dt
 import enum
+import types
 import uuid
 
 import pytest
 
 from lionagi.ln import json_dumps
+from lionagi.protocols.generic.element import Element
 
 
 class Color(enum.Enum):
@@ -41,6 +39,18 @@ class Count(int):
         return 9
 
 
+class Ratio(float):
+    def __repr__(self):
+        return "another"
+
+
+class Moment(dt.datetime):
+    pass
+
+
+Pair = collections.namedtuple("Pair", "a b")
+
+
 @dataclasses.dataclass
 class Point:
     x: object = None
@@ -54,7 +64,7 @@ ID = uuid.UUID(int=0x1234)
 
 
 # value, the options that are on, text
-RECORDED = [
+WRITTEN = [
     (
         {"b": 1, "a": [1, 2.5, None, True, False], "c": {}},
         (),
@@ -94,17 +104,19 @@ RECORDED = [
             -0.0,
         ],
         (),
-        "[0.1,100.0,1000000000000000.0,1e+16,1.5e+22,0.0001,0.00001,-0.000015,1e-6,2.5e-7,1e-9,1e-10,5e-324,-0.0]",
+        "[0.1,100.0,1000000000000000.0,1e+16,1.5e+22,0.0001,1e-05,-1.5e-05,1e-06,2.5e-07,1e-09,1e-10,5e-324,-0.0]",
     ),
-    ({"1e-07": "1e-07", "n": 1e-07}, (), '{"1e-07":"1e-07","n":1e-7}'),
-    ({"s": '"1e-07', "n": 1e-07}, (), '{"s":"\\"1e-07","n":1e-7}'),
-    (1e-9, (), "1e-9"),
-    (-1.5e-5, (), "-0.000015"),
     ([float("nan"), float("inf"), float("-inf")], (), "[null,null,null]"),
     (
-        [2**63, 2**64 - 1, -(2**63)],
+        [2**64, -(2**63) - 1, 10**30],
         (),
-        "[9223372036854775808,18446744073709551615,-9223372036854775808]",
+        "[18446744073709551616,-9223372036854775809,1000000000000000000000000000000]",
+    ),
+    ([Pair(1, 2), types.MappingProxyType({"a": 1}), Ratio(0.5)], (), '[[1,2],{"a":1},0.5]'),
+    (
+        [Moment(2024, 3, 9), dt.time(1, tzinfo=dt.UTC)],
+        (),
+        '["2024-03-09T00:00:00","01:00:00+00:00"]',
     ),
     (
         [
@@ -150,22 +162,22 @@ RECORDED = [
             Color.RED: "h",
             Level.HIGH: "i",
         },
-        ("allow_non_str_keys",),
-        '{"1":"a","null":"b","1.5":"c","1e-7":"d","2024-03-09T07:05:01":"f","00000000-0000-0000-0000-000000001234":"g","red":"h","7":"i"}',
+        (),
+        '{"1":"a","null":"b","1.5":"c","1e-07":"d","2024-03-09T07:05:01":"f","00000000-0000-0000-0000-000000001234":"g","red":"h","7":"i"}',
     ),
     (
         {True: 1, False: 2, dt.date(2024, 3, 9): 3, dt.time(4, 5): 4},
-        ("allow_non_str_keys",),
+        (),
         '{"true":1,"false":2,"2024-03-09":3,"04:05:00":4}',
     ),
-    ({10: 1, 9: 2, "a": 3}, ("allow_non_str_keys", "sort_keys"), '{"10":1,"9":2,"a":3}'),
-    ({Word("k"): 1, Size.BIG: 2}, ("allow_non_str_keys",), '{"k":1,"big":2}'),
-    ({Count(1): Count(2)}, ("allow_non_str_keys",), '{"1":2}'),
+    ({10: 1, 9: 2, "a": 3}, ("sort_keys",), '{"10":1,"9":2,"a":3}'),
+    ({Word("k"): 1, Size.BIG: 2}, (), '{"k":1,"big":2}'),
+    ({Count(1): Count(2), 2**64: 3}, (), '{"1":2,"18446744073709551616":3}'),
 ]
 
 
-@pytest.mark.parametrize(("value", "options", "text"), RECORDED)
-def test_the_text_is_what_orjson_wrote(value, options, text):
+@pytest.mark.parametrize(("value", "options", "text"), WRITTEN)
+def test_a_value_is_written_as(value, options, text):
     assert json_dumps(value, **dict.fromkeys(options, True)) == text
 
 
@@ -174,14 +186,8 @@ def test_the_text_is_what_orjson_wrote(value, options, text):
     [
         (b"abc", "Type is not JSON serializable: bytes"),
         (object(), "Type is not JSON serializable: object"),
-        (collections.namedtuple("Pair", "a b")(1, 2), "Type is not JSON serializable: Pair"),
-        (2**64, "Integer exceeds 64-bit range"),
-        (-(2**63) - 1, "Integer exceeds 64-bit range"),
-        ({1: 2}, "Dict key must be str"),
-        ({Word("k"): 1}, "Dict key must be str"),
-        ({Size.BIG: 1}, "Dict key must be str"),
+        ({(1, 2): 3}, "Dict key has no JSON text: tuple"),
         (chr(0xD800), "str is not valid UTF-8: surrogates not allowed"),
-        (dt.time(1, tzinfo=dt.UTC), "datetime.time must not have tzinfo set"),
     ],
 )
 def test_a_value_without_a_json_form_is_refused(value, message):
@@ -200,30 +206,37 @@ def test_what_default_raises_is_the_cause_of_the_refusal():
 
 
 def test_a_default_that_never_ends_is_refused():
-    with pytest.raises(TypeError, match="default serializer exceeds recursion limit"):
+    with pytest.raises(TypeError, match="Recursion limit reached"):
         json_dumps(object(), default=lambda value: object())
 
 
 def test_the_microseconds_of_a_time_keep_their_leading_zeros():
-    """orjson 3.11.8 writes this time as ``08:56:43.19922``, which is another time."""
     value = dt.time(8, 56, 43, 19922)
     assert json_dumps(value) == '"08:56:43.019922"'
     assert dt.time.fromisoformat(json_dumps(value, as_loaded=True)) == value
 
 
 def test_two_keys_with_one_text_are_written_once():
-    assert json_dumps({1: "a", "1": "b"}, allow_non_str_keys=True) == '{"1":"b"}'
+    assert json_dumps({1: "a", "1": "b"}) == '{"1":"b"}'
 
 
 def test_a_key_that_is_not_finite_is_null():
-    assert json_dumps({float("nan"): 1}, allow_non_str_keys=True) == '{"null":1}'
+    assert json_dumps({float("nan"): 1}) == '{"null":1}'
 
 
 @pytest.mark.parametrize("wrap", [lambda value: [value], lambda value: {"a": value}])
-def test_the_deepest_nesting_is_254(wrap):
+def test_a_value_is_nested_as_deep_as_python_follows(wrap):
     value = 1
-    for _ in range(254):
+    for _ in range(300):
         value = wrap(value)
     assert json_dumps(value, as_loaded=True) == value
+    for _ in range(10_000):
+        value = wrap(value)
     with pytest.raises(TypeError, match="Recursion limit reached"):
-        json_dumps(wrap(value))
+        json_dumps(value)
+
+
+def test_what_an_element_holds_is_saved_and_loaded():
+    held = {1: 2**70, Size.BIG: Pair(1, {None: 1e-07})}
+    saved = Element(metadata={"held": held}).to_json()
+    assert Element.from_json(saved).metadata["held"] == {"1": 2**70, "big": [1, {"null": 1e-07}]}

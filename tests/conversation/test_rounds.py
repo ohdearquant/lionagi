@@ -112,7 +112,7 @@ async def test_an_answer_with_nothing_in_it_is_given_as_the_text_unless_it_is_to
     assert got == ({"name": None} if goes_on else '{"name":null}')
 
 
-async def test_an_answer_that_fails_in_the_program_is_the_text_of_the_last_turn():
+async def test_an_error_of_the_form_or_of_the_check_is_raised_at_the_answer():
     class Never(BaseModel):
         name: str
 
@@ -120,14 +120,17 @@ async def test_an_answer_that_fails_in_the_program_is_the_text_of_the_last_turn(
         def _raises(self):
             raise RuntimeError("not now")
 
-    b = New(says("a"), JSON).branch
-    assert await b.ReAct(instruction="one", response_format=Never) == JSON
+    with pytest.raises(RuntimeError, match="not now"):
+        await New(says("a"), JSON).branch.ReAct(instruction="one", response_format=Never)
+    strict = {"response_format": Cat, "response_kwargs": {"handle_validation": "raise"}}
+    with pytest.raises(ValueError):
+        await New(says("a"), *[PROSE] * 5).branch.ReAct(instruction="one", **strict)
 
 
-async def test_there_are_no_more_than_a_hundred_rounds_after_the_first(caplog):
-    made = New(*[says("a", more=True)] * 101, DONE)
-    assert await made.branch.ReAct(instruction="one", max_extensions=150) == "done"
-    assert made.answers == [] and "defaulting to 100" in caplog.text
+async def test_there_are_as_many_rounds_after_the_first_as_the_program_allows():
+    made = New(*[says("a", more=True)] * 121, DONE)
+    assert await made.branch.ReAct(instruction="one", max_extensions=120) == "done"
+    assert made.answers == []
 
 
 async def test_an_effort_is_said_in_every_round_after_the_first(monkeypatch):

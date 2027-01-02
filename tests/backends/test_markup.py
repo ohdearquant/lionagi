@@ -1,5 +1,5 @@
 """A provider's own markup around LNDL is the backend's to rewrite: the parser knows no provider
-(ADR-0151/D2), so `lionagi.backends.markup` turns a model's native tool-call syntax, in the text or
+(ADR-0151/C4), so `lionagi.backends.markup` turns a model's native tool-call syntax, in the text or
 parsed out into `tool_calls`, into the tags the parser reads."""
 
 import json
@@ -353,3 +353,18 @@ def test_a_native_id_already_used_as_an_alias_in_the_text_is_derived_afresh():
     calls = [{"id": "c1", "function": {"name": "echo", "arguments": '{"text": "second"}'}}]
     p = parse(native_calls_text(content, calls, {"echo": "echo"}))
     assert [la.args["text"] for la in p.lacts] == ["first", "second"]
+
+
+@pytest.mark.parametrize(
+    "name", ["from", "None", "a.from", "web-search", "get weather", "9lives", ""]
+)
+def test_a_call_to_a_name_lndl_does_not_read_is_one_unknown_command(name):
+    """With no tools offered. The turn is read, and the model is told which name it was."""
+    asked = [{"id": "1", "function": {"name": name, "arguments": '{"q": "x"}'}}]
+    asked.append({"id": "2", "function": {"name": "find", "arguments": '{"q": "y"}'}})
+    program = parse(f"Looking.\n{tool_calls_text(asked)}")
+    assert [(la.name, la.args) for la in program.lacts] == [
+        ("unoffered_tool", {"name": name, "arguments": '{"q": "x"}'}),
+        ("find", {"q": "y"}),
+    ]
+    assert not program.lvars and not program.problems
