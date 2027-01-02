@@ -501,7 +501,7 @@ def test_a_result_just_shown_again_is_not_folded_before_the_model_reads_it():
 def test_the_context_line_measures_the_view_it_will_stand_in_not_the_pre_fold_one():
     # `context:` once reported `used` (the pre-fold size) on the same notification that also
     # carries a fold directive, so the model was told nearly double the view it actually got;
-    # `folded:` keeps the pre-fold figure, where it reads as past tense (ADR-0153/D1).
+    # `folded:` keeps the pre-fold figure, where it reads as past tense (ADR-0153/C4).
     actor = _big_actor("t7c")
     turns = [f"<lact a{i}>big()</lact>" for i in range(1, 8)]
     run = asyncio.run(
@@ -545,7 +545,7 @@ def _counting(*turns: str, seen: list[tuple[int, int, int]]):
 
 
 def test_the_context_figure_is_the_last_reported_prompt_count_plus_the_view_added_since():
-    # on 4240 bench calls (ADR-0153/A3): the view at four characters a token read 1.2 x low plus
+    # on 4240 bench calls (ADR-0153/C4): the view at four characters a token read 1.2 x low plus
     # the uncounted system message; the provider's own count of the last prompt is exact, so only the
     # view added since it is estimated
     seen: list[tuple[int, int, int]] = []
