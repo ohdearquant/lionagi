@@ -404,7 +404,7 @@ class iModel:  # noqa: N801
         url = _chat_url(self.base_url)
         if url == made.url:
             return made
-        key = made.credentials
+        key = made.credentials or (_Variable("OLLAMA_API_KEY") if provider == "ollama" else None)
         if self._credentials is _WITHHELD:
             key = None
         elif isinstance(key, Environment) and self._credentials is None:

@@ -106,6 +106,20 @@ def test_a_known_provider_at_another_address_is_sent_that_providers_requests(mon
     assert whole.backend().url == "https://gateway.example/v1/chat/completions"
 
 
+def test_an_ollama_server_elsewhere_is_sent_the_key_of_ollama(monkeypatch):
+    def asked(**given):
+        return iModel(provider="ollama", model="m", **given).backend().credentials
+
+    elsewhere = {"base_url": "https://ollama.com/v1"}
+    assert asked(**elsewhere) is None
+    monkeypatch.setenv("OLLAMA_API_KEY", "a.made.up.key")
+    assert asked(**elsewhere)().value == "a.made.up.key"
+    assert asked(**elsewhere, api_key="another.key")().value == "another.key"
+    assert asked() is None  # the one on this machine asks for none
+    stored = iModel(provider="ollama", model="m", **elsewhere).to_dict()
+    assert iModel.from_dict(stored).backend().credentials is None
+
+
 def test_openrouters_key_is_never_sent_to_another_address(monkeypatch):
     monkeypatch.setenv("OPENROUTER_API_KEY", "a.made.up.key")
     with pytest.raises(ValueError, match="credentials are given for any url but OpenRouter's own"):

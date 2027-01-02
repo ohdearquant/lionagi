@@ -33,7 +33,7 @@ its program.
 | `groq` | `GROQ_API_KEY` |
 | `nvidia_nim` | `NVIDIA_NIM_API_KEY` |
 | `perplexity` | `PERPLEXITY_API_KEY` |
-| `ollama` | none |
+| `ollama` | none on this machine, `OLLAMA_API_KEY` for a server at a `base_url` |
 | `claude_code`, `codex` | the program's own sign-in |
 
 A key is read from the environment, or else from `.secrets.env`, `.env.local` or `.env` in the directory the program
@@ -138,8 +138,7 @@ The operation raises an `ExecutionError`. Only `parse` does not: it returns the 
 refused the request, `details` has the HTTP status:
 
 ```python
-from lionagi import Branch
-from lionagi._errors import ExecutionError
+from lionagi import Branch, ExecutionError
 from lionagi.testing import ErrorResponse, scripted_imodel
 
 branch = Branch(chat_model=scripted_imodel([ErrorResponse(kind="rate_limit")]))
