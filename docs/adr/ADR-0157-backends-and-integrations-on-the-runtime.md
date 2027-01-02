@@ -34,8 +34,8 @@ called once for a turn.
   brought, which the view does not hold.
 - Every call that starts leaves an envelope on `calls`, a failed one too: the usage and cost of all its attempts, the attempts, the time, the reason it ended, and
   the limits and request id the provider sent. A cost that is not known is said to be unknown, never zero.
-- Only a failure that may pass is tried again: a 429, a 5xx, a transport failure, an answer that is empty, broken off or an error. A `Retry-After` is waited for, up to
-  two minutes. A 401 or a 403 is not tried again.
+- Only a failure that may pass is tried again: a 408, 409, 429 or 5xx, a 402 with a `Retry-After`, a transport failure, an answer that is empty, broken off or an error.
+  Where the response says in `X-Should-Retry` whether to ask again, that is done instead. A `Retry-After` is waited for, up to two minutes. A 401 or a 403 is not tried again.
 - An answer the provider says it broke off, and one the model declined, is an error and not the turn, whatever was written before it ended. One the model declined is
   asked for once, and the error says so in `declined`. An answer that ends at a limit, of tokens or of the provider's time, is the
   turn, marked as cut.
@@ -300,3 +300,16 @@ the model could be refused.
 This comes from a failure that was measured on `main` at 591d63c1, and is in D13 now. A call of a function with `yield` in it makes a generator and runs nothing. The command was
 recorded as done, and the model read `<generator object gen at 0x...>`, or the same of an async one. It is asked now for all it yields, as `list()` does, and one that never
 ends does not end here either. That it gives a list, and is not refused when it is registered, is the project's own choice.
+
+## Amendment 21 (2027-01-02): what a response says of itself is heeded
+
+Two things in D2 come from the providers' own pages, and the code did not do them:
+
+- **Whether to ask again.** OpenRouter's page on [errors](https://openrouter.ai/docs/api/reference/errors-and-debugging) says not to repeat a request whose refusal has
+  `X-Should-Retry: false`, such as one that is larger than a limit, and that a 402 with a `Retry-After` is to be waited for. The clients of
+  [OpenAI](https://github.com/openai/openai-python/blob/main/src/openai/_base_client.py) and
+  [Anthropic](https://github.com/anthropics/anthropic-sdk-python/blob/main/src/anthropic/_base_client.py) read the same header first, and repeat a 408 and a 409. Here such
+  a refusal was asked for five times, with the waits between, and a 408 ended the call.
+- **The id of a request.** D2 says that the envelope has the limits and the request id the provider sent, and only Anthropic's had them. OpenAI
+  [asks](https://developers.openai.com/api/docs/api-reference/) programs to keep `x-request-id` for its support. Each backend over HTTP keeps it now, with the `x-ratelimit-`
+  headers, and an error has the headers of its response.

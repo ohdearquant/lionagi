@@ -131,6 +131,7 @@ class Gemini(ChatCompletions):
             self.timeout,
             f"{self.url}/{urllib.parse.quote(self.model, safe='')}:{asked}",
             False,
+            heard=heard,
             header=self._key_header,
             read=_completion,
             stream=None if say is None else _Pieces(say),

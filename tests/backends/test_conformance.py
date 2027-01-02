@@ -650,8 +650,8 @@ def test_every_started_call_lands_an_envelope_failed_ones_too(monkeypatch, backe
 
 @pytest.mark.parametrize(
     "failure",
-    [Refused(429), Refused(500), Refused(503), Down()],
-    ids=["429", "500", "503", "transport"],
+    [Refused(408), Refused(409), Refused(429), Refused(500), Refused(503), Down()],
+    ids=["408", "409", "429", "500", "503", "transport"],
 )
 def test_a_transient_failure_is_retried(monkeypatch, backend, failure):
     provider, _ = _serve(monkeypatch, backend, failure, Ok(backend.answer("fine", 10)))
@@ -676,6 +676,47 @@ def test_a_client_refusal_is_never_retried(monkeypatch, backend, code):
         _call(model)
     assert len(provider.requests) == 1 and clock.waits == []
     assert model.calls[-1]["attempts"] == 1
+
+
+@pytest.mark.parametrize(
+    ("code", "headers", "again"),
+    [
+        (429, {"X-Should-Retry": "false"}, False),
+        (503, {"X-Should-Retry": "false", "Retry-After": "1"}, False),
+        (400, {"X-Should-Retry": "true"}, True),
+        (402, {}, False),
+        (402, {"Retry-After": "1"}, True),
+        (429, {"X-Should-Retry": "maybe"}, True),
+    ],
+)
+def test_what_the_provider_says_of_another_try_is_heeded(
+    monkeypatch, backend, code, headers, again
+):
+    refused = Refused(code, headers=headers)
+    provider, _ = _serve(monkeypatch, backend, refused, Ok(backend.answer("fine", 10)))
+    model = backend.make(retries=1)
+    if again:
+        assert _call(model) == "fine"
+    else:
+        with pytest.raises(backend.error, match=f"HTTP {code}"):
+            _call(model)
+    assert len(provider.requests) == 1 + again
+
+
+def test_the_limits_and_the_request_id_are_on_the_envelope(monkeypatch, backend):
+    told = {"x-request-id": "req_1", "x-ratelimit-remaining-requests": "7"}
+    answers = (
+        Ok(backend.answer("fine", 10), headers={**told, "date": "today"}),
+        Refused(400, headers={"x-request-id": "req_2"}),
+        Down(),
+    )
+    _serve(monkeypatch, backend, *answers)
+    model = backend.make(retries=0)
+    _call(model)
+    for _ in range(2):
+        with pytest.raises(backend.error):
+            _call(model)
+    assert [c["limits"] for c in model.calls] == [told, {"x-request-id": "req_2"}, {}]
 
 
 @pytest.mark.parametrize(

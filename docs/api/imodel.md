@@ -190,10 +190,12 @@ machine's own sign-in.
 ## Limits
 
 A provider's refusal for its rate is waited out as the provider asks, for two minutes at most, and tried again, up to
-four times. `concurrency_limit` bounds how
-many requests of a model are under way at once, over every Branch that uses it. `timeout` is the seconds one request
-may take, 600 when left out, and each try has as many. `deadline` is for all the tries together. Neither is for a function:
-put `asyncio.wait_for` around what it waits for.
+four times. So is a request that failed on the way, that timed out, or that the provider could not serve. Where the
+provider says in `X-Should-Retry` whether to ask again, that is done.
+
+`concurrency_limit` bounds how many requests of a model are under way at once, over every Branch that uses it. `timeout` is
+the seconds one request may take, 600 when left out, and each try has as many. `deadline` is for all the tries together.
+Neither is for a function: put `asyncio.wait_for` around what it waits for.
 
 ## When a call fails
 
@@ -216,6 +218,9 @@ else:
 Where the model declined to answer, `details["declined"]` is `True` and the text says why, if the provider did. It is
 asked once, since the same model mostly declines again, and another model may answer. An answer the provider broke off,
 as its filter does, is asked for again, up to four times as well, and then fails. Each try is billed. What had been written by then is not returned.
+
+The support of a provider asks for the id of a request. An answer has it, with the rate limits the provider told of, in
+`metadata["model_response"]["limits"]`. After a refusal the headers of the response are in `error.__cause__.headers`.
 
 A call whose input is over the model's `max_input_tokens` is not sent, and raises `InputTokenCapError`, which is an
 `ExecutionError` too.

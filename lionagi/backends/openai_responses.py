@@ -89,6 +89,7 @@ class OpenAIResponses(ChatCompletions):
             self.timeout,
             self.url,
             False,
+            heard=heard,
             read=_completion,
             stream=stream,
             given=self._given(),
