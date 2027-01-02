@@ -296,7 +296,7 @@ A saved Session or Branch holds no observer, no hook and no event, so nothing in
 2. What D5 lists is deleted, with its tests. The guide gets a row for each name.
 
 Both are in 2.0.0b1. No warning is added in 2.x, and 2.0 waits for none of 1.x
-([ADR-0158](ADR-0158-branch-and-session-over-the-runtime.md) Amendment 3).
+([ADR-0158](ADR-0158-branch-and-session-over-the-runtime.md) D9).
 
 ## Required checks
 
