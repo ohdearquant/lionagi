@@ -58,9 +58,8 @@ def trust_state(hashes: dict[str, Any], recorded: Any) -> TrustState:
     """What ``compute_trust_hashes`` gave, against what the settings have under the plugin's name."""
     if recorded is None:
         return TrustState.UNTRUSTED
-    # a file edited by hand may have anything there
-    same = isinstance(recorded, dict) and all(recorded.get(k) == v for k, v in hashes.items())
-    return TrustState.TRUSTED if same else TrustState.CHANGED
+    # a file edited by hand may have anything there, and what is no hash was meant to say something
+    return TrustState.TRUSTED if recorded == hashes else TrustState.CHANGED
 
 
 def build_trust_disclosure(discovered: DiscoveredPlugin) -> dict[str, Any]:

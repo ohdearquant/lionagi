@@ -10,7 +10,7 @@ import json
 import pytest
 
 from lionagi.plugins import PluginRegistry, PluginState
-from lionagi.plugins._user_settings import read_user_settings
+from lionagi.plugins._user_settings import read_user_settings, user_settings_path
 from lionagi.plugins.discovery import discover_plugins
 from lionagi.plugins.trust import build_trust_disclosure, trust_plugin
 
@@ -53,6 +53,27 @@ def test_a_plugin_without_a_file_it_declares_cannot_be_trusted(write_plugin):
     with pytest.raises(FileNotFoundError, match=r"'p'.*tools/t\.py"):
         trust(bundle)
     assert read_user_settings() == {}
+
+
+def test_a_plugin_whose_file_is_a_link_to_itself_stops_no_other(write_plugin):
+    bundle = write(write_plugin)
+    (bundle / "tools/t.py").unlink()
+    (bundle / "tools/t.py").symlink_to("t.py")
+    trust(write(write_plugin, "q"))
+    PluginRegistry.reset()
+    states = {record.name: record.state for record in PluginRegistry.list_plugins()}
+    assert states == {"p": PluginState.UNTRUSTED, "q": PluginState.ACTIVE}
+    with pytest.raises(FileNotFoundError, match=r"'p'.*tools/t\.py"):
+        trust(bundle)
+
+
+def test_what_is_added_to_a_record_by_hand_is_not_ignored(write_plugin):
+    trust(write(write_plugin))
+    path = user_settings_path()
+    text = path.read_text()
+    assert "[trusted_plugins.p]\n" in text
+    path.write_text(text.replace("[trusted_plugins.p]\n", "[trusted_plugins.p]\nenabled = false\n"))
+    assert _state() is PluginState.CHANGED
 
 
 def test_all_that_a_plugin_declares_is_shown_before_it_is_trusted(write_plugin):

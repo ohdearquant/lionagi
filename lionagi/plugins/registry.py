@@ -150,7 +150,7 @@ def _module(record: PluginRecord, path: str) -> ModuleType:
     source = file.read_bytes()
     if hashlib.sha256(source).hexdigest() != record.files[path]:
         raise PermissionError(f"{path} changed since the plugin was trusted")
-    module = ModuleType(f"_lionagi_plugin_{file}")
+    module = ModuleType(f"_lionagi_plugin_{file}@{record.files[path]}")
     module.__file__ = str(file)
     sys.modules[module.__name__] = module
     try:
@@ -220,9 +220,11 @@ class PluginRegistry:
         key = (record.bundle_dir / path, record.files[path])
         try:
             with cls._lock:
-                if key not in cls._modules:
-                    cls._modules[key] = _module(record, path)
-                return getattr(cls._modules[key], attribute)
+                module = cls._modules.get(key) or _module(record, path)
+                function = getattr(module, attribute)
+                # not before: one without the function is run again, as one that failed
+                cls._modules[key] = module
+                return function
         except Exception as e:
             raise PluginActivationError(
                 record.name,

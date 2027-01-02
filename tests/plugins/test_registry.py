@@ -173,6 +173,13 @@ def t():
     assert PluginRegistry.tool("greet")() == "mine"
 
 
+def test_a_plugin_that_is_reached_by_two_names_is_one(write_plugin):
+    bundle = trust(write(write_plugin))
+    bundle.with_name("link").symlink_to(bundle, target_is_directory=True)
+    assert _states() == [("p", PluginState.ACTIVE)]
+    assert PluginRegistry.tool("greet")() == 1
+
+
 @pytest.mark.parametrize(
     "folders",
     [
@@ -255,6 +262,19 @@ def test_a_change_that_is_trusted_again_is_what_runs(write_plugin):
     assert PluginRegistry.tool("greet")() == 2
 
 
+def test_a_change_that_is_taken_back_has_its_module_again(write_plugin):
+    bundle = trust(write(write_plugin))
+    first = PluginRegistry.tool("greet")
+    write(write_plugin, result=2)
+    trust(bundle)
+    second = PluginRegistry.tool("greet")
+    write(write_plugin)
+    trust(bundle)
+    assert PluginRegistry.tool("greet") is first
+    for function in (first, second):
+        assert sys.modules[function.__module__].t is function
+
+
 def test_a_tool_that_moved_to_another_file_is_found_there(write_plugin):
     bundle = trust(write(write_plugin))
     assert PluginRegistry.tool("greet")() == 1
@@ -286,6 +306,16 @@ def test_a_file_that_failed_is_run_again_when_it_is_asked_for_again(write_plugin
     ready = tmp_path / "ready"
     trust(write(write_plugin, body=f"open({str(ready)!r}).close()\ndef t(): return 1\n"))
     with pytest.raises(PluginActivationError, match="FileNotFoundError"):
+        PluginRegistry.tool("greet")
+    ready.touch()
+    assert PluginRegistry.tool("greet")() == 1
+
+
+def test_a_file_that_ran_without_the_function_is_run_again(write_plugin, tmp_path):
+    ready = tmp_path / "ready"
+    body = f"import os\nif os.path.exists({str(ready)!r}):\n    def t(): return 1\n"
+    trust(write(write_plugin, body=body))
+    with pytest.raises(PluginActivationError, match="AttributeError"):
         PluginRegistry.tool("greet")
     ready.touch()
     assert PluginRegistry.tool("greet")() == 1
