@@ -98,7 +98,8 @@ branch = Branch()
 assert web(branch, Tavily("a.made.up.key"), fetch=True) == {"web_search", "web_fetch"}
 ```
 
-The services are `Brave`, `Exa`, `Firecrawl`, `Jina`, `Perplexity`, `SearXNG` and `Tavily`. What a page says is text
+The services are `Brave`, `Exa`, `Firecrawl`, `Jina`, `Perplexity`, `SearXNG` and `Tavily`. `web_fetch` shows a
+page's text `max_chars` at a time, and its last line names the `start` to read on from. What a page says is text
 from a stranger: give a Branch that reads pages no tool you would not let a stranger use.
 
 ## MCP servers
