@@ -20,7 +20,6 @@ from lionagi.runtime import (
     StoreError,
     Success,
 )
-from lionagi.runtime.actor import _ACTORS, Handle, Inbound
 from tests.runtime.stores import store as fresh_store
 
 __all__ = ()
@@ -412,7 +411,7 @@ def test_a_run_its_caller_stopped_is_stopped_and_names_no_error():
     assert (row["outcome"], row["error"]) == ("stopped", None)
 
 
-# --- the table of actors -----------------------------------------------------------------------
+# --- what holds an actor -----------------------------------------------------------------------
 
 
 def test_an_actor_nothing_holds_is_freed():
@@ -424,31 +423,3 @@ def test_an_actor_nothing_holds_is_freed():
     del actor
     gc.collect()
     assert [ref() for ref in held] == [None] * 20
-    assert not any(name.startswith("freed-") for name in _ACTORS)
-
-
-def test_a_run_going_on_keeps_its_actor_and_an_answer_to_a_gone_one_is_dropped():
-    async def main():
-        started, go = asyncio.Event(), asyncio.Event()
-
-        async def backend(messages):
-            started.set()
-            await go.wait()
-            return "answered"
-
-        actor = Actor("going", store=fresh_store())
-        # queued by an actor that is not there any more when the run ends
-        actor.inbox.append(Inbound(Handle("h"), "do it", "asker-gone", "r", "a1"))
-        answered = []
-        actor.bus.subscribe("inbox.answered", answered.append)
-        task = asyncio.ensure_future(actor.run(PLAIN, RunRequest(), backend))
-        ref = weakref.ref(actor)
-        del actor
-        await started.wait()
-        gc.collect()
-        assert ref() is not None and _ACTORS["going"] is ref()
-        go.set()
-        run = await task
-        assert run.output == "answered" and answered == []
-
-    asyncio.run(main())

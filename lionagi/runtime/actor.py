@@ -23,7 +23,6 @@ import re
 import time
 import unicodedata
 import uuid
-import weakref
 from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
@@ -515,9 +514,10 @@ class Inbound:
     handle: Handle
     content: Any
     origin_actor: str
-    origin_run: str
-    origin_alias: str | None
     reply: bool = False
+    # the run that asked, which the answer goes to. None when nobody waits for one: this is an answer, or
+    # what a program put here itself
+    asker: Run | None = field(default=None, repr=False)
 
 
 class Run:
@@ -525,8 +525,6 @@ class Run:
         # a whole UUID4: the store keys rows by this id across every run it has held, and an open that
         # matches a held row is read as a retry, so a shorter id would let two runs share one record
         self.id = uuid.uuid4().hex
-        while self.id in actor.runs:  # an answer finds a live run by this id: no two share one
-            self.id = uuid.uuid4().hex
         self.actor = actor
         self.profile = profile
         self.request = request
@@ -574,7 +572,6 @@ class Run:
         ] = []  # (alias, what) an after hook raised, this turn
         self.hook_failures: list[str] = []  # in full, those of an `out`, for the next system entry
         self.consumed: list[Inbound] = []  # inbound items this run took as INPUT
-        self.inbox: list[Inbound] = []  # answers addressed to this run, taken at its next turn
         self.asked: dict[str, tuple[str, asyncio.Future]] = {}  # handle id -> (alias, the answer)
         self.retry_error: str | None = None
         self.unfit: ValidationError | None = None  # why the last OUT{} that was read did not fit
@@ -860,10 +857,6 @@ _OUT = Handler(Output, _out)
 
 # --- the actor ---------------------------------------------------------------------------------
 
-_ACTORS: weakref.WeakValueDictionary[str, Actor] = weakref.WeakValueDictionary()
-"""Actors by name, so an answer can go back to whoever queued (one process, one registry). The table keeps
-no actor alive: what holds an actor, a run of it included, does (ADR-0158 D5)."""
-
 
 class Actor:
     def __init__(
@@ -889,7 +882,7 @@ class Actor:
         self.inbox: list[
             Inbound
         ] = []  # unaddressed inbound, taken by the next run that starts a turn
-        self.runs: dict[str, Run] = {}  # live runs by id, so an answer reaches the run that asked
+        self.runs: dict[str, Run] = {}  # live runs by id
         self.sections: list[Callable[[Run], Awaitable[str | None] | str | None]] = []
         self.befores: list[BeforeFn] = []
         self.afters: list[AfterFn] = []
@@ -898,7 +891,6 @@ class Actor:
         self.shared: tuple[list[BeforeFn], list[AfterFn]] = ([], [])
         for h in DEFAULT_HANDLERS:
             self.register(h)
-        _ACTORS[name] = self
 
     # registration
 
@@ -985,15 +977,7 @@ class Actor:
         the asking run's next turn starts when the answer is in. Running the other actor is not this
         method's business; something has to run it."""
         handle = Handle(uuid.uuid4().hex[:8])
-        self.inbox.append(
-            Inbound(
-                handle=handle,
-                content=content,
-                origin_actor=context.actor.name,
-                origin_run=context.run.id,
-                origin_alias=context.alias,
-            )
-        )
+        self.inbox.append(Inbound(handle, content, context.actor.name, asker=context.run))
         context.run.asked[handle.id] = (context.alias, asyncio.get_running_loop().create_future())
         self.bus.emit("inbox.queued", actor=self.name, handle=handle.id, origin=context.actor.name)
         return handle
@@ -1647,7 +1631,7 @@ class Actor:
         run.retry_error = error
 
     def _take_inbox(self, run: Run) -> None:
-        items, self.inbox, run.inbox = self.inbox + run.inbox, [], []
+        items, self.inbox = self.inbox, []
         for item in items:
             run.consumed.append(item)
             run.record.append(
@@ -2135,7 +2119,8 @@ class Actor:
             raise lndl.LNDLError(str(e)) from None
 
     def _deliver(self, run: Run, error: BaseException | None = None) -> None:
-        """An answered inbound goes back to its origin under the same handle (ADR-0160/C3)."""
+        """What this run took from others goes back to them under the same handle (ADR-0160/C2, C3): to the
+        command that waits for it, or, when none does any more, an answer to the actor's inbox."""
         done = error is None and isinstance(run.outcome, Success)
         how = (
             f"in error ({type(error).__name__}: {error})"
@@ -2143,39 +2128,24 @@ class Actor:
             else type(run.outcome).__name__
         )
         for item in run.consumed:
-            if item.reply:
+            asker = item.asker
+            if asker is None:
                 continue
-            origin = _ACTORS.get(item.origin_actor)
-            if origin is None:
-                continue
-            asker = origin.runs.get(item.origin_run)
-            if asker is not None and item.handle.id in asker.asked:
-                _alias, answer = asker.asked[
-                    item.handle.id
-                ]  # the asking command pops it when it reads it
-                if answer.done():
-                    continue
+            # the asking command pops its ask when it reads it, and one cut short or whose run has ended
+            # has cancelled it
+            _alias, answer = asker.asked.get(item.handle.id, (None, None))
+            if answer is not None and not answer.done():
                 if done:
                     answer.set_result(_plain(run.output))
                 else:
                     answer.set_exception(RuntimeError(f"{self.name} ended {how} without answering"))
-                self.bus.emit(
-                    "inbox.answered", actor=origin.name, handle=item.handle.id, by=self.name
-                )
+            elif done:
+                asker.actor.inbox.append(Inbound(item.handle, run.output, self.name, reply=True))
+            else:
                 continue
-            if not done:
-                continue
-            origin.inbox.append(
-                Inbound(
-                    handle=item.handle,
-                    content=run.output,
-                    origin_actor=self.name,
-                    origin_run=run.id,
-                    origin_alias=None,
-                    reply=True,
-                )
+            self.bus.emit(
+                "inbox.answered", actor=asker.actor.name, handle=item.handle.id, by=self.name
             )
-            self.bus.emit("inbox.answered", actor=origin.name, handle=item.handle.id, by=self.name)
 
     # what the model sees
 

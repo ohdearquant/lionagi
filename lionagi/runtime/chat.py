@@ -63,15 +63,7 @@ async def chat(
                 printed = e.seq
 
     def inbound(text: str) -> None:
-        actor.inbox.append(
-            Inbound(
-                handle=Handle(uuid.uuid4().hex[:8]),
-                content=text,
-                origin_actor=origin,
-                origin_run="-",
-                origin_alias=None,
-            )
-        )
+        actor.inbox.append(Inbound(Handle(uuid.uuid4().hex[:8]), text, origin))
 
     async def wait(run: Run) -> bool:
         flush(run)
