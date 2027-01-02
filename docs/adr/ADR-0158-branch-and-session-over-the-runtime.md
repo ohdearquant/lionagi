@@ -163,7 +163,8 @@ program that takes pictures from other people sets one.
 
 - **Tools.** A Branch keeps its tools and hands the actor the one to run (ADR-0159 D4). `chat` offers none of them.
 - **What is told of a call** outside its run holds a name, a count or an error's class, and never a text a provider sent. What was sent is in the run's record.
-- **A clone** has a copy of the messages under ids of their own, and the same tools, models, privileges and hooks. It has an actor of its own and shares no run.
+- **A clone** has a copy of the messages under ids of their own, and the same tools, models, privileges, hooks and context providers. It has an
+  actor of its own and shares no run.
   Its store is its own until it joins a Session, and a clone a flow makes has the flow's. It has no `on_turn`.
 - **`to_dict`** of a Branch has the messages, the metadata and a description of the models: no key, no tool, no hook and no run. A store keeps the runs. A Branch
   whose model was a backend is given one again when it is read.

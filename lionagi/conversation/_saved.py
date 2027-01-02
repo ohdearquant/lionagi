@@ -59,7 +59,8 @@ def made(cls: type[T], known: Mapping[str, Any], *beside: str) -> T:
 
 
 def cloned(branch: Branch, sender: Any = None) -> Branch:
-    """A Branch with a copy of the messages, the same tools, models and hooks, and no run or name of the other.
+    """A Branch with a copy of the messages, the same tools, models, hooks and context providers, and no run or name
+    of the other.
 
     The copies have ids of their own, so what names a message by its id, in the messages or in the metadata,
     is written again to name the copy.
@@ -81,6 +82,8 @@ def cloned(branch: Branch, sender: Any = None) -> Branch:
         # what refuses a call on the Branch refuses it on a copy, and a flow runs operations on copies
         one.actor.befores.extend(actor.befores)
         one.actor.afters.extend(actor.afters)
+    if branch._context_providers is not None:
+        one._context_providers = branch._context_providers.copy()
     if tools := list(branch.tools.values()):
         one.register_tools(tools)
 
