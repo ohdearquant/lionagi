@@ -58,7 +58,9 @@ _MODEL_HOOKS = (
     "register the function with session.before_model, or hear model.answered with session.on, "
     "which 2.0.0 has"
 )
-_MESSAGE_FIELDS = "use MESSAGE_FIELDS of lionagi.protocols.messages, a list of the same names"
+_MESSAGE_FIELDS = (
+    "use MESSAGE_FIELDS, a list of the same names, which 2.0.0 has in lionagi.conversation.message"
+)
 _COLLECTION = "keep the items in a dict by id, or in a list or a tuple"
 _IDS = "keep the ids in a list"
 _EXCHANGE = (
@@ -103,6 +105,22 @@ REMOVED: dict[str, tuple[str, str]] = {
         "{names} of iModel",
         f"2.0.0 makes the connection itself; {_FUNCTION}, which makes its own requests",
     ),
+    "imodel-local-network": (
+        "allow_local_network= of iModel",
+        "leave it out; 2.0.0 asks a server of the local network as it asks any other",
+    ),
+    "imodel-unsent-headers": (
+        "leaving {names} unsent",
+        "it sends them as headers; take them out, or give them to iModel as default_headers=, which 1.x sends too",
+    ),
+    "imodel-own-header": (
+        "{names} among the headers of an iModel",
+        "it writes each itself; give a key as api_key= and leave out the others",
+    ),
+    "imodel-saved-headers": (
+        "the values of the headers of a saved iModel",
+        "give them again when it is read, with iModel.from_dict(data, headers={{...}}) of 2.0.0",
+    ),
     "cache-control": (
         "cache_control=True, which keeps a reply and gives it again",
         "keep replies in the program; a provider's own prompt cache is used as before",
@@ -135,8 +153,12 @@ REMOVED: dict[str, tuple[str, str]] = {
         f"2.0.0 asks such a server at its chat/completions; for another path, {_FUNCTION}",
     ),
     "imodel-address": (
-        "a base_url= with a query, a fragment or a user, or of another machine over plain http",
-        "give an https address, or forward a port of this machine to that one",
+        "a base_url= with a query, a fragment or a user",
+        "give the address without them, and the key as api_key=",
+    ),
+    "imodel-plain-http": (
+        "sending the key in the variable of {provider} to another machine over plain http",
+        "give an https address, or the key for that server as api_key=",
     ),
     "imodel-fallback": (
         "reaching {provider}, a provider it does not know, by base_url= alone",
@@ -379,6 +401,10 @@ def _from(module: str, *names: str) -> dict[str, str]:
     return dict.fromkeys(names, f"import it from {module}")
 
 
+def _later(module: str, *names: str) -> dict[str, str]:
+    return dict.fromkeys(names, f"in 2.0.0, import it from {module}")
+
+
 _FORM = "write a pydantic class, or make one with pydantic.create_model"
 _FIELD = (
     "declare the field in a pydantic class and pass the class as response_format=; in 2.0.0 field_models= "
@@ -442,7 +468,7 @@ LEFT: dict[str, dict[str, str]] = {
     "lionagi.ln": {"hash_dict": "use hash_obj of lionagi.ln"},
     "lionagi.protocols.action": {
         "FunctionCalling": "call a tool with await branch.act(request), which gives back its response",
-        "RevalidationDeniedError": "catch ActionGovernanceDeniedError, which it was a kind of",
+        "RevalidationDeniedError": "catch ActionGovernanceDeniedError of lionagi, which it is a kind of",
     },
     "lionagi.protocols.generic": {
         "Event": _EVENT,
@@ -467,58 +493,17 @@ LEFT: dict[str, dict[str, str]] = {
         "*": _FORM,
     },
     "lionagi.protocols.types": {
-        **_from("lionagi.protocols.generic.element", "Element", "ID", "validate_order"),
         "Event": _EVENT,
-        **_from("lionagi.protocols.generic.event", "EventStatus", "Execution"),
         **dict.fromkeys(("DataLogger", "DataLoggerConfig", "Log"), _LOGS),
         "Pile": _COLLECTION,
         **dict.fromkeys(("Executor", "Processor"), _EXECUTOR),
         **dict.fromkeys(("Progression", "prog"), _IDS),
-        **_from("lionagi.protocols.graph.edge", "Edge", "EdgeCondition"),
-        **_from("lionagi.protocols.graph.graph", "Graph"),
-        **_from("lionagi.protocols.graph.node", "Node"),
-        **_from("lionagi.protocols.ids", "canonical_id", "to_uuid"),
-        **_from(
-            "lionagi.protocols.memory", "InMemoryStore", "MemoryItem", "MemoryQuery", "MemoryStore"
-        ),
-        **_from(
-            "lionagi.protocols.messages",
-            "ActionRequest",
-            "ActionResponse",
-            "AssistantResponse",
-            "Instruction",
-            "Message",
-            "RoledMessage",
-            "SenderRecipient",
-            "System",
-        ),
         "MessageField": _MESSAGE_FIELDS,
         "MessageManager": _MESSAGES,
-        **_from(
-            "lionagi.protocols.messages.base",
-            "MESSAGE_FIELDS",
-            "MessageRole",
-            "validate_sender_recipient",
-        ),
-        **dict.fromkeys(
-            (
-                "Collective",
-                "Communicatable",
-                "Condition",
-                "Manager",
-                "Observable",
-                "Observer",
-                "Ordering",
-                "Relational",
-                "Sendable",
-            ),
-            "write an abc.ABC or a typing.Protocol of your own",
-        ),
     },
     "lionagi.service": _from("lionagi", "iModel"),
     "lionagi.session": {
-        **_from("lionagi", "Branch", "Session"),
-        **_from("lionagi.protocols.messages", "Message"),
+        **_from("lionagi", "Branch", "Message", "Session"),
         "Exchange": _EXCHANGE,
         **dict.fromkeys(
             (
@@ -693,10 +678,79 @@ LEFT["lionagi.protocols.action.manager"] = {
     **_from("lionagi", "load_mcp_tools"),
     "qualified_mcp_name": _STAYS,
 }
+# ADR-0162 Amendment 2: the package goes, and each name that stays has another place
+LEFT["lionagi.protocols"] = {
+    **_from(
+        "lionagi",
+        "ActionGovernanceDeniedError",
+        "ActionRequest",
+        "ActionResponse",
+        "AssistantResponse",
+        "ContextProvider",
+        "ContextProviderRegistry",
+        "Element",
+        "EscalationRequest",
+        "InMemoryStore",
+        "Instruction",
+        "LionTool",
+        "MCPSecurityConfig",
+        "MemoryItem",
+        "MemoryQuery",
+        "MemoryStore",
+        "Message",
+        "ProviderReport",
+        "SpawnRequest",
+        "System",
+        "Tool",
+    ),
+    **_later("lionagi.conversation.element", "EventStatus", "Execution", "ID", "validate_order"),
+    **_later(
+        "lionagi.conversation.message",
+        "ActionRequestContent",
+        "ActionResponseContent",
+        "AssistantResponseContent",
+        "InstructionContent",
+        "MESSAGE_FIELDS",
+        "MessageContent",
+        "MessageRole",
+        "RoledMessage",
+        "SenderRecipient",
+        "SystemContent",
+        "serialize_sender_recipient",
+        "validate_image_url",
+        "validate_sender_recipient",
+    ),
+    **_later("lionagi.conversation.tool", "FuncTool", "FuncToolRef", "ToolRef"),
+    **dict.fromkeys(
+        ("read_mcp_config", "validate_mcp_tool_admission"),
+        "call lionagi.load_mcp_tools, which reads the file and checks each tool",
+    ),
+    **dict.fromkeys(
+        ("canonical_id", "to_uuid"),
+        "use ID.get_id, which takes an id, its text or an object with an id; 2.0.0 has ID in "
+        "lionagi.conversation.element",
+    ),
+    **dict.fromkeys(
+        (
+            "Collective",
+            "Communicatable",
+            "Composable",
+            "Composed",
+            "Condition",
+            "Manager",
+            "Observable",
+            "Observer",
+            "Ordering",
+            "Relational",
+            "Sendable",
+        ),
+        "write an abc.ABC or a typing.Protocol of your own",
+    ),
+}
 LEFT["lionagi.protocols.action.gate"] = {"*": _GATE}
 LEFT["lionagi.protocols.action.tool_hooks"] = {
     "*": _GATE,
-    **_from("lionagi.protocols.action.tool", "ActionGovernanceDeniedError"),
+    **_from("lionagi", "ActionGovernanceDeniedError"),
 }
 LEFT["lionagi.protocols.flow_requests"] = {"SPAWN_ALLOWED_OPERATIONS": _STAYS}
 LEFT["lionagi.protocols.generic"].update(
@@ -1241,8 +1295,9 @@ _UNSAID = frozenset(
 
 def _instead(module: str, name: str) -> str | None:
     while "." in module:
-        if (names := LEFT.get(module)) is not None:
-            return names.get(name) or names.get("*")
+        names = LEFT.get(module, {})
+        if instead := names.get(name) or names.get("*"):
+            return instead
         module = module.rpartition(".")[0]
     return None
 
@@ -1347,8 +1402,15 @@ _KEPT = {
     "claude_code": ("query_cli",),
     "codex": ("query_cli",),
 }
-# those of them that are called at the provider's own address only
-_OWN_SERVER = frozenset(("anthropic/messages", "gemini/chat/completions", "openai/responses"))
+# those of them that 2.0.0 asks in another protocol than 1.x does
+_OTHER_PROTOCOL = frozenset(("gemini/chat/completions",))
+# the headers 2.0.0 writes itself, and the one it sends a provider's key in where that is not `Authorization`
+_WRITTEN = frozenset(
+    ("accept-encoding", "connection", "content-length", "content-type", "host", "transfer-encoding")
+)
+# the three names 1.x takes them under, as 2.0.0 does
+_HEADERS = ("headers", "extra_headers", "default_headers")
+_KEY_HEADER = {"anthropic": "x-api-key", "gemini": "x-goog-api-key"}
 _WEB = frozenset(("brave", "exa", "firecrawl", "jina", "searxng", "tavily"))
 _AGENTS = frozenset(("gemini_code", "pi"))
 
@@ -1366,15 +1428,11 @@ _MODEL_ARGUMENTS = {
 _NOT_GIVEN = {"exit_hook": False, "capacity_refresh_time": 60}
 
 _CONNECTION = (
-    "allow_local_network",
     "api_key_env",
     "auth_type",
     "client_kwargs",
     "content_type",
-    "default_headers",
     "endpoint_params",
-    "extra_headers",
-    "headers",
     "idempotent_retries",
     "kwargs",
     "method",
@@ -1387,6 +1445,9 @@ _CONNECTION = (
 # options of a model, and of one call of it, by key
 _OPTIONS = {
     **dict.fromkeys(_CONNECTION, "imodel-connection"),
+    "allow_local_network": "imodel-local-network",
+    "extra_headers": "imodel-unsent-headers",
+    "headers": "imodel-unsent-headers",
     "context_window": "context-window",
     "retry_config": "imodel-retries",
     "circuit_breaker": "imodel-retries",
@@ -1457,7 +1518,7 @@ def check_model(model: Any, given: Mapping[str, Any]) -> None:
         # a server the program names itself, whatever it calls the provider
         if (given.get("endpoint") or "chat") not in ("chat", "chat/completions"):
             say("imodel-path")
-        elif base_url and not _reachable(base_url):
+        elif base_url and not _plain(base_url):
             say("imodel-address")
     elif provider not in _KEPT or not kind.__module__.startswith("lionhub."):
         say("imodel-provider", provider=provider)
@@ -1473,11 +1534,15 @@ def check_model(model: Any, given: Mapping[str, Any]) -> None:
             read = _AGENT_VARIABLES[provider] + _NETWORK_VARIABLES
             if names := [name for name in read if os.environ.get(name, "").strip()]:
                 say("agent-environment", names=", ".join(names), provider=provider)
-    elif base_url and f"{provider}/{meta.endpoint}" in _OWN_SERVER:
+    elif base_url and f"{provider}/{meta.endpoint}" in _OTHER_PROTOCOL:
         if _server(base_url) != _server(meta.base_url):
             say("imodel-base-url", provider=provider)
-    elif base_url and not _reachable(base_url):
+    elif base_url and not _plain(base_url):
         say("imodel-address")
+    elif base_url and given.get("api_key") is None and _has_key(endpoint) and _overheard(base_url):
+        say("imodel-plain-http", provider=provider)
+    if not endpoint.is_cli and (names := _own_headers(options, provider, _has_key(endpoint))):
+        say("imodel-own-header", names=", ".join(names))
 
     if provider == "anthropic" and endpoint._account_routing_enabled():
         say("account-routing")
@@ -1496,11 +1561,12 @@ def check_saved_model(model: Any, data: Mapping[str, Any]) -> None:
     stored = data.get("endpoint")
     stored = stored if isinstance(stored, Mapping) else {}
     config, limits = stored.get("config") or {}, data.get("processor_config") or {}
-    headers = [n for n in config.get("default_headers") or () if n.lower() != "anthropic-version"]
-    options = {
-        **(config.get("kwargs") or {}),
+    options = dict(config.get("kwargs") or {})
+    tables = [config.get("default_headers"), *(options.pop(name, None) for name in _HEADERS)]
+    if any(name.lower() != "anthropic-version" for table in tables for name in table or ()):
+        warn_removed("imodel-saved-headers", passed_on=True)
+    options |= {
         "openai_compatible": config.get("openai_compatible"),
-        "default_headers": headers or None,
         **{
             name: config.get(name) or None for name in ("client_kwargs", "context_window", "params")
         },
@@ -1527,11 +1593,15 @@ def _by_key(keys: Mapping[str, str], given: Mapping[str, Any]) -> dict[str, list
     return found
 
 
-def _check_options(options: Mapping[str, Any], endpoint: Any, *, run: bool = False) -> None:
+def _check_options(
+    options: Mapping[str, Any], endpoint: Any, *, call: bool = False, run: bool = False
+) -> None:
+    """Says what the options of a model, or with `call` of one call of it, ask for that 2.0.0 does not have."""
     say = functools.partial(warn_removed, passed_on=True)
     if options.get("cache_control") is True:
         say("cache-control")
-    found = _by_key(_OPTIONS, options)
+    keys = {**_OPTIONS, "default_headers": "imodel-unsent-headers"} if call else _OPTIONS
+    found = _by_key(keys, options)
     if getattr(endpoint, "is_cli", False):
         found = {k: v for k, v in found.items() if k == "run-timeouts"}
         provider = getattr(getattr(type(endpoint), "_ENDPOINT_META", None), "provider", None)
@@ -1551,23 +1621,47 @@ def _server(url: Any) -> tuple[str, str]:
     return parts.scheme.lower(), parts.netloc.lower()
 
 
-def _reachable(url: Any) -> bool:
-    """Whether 2.0.0 sends a request to an address: https, or this machine over plain http, with nothing else in it."""
-    import ipaddress
-
+def _plain(url: Any) -> bool:
+    """Whether 2.0.0 takes an address: http or https, with no query, fragment or user in it."""
     try:
         parts = urlsplit(str(url))
-        host = parts.hostname or ""
+        host = parts.hostname
     except ValueError:
         return False
-    if not host or parts.query or parts.fragment or "@" in parts.netloc:
+    more = parts.query or parts.fragment or "@" in parts.netloc
+    return bool(host) and not more and parts.scheme.lower() in ("http", "https")
+
+
+def _overheard(url: Any) -> bool:
+    """Whether what is sent to an address can be read on the way: plain http, and not to this machine."""
+    import ipaddress
+
+    parts = urlsplit(str(url))
+    host = parts.hostname or ""
+    if parts.scheme.lower() != "http" or host == "localhost":
         return False
-    if parts.scheme.lower() == "https" or host == "localhost":
-        return parts.scheme.lower() in ("http", "https")
     try:
-        return parts.scheme.lower() == "http" and ipaddress.ip_address(host).is_loopback
+        return not ipaddress.ip_address(host).is_loopback
     except ValueError:
-        return False
+        return True
+
+
+def _has_key(endpoint: Any) -> bool:
+    """Whether a request of an endpoint carries a key, and not the word that stands for none."""
+    key = endpoint.config._api_key
+    return bool(key) and key != "ollama_key" and not key.startswith("dummy-key")
+
+
+def _own_headers(options: Mapping[str, Any], provider: str, has_key: bool) -> list[str]:
+    """The headers in `options` that 2.0.0 writes itself, and so refuses from a program."""
+    own = set(_WRITTEN)
+    if provider == "anthropic":
+        own.add("anthropic-version")
+    if has_key:
+        own.add(_KEY_HEADER.get(provider, "authorization"))
+    tables = (options.get(name) for name in _HEADERS)
+    given = {str(name) for table in tables if isinstance(table, Mapping) for name in table}
+    return sorted(name for name in given if name.lower() in own)
 
 
 # ------ a call of an operation
@@ -1661,7 +1755,7 @@ def check_call(
     if endpoint is not None:
         known = _named_arguments(type(branch))
         options = {n: v for n, v in given.items() if n not in known and n not in _ARGUMENTS}
-        _check_options(options, endpoint, run=operation == "run")
+        _check_options(options, endpoint, call=True, run=operation == "run")
 
 
 # what a JSON schema of an object or a list says beside its `type`, never as a text

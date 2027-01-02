@@ -475,7 +475,8 @@ published is a beta.
 - About 7,400 lines and their tests carry over with one changed seam instead of being written again.
 - An operation's prompt keeps its 1.x length. The runtime's shorter form is there for a caller who asks.
 - A flow can be read as a tree: the flow, its operations, their model turns.
-- 2.0.0 has no command-line program. A user of `li` or Studio stays on 1.x, and the release notes say so
+- The library has no command-line program in 2.0.0. A smaller one is a package of its own, installed with
+  `lionagi[cli]`. A user of Studio, or of what only `li` does, stays on 1.x, and the release notes say so
   first.
 - Until the change of D9 the main line holds both implementations, and a fix to an operation serves both.
 

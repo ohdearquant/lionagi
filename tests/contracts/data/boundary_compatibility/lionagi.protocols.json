@@ -1,5 +1,8 @@
 {
   "package_exports": {
+    "lionagi/protocols/__init__.py": [
+      "from lionagi._removed import module_leaves"
+    ],
     "lionagi/protocols/_concepts.py": [
       "__all__ = (\n    \"Observer\",\n    \"Manager\",\n    \"Relational\",\n    \"Sendable\",\n    \"Observable\",\n    \"Communicatable\",\n    \"Condition\",\n    \"Collective\",\n    \"Ordering\",\n    \"Composable\",\n    \"Composed\",\n)"
     ],
