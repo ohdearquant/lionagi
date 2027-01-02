@@ -6,38 +6,15 @@ by module path.
 
 ## lionagi/plugins/registry.py
 
-Combines discovery + trust + settings into one snapshot, two-stage lazy like
-`EndpointRegistry._ensure_loaded`. Stage 1 (`_ensure_loaded`): manifests are
-scanned/parsed the first time any consumer asks, cached for the process.
-Stage 2 (`activate_target`): a declared target/module is imported only when
-that capability is actually invoked, never as a side effect of discovery or
-an unrelated capability firing. Eligibility (compatible + enabled) and trust
-are revalidated fresh on *every* call, re-reading `plugin.toml`, settings,
-and every declared file from disk — an already-activated target stops being
-handed out the moment the plugin is disabled or a declared file/manifest
-changes, not just refusing brand-new activations. The specific target file
-is read exactly once: that read's hash (checked against the currently
-recorded trust entry, then used as the activation-cache key) and the bytes
-that get compiled/exec'd are the same
-`read_bytes()` call (`_read_and_verify_target_bytes`), never a hash-then-
-reopen sequence that would leave a TOCTOU window for the file to be swapped.
-`_exec_bundle_module` compiles the pre-read bytes directly rather than going
-through importlib's `spec_from_file_location`/`exec_module` path, which
-writes/reads a `__pycache__` `.pyc` validated by second-granularity mtime —
-two writes within the same wall-clock second are indistinguishable to it, so
-a re-import right after a re-trusted edit could silently execute stale
-bytecode. Import results (success or failure) are cached per `(plugin,
-target, content hash)`, so re-trusting changed content is a guaranteed cache
-miss rather than depending on an earlier call having evicted the old entry.
-`_rescan()` re-reads and re-parses `plugin.toml` itself rather than reusing
-the cached `record.manifest` — a stale cached manifest object always
-re-derives the same "trusted" hash regardless of what's actually on disk,
-since the manifest hash is computed by re-serializing the parsed object, not
-by re-reading the file. A target that the manifest declares is split by
-`parse_tool_target`, as the hashing path (`discovery._collect_declared_paths`)
-splits it — two independently written splitting expressions could disagree on
-where a path ends and a callable begins; one shared parser can't. Nothing in
-this module runs at `import lionagi` time.
+`PluginRegistry` holds the plugins of the process, each with its state (ADR-0088). `_scan` reads the manifests, the user's
+settings and the hash of each file a tool is in. It is made when something is first asked, and again
+after `reset()` or when the settings file holds something else. A later question costs one reading of that file, unparsed.
+
+`tool(name)` gives the function. `_module` reads the file once, compares the hash of these bytes with the one that is trusted,
+and compiles the same bytes. Python's own loader would read the file again, and could take a compiled copy in its place: it
+tells two versions apart by the second they were written in. Modules are kept by path and hash, so content that is trusted
+anew is run anew. `parse_tool_target` splits a target both where it is hashed and where it is run: two ways to split it
+could hash one file and run another.
 
 ## lionagi/protocols/action/mcp_config.py
 

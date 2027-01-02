@@ -188,8 +188,8 @@ its area block.
 
 - [ADR-0092](ADR-0092-minimal-branch-and-session-memory-store.md) — The memory of a Branch and
   of a Session
-- [ADR-0088](ADR-0088-plugin-system.md) — Plugin system (directory-bundle manifest with
-  lazy activation; number from the adjacent free gap — the substrates block is exhausted)
+- [ADR-0088](ADR-0088-plugin-system.md) — Plugins, which are tools in a directory the
+  user trusts (number from the adjacent free gap: the substrates block is exhausted)
 
 ### Records on release/1.x
 

@@ -54,42 +54,26 @@ def _needs_another_lionagi(bundle):
     trust(bundle)  # so that nothing but the range stops it
 
 
-# What stops the trusted plugin `p`: the change, the state the next scan gives it, and why it is not activated
-STOPS = {
-    "turned off": (lambda b: turn_off("p"), PluginState.DISABLED, "is not active"),
+# What stops the trusted plugin `p`, and the state it has then. What is written in the settings is seen at once.
+SETTINGS = {
+    "turned off": (lambda b: turn_off("p"), PluginState.DISABLED),
+    "it needs another lionagi": (_needs_another_lionagi, PluginState.INCOMPATIBLE),
+    "its trust is taken back": (lambda b: set_record("p", None), PluginState.UNTRUSTED),
+    "its trust is no record": (lambda b: set_record("p", True), PluginState.CHANGED),
+}
+# What is changed in its directory is seen when the plugins are looked for again.
+FILES = {
     "a tool's file changed": (
         lambda b: (b / "tools/t.py").write_text("def t():\n    return 'tampered'\n"),
         PluginState.CHANGED,
-        "no longer trusted",
     ),
-    "a file is gone": (
-        lambda b: (b / "tools/t.py").unlink(),
-        PluginState.CHANGED,
-        "no longer trusted",
-    ),
+    "a file is gone": (lambda b: (b / "tools/t.py").unlink(), PluginState.CHANGED),
     "the manifest changed": (
         lambda b: (b / "plugin.toml").write_text('description = "later"\n' + manifest()),
         PluginState.CHANGED,
-        "no longer trusted",
     ),
     "the manifest cannot be read": (
         lambda b: (b / "plugin.toml").write_text("not = [toml"),
         PluginState.INVALID,
-        "no longer trusted",
-    ),
-    "it needs another lionagi": (
-        _needs_another_lionagi,
-        PluginState.INCOMPATIBLE,
-        "is not active",
-    ),
-    "its trust is taken back": (
-        lambda b: set_record("p", None),
-        PluginState.UNTRUSTED,
-        "no longer trusted",
-    ),
-    "its trust is no record": (
-        lambda b: set_record("p", True),
-        PluginState.CHANGED,
-        "no longer trusted",
     ),
 }

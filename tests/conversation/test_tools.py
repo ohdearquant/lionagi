@@ -473,7 +473,7 @@ async def test_a_tool_put_in_the_place_of_another_is_the_one_called():
 async def test_the_tool_of_a_plugin_is_called_the_same_way(monkeypatch):
     b, store = a_branch()
     monkeypatch.setattr(
-        type(b._action_manager), "_resolve_plugin_tool", lambda self, name: Tool(func_callable=add)
+        type(b._action_manager), "_of_a_plugin", lambda self, name: Tool(func_callable=add)
     )
     assert await called(b, "add", a="1") == 3 and b.tools == {}
     assert len(await results(store, store.opened[0])) == 1

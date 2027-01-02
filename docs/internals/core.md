@@ -104,14 +104,11 @@ model, `before` of the Session and of the Branch is asked with the validated
 request (ADR-0161), and `after` is given the result. A call whose arguments are
 not valid is refused before any hook is asked. A call that `match_tool` made runs
 with the tool it was matched to, whatever is registered by the time it runs.
-`_resolve_plugin_tool` (ADR-0088 D3): on a registry miss, asks the
-plugin registry whether a trusted, enabled, version-compatible plugin
-declares the tool. Import of `lionagi.plugins` is deferred until an actual
-miss (see `tests/test_imports.py`); resolution and trust are
-re-checked fresh on every call, never cached onto `self.registry`, so a
-plugin disabled or edited mid-session stops being reachable immediately.
-Raises `PluginToolCollisionError` unmodified when two enabled plugins
-declare the same tool name (ADR-0088 D6) — a hard error, not a miss.
+A name the Branch does not have is looked for among the tools of the plugins that
+are on (`_of_a_plugin`, ADR-0088 D3). `lionagi.plugins` is imported only then (see
+`tests/test_imports.py`). What is found is not put into `self.registry`, so a plugin
+that is turned off is gone at the next call. Its description is kept while the
+plugin gives the same function.
 
 ## protocols/ (additional entries)
 
@@ -144,15 +141,3 @@ takes, so nothing has to note when a list or a dict of a message is changed.
 
 A content copies the lists and dicts it is given, so that a change the caller makes
 afterwards does not reach the message. `chat_msg` and `rendered` always render.
-
-### Plugin-shadow diagnostics of a Branch's tools
-
-A registered local tool remains authoritative when a plugin declares the same
-name. `Tools` resolves that collision only for its warning and caches
-the answer per registry generation and tool name. The cache also records the
-user-settings revision, so trust and enable/disable writes invalidate it
-immediately even when no `PluginRegistry.reset()` occurs. Other same-generation
-mutations, including bundle edits and cross-process settings rewrites that
-deliberately preserve file metadata, are refreshed on a one-minute monotonic
-deadline. That is the complete accepted staleness window for this diagnostic;
-it never affects tool routing or plugin activation.

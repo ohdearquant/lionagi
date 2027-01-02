@@ -653,7 +653,7 @@ async def test_a_tool_of_a_plugin_is_known_by_its_name(monkeypatch):
     session, deletes = Session(), Deletes()
     manager = session.default_branch._action_manager
     tool = Tool(func_callable=deletes.tool())
-    monkeypatch.setattr(manager, "_resolve_plugin_tool", lambda name: tool)
+    monkeypatch.setattr(manager, "_of_a_plugin", lambda name: tool)
     await session.default_branch.act({"function": "delete", "arguments": {}}, suppress_errors=True)
     assert [e.payload["reason"] for e in session.bus.events("command.settled")] == ["invalid"]
 

@@ -1,6 +1,6 @@
 # Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
-"""The folders of plugins: what is read, and a manifest or a path that is refused."""
+"""Where plugins are looked for, what is read there, and a manifest or a path that is refused."""
 
 from __future__ import annotations
 
@@ -17,6 +17,41 @@ def test_a_bundle_is_read_and_a_folder_without_a_manifest_is_not(write_plugin, p
     (plugin,) = discover_plugins()
     assert (plugin.manifest.name, plugin.error) == ("p", None)
     assert plugin.declared_files == ("tools/t.py",)
+
+
+def _plugin(root, name):
+    (root / "plugins" / name).mkdir(parents=True)
+    (root / "plugins" / name / "plugin.toml").write_text(manifest(name))
+
+
+def test_plugins_are_those_of_the_project_and_of_the_home_in_force(plugin_home, monkeypatch):
+    """The user's are beside the settings that trust them, so `~/.lionagi` is not read where another is named."""
+    inner = plugin_home / "repo" / "pkg"
+    inner.mkdir(parents=True)
+    _plugin(inner / ".lionagi", "inner")
+    _plugin(plugin_home / "repo" / ".lionagi", "outer")
+    for name in ("home", "chosen"):
+        _plugin(plugin_home / name / ".lionagi", name)
+    monkeypatch.setenv("HOME", str(plugin_home / "home"))
+    monkeypatch.chdir(inner)
+
+    def found():
+        return [plugin.dir_name for plugin in discover_plugins()]
+
+    monkeypatch.setenv("LIONAGI_HOME", str(plugin_home / "chosen" / ".lionagi"))
+    assert found() == ["inner", "outer", "chosen"]
+    monkeypatch.delenv("LIONAGI_HOME")
+    assert found() == ["inner", "outer", "home"]
+
+
+def test_a_directory_that_is_reached_by_two_names_is_read_once(
+    write_plugin, plugin_home, monkeypatch
+):
+    write(write_plugin)
+    link = plugin_home / "link"
+    link.symlink_to(plugin_home / ".lionagi", target_is_directory=True)
+    monkeypatch.setenv("LIONAGI_HOME", str(link))
+    assert len(discover_plugins()) == 1
 
 
 @pytest.mark.parametrize(

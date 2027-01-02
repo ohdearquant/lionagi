@@ -38,14 +38,8 @@ __all__ = ("FunctionCalling", "Tools")
 
 logger = logging.getLogger(__name__)
 
-# Bundle changes without a settings revision are rechecked at most once per minute.
-_PLUGIN_SHADOW_CACHE_SECONDS = 60.0
 ARGUMENTS_TOO_DEEP = "<arguments too deeply nested>"
 """Recorded in place of call arguments that are too deeply nested to serialize."""
-
-
-def _plugin_shadow_cache_now() -> float:
-    return time.monotonic()
 
 
 # (the arguments, the request they were read from, the context) to the result
@@ -157,13 +151,6 @@ class Tools:
         self._branch = branch
         self.registry: dict[str, Tool] = {}
         self._commands: dict[str, _Command] = {}
-        self._plugin_shadow_warned: set[tuple[str, str]] = set()
-        # Keyed by (PluginRegistry.snapshot_generation(), tool name). Each value also carries the user-settings
-        # revision and a short deadline: enable and trust writes invalidate it at once, bundle edits within a minute.
-        # The tool registered here is the one that runs throughout.
-        self._plugin_shadow_resolution_cache: dict[
-            tuple[int, str], tuple[tuple[Any, ...] | None, float, Any]
-        ] = {}
 
     def __contains__(self, tool: Any) -> bool:
         if isinstance(tool, Tool):
@@ -186,7 +173,7 @@ class Tools:
 
     def command(self, tool: Tool) -> _Command:
         command = self._commands.get(tool.function)
-        if command is None or command.tool is not tool:  # a plugin's, made for this call
+        if command is None or command.tool is not tool:  # another has its name by now
             command = _command(tool)
         return command
 
@@ -199,72 +186,27 @@ class Tools:
         else:
             func, args = action_request.function, action_request.arguments
         tool = self.registry.get(func, None)
-        if isinstance(tool, Tool):
-            self._warn_if_plugin_tool_shadowed(func)
-        else:
-            tool = self._resolve_plugin_tool(func)
+        if not isinstance(tool, Tool):
+            tool = self._of_a_plugin(func)
         if not isinstance(tool, Tool):
             raise ValueError(f"Function {func} is not registered.")
         return FunctionCalling(func_tool=tool, arguments=args)
 
-    def _warn_if_plugin_tool_shadowed(self, name: str) -> None:
-        """Log a named diagnostic (once per plugin+tool identity) when an active
-        plugin also declares *name* already in this registry. A collision is only
-        logged; the ``SettingsError`` of the settings file it reads is raised, so the tool call that
-        asked ends with it. See docs/internals/core.md for the resolution
-        caching and generation-invalidation contract."""
-        from lionagi.plugins._user_settings import user_settings_revision
-        from lionagi.plugins.registry import PluginRegistry, PluginToolCollisionError
-
-        if all(record.manifest is None for record in PluginRegistry.list_plugins()):
-            return  # nothing declares a tool, so the settings are not asked
-        cache_key = (PluginRegistry.snapshot_generation(), name)
-        settings_revision = user_settings_revision()
-        now = _plugin_shadow_cache_now()
-        cached = self._plugin_shadow_resolution_cache.get(cache_key)
-        if cached is not None and cached[0] == settings_revision and now < cached[1]:
-            resolved = cached[2]
-        else:
-            try:
-                resolved = PluginRegistry.resolve_tool_target(name)
-            except PluginToolCollisionError:
-                resolved = None
-            self._plugin_shadow_resolution_cache[cache_key] = (
-                settings_revision,
-                now + _PLUGIN_SHADOW_CACHE_SECONDS,
-                resolved,
-            )
-        if resolved is None:
-            return
-        warn_key = (resolved.plugin_name, name)
-        if warn_key in self._plugin_shadow_warned:
-            return
-        self._plugin_shadow_warned.add(warn_key)
-        logger.warning(
-            "plugin %r declares tool %r, which is already registered; "
-            "the registered tool wins and this plugin declaration is "
-            "rejected (ADR-0088 D6)",
-            resolved.plugin_name,
-            name,
-        )
-
-    def _resolve_plugin_tool(self, name: str) -> Tool | None:
-        """ADR-0088 D3: on a registry miss, resolve *name* against the plugin
-        registry (fresh trust check each call). See docs/internals/core.md."""
+    def _of_a_plugin(self, name: str) -> Tool | None:
+        """The tool *name* of a plugin that is on. It is not registered, so each call asks whether the plugin still
+        is."""
         from lionagi.plugins.registry import PluginRegistry
 
-        resolved = PluginRegistry.resolve_tool_target(name)
-        if resolved is None:
+        function = PluginRegistry.tool(name)
+        if function is None:
             return None
-
-        callable_ = PluginRegistry.activate_target(resolved.plugin_name, resolved.target)
-        # The manifest's declared tool `name` (what the caller/model asked
-        # for) is independent of the underlying callable's own `__name__` —
-        # the schema advertised for this Tool must reflect the requested
-        # name, not whatever the plugin author called the Python function.
-        tool = Tool(func_callable=callable_)
-        tool.tool_schema["function"]["name"] = name
-        return tool
+        command = self._commands.get(name)
+        if command is None or command.tool.func_callable is not function:
+            tool = Tool(func_callable=function)
+            # the name in the manifest, whatever the function is called
+            tool.tool_schema["function"]["name"] = name
+            command = self._commands[name] = _command(tool)
+        return command.tool
 
     async def invoke(self, func_call: Any) -> FunctionCalling:
         """Runs the call the request names and gives back its record. Whatever the tool does, the record
@@ -322,7 +264,7 @@ class Tools:
         return list(found.values())
 
     def _named(self, name: str) -> Tool:
-        tool = self.registry.get(name) or self._resolve_plugin_tool(name)
+        tool = self.registry.get(name) or self._of_a_plugin(name)
         if tool is None:
             has = ", ".join(self.registry) or "none"
             raise ValueError(f"the Branch has no tool {name!r}; it has: {has}")

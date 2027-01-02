@@ -7,38 +7,21 @@ and stored.
 
 ## Trust model
 
-Trust is content-pinned, not declaration-pinned. `compute_trust_hashes()`
-(`lionagi/plugins/trust.py`) hashes the canonical-JSON manifest plus every
-file the manifest declares, those of its tools. `trust_plugin()` persists
-those hashes; `trust_state()` recomputes them on every load and returns
-`CHANGED` the instant any one of them differs, `UNTRUSTED` if there's no
-record at all, `TRUSTED` only when every hash still matches. There is no
-partial trust — one changed file reverts the whole plugin.
+What is trusted is content ([ADR-0088](../adr/ADR-0088-plugin-system.md) D2). `compute_trust_hashes()`
+(`lionagi/plugins/trust.py`) hashes the values of the manifest and every file that a tool of it is in. `trust_plugin()`
+puts these hashes into the user's settings, and `trust_state()` compares them when the plugins are read: `UNTRUSTED`
+without a record, `CHANGED` when one hash is another, and `TRUSTED` when all are the same. There is no trust in a part of
+a plugin.
 
-Trust records live in `~/.lionagi/settings.toml`, always user-level, never
-project-level. A repository cannot self-trust a plugin it carries by
-committing a settings line; only the human on the machine approves. The
-record also pins the bundle's resolved directory path, which is what garbage
-collection checks for presence.
+The records are in the user's `settings.toml`, in `~/.lionagi` or the directory `LIONAGI_HOME` names, and never in a
+project, which could otherwise trust the plugin it brings. The record of a plugin that was deleted stays. It is for the
+same content, if that comes back.
 
-`gc_trust_records()` prunes a trust record only when its bundle directory is
-confirmed gone — not when the manifest merely fails to parse. A `plugin.toml`
-mid-edit or hit by a transient read error is not the same as uninstalled, and
-losing its trust record over a blip would force re-approval for no reason.
-The presence check also closes a resurrection path: without it, a stale
-record for a genuinely removed bundle would silently re-trust a different
-bundle that later reappears under the same name and happens to hash the same
-— exactly what content-pinning exists to prevent.
-
-`trust_plugin()` raises `FileNotFoundError` rather than trusting a partial
-bundle: if a declared capability file can't be read, there's nothing to pin
-a hash to, and trusting is pinning content — a bundle missing a file it
-declares can't be trusted.
+`trust_plugin()` raises `FileNotFoundError` when a declared file cannot be read, since there is no content to trust.
 
 ## Settings lock
 
-Every mutator that touches `~/.lionagi/settings.toml` — GC, trust, plugin
-enable/disable — goes through `locked_user_settings()`
+Everything that writes `settings.toml` goes through `locked_user_settings()`
 (`lionagi/plugins/_user_settings.py`), a single exclusive POSIX lock (`flock`
 on POSIX, `msvcrt.locking` on Windows) held for the entire read-modify-write.
 That is the one choke point that makes concurrent writers safe: without it, a

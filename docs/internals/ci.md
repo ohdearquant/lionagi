@@ -146,9 +146,8 @@ replacement.
 This comes before any import, since `lionagi._paths` reads `LIONAGI_HOME` once, when it is imported.
 If lionagi is already imported by then, the suite stops with an error.
 
-A lookup that walks up from the working directory leaves out the `.lionagi` of the account's own
-home, read from the password database (ADR-0088 Amendment 1). A checkout below that home therefore
-does not find it either. Where there is no such entry, nothing is left out.
+Plugins are also looked for in the working directory and above it, so a checkout below the developer's
+home finds those in its `.lionagi`. None of them runs: the settings of the suite trust none.
 
 Keys are read from the environment and from dotenv files. The conftest empties the list of dotenv
 files of the suite's settings, so a key in a developer's `.env` is no key of the suite's.

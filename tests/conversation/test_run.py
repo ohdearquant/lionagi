@@ -688,7 +688,7 @@ async def test_the_tool_of_a_plugin_is_offered_by_its_name(monkeypatch):
     program = New(ADDS, "It is 5.")
     monkeypatch.setattr(
         type(program.branch._action_manager),
-        "_resolve_plugin_tool",
+        "_of_a_plugin",
         lambda self, name: Tool(func_callable=add) if name == "add" else None,
     )
     seen = await everything(program.branch.run("What is 1 + 4?", tools=["add"]))

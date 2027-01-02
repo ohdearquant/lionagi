@@ -1,20 +1,14 @@
 # Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
-"""Plugin discovery (stage 1 of the two-stage load): scan ``<dir>/plugins/*/plugin.toml``.
-
-Discovery is data-only — it parses and validates manifests, it never imports
-bundle code. Scanning happens the first time any consumer asks the registry
-anything (see ``registry.py``); nothing at ``import lionagi`` time touches
-this module.
-"""
+"""Finds the plugins and reads their manifests, and runs nothing of them."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from lionagi._paths import find_lionagi_dirs
 from lionagi.libs.path_safety import contain_and_resolve, has_traversal
+from lionagi.settings import user_settings_path
 
 from .manifest import ManifestError, PluginManifest, parse_manifest, parse_tool_target
 
@@ -42,9 +36,7 @@ class DiscoveredPlugin:
 def _collect_declared_paths(manifest: PluginManifest) -> list[str]:
     """Every bundle-relative file the manifest declares — the exact set the trust record hashes.
 
-    A tool's file portion comes from ``parse_tool_target``, the same parser
-    ``registry.activate_target`` resolves from later, so the file hashed
-    here can never diverge from the file imported there.
+    ``parse_tool_target`` splits it here as it does where the file is run, so what is hashed is what runs.
     """
     tools = manifest.capabilities.tools
     return [parse_tool_target(tool.target, label="tool target")[0] for tool in tools]
@@ -101,19 +93,31 @@ def _scan_one(bundle_dir: Path) -> DiscoveredPlugin:
     )
 
 
-def discover_plugins() -> list[DiscoveredPlugin]:
-    """Scan every ``.lionagi/plugins/*/plugin.toml`` bundle, project dirs first then global.
+def _users_plugins() -> Path:
+    return user_settings_path(check=False).parent / "plugins"
 
-    A bundle directory without a manifest is silently ignored (it may be a
-    work in progress). A ``plugin.toml`` that fails schema validation, or declares a path that
-    escapes its own bundle, is returned with ``error`` set and ``manifest`` left ``None`` — never
-    partially loaded, and never aborts the rest of the scan.
+
+def _plugin_dirs() -> list[Path]:
+    """``.lionagi/plugins`` of the working directory and of each one above it, and at the end that of the user. Each
+    once, by whatever name it is reached."""
+    cwd = Path.cwd()
+    places = [parent / ".lionagi/plugins" for parent in (cwd, *cwd.parents)]
+    found: dict[Path, Path] = {}
+    for plugins in (*places, _users_plugins()):
+        if plugins.is_dir():
+            # the user's is the last, by the name it has as the user's, where it is one of the others too
+            found.pop(plugins.resolve(), None)
+            found[plugins.resolve()] = plugins
+    return list(found.values())
+
+
+def discover_plugins() -> list[DiscoveredPlugin]:
+    """Each directory with a ``plugin.toml`` among the plugins of a project and of the user, the nearest first.
+
+    One whose manifest is not valid has its ``error`` and no ``manifest``, and the others are read.
     """
     discovered: list[DiscoveredPlugin] = []
-    for lionagi_dir in find_lionagi_dirs():
-        plugins_root = lionagi_dir / "plugins"
-        if not plugins_root.is_dir():
-            continue
+    for plugins_root in _plugin_dirs():
         for child in sorted(plugins_root.iterdir()):
             if (child / "plugin.toml").is_file():
                 discovered.append(_scan_one(child))

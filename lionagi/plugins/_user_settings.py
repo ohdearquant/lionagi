@@ -36,40 +36,9 @@ else:
 __all__ = (
     "locked_user_settings",
     "read_user_settings",
-    "user_settings_revision",
+    "user_settings_bytes",
     "user_settings_path",
 )
-
-_USER_SETTINGS_WRITE_GENERATION = 0
-
-
-def _note_user_settings_write() -> None:
-    global _USER_SETTINGS_WRITE_GENERATION
-    _USER_SETTINGS_WRITE_GENERATION += 1
-
-
-def user_settings_revision() -> tuple[Any, ...] | None:
-    """Cheap process-aware token for settings mutations.
-
-    The in-process generation closes same-metadata rewrites through these
-    helpers; file metadata lets a long-running process notice writes made by
-    another process. Consumers that need a hard bound for adversarially
-    preserved metadata must pair this token with a refresh deadline.
-    """
-
-    try:
-        stat_result = user_settings_path().stat()
-    except FileNotFoundError:
-        return (_USER_SETTINGS_WRITE_GENERATION, "missing")
-    except OSError as exc:
-        return (_USER_SETTINGS_WRITE_GENERATION, "unreadable", exc.errno)
-    return (
-        _USER_SETTINGS_WRITE_GENERATION,
-        stat_result.st_mtime_ns,
-        stat_result.st_ctime_ns,
-        stat_result.st_size,
-        stat_result.st_ino,
-    )
 
 
 def _load(path: Path, raw: bytes) -> dict[str, Any]:
@@ -103,24 +72,28 @@ def _unlock_file(fp) -> None:
         fp.seek(position)
 
 
-def read_user_settings() -> dict[str, Any]:
-    """Snapshot read under a shared lock — safe against a concurrent writer's
+def user_settings_bytes(*, check: bool = True) -> bytes:
+    """The settings file as it is now, read under a shared lock — safe against a concurrent writer's
     truncate-then-rewrite (see ``locked_user_settings``). No file is no settings; an entry that
     is there and cannot be read, such as a link to nothing or a directory, raises
     ``SettingsError``."""
-    path = user_settings_path()
+    path = user_settings_path(check=check)
     if not os.path.lexists(path):
-        return {}
+        return b""
     try:
         with open(path, "rb") as f:
             _lock_file(f, exclusive=False)
             try:
-                raw = f.read()
+                return f.read()
             finally:
                 _unlock_file(f)
     except OSError as exc:
         raise SettingsError(f"cannot read the settings file {path}: {exc}") from exc
-    return _load(path, raw)
+
+
+def read_user_settings(read: bytes | None = None) -> dict[str, Any]:
+    """What the file says, or what *read* of it said, which ``user_settings_bytes`` gave."""
+    return _load(user_settings_path(), user_settings_bytes() if read is None else read)
 
 
 @contextlib.contextmanager
@@ -155,6 +128,5 @@ def locked_user_settings():
             fp.write(text)
             fp.flush()
             os.fsync(fp.fileno())
-            _note_user_settings_write()
         finally:
             _unlock_file(fp)
