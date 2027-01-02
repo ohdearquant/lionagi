@@ -7,10 +7,14 @@ hears that its row was written."""
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable
+import logging
+from collections.abc import Awaitable, Iterator
+from contextlib import contextmanager
 from typing import Any, TypeVar
 
-__all__ = ("seen_through", "finished")
+__all__ = ("seen_through", "finished", "loss_logged")
+
+_logger = logging.getLogger(__name__)
 
 _T = TypeVar("_T")
 
@@ -37,3 +41,14 @@ async def finished(work: Awaitable[_T]) -> _T:
     if cancelled is not None:
         raise cancelled
     return task.result()
+
+
+@contextmanager
+def loss_logged(what: str) -> Iterator[None]:
+    """For the write of how `what` ended, where an error ended it: the caller hears that error, so what the store
+    raises is logged. What the store never had, or has closed already, is nothing lost."""
+    try:
+        yield
+    except Exception as e:
+        if getattr(e, "kind", None) not in ("not_found", "conflict"):  # of a `StoreError`
+            _logger.warning("the store does not say how %s ended", what, exc_info=True)

@@ -103,6 +103,8 @@ Until then the value is None, or `Continue` once a turn has ended and the run go
 run then has no outcome, and `run.ending` and `run.error` say how it ended ([ADR-0158](ADR-0158-branch-and-session-over-the-runtime.md) D4).
 Two ends are outside of this, for they come as the row is written. When the store cannot open or close the row, its error is raised and told as `run.failed`, and
 `run.ending` stays empty. A cancel that comes as the row is closed is raised once it is, and the run keeps the outcome it had.
+Where an error ended the run and the store then does not take how it ended, the caller gets the error that ended it, and what the store raised is
+logged as a warning, unless it says that it never had the row or has closed it already.
 
 **Nothing outlives the run.** However it ends, a command still pending is cancelled and waited for, so that its result is on the record before `run` returns or raises. That
 holds for one that `Actor.call` makes from another task as well, as for a command-line agent. An
@@ -110,7 +112,7 @@ answer another actor still owes is no longer waited for. A second cancel does no
 the first error as its cause. A command's task that ends with neither a result nor a cancel is a fault of
 the runtime, and is raised.
 
-- **Violated when**: a run ends in another value, a retry is told as an ending, or a command is still running once `run` has returned.
+- **Violated when**: a run ends in another value, a retry is told as an ending, a command is still running once `run` has returned, or an end is lost in the store without a warning.
 - **Tests**: `tests/runtime/test_actor.py`, `tests/runtime/test_actor_edges.py`, `tests/runtime/test_work.py`.
 
 ### C5: a run opens with its inputs, or with what `prepare` makes of a conversation
@@ -138,3 +140,8 @@ This comes from the maintainer's request of 2027-01-01 to remove the constraints
   not in the store.
 - **The refusal of a turn by a backend has left.** No backend gives one since a native call is read beside the text ([ADR-0151](ADR-0151-the-language.md) C4).
 - **Three things are written down that the code did already**: the interrupt in C1, `run.ending` in C4, and C5.
+
+## Amendment 2 (2027-01-02): an end that is not written is logged
+
+The source is a failure. A store that raised as it closed a run or a flow that an error had ended was not heard by anybody: the row stayed open, and nothing said that a run that
+is over is still told as running, or why. C4 has it logged now.
