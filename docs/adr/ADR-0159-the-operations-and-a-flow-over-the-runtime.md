@@ -6,7 +6,7 @@
 - **Area**: operations
 - **Date**: 2026-12-25
 - **Relations**: under [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md); builds on [ADR-0149](ADR-0149-the-run.md),
-  [ADR-0152](ADR-0152-command-handling-the-bus-and-hooks.md), [ADR-0156](ADR-0156-durable-run-lifecycle-and-storage.md) and
+  [ADR-0152](ADR-0152-command-handling-the-bus-and-hooks.md), [ADR-0156](ADR-0156-the-chat-loop-the-restore-and-the-flow-driver.md) and
   [ADR-0158](ADR-0158-branch-and-session-over-the-runtime.md). How an operation asks its model is
   [ADR-0163](ADR-0163-one-spec-and-operable-and-the-operations-on-the-runtime.md), how a flow runs is [ADR-0164](ADR-0164-a-flow-without-a-graph-class.md)
 
