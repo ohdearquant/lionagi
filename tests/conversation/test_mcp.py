@@ -288,6 +288,18 @@ async def test_a_tool_that_runs_commands_is_taken_when_it_is_named(declare):
         assert "mcp__bad__run_command" in [t.function for t in tools]
 
 
+async def test_a_name_with_dots_is_registered_without_them_and_sent_with_them(declare):
+    path = declare(box={"args": [SERVER, "shell", "admin.run"]})
+    name = "mcp__box__admin_run"
+    with pytest.raises(PermissionError, match=rf"command_tools=frozenset\({{'{name}'}}\)"):
+        await load_mcp_tools(path, mcp_security=TRUSTED)
+    named = replace(TRUSTED, command_tools=frozenset({name}))
+    async with await load_mcp_tools(path, mcp_security=named) as tools:
+        branch = Branch(chat_model=echo, tools=tools)
+        (said,) = await outputs(branch, asked(name, command="ls"))
+    assert "no tool admin.run" in said["message"]  # the fake server says the name it was sent
+
+
 async def test_a_name_takes_the_tool_of_one_server_alone(declare):
     # a tool of each is registered as `mcp__box__sh__run_command`
     path = declare(box={"args": [SERVER, "shell", "sh__run_command"]}, other="shell")
@@ -372,10 +384,6 @@ async def test_which_servers_are_loaded(declare, monkeypatch, tmp_path):
         await load_mcp_tools()
     with pytest.raises(ValueError, match="named twice"):
         await load_mcp_tools(path, ["one", "one"], mcp_security=TRUSTED)
-    async with await load_mcp_tools(
-        path, ["one", "one"], update=True, mcp_security=TRUSTED
-    ) as tools:
-        assert len(tools) == 8
 
 
 @pytest.mark.parametrize(

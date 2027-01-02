@@ -35,6 +35,7 @@ __all__ = (
     "handlers",
     "qualified_name",
     "register",
+    "registered_name",
 )
 
 # the MCP revision this client asks for, and the revisions it speaks: a server answering with one of
@@ -45,8 +46,8 @@ _SPOKEN = ("2024-11-05", "2025-03-26", PROTOCOL_VERSION)
 _LISTED = 64 * 1024 * 1024  # the most a server's tool listing may hold over all its pages, in bytes
 _LIMIT = 16 * 1024 * 1024  # the longest message a server may send, in bytes
 _SERVER = re.compile(r"[A-Za-z][A-Za-z0-9_]*")  # a server's name: one word a call can say
-_TOOL = re.compile(r"[A-Za-z0-9_-]+")  # a tool's own name, as providers take it (ADR-0112 D6)
-_LONGEST = 64  # the longest tool name a provider takes (ADR-0112 D6)
+_TAKEN = re.compile(r"[A-Za-z0-9_-]+")  # what providers take in the name of a tool (ADR-0112 D1)
+_LONGEST = 64  # the longest name of a tool that every provider takes (ADR-0112 D1)
 _KEPT = 8192  # how much of a server's standard error is kept to explain its end
 _GRACE = 2.0  # how long a server has to exit, once its input closes and again once it is told to
 _LAST = 0.5  # how long the calls waiting on a server whose output ended wait to be told why
@@ -68,20 +69,33 @@ class MCPToolError(MCPError):
     """A tool answered its call as failed (`isError`); the message is what it said."""
 
 
-def qualified_name(server: str, tool: str) -> str:
-    """The name a server's tool is registered and called under: `mcp__{server}__{tool}`, with a `-`
-    of the tool's name said as `_`, since a model's call names a command as a Python name does
-    (ADR-0112 D1). Refused, never shortened, past 64 characters (ADR-0112 D6)."""
-    _check_server(server)
-    if not _TOOL.fullmatch(tool):
-        raise MCPError(f"server {server!r} tool {tool!r}: a tool name is letters, digits, _ and -")
-    name = f"mcp__{server}__{tool.replace('-', '_')}"
+def registered_name(server: str, tool: str) -> str:
+    """The name a Branch has a server's tool under: `mcp__{server}__{tool}`. MCP lets the name of a tool have a
+    `.` and providers do not, so it is said as `_`. Refused, never shortened, past 64 characters (ADR-0112
+    D1)."""
+    if not _TAKEN.fullmatch(server):
+        raise MCPError(
+            f"server name {server!r}: letters, digits, _ and -; load the server under another name"
+        )
+    said = tool.replace(".", "_")
+    if not _TAKEN.fullmatch(said):
+        raise MCPError(
+            f"server {server!r} tool {tool!r}: a tool name is letters, digits, _, - and ."
+        )
+    name = f"mcp__{server}__{said}"
     if len(name) > _LONGEST:
         raise MCPError(
             f"server {server!r} tool {tool!r}: {name!r} is {len(name)} characters, over "
             f"{_LONGEST}; load the server under a shorter name"
         )
     return name
+
+
+def qualified_name(server: str, tool: str) -> str:
+    """The name an actor has a server's tool under: as `registered_name`, with a `-` said as `_` too, since a
+    model's call names a command as a Python name does (ADR-0112 D1)."""
+    _check_server(server)
+    return registered_name(server, tool).replace("-", "_")
 
 
 def _check_server(server: str) -> None:
@@ -647,7 +661,7 @@ async def handlers(
     requires: Iterable[str] = (),
     named: Callable[[Mapping[str, Any]], str] | None = None,
 ) -> list[Handler]:
-    """A handler for each tool the server advertises, or `MCPError` and none (ADR-0112 D3): a tool
+    """A handler for each tool the server advertises, or `MCPError` and none (ADR-0112 D2): a tool
     whose name or schema cannot be taken, or two tools said under one name, refuse the server whole.
 
     Each handler requires the privileges `requires` names. Each is a write (it waits for every earlier
