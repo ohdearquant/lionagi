@@ -188,7 +188,8 @@ nav:
 
   - Contribute:
       - Contributing: contributing.md
-      - ADR index: adr/README.md
+      - Decision records: adr/README.md
+      - ADR index: adr/INDEX.md
       - Core internals: internals/core.md
       - Runtime internals: internals/runtime.md
       - Code of conduct: code-of-conduct.md
