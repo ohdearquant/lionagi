@@ -145,7 +145,7 @@ def test_a_raising_handler_is_recorded_and_never_stops_the_emitter_or_the_handle
     assert bus.log == [event]
 
 
-@pytest.mark.parametrize(("keep", "logged"), [(10, 2), (0, 6)])
+@pytest.mark.parametrize(("keep", "logged"), [(10, 2), (1, 2), (0, 6)])
 def test_a_handler_that_raises_is_logged_once_or_each_time_when_nothing_is_kept(
     caplog, keep, logged
 ):
