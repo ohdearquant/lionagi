@@ -127,15 +127,15 @@ class Server:
         params = message.get("params")
         params = params if isinstance(params, dict) else {}
         if method is None and not message.keys() & {"result", "error"}:
-            ident = ident if isinstance(ident, str | int) else None
+            ident = ident if _is_id(ident) else None
             return self._write(_error(ident, -32600, "the message names no method"))
         if ident is None or method is None:  # a notification, or an answer nobody waits for
             given_up = params.get("requestId")
-            if method == "notifications/cancelled" and isinstance(given_up, str | int):
+            if method == "notifications/cancelled" and _is_id(given_up):
                 if (waiting := self._requests.get(given_up)) is not None:
                     waiting.cancel()
             return None
-        if not isinstance(ident, str | int) or ident in self._requests:
+        if not _is_id(ident) or ident in self._requests:
             return self._write(
                 _error(None, -32600, "the id of a request is a text or a number of its own")
             )
@@ -158,7 +158,7 @@ class Server:
             result = {"tools": list(TOOLS)}
         elif method == "tools/call":
             name, arguments = params.get("name"), params.get("arguments") or {}
-            if name not in _ARGUMENTS:
+            if not isinstance(name, str) or name not in _ARGUMENTS:
                 return self._write(_error(ident, -32602, f"there is no tool {name!r}"))
             result = await self._call(name, arguments)
         else:
@@ -275,6 +275,10 @@ def _check(name: str, arguments: Any) -> None:
             raise _ArgumentError(
                 f"{name}: {key} is {value!r}, and it takes: {asked['description']}"
             )
+
+
+def _is_id(value: Any) -> bool:
+    return isinstance(value, str | int) and not isinstance(value, bool)
 
 
 def _error(ident: Any, code: int, message: str) -> dict[str, Any]:

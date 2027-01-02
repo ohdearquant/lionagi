@@ -89,7 +89,11 @@ async def test_a_call_the_client_gives_up_is_not_answered_and_its_run_goes_on(tm
         given_up = client.ask("tools/call", name="run", arguments={"text": "go", "profile": "slow"})
         while not client.server._running:
             await asyncio.sleep(0)
-        client.send("notifications/cancelled", {"requestId": client.last})
+        assert client.last == 1
+        client.send("notifications/cancelled", {"requestId": True})  # no id, though True == 1
+        await client.ask("ping")
+        assert 1 in client.server._requests
+        client.send("notifications/cancelled", {"requestId": 1})
         (row,) = await client.call("runs")
         assert row["outcome"] is None and not given_up.done()
 
@@ -111,11 +115,14 @@ async def test_what_cannot_be_done_is_said(tmp_path):
         assert failed["outcome"] not in (None, "success") and failed["error"]
         assert (await client.ask("resources/list"))["error"]["code"] == -32601
         assert (await client.ask("tools/call", name="gone"))["error"]["code"] == -32602
+        unnamed = client.ask("tools/call", name=["run"])
+        assert (await asyncio.wait_for(unnamed, 5))["error"]["code"] == -32602
         client.reader.feed_data(b'{"jsonrpc": "2.0", "id": "b", "result": {}}\n')  # not answered
         for line, ident, code in (
             (b"{\n", None, -32700),
             (b"[]\n", None, -32600),
             (b'{"jsonrpc": "2.0", "id": "a"}\n', "a", -32600),
+            (b'{"jsonrpc": "2.0", "id": true, "method": "ping"}\n', None, -32600),
         ):
             client.came.pop(ident, None)
             answer = client.came.setdefault(ident, asyncio.Future())
