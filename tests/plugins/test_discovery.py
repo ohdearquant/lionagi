@@ -80,17 +80,45 @@ def test_a_plugin_that_goes_away_while_they_are_read_takes_no_other_with_it(
 ):
     for name in ("a", "gone", "z"):
         _plugin(plugin_home / ".lionagi", name)
-    there = Path.is_file
+    there = Path.stat
 
-    def and_gone(path):
-        answer = there(path)
+    def and_gone(path, **given):
+        answer = there(path, **given)
         if path.parent.name == "gone":
             shutil.rmtree(path.parent, ignore_errors=True)
         return answer
 
-    monkeypatch.setattr(Path, "is_file", and_gone)
+    monkeypatch.setattr(Path, "stat", and_gone)
     found = {p.dir_name: p.error for p in discover_plugins()}
     assert (found["a"], found["z"]) == (None, None) and found["gone"]
+
+
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="it may read all")
+@pytest.mark.parametrize(
+    ("closed", "mode", "named"),
+    [
+        (".lionagi", 0o000, "plugins"),
+        (".lionagi/plugins", 0o000, "plugins"),
+        (".lionagi/plugins", 0o300, "plugins"),  # it may be entered and not listed
+        (".lionagi/plugins", 0o600, "a"),  # it may be listed and not entered
+        (".lionagi/plugins/a", 0o000, "a"),
+    ],
+)
+def test_what_may_not_be_read_is_told_and_the_others_are_read(
+    plugin_home, monkeypatch, closed, mode, named
+):
+    above = plugin_home / "shared"
+    _plugin(above / ".lionagi", "a")
+    _plugin(plugin_home / ".lionagi", "z")
+    (above / "work").mkdir()
+    monkeypatch.chdir(above / "work")
+    (above / closed).chmod(mode)
+    try:
+        found = {p.dir_name: p for p in discover_plugins()}
+    finally:
+        (above / closed).chmod(0o700)
+    assert set(found) == {"z", named} and found["z"].error is None
+    assert found[named].manifest is None and "Permission denied" in found[named].error
 
 
 def test_plugins_are_told_apart_where_no_file_has_a_number(plugin_home, monkeypatch):

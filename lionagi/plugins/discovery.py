@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import os
+import stat
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -98,22 +99,45 @@ def _users_plugins() -> Path:
     return user_settings_path(check=False).parent / "plugins"
 
 
+def _may_be_a_plugin(directory: Path) -> bool:
+    """Whether it has a manifest, or may have one: what the process may not look into is told of as it is read."""
+    try:
+        return stat.S_ISREG((directory / "plugin.toml").stat().st_mode)
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
 def discover_plugins() -> list[DiscoveredPlugin]:
     """Each directory with a ``plugin.toml`` among the plugins of a project and of the user, the nearest first.
 
-    One whose manifest is not valid has its ``error`` and no ``manifest``, and the others are read. One that is
-    reached by several names is there once.
+    One whose manifest is not valid has its ``error`` and no ``manifest``, and the others are read. So has a
+    directory of plugins that cannot be read. One that is reached by several names is there once.
     """
     cwd = Path.cwd()
     places = [parent / ".lionagi/plugins" for parent in (cwd, *cwd.parents)]
     users = _users_plugins()
     found: dict[str, Path] = {}
+    closed: dict[str, DiscoveredPlugin] = {}
     for plugins in (*places, users):
-        for bundle in sorted(plugins.iterdir()) if plugins.is_dir() else ():
-            if (bundle / "plugin.toml").is_file():
+        try:
+            bundles = sorted(plugins.iterdir())
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError as exc:
+            closed[os.path.realpath(plugins)] = DiscoveredPlugin(
+                dir_name=plugins.name,
+                bundle_dir=plugins,
+                manifest_path=plugins / "plugin.toml",
+                error=f"cannot read the plugins in {plugins}: {exc}",
+            )
+            continue
+        for bundle in bundles:
+            if _may_be_a_plugin(bundle):
                 at = os.path.realpath(bundle)
                 # the user's are the last, by the name they have as the user's, where they are a project's too
                 if plugins is users:
                     found.pop(at, None)
                 found.setdefault(at, bundle)
-    return [_scan_one(bundle) for bundle in found.values()]
+    return [*map(_scan_one, found.values()), *closed.values()]

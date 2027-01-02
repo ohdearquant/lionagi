@@ -35,6 +35,7 @@ target = "tools/impl.py:greet"
   listed as incompatible and not used. A key that is not known is an error, but for those at the top that begin with `x-`, which are left to others.
 - **A tool** is a function in a file of the plugin. The path stays in the directory, also when it is a link, and has one `:`. A name is declared once.
 - **A manifest that is not valid** makes that plugin invalid, with the reason in `PluginRecord.error`. The other plugins are read.
+- **A directory that the process may not read**, be it that of one plugin or a `.lionagi/plugins`, is listed as invalid too, with the reason. The others are read.
 - **A directory that is reached by several names**, as through a link, is one plugin.
 
 - **Violated when**: reading the plugins runs code of one or fails for a manifest, or a tool is taken from a file outside the directory of its plugin.
@@ -140,3 +141,11 @@ Each was found by reading the code against this record, and has a test that fail
 - **D2**: a key in the table of the trust that is not lionagi's was ignored, so a plugin that was turned off there stayed on.
 - **D3**: a file that ran without the function of its tool was kept, and not run again. And a module had its name from its path alone, so after a change that was taken back the
   classes of the first content named a module that held the second. The name has the hash in it now.
+
+## Amendment 6 (2027-01-02): a directory that may not be read
+
+This comes from a failure that was measured on `main` at 3a039097, and is in D1 now. What takes its place is the project's own choice.
+
+A `.lionagi/plugins` is looked for in every directory above the working directory, so it may be another user's. One that the process may not read, or a plugin in it, ended the search
+with a `PermissionError`, and with it each call of a tool of any plugin. On Python 3.14 some of these were passed over without a word. It is listed as invalid now, since a plugin
+the user wants may be in it, and stops no other.
