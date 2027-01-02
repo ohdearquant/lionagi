@@ -38,6 +38,10 @@ OUT{spec: [alias, ...], other: literal}          finish with the output
 
 - **In `OUT{}`** a bare name is an alias, but for `True`, `False` and `None`, and a list of bare names is a list of aliases. Anything else is a literal. An output of one field
   takes a literal, or one result in a list, and any output takes a dict literal of its fields.
+- **An output loses nothing that was written for it.** The model is told, and writes `OUT{}` again, when the message gives a field a value and the output has none, when two
+  aliases in a list are for the same field, when one is for no field beside others that are, and when a command that is named has failed. A command beside fields is
+  named to be waited for (ADR-0149 C1): when every field is given and it succeeded, the output is taken. In a run that declares no output the value is handed on as it is, a failed
+  command's result too.
 - **Each construct owns its span.** The text is read once from the start, and whichever construct opens first holds all up to its end. So `OUT{answer: "<lact a>x()</lact>"}`
   is a string, and a tag that stands whole inside a value is part of the value. In the prose a tag in backticks on one line, or in a fence of
   three, is quoted, and is none.
@@ -48,8 +52,9 @@ OUT{spec: [alias, ...], other: literal}          finish with the output
   the message, whose first use holds. An `OUT{` that is never closed is prose. A message is refused whole for a call that cannot be read, for a second `OUT{}` (ADR-0149 C1)
   and for the frame of C4.
 
-- **Violated when**: text outside of the three is acted on, or a form that the guidance shows the model is not read.
-- **Tests**: `tests/runtime/test_lndl.py`, `tests/runtime/test_lndl_reading.py`, `tests/runtime/test_lndl_properties.py`.
+- **Violated when**: text outside of the three is acted on, a form that the guidance shows the model is not read, or an output is taken
+  without a value the message gave one of its fields.
+- **Tests**: `tests/runtime/test_lndl.py`, `tests/runtime/test_lndl_reading.py`, `tests/runtime/test_lndl_properties.py`, `tests/runtime/test_actor_edges.py`.
 
 ### C2: a long value is written as it is
 
@@ -148,3 +153,17 @@ This comes from the maintainer's request of 2027-01-01 to remove the constraints
 - **D1 to D4 have left as sections.** They named functions. C3 has what D1 decided, C4 what D2 and D4 did, and C2 what D3 did. That a command's alias holds for the whole
   run is ADR-0149 C2.
 - **The name of an argument** (C3) was an amendment of 2026-12-26 and is now part of the claim.
+
+## Amendment 2 (2027-01-02): an output loses nothing that was written for it
+
+C1 did not say what becomes of a value that the message gives a field and `OUT{}` does not take up. The runtime left it out without a word. Run on a class with a required
+`title` and a `body` that has a default, each of these was taken as the answer after one request, and the `body` was lost:
+
+- `<lvar report.body b>` in the message, and `OUT{report: [t]}` or `OUT{report: {title: "A"}}`
+- `OUT{report: [t, b]}` with `b` a plain `<lvar b>`
+- one alias used for the title and for the body
+
+Of two aliases for the title the second won. An edit that the output was to wait for could fail, and the output was taken as if it had been made.
+
+Each costs a turn now, and in a run that has no turn left the answer does not fit, where it was one with a part missing. A key that is no field's is still the business of
+[ADR-0163](ADR-0163-one-spec-and-operable-and-the-operations-on-the-runtime.md) D9, and a value that names no field and is not in the list is a note of the model's own.

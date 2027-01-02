@@ -68,7 +68,7 @@ from .record import (
     parts_of,
     parts_text,
 )
-from .spec import Operable, Spec, field_keys, read_keys, render_guidance, spec_name, unread
+from .spec import Operable, Spec, field_keys, read_keys, render_guidance, spec_name, unread, words
 
 __all__ = (
     "Role",
@@ -1246,13 +1246,13 @@ class Actor:
                 noted = len(run.refused)
                 for var in () if isinstance(program, Script) else program.lvars:
                     # a call written in a value tag runs nothing; say so by name
-                    call = _CALL_SHAPED.match(var.value)
-                    if call and call.group(1) in subset.names():
+                    shaped = _CALL_SHAPED.match(var.value)
+                    if shaped and shaped.group(1) in subset.names():
                         run.refused.append(
                             (
                                 var.alias,
-                                f"a value tag runs nothing; to run {call.group(1)}(...) write "
-                                f"<lact {var.alias}>{call.group(1)}(...)</lact>",
+                                f"a value tag runs nothing; to run {shaped.group(1)}(...) write "
+                                f"<lact {var.alias}>{shaped.group(1)}(...)</lact>",
                             )
                         )
                 for problem in program.problems:
@@ -2038,67 +2038,15 @@ class Actor:
                     f"OUT{{{first}: [aliases]}} or OUT{{{first}: {{field: value, ...}}}}"
                 )
             spec = emits.get(key)
-            if not isinstance(value, lndl.Aliases):  # a literal, with pointers resolved
-                value = _deref(run, key, value)
-                if spec is None or isinstance(value, spec):
-                    out[key] = value
-                    continue
-                required = [n for n, f in spec.model_fields.items() if f.is_required()]
-                try:
-                    if issubclass(spec, RootModel):
-                        out[key] = _of_root(spec, value)
-                    elif isinstance(value, dict):  # a pointed-at lvar is text; the field decides
-                        out[key] = _filled(spec, value)
-                    elif len(spec.model_fields) == 1 or len(required) == 1:
-                        out[key] = spec.model_validate(
-                            _keyed(spec, {(required or list(spec.model_fields))[0]: value})
-                        )
-                    else:
-                        raise lndl.LNDLError(
-                            f"OUT{{{key}: ...}}: {key} has several fields; give a dict literal or aliases"
-                        )
-                except ValidationError as e:
-                    run.unfit = e
-                    raise lndl.LNDLError(f"OUT{{{key}: ...}}: {_validation_text(e)}") from None
-                continue
-            fields: dict[str, Any] = {}
-            whole: list[Any] = []
-            for alias in value:
-                if alias not in run.values and run.record.get(alias) is None:
-                    raise lndl.LNDLError(f"OUT{{{key}: ...}}: {alias!r} was never declared")
-                fld = run.fields.get(alias)
-                resolved = run.resolve(alias)
-                if fld is not None:
-                    fields[fld] = resolved
-                else:
-                    whole.append(resolved)
-            if spec is None:
-                out[key] = fields if fields else (whole[0] if len(whole) == 1 else whole)
-                continue
-            try:
-                if issubclass(spec, RootModel):
-                    said = [fields] if fields else [*(whole if len(whole) == 1 else ()), whole]
-                    out[key] = _of_root(spec, *said)
-                elif fields:
-                    out[key] = _filled(spec, fields)
-                elif len(whole) == 1:
-                    out[key] = _validate_whole(spec, whole[0])
-                elif len(whole) == len(spec.model_fields):
-                    names = list(spec.model_fields)
-                    out[key] = spec.model_validate(
-                        _keyed(
-                            spec,
-                            {n: _coerce(spec, n, v) for n, v in zip(names, whole, strict=True)},
-                        )
-                    )
-                else:
-                    raise lndl.LNDLError(
-                        f"OUT{{{key}: ...}}: give one alias holding the whole value, or one per field as "
-                        f"<lvar {key}.field alias>"
-                    )
-            except ValidationError as e:
-                run.unfit = e
-                raise lndl.LNDLError(f"OUT{{{key}: ...}}: {_validation_text(e)}") from None
+            out[key] = _output(run, key, spec, value)
+        for name, spec in emits.items():
+            written = [fld for output, fld in program.declared if output == name]
+            if written and (left := _left_out(spec, written, out.get(name))):
+                raise lndl.LNDLError(
+                    f"OUT{{...}}: this turn has a value for {name}.{left}, and the output has none. Name its "
+                    f"alias in the list, OUT{{{name}: [aliases]}}, or write OUT{{{name}: {{{left}: *alias, ...}}}}, "
+                    "or leave the tag out"
+                )
         try:
             return _held(run, out)
         except ValueError as e:
@@ -2869,6 +2817,94 @@ def _reaches(run: Run, start: str, target: str) -> bool:
     return False
 
 
+def _output(run: Run, key: str, spec: Spec | None, value: Any) -> Any:
+    """What `OUT{key: value}` gives: the Spec filled, or the value itself where the run declares no output."""
+    try:
+        if isinstance(value, lndl.Aliases):
+            return _named(run, key, spec, value)
+        value = _deref(run, key, spec, value)
+        if spec is None or isinstance(value, spec):
+            return value
+        if issubclass(spec, RootModel):
+            return _of_root(spec, value)
+        if isinstance(value, dict):  # a pointed-at lvar is text; the field decides
+            return _filled(spec, value)
+        required = [n for n, f in spec.model_fields.items() if f.is_required()]
+        if len(spec.model_fields) != 1 and len(required) != 1:
+            raise lndl.LNDLError(
+                f"OUT{{{key}: ...}}: {key} has several fields; give a dict literal or aliases"
+            )
+        return spec.model_validate(_keyed(spec, {(required or list(spec.model_fields))[0]: value}))
+    except ValidationError as e:
+        run.unfit = e
+        raise lndl.LNDLError(f"OUT{{{key}: ...}}: {_validation_text(e)}") from None
+
+
+def _named(run: Run, key: str, spec: Spec | None, aliases: lndl.Aliases) -> Any:
+    """What the values under `aliases` give. Each has a place in it or is told to the model, but for a command beside
+    fields: a list names one also to have it waited for (ADR-0149/C1)."""
+    fields: dict[str, Any] = {}
+    by: dict[str, str] = {}
+    whole: dict[str, Any] = {}
+    for alias in aliases:
+        value, fld = _value(run, key, spec, alias), run.fields.get(alias)
+        if fld is None:
+            whole[alias] = value
+        elif by.setdefault(fld, alias) != alias:
+            raise lndl.LNDLError(
+                f"OUT{{{key}: ...}}: {by[fld]!r} and {alias!r} are both for {fld}. Name the one it is"
+            )
+        else:
+            fields[fld] = value
+    said = [run.resolve(alias) for alias in aliases]
+    if spec is None:
+        if fields and whole:
+            raise lndl.LNDLError(_placeless(key, next(iter(whole))))
+        return fields or (said[0] if len(said) == 1 else said)
+    if fields:
+        root = issubclass(spec, RootModel)
+        out = _of_root(spec, fields) if root else _filled(spec, fields)
+        for alias in whole:
+            if alias in run.values or spec.model_fields.keys() - out.model_fields_set:
+                raise lndl.LNDLError(_placeless(key, alias))
+        return out
+    if issubclass(spec, RootModel):
+        return _of_root(spec, *(said if len(said) == 1 else ()), said)
+    if len(said) == 1:
+        return _validate_whole(spec, said[0])
+    names = list(spec.model_fields)
+    if len(said) != len(names):
+        raise lndl.LNDLError(
+            f"OUT{{{key}: ...}}: give one alias holding the whole value, or one per field as "
+            f"<lvar {key}.field alias>"
+        )
+    given = {n: _coerce(spec, n, v) for n, v in zip(names, said, strict=True)}
+    return spec.model_validate(_keyed(spec, given))
+
+
+def _placeless(key: str, alias: str) -> str:
+    return (
+        f"OUT{{{key}: ...}}: {alias!r} is for no field, and stands beside aliases that are. Write "
+        f"OUT{{{key}: {{field: *{alias}, ...}}}} if it fills one, or leave it out"
+    )
+
+
+def _left_out(spec: Spec, written: list[str], out: Any) -> str | None:
+    """The key of the first field that is among the `written` ones and that `out` was given no value for."""
+    given = out.model_fields_set if isinstance(out, BaseModel) else set()
+    if given >= spec.model_fields.keys():
+        return None
+    said = {words(fld) for fld in written}
+    return next(
+        (
+            str(key[0])
+            for name, key in field_keys(spec).items()
+            if name not in given and said & {words(str(key[0])), words(name)}
+        ),
+        None,
+    )
+
+
 def _validate_whole(spec: Spec, value: Any) -> BaseModel:
     """One alias holding the whole output: a Spec instance, a JSON object, or, for a Spec with one
     field, the field's value itself (text, a number, a list: `OUT{count: [a]}` with `a` a bare 3)."""
@@ -3159,17 +3195,25 @@ def _text(value: Any) -> str:
         return str(value)
 
 
-def _deref(run: Run, key: str, value: Any) -> Any:
+def _value(run: Run, key: str, spec: Spec | None, name: str) -> Any:
+    """What `name` stands for in `OUT{key: ...}`. A command that failed has nothing to give a Spec."""
+    try:
+        value = run.resolve(name)
+    except KeyError:
+        raise lndl.LNDLError(f"OUT{{{key}: ...}}: {name!r} was never declared") from None
+    if spec is not None and isinstance(value, Result) and not value.ok:
+        raise lndl.LNDLError(f"OUT{{{key}: ...}}: {name!r} did not succeed: {value.error}")
+    return value
+
+
+def _deref(run: Run, key: str, spec: Spec | None, value: Any) -> Any:
     """Pointers inside an OUT literal resolve to what they name; one that names nothing is an error."""
     if isinstance(value, Pointer):
-        try:
-            return run.resolve(value.name)
-        except KeyError:
-            raise lndl.LNDLError(f"OUT{{{key}: ...}}: {value.name!r} was never declared") from None
+        return _value(run, key, spec, value.name)
     if isinstance(value, dict):
-        return {k: _deref(run, key, v) for k, v in value.items()}
+        return {k: _deref(run, key, spec, v) for k, v in value.items()}
     if isinstance(value, list | tuple):
-        return [_deref(run, key, v) for v in value]
+        return [_deref(run, key, spec, v) for v in value]
     return value
 
 

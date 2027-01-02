@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from lionagi.runtime import (
     Actor,
@@ -66,6 +66,12 @@ class MakeTally(BaseModel):
 
 class Loose(BaseModel):
     value: Any
+
+
+class Letter(BaseModel):
+    title: str
+    body: str = ""
+    signed: bool = Field(default=False, alias="isSigned")
 
 
 class Halter(BaseModel):
@@ -350,6 +356,108 @@ def test_a_pointer_inside_a_tuple_argument_is_resolved(store):
 
     run = once(actor, Profile("p"), '<lvar a>A</lvar><lact j>join(parts=(*a, "x"))</lact>')
     assert run.resolve("j") == "A-x"
+
+
+TITLE, BODY = "<lvar letter.title t>A</lvar>", "<lvar letter.body b>the body</lvar>"
+SIGNED = "<lvar letter.isSigned s>true</lvar>"
+
+
+def _letter(*turns, emits=(Letter,)):
+    actor = _echo_actor("edge-letter")
+
+    @actor.handler(Boom)
+    def boom(req: Boom, ctx):
+        raise ValueError(req.why)
+
+    return once(actor, Profile("p"), *turns, emits=emits)
+
+
+@pytest.mark.parametrize(
+    "turn, told",
+    [
+        (f"{TITLE}{BODY}OUT{{letter: [t]}}", "a value for letter.body, and the output has none"),
+        (BODY + 'OUT{letter: {title: "A"}}', "a value for letter.body, and the output has none"),
+        (f"{TITLE}<lvar letter.body b>the body\nOUT{{letter: [t]}}", "a value for letter.body"),
+        (
+            f"{TITLE}<lvar letter.body t>the body</lvar>OUT{{letter: [t]}}",
+            "a value for letter.body",
+        ),
+        (f"{TITLE}{SIGNED}OUT{{letter: [t]}}", "a value for letter.isSigned"),
+        (f"{TITLE}<lvar letter.signed s>true</lvar>OUT{{letter: [t]}}", "for letter.isSigned"),
+        (f"{TITLE}<lvar b>the body</lvar>OUT{{letter: [t, b]}}", "'b' is for no field"),
+        (TITLE + '<lact e>echo(text="the body")</lact>OUT{letter: [t, e]}', "'e' is for no field"),
+        (
+            f"{TITLE}<lvar letter.title u>B</lvar>OUT{{letter: [t, u]}}",
+            "'t' and 'u' are both for title",
+        ),
+        (
+            TITLE + '<lact letter.body e>boom(why="no")</lact>OUT{letter: [t, e]}',
+            "'e' did not succeed",
+        ),
+        ('<lact e>boom(why="no")</lact>OUT{letter: {title: "A", body: *e}}', "'e' did not succeed"),
+        (
+            f'{TITLE}{BODY}{SIGNED}<lact e>boom(why="no")</lact>OUT{{letter: [t, b, s, e]}}',
+            "'e' did not succeed: ValueError: no",
+        ),
+    ],
+)
+def test_a_value_that_an_output_would_lose_is_told(turn, told):
+    finish = f"{BODY}OUT{{letter: {{title: 'A', body: *b}}}}"
+    run = _letter(turn, finish)
+    assert told in notices(run)[1]
+    assert run.turn == 2 and run.output["letter"] == Letter(title="A", body="the body")
+
+
+def test_a_value_for_an_output_that_is_not_there_is_told():
+    class Note(BaseModel):
+        text: str = ""
+
+    note = "<lvar note.text n>N</lvar>"
+    run = _letter(
+        f"{TITLE}{note}OUT{{letter: [t]}}", "OUT{letter: [t], note: [n]}", emits=(Letter, Note)
+    )
+    assert "a value for note.text, and the output has none" in notices(run)[1]
+    assert run.output == {"letter": Letter(title="A"), "note": Note(text="N")}
+
+
+@pytest.mark.parametrize(
+    "turn",
+    [
+        f"{TITLE}OUT{{letter: [t]}}",
+        f"{TITLE}OUT{{letter: [t, t]}}",
+        f"{TITLE}<lvar letter.title t>B</lvar>OUT{{letter: [t]}}",  # a second use of an alias for one field
+        f"{TITLE}<lvar draft>a note to myself</lvar>OUT{{letter: [t]}}",
+        TITLE
+        + '<lact e>boom(why="no")</lact>OUT{letter: [t]}',  # it waits for no command it does not name
+    ],
+)
+def test_what_an_output_does_not_need_keeps_it_from_nothing(turn):
+    run = _letter(turn)
+    assert run.output["letter"] == Letter(title="A")
+
+
+def test_a_command_beside_all_the_fields_is_waited_for_and_no_part_of_the_output():
+    run = _letter(f'{TITLE}{BODY}{SIGNED}<lact e>echo(text="x")</lact>OUT{{letter: [t, b, s, e]}}')
+    assert run.output["letter"] == Letter(title="A", body="the body", isSigned=True)
+    assert results(run)["e"].ok
+
+
+def test_an_error_after_a_turn_closes_no_call_a_second_time():
+    class Counts(InMemoryRunStore):
+        closed: list = []
+
+        async def call_close(self, run, call, **how):
+            self.closed.append(how["status"])
+            return await super().call_close(run, call, **how)
+
+    def read(text):
+        raise KeyError("a fault of the reader")
+
+    actor = _echo_actor("edge-closed")
+    actor.store = store = Counts()
+    with pytest.raises(KeyError):
+        once(actor, Profile("p"), "<lvar v>echo(1)</lvar>", emits=(Letter,), read=read)
+    assert store.closed == ["ok"]
 
 
 def test_an_out_that_does_not_assemble_is_a_retry_that_names_what_is_wrong(store):
