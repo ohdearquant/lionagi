@@ -209,6 +209,23 @@ def test_a_relative_lionagi_home_is_refused(homes, tmp_path, monkeypatch, value)
     assert repr(value) in str(caught.value)
 
 
+def test_a_relative_home_directory_makes_no_file_of_a_project_the_users(homes, monkeypatch):
+    home_file, chosen_file = homes
+    monkeypatch.setenv("HOME", ".")
+    monkeypatch.delenv("LIONAGI_HOME")
+    monkeypatch.chdir(home_file.parent.parent)
+    _write(home_file, {"hooks": {"from": "project"}})
+
+    for read in (user_settings_path, load_global_settings_layer):
+        with pytest.raises(LionagiHomeNotAbsoluteError, match=r"\(HOME\) is set to '\.'") as caught:
+            read()
+        assert caught.value.path == caught.value.home_path == Path(".lionagi/settings.yaml")
+
+    monkeypatch.setenv("LIONAGI_HOME", str(chosen_file.parent))  # an absolute one is enough
+    _write(chosen_file, {"hooks": {"from": "chosen"}})
+    assert load_global_settings_layer() == {"hooks": {"from": "chosen"}}
+
+
 def test_the_settings_refusal_is_caught_as_the_relative_home_refusal(homes, tmp_path, monkeypatch):
     # One handler for a relative home, whichever state refused it.
     monkeypatch.chdir(tmp_path)
