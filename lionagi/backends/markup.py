@@ -19,12 +19,15 @@ from lionagi.runtime.lndl import _constructs
 __all__ = ("native_calls_text", "normalize", "tool_calls_text")
 
 
+# one character of a tag's header. A header ends at the latest where the next tag begins: one that never closes
+# is no tag, and takes neither the tags after it nor the time to read past them
+_HEAD = r"(?:(?!</?｜DSML｜|<l(?:act|var)\s)[^>\0])"
 # DeepSeek wraps tag-shaped text in its native tool-call markup: `<lact a1>` arrives as
 # `<｜DSML｜ invoke name="lact a1>` under a `<｜DSML｜ calls>` line. The intent is legible, so it is read.
 _DSML_TAG = re.compile(
-    r"""<｜DSML｜\s*invoke\s+name\s*=\s*["']?(lvar|lact)\s+([^"'>]+?)["']?\s*>"""
+    rf"""<｜DSML｜\s*invoke\s+name\s*=\s*["']?(lvar|lact)\s+((?:(?!["']){_HEAD})++)["']?\s*>"""
 )
-_DSML_NOISE = re.compile(r"</?｜DSML｜[^>]*>")
+_DSML_NOISE = re.compile(rf"</?｜DSML｜{_HEAD}*+>")
 # where such markup may begin in a text that is still coming
 _MARKED = re.compile(r"</?(?:｜|\Z)")
 
@@ -43,9 +46,9 @@ _DSML_PARAM = re.compile(
 # the whole call
 _DSML_INVOKE = re.compile(
     # a tag in the place of the name (`name="lact a1>`) is no call: `_DSML_TAG` reads it
-    rf"""{_INVOKE_OPEN}(?!\s+name\s*=\s*["']?l(?:act|var)\s)([^>]*)>"""
+    rf"""{_INVOKE_OPEN}(?!\s+name\s*=\s*["']?l(?:act|var)\s)({_HEAD}*+)(?:(>)|(?=</?｜DSML｜))"""
     # its parameters, each passed over whole since a value may hold any text, and what stands between them
-    rf"((?:{_PARAM_OPEN}[^>]*>{_VALUE}{_PARAM_CLOSE}|(?!{_INVOKE_OPEN}).)*?)"
+    rf"((?:{_PARAM_OPEN}{_HEAD}*+>{_VALUE}{_PARAM_CLOSE}|(?!{_INVOKE_OPEN}).)*?)"
     # its closing tag, or for a call without one the next call, the end of the block of calls or of the text
     rf"(?:(</｜DSML｜\s*invoke\s*>)|(?={_INVOKE_OPEN})|(?=</｜DSML｜\s*\w*calls\b)|\Z)",
     re.DOTALL,
@@ -75,12 +78,12 @@ def _finite(text: str) -> float:
 
 
 def _dsml_call(m: re.Match, seen: dict[str, int]) -> str:
-    """A whole native tool call, `invoke name="run"` with `parameter` children, as one <lact>. One that is not closed, or
+    """A whole native tool call, `invoke name="run"` with `parameter` children, as one <lact>. One whose tags are not closed, or
     with text that is no parameter, is refused: some of its arguments may be in what was not read."""
-    head, body, closed = m.groups()
+    head, begun, body, closed = m.groups()
     named = _DSML_NAME.fullmatch(head)
     name = named.group(2) if named else head.strip()
-    whole = closed and not _DSML_PARAM.sub("", body).strip()
+    whole = begun and closed and not _DSML_PARAM.sub("", body).strip()
     return f"<lact {_alias(m.group(0), seen)}>{_call(name, _parameters(body) if whole else None, body.strip())}</lact>"
 
 
@@ -162,7 +165,7 @@ def _normalize_gap(text: str, seen: dict[str, int]) -> str:
 # a tag opened in native markup whose `</lact>` the provider swallowed as its own parameter close:
 # the body runs to the next native tag, the next LNDL tag or the end
 _UNCLOSED = re.compile(
-    r"(<(lact|lvar)\s+[^>]+>)(.*?)(?=</?｜DSML｜|<(?:lact|lvar)\s|\0|\Z)", re.DOTALL
+    rf"(<(lact|lvar)\s+{_HEAD}++>)(.*?)(?=</?｜DSML｜|<(?:lact|lvar)\s|\0|\Z)", re.DOTALL
 )
 
 

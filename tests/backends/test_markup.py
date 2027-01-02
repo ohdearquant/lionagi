@@ -3,6 +3,7 @@
 parsed out into `tool_calls`, into the tags the parser reads."""
 
 import json
+import time
 
 import pytest
 from hypothesis import given
@@ -490,3 +491,42 @@ def test_deepseeks_markup_in_an_argument_hides_no_later_call():
         ("echo", {"x": 1}),
         ("search", {"q": "cats"}),
     ]
+
+
+@pytest.mark.parametrize(
+    ("text", "calls"),
+    [
+        (
+            '<｜DSML｜function_calls\n<｜DSML｜invoke name="search">' + Q + "</｜DSML｜invoke>",
+            [("search", {"q": "cats"})],
+        ),
+        (
+            "<｜DSML｜function_calls\n<｜DSML｜invoke name=\"lact a>search(q='cats')</lact>",
+            [("search", {"q": "cats"})],
+        ),
+        (
+            _invoke('name="search"', Q).replace('"search">', '"search"'),
+            [("unread_arguments", {"name": "search", "arguments": Q})],
+        ),
+    ],
+    ids=["before-a-call", "before-a-tag", "of-the-call"],
+)
+def test_a_tag_of_deepseeks_markup_cut_before_its_end_takes_no_call_with_it(text, calls):
+    assert [(la.name, la.args) for la in parse(normalize(text)).lacts] == calls
+
+
+@pytest.mark.parametrize(
+    "tag",
+    [
+        "<｜DSML｜ parameter ",
+        '<｜DSML｜invoke name="search" ',
+        '<｜DSML｜invoke name="lact a ',
+        "<｜DSML｜ x ",
+        "</｜DSML｜invoke ",
+    ],
+)
+def test_deepseeks_markup_that_never_ends_is_read_in_the_time_its_length_takes(tag):
+    """The time for each grew with the square of the length: seven seconds and more at this one."""
+    begun = time.process_time()
+    normalize(tag * 50_000)
+    assert time.process_time() - begun < 5
