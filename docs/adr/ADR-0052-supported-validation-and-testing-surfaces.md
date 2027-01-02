@@ -4,7 +4,7 @@
 - **Kind**: Retrospective
 - **Area**: utilities
 - **Date**: 2026-07-09
-- **Relations**: [ADR-0162](ADR-0162-the-data-classes-and-what-leaves-with-the-old-machinery.md) Amendment 4 took the helpers and the sample data
+- **Relations**: [ADR-0162](ADR-0162-the-data-classes-and-what-leaves-with-the-old-machinery.md) D6 took the helpers and the sample data
   out of `lionagi.testing`
 
 ## Context

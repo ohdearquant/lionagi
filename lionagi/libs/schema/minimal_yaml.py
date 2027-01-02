@@ -156,7 +156,7 @@ def _scalar(value: Any, column: int) -> str:
         return f"{value}\n"
     if kind is float:
         return _number(value) + "\n"
-    return json_dumps(value, default=_as_json, allow_non_str_keys=True) + "\n"
+    return json_dumps(value, default=_as_json) + "\n"
 
 
 def _number(value: float) -> str:

@@ -75,7 +75,7 @@ project's own choice.
 
 - **D2 has left this copy.** ADR-0119 D1 says what `Undefined` and `Unset` are.
 - **D3, D4 and D5 have left with what they were about**: the `Spec` of `ln` and its way to pydantic (ADR-0163), the adapters (ADR-0159 Amendment 12), and
-  the makers and checkers of paths (ADR-0162 Amendment 4). Of these `libs/path_safety.py` keeps the two functions that the search for plugins uses.
+  the makers and checkers of paths (ADR-0162 D6). Of these `libs/path_safety.py` keeps the two functions that the search for plugins uses.
 - **D6 had a table of every default.** A default is in the code and in the signature, and no decision hangs on it. One limit stays.
 - **D7 had a second set of functions** beside `alcall`: `gather`, `race`, `bounded_map`, `CompletionStream`, `bcall` and `retry`. The
   [migration guide](../migration/1.x-to-2.0.0-code.md) says what takes the place of each.
