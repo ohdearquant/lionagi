@@ -123,8 +123,6 @@ async def test_a_key_the_class_reads_or_keeps_is_not_taken_for_another():
 
     got, _ = await operated(Read, "OUT{read: {costs: 3, deeper: {one: 4}, min_price: 5}}")
     assert (got.price, got.deep, got.minPrice, got.min_price) == (3, 4, 0, 5)
-    got, _ = await operated(Read, "OUT{read: {Cost: 3, MIN_PRICE: 5}}")
-    assert (got.price, got.minPrice, got.min_price) == (3, 0, 0)  # which of the two is not known
     form = create_model("Open", __config__={"extra": "allow"}, note=(str, ""))
     got, calls = await operated(form, 'OUT{open: {notes: "fragile"}}')
     assert got.notes == "fragile" and len(calls) == 1
@@ -143,6 +141,49 @@ async def test_two_keys_of_one_field_are_told_and_the_exact_one_counts(way):
     for fields in ({"can_ship": True, "canShip": False}, {"canShip": False, "can_ship": True}):
         got, calls = await operated(Ship, way(fields))
         assert got.can_ship is True and len(calls) == 1
+
+
+EACH_WAY = pytest.mark.parametrize(
+    "way", [json.dumps, *(lambda f, n=n: in_out(**f)[n] for n in range(3))], ids=["json", *"012"]
+)
+
+
+@EACH_WAY
+async def test_a_key_that_may_be_either_of_two_fields_is_told(way):
+    class Two(BaseModel):
+        user_id: int = 0
+        userid: int = 0
+
+    right = {"user_id": 1, "userid": 2}
+    for fields in ({"UserId": 3}, {"user_id": 1, "UserId": 3}):
+        got, calls = await operated(Two, way(fields), way(right))
+        assert got.model_dump() == right and len(calls) == 2
+        assert "'UserId' may be 'user_id' or 'userid'" in str(calls[1].payload)
+    got, calls = await operated(Two, way({**right, "UserId": 3}))
+    assert got.model_dump() == right and len(calls) == 1
+
+
+async def test_a_key_that_may_be_either_of_two_keys_of_a_dict_is_told():
+    right = {"user_id": 1, "userid": 2}
+    got, calls = await operated(
+        dict.fromkeys(right), '{"UserId": 3, "userid": 2}', json.dumps(right)
+    )
+    assert got == right and "'UserId' may be" in str(calls[1].payload)
+
+
+@EACH_WAY
+async def test_a_field_read_from_inside_a_key_goes_by_that_key(way):
+    class Inside(BaseModel):
+        one: int = Field(0, validation_alias=AliasPath("deeper", "one"))
+        two: int = Field(0, validation_alias=AliasPath("deeper", "two"))
+
+    right = {"deeper": {"one": 4, "two": 5}}
+    for key in ("deeper", "Deeper"):
+        got, calls = await operated(Inside, way({key: right["deeper"]}))
+        assert (got.one, got.two, len(calls)) == (4, 5, 1)
+    got, calls = await operated(Inside, way({"deper": right["deeper"]}), way(right))
+    assert (got.one, got.two, len(calls)) == (4, 5, 2)
+    assert "there is no 'deeper'" in str(calls[1].payload)
 
 
 class Cost(BaseModel):

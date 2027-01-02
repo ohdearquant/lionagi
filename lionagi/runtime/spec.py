@@ -102,10 +102,13 @@ def _small(letter: str) -> str:
 
 
 def misspelled(written: Iterable[object], fields: Iterable[str]) -> str | None:
-    """What is wrong with a written key that is no field's and very like one that was left out, or with two that are
-    both the same field's. A value would be lost without a word."""
+    """What is wrong with a written key that is no field's and very like one that was left out, with two that are both
+    the same field's, or with one that may be either of two fields'. A value would be lost without a word."""
+    fields = list(fields)
     names = {words(name): name for name in fields}
     written = [key for key in written if isinstance(key, str)]
+    if why := _of_two(written, fields):
+        return why
     exact = {words(key) for key in written if key in names.values()}
     said: dict[str, str] = {}
     for key in written:
@@ -126,16 +129,31 @@ def misspelled(written: Iterable[object], fields: Iterable[str]) -> str | None:
     return None
 
 
+def _of_two(written: Iterable[object], fields: Iterable[str]) -> str | None:
+    """What is wrong with a written key that differs from several fields in case and separators only, when one of
+    these is left out."""
+    alike: dict[str, set[str]] = {}
+    for name in fields:
+        alike.setdefault(words(name), set()).add(name)
+    written = [key for key in written if isinstance(key, str)]
+    for key in written:
+        either = alike.get(words(key), set())
+        if len(either) > 1 and key not in either and not either <= set(written):
+            return f"{key!r} may be {' or '.join(sorted(map(repr, either)))}. Write the one it is"
+    return None
+
+
 def read_keys(spec: Spec, written: Iterable[object]) -> dict[object, object]:
     """For each key a model wrote, the one `spec` reads: another writing of a field's key is that key, and any other
-    stays as it is, and so do two that are the same field's. A `ValueError` says which one is `misspelled`."""
+    stays as it is, and so do two that are the same field's. A `ValueError` says which one is `misspelled`, or may be
+    either of two fields'."""
     keys = list(written)
     if issubclass(spec, RootModel):  # the keys are the value
         return {key: key for key in keys}
     paths = {name: _paths(spec, name) for name in spec.model_fields}
     read = {path[0] for own in paths.values() for path in own}
     alike: dict[str, set[object]] = {}
-    for key in {path[0] for own in paths.values() for path in own if len(path) == 1}:
+    for key in read:
         alike.setdefault(words(str(key)), set()).add(key)
     found = {}
     for key in keys:
@@ -145,12 +163,12 @@ def read_keys(spec: Spec, written: Iterable[object]) -> dict[object, object]:
     found = {key: key if name in twice else name for key, name in found.items()}
     if spec.model_config.get("extra") != "allow":
         said = set(found.values())
-        one = {name: key[0] for name, key in field_keys(spec).items() if len(key) == 1}
+        one = {name: key[0] for name, key in field_keys(spec).items()}
         left_out = [
             str(key) for name, key in one.items() if said.isdisjoint(p[0] for p in paths[name])
         ]
         strays = [key for key in found.values() if key not in read]
-        if why := misspelled(strays, left_out):
+        if why := _of_two(found, map(str, read)) or misspelled(strays, left_out):
             raise ValueError(why)
     return found
 

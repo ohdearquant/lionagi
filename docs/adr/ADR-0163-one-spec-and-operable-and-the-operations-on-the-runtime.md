@@ -160,12 +160,13 @@ through OpenRouter, on 2026-12-31:
 it: `is_valid` got the value of `is_invalid`, `min_price` that of `max_price`, and no threshold separates these from `reponse` and `response`.
 
 In an answer, given as JSON or in `OUT{}`, a key is a field's when the two differ in case and separators only, a separator being white space, an underscore or a hyphen.
-`minPrice`, `Min Price` and `min-price` are `min_price`. A field with an `alias` goes by its alias. Where the keys of two fields differ in no more than that, each has only
-its own.
+`minPrice`, `Min Price` and `min-price` are `min_price`. A field with an `alias` goes by its alias, and one that is read from inside a key, by an
+`AliasPath`, goes by that key. What is inside is not matched. Where the keys of two fields differ in no more than that, each has only its own.
 
 - An answer does not fit when it leaves out a required field, or when it holds a key that is no field's and is like a field it leaves out (0.85), such as `can_shp` beside
   a `can_ship` with a default. The model is told both names and asked again, so a misspelling costs a turn.
 - The same holds for two keys that are both one field's while neither is its name, such as `CAN_SHIP` and `canShip`. Beside the name itself, such a key is ignored.
+- It holds for a key that may be either of two fields', such as `UserId` for `user_id` and `userid`, unless the answer has both of them.
 - A key that is like no field left out is ignored. The keys inside a field's value are the business of its type.
 - A class with `extra="allow"` keeps every key it has no field for, also one that is like a field.
 - `request_fields` of `communicate` is read by the same rule. That call is not repeated, so a key that fits no field is left out of what it returns.
@@ -225,6 +226,7 @@ This comes from the maintainer's request of 2027-01-01 to remove the constraints
 
 ## Amendment 6 (2027-01-01): one rule for the keys, however the answer is written
 
-This answers a failure, which showed when the record was compared with the code. In D9 the rule was that of JSON alone. `OUT{}` and a class with an `alias` took a key as it
-was written, so `canShip` or `can_shp` left `can_ship` at its default and no one was told. In D2 a dict as the form lost its keys when a reason, calls or declared fields were
-asked for beside it. The price is a turn for a misspelled key in `OUT{}`, as in JSON.
+This answers a failure, which showed when the record was compared with the code. In D9 the rule was that of JSON alone. `OUT{}` and a class with an `alias` took a key as it was
+written, so `canShip` or `can_shp` left `can_ship` at its default and no one was told. In D2 a dict as the form lost its keys when a reason, calls or declared fields were asked
+for beside it. A key that may be either of two fields', and another writing of the key that a field is read from inside of, were lost in the same way. The price is a turn for a
+misspelled key in `OUT{}`, as in JSON.

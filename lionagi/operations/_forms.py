@@ -348,35 +348,23 @@ def _read_fields(
     if not params:
         return reply
     by_words = params.similarity_algo is _same_words and params.fuzzy_match
-    if is_pydantic_model_class(response_format) and any(
-        info.validation_alias for info in response_format.model_fields.values()
-    ):  # the class reads other keys than the names of its fields
-        if not by_words or not isinstance(reply, dict):
-            return reply
-        try:
-            keys = read_keys(response_format, reply)
-        except ValueError as e:
-            raise SchemaRejectedError(str(e)) from None
-        return {keys[key]: value for key, value in reply.items()}
-    if (
-        by_words
-        and isinstance(reply, dict)
-        and not _takes_any(response_format)
-        and (why := misspelled(reply, _keys(response_format)))
-    ):
-        raise SchemaRejectedError(why)
+    a_class = is_pydantic_model_class(response_format)
+    if by_words and isinstance(reply, dict):
+        if not a_class and (why := misspelled(reply, _keys(response_format))):
+            raise SchemaRejectedError(why)
+        if a_class:
+            try:
+                keys = read_keys(response_format, reply)
+            except ValueError as e:
+                raise SchemaRejectedError(str(e)) from None
+            reply = {keys[key]: value for key, value in reply.items()}
+    if a_class and any(i.validation_alias for i in response_format.model_fields.values()):
+        return reply  # the class reads other keys than the names of its fields
     return _by_field(reply, response_format, params.to_dict())
 
 
 def _keys(response_format: Any) -> Any:
     return response_format.model_fields if isinstance(response_format, type) else response_format
-
-
-def _takes_any(response_format: Any) -> bool:
-    """Whether the class keeps the keys it does not name, so that none is lost."""
-    return is_pydantic_model_class(response_format) and (
-        response_format.model_config.get("extra") == "allow"
-    )
 
 
 def _by_field(reply: Any, response_format: Any, params: dict[str, Any]) -> dict[str, Any]:
