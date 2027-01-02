@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import os
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from itertools import product
 from pathlib import Path
@@ -216,6 +216,25 @@ def _server_env(passed: Iterable[str], config: MCPSecurityConfig) -> dict[str, s
 
 _VARIABLE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
 _FILLED = ("command", "args", "env", "url", "headers")
+# What no `url` and no header is filled with, beside `_env._THIRD_PARTY_TOKEN_NAMES`: the keys that lionagi's backends
+# and the agents they start use, and those of AWS.
+_KEPT_HERE = frozenset(
+    {
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "AWS_BEARER_TOKEN_BEDROCK",
+        "AWS_SECRET_ACCESS_KEY",
+        "AWS_SESSION_TOKEN",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        "DEEPSEEK_API_KEY",
+        "GEMINI_API_KEY",
+        "GROQ_API_KEY",
+        "NVIDIA_NIM_API_KEY",
+        "OPENAI_API_KEY",
+        "OPENROUTER_API_KEY",
+        "PERPLEXITY_API_KEY",
+    }
+)
 
 
 def _filled(server: str, config: Mapping[str, Any]) -> dict[str, Any]:
@@ -231,27 +250,50 @@ def _filled(server: str, config: Mapping[str, Any]) -> dict[str, Any]:
             )
         return value
 
-    def fill(value: Any) -> Any:
+    def sent(found: re.Match[str]) -> str:
+        if found[1].upper() in _KEPT_HERE | _env._THIRD_PARTY_TOKEN_NAMES:
+            raise ValueError(
+                f"MCP server {server!r}: {found[1]} is not sent to a server because its configuration names it. "
+                "To send it, copy it into a variable with a name of your own and name that one"
+            )
+        return one(found)
+
+    def fill(value: Any, by: Callable[[re.Match[str]], str]) -> Any:
         if isinstance(value, str):
-            return _VARIABLE.sub(one, value)
+            return _VARIABLE.sub(by, value)
         if isinstance(value, list):
-            return [fill(each) for each in value]
+            return [fill(each, by) for each in value]
         if isinstance(value, dict):
-            return {name: fill(each) for name, each in value.items()}
+            return {name: fill(each, by) for name, each in value.items()}
         return value
 
-    return {name: fill(value) if name in _FILLED else value for name, value in config.items()}
+    return {
+        name: fill(value, sent if name in ("url", "headers") else one) if name in _FILLED else value
+        for name, value in config.items()
+    }
 
 
-def _validate_command(command: str, config: MCPSecurityConfig) -> None:
-    """Fail-closed: deny unless allow_commands=True and passes allowlist."""
-    if not config.allow_commands:
+def _validate_transport(server: Mapping[str, Any], config: MCPSecurityConfig) -> None:
+    """Fail-closed: deny a server at an address unless allow_urls=True, and one that is a command unless
+    allow_commands=True. This is asked before a variable of *server* is filled, so a file learns nothing of the
+    environment from a configuration that allows nothing."""
+    if "url" in server and not config.allow_urls:
+        raise PermissionError(
+            f"MCP URL transport is disabled (allow_urls=False). "
+            f"Set MCPSecurityConfig(allow_urls=True) to permit URL-based MCP servers. "
+            f"Blocked URL: '{server['url']}'"
+        )
+    if "url" not in server and "command" in server and not config.allow_commands:
         raise PermissionError(
             f"MCP command transport is disabled (allow_commands=False). "
             f"Set MCPSecurityConfig(allow_commands=True) to permit command-based MCP servers. "
-            f"Blocked command: '{command}'"
+            f"Blocked command: '{server['command']}'"
         )
 
+
+def _validate_command(command: str, config: MCPSecurityConfig, shown: str) -> None:
+    """Refuse a command that is not on the allowlist. An error has *shown*, the command before a variable was
+    filled in."""
     if config.command_allowlist is None:
         # allow_commands=True and no allowlist: any bare or path command is permitted.
         return
@@ -260,42 +302,37 @@ def _validate_command(command: str, config: MCPSecurityConfig) -> None:
         bare = os.path.basename(command)
         if bare in config.command_allowlist:
             raise ValueError(
-                f"Command contains path separator: '{command}'. "
+                f"Command contains path separator: '{shown}'. "
                 f"Use bare command name '{bare}' instead."
             )
         raise ValueError(
-            f"Command '{command}' not in allowlist. Allowed: {sorted(config.command_allowlist)}"
+            f"Command '{shown}' not in allowlist. Allowed: {sorted(config.command_allowlist)}"
         )
 
     if command not in config.command_allowlist:
         raise ValueError(
-            f"Command '{command}' not in allowlist. Allowed: {sorted(config.command_allowlist)}"
+            f"Command '{shown}' not in allowlist. Allowed: {sorted(config.command_allowlist)}"
         )
 
 
-def _validate_url(url: str, config: MCPSecurityConfig, shown: str | None = None) -> None:
-    """Fail-closed: deny unless allow_urls=True and scheme is https/wss. An error has *shown*, the address
-    before a credential was filled in."""
-    shown = url if shown is None else shown
-    if not config.allow_urls:
-        raise PermissionError(
-            f"MCP URL transport is disabled (allow_urls=False). "
-            f"Set MCPSecurityConfig(allow_urls=True) to permit URL-based MCP servers. "
-            f"Blocked URL: '{shown}'"
-        )
-
-    parsed = urlparse(url)
-    if parsed.scheme not in ("https", "wss"):
+def _validate_url(url: str, config: MCPSecurityConfig, shown: str) -> None:
+    """Refuse an address that is not https or not on the allowlist. An error has *shown*, the address before a
+    variable was filled in, and no part of the one it is."""
+    try:
+        parsed = urlparse(url)
+        host = parsed.hostname
+    except (AttributeError, TypeError, ValueError):  # no text, or a host that cannot be one
+        host = None
+    if not host or parsed.scheme != "https":
+        raise ValueError(f"MCP URL transport requires an https address: '{shown}'")
+    if parsed.username or parsed.password:
         raise ValueError(
-            f"MCP URL transport requires https or wss scheme. Got '{parsed.scheme}' in URL: '{shown}'"
+            "an MCP URL has no user and no password in it: a credential goes in 'headers'"
         )
-
-    if config.url_allowlist is not None:
-        host = parsed.hostname or ""
-        if host not in config.url_allowlist:
-            raise ValueError(
-                f"MCP URL host '{host}' not in allowlist. Allowed: {sorted(config.url_allowlist)}"
-            )
+    if config.url_allowlist is not None and host not in config.url_allowlist:
+        raise ValueError(
+            f"MCP URL host not in allowlist: '{shown}'. Allowed: {sorted(config.url_allowlist)}"
+        )
 
 
 def read_mcp_config(path: str | Path, server_names: list[str] | None = None) -> dict[str, Any]:
@@ -317,7 +354,7 @@ def read_mcp_config(path: str | Path, server_names: list[str] | None = None) -> 
 
     if "mcpServers" not in data:
         raise ValueError(
-            f"MCP config file {config_path} has no 'mcpServers'. It has: {', '.join(data)}"
+            f"MCP config file {config_path} has no 'mcpServers'. It has: {', '.join(data) or 'nothing'}"
         )
     servers = data["mcpServers"]
     if not isinstance(servers, dict):

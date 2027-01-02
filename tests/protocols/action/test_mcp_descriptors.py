@@ -282,6 +282,7 @@ def test_a_refused_tool_is_taken_when_the_program_names_it():
         (b"[]", ValueError, "must be a JSON object"),
         (b'{"mcpServers": []}', ValueError, "must be a dictionary"),
         (b'{"servers": {}, "inputs": []}', ValueError, "no 'mcpServers'. It has: servers, inputs"),
+        (b"{}", ValueError, "no 'mcpServers'. It has: nothing"),
         (b'{"mcpServers": {"caf\xe9": {}}}', ValueError, "not valid UTF-8"),
     ],
     ids=[
@@ -289,6 +290,7 @@ def test_a_refused_tool_is_taken_when_the_program_names_it():
         "no object",
         "servers are no mapping",
         "servers under another name",
+        "an empty object",
         "no utf-8",
     ],
 )

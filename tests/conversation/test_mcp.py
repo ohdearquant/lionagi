@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+import traceback
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
@@ -12,9 +13,10 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel
 
+from lionagi.backends.catalog import CATALOG
 from lionagi.backends.mcp_client import MCPClient, MCPConnection, MCPError, MCPToolError
 from lionagi.conversation import Branch, MCPTools, _mcp, load_mcp_tools
-from lionagi.protocols.action.mcp_config import MCPSecurityConfig
+from lionagi.protocols.action.mcp_config import _KEPT_HERE, MCPSecurityConfig
 from lionagi.protocols.messages import ActionResponse
 
 from ._programs import New, echo
@@ -396,8 +398,8 @@ async def test_which_servers_are_loaded(declare, monkeypatch, tmp_path):
         ({"command": "x", "args": "y"}, "'args' must be a list"),
         ({"command": "x", "cwd": 1}, "'cwd' must be a string"),
         ({"command": "x", "pass_env": "A"}, "'pass_env' must be a list"),
-        ({"url": "http://mcp.example"}, "requires https"),
-        ({"url": "wss://mcp.example"}, "is an https address"),
+        ({"url": "http://mcp.example"}, "requires an https"),
+        ({"url": "wss://mcp.example"}, "requires an https"),
     ],
 )
 async def test_a_configuration_that_describes_no_server_is_refused(tmp_path, config, said):
@@ -452,13 +454,79 @@ def test_a_variable_that_is_not_set_is_named(monkeypatch, config):
         _mcp._connection("fake", config, TRUSTED)
 
 
-def test_an_address_that_is_refused_is_shown_as_it_was_written(monkeypatch):
-    monkeypatch.setenv("TOOL_KEY", "a.made.up.key")
-    config = {"url": "http://mcp.example/${TOOL_KEY}"}
-    for security in (TRUSTED, MCPSecurityConfig()):
+@pytest.mark.parametrize("field", ["url", "headers"])
+@pytest.mark.parametrize("name", ["ANTHROPIC_API_KEY", "GH_TOKEN", "aws_session_token"])
+def test_a_key_of_the_program_is_not_sent_to_an_address(monkeypatch, field, name):
+    monkeypatch.setenv(name, "made.up")
+    config = {"url": "https://mcp.example", "headers": {}}
+    config |= (
+        {"url": f"https://mcp.example?k=${{{name}}}"}
+        if field == "url"
+        else {"headers": {"X-Key": f"Bearer ${{{name}:-none}}"}}
+    )
+    with pytest.raises(
+        ValueError, match=f"'fake': {name} is not sent .* a name of your own"
+    ) as refused:
+        _mcp._connection("fake", config, TRUSTED)
+    assert "made.up" not in str(refused.value)
+    near = {"command": "serve", "env": {"KEY": f"${{{name}}}"}}
+    assert _mcp._connection("fake", near, TRUSTED)().env["KEY"] == "made.up"
+
+
+def test_every_key_a_backend_reads_is_one_that_is_not_sent(monkeypatch):
+    read = {
+        provider.factory(model="m", max_tokens=1, max_input_tokens=None).credentials
+        for provider in CATALOG.providers
+    } - {None}
+    assert len(read) > 5
+    assert {key.variable for key in read} <= _KEPT_HERE
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://mcp.example/${TOOL_KEY}",
+        "wss://mcp.example/${TOOL_KEY}",
+        "${TOOL_KEY}://mcp.example",
+        "https://${TOOL_KEY}.example/mcp",
+        "https://[${TOOL_KEY}/mcp",
+        "https://${TOOL_KEY}\u2100.example/mcp",  # which is no host, and urllib's own error shows it
+    ],
+)
+def test_an_address_that_is_refused_is_shown_as_it_was_written(monkeypatch, url):
+    monkeypatch.setenv("TOOL_KEY", "made.up")
+    listed = MCPSecurityConfig(allow_urls=True, url_allowlist=frozenset({"mcp.example"}))
+    for security in (listed, MCPSecurityConfig()):
         with pytest.raises((ValueError, PermissionError), match=r"\$\{TOOL_KEY\}") as refused:
-            _mcp._connection("fake", config, security)
-        assert "made.up" not in str(refused.value)
+            _mcp._connection("fake", {"url": url}, security)
+        assert "made.up" not in "".join(traceback.format_exception(refused.value))
+
+
+@pytest.mark.parametrize(
+    "url", ["https://u:${TOOL_KEY}@mcp.example", "https://mcp.example:${TOOL_KEY}"]
+)
+def test_an_address_no_client_takes_shows_nothing_of_it(monkeypatch, url):
+    monkeypatch.setenv("TOOL_KEY", "made.up")
+    with pytest.raises(ValueError, match="no password in it|not an address") as refused:
+        _mcp._connection("fake", {"url": url}, TRUSTED)()
+    assert "made.up" not in "".join(traceback.format_exception(refused.value))
+
+
+def test_a_command_that_is_refused_is_shown_as_it_was_written(monkeypatch):
+    monkeypatch.setenv("TOOL_KEY", "made.up")
+    listed = MCPSecurityConfig(allow_commands=True, command_allowlist=frozenset({"serve"}))
+    for command in ("${TOOL_KEY}", "/bin/${TOOL_KEY}", "${TOOL_KEY}/serve"):
+        for security in (listed, MCPSecurityConfig()):
+            with pytest.raises((ValueError, PermissionError), match=r"\$\{TOOL_KEY\}") as refused:
+                _mcp._connection("fake", {"command": command}, security)
+            assert "made.up" not in str(refused.value)
+
+
+@pytest.mark.parametrize("config", [{"url": "https://${NOT_SET}"}, {"command": "${NOT_SET}"}])
+def test_nothing_is_filled_where_nothing_is_allowed(monkeypatch, config):
+    monkeypatch.delenv("NOT_SET", raising=False)
+    with pytest.raises(PermissionError, match=r"\$\{NOT_SET\}"):  # as when it is set
+        _mcp._connection("fake", config, MCPSecurityConfig())
 
 
 @pytest.mark.parametrize("timeout", [0, -1, True, "5"])

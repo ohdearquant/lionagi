@@ -130,7 +130,10 @@ environment without the credentials in it. Give it a key it needs in `env`, or n
 {"mcpServers": {"search": {"command": "uvx", "args": ["search-mcp"], "env": {"SEARCH_API_KEY": "${SEARCH_API_KEY}"}}}}
 ```
 
-So a file that somebody else wrote can name any variable of yours. Say in `command_allowlist` and `url_allowlist` what it may start and reach.
+So a file that somebody else wrote can name a variable of yours. Say in `command_allowlist` and `url_allowlist` what it may start and reach.
+In `url` and `headers` the key of a model provider or of AWS, or a token such as `GITHUB_TOKEN`, is an error. To send one, copy it into a
+variable with a name of your own. A credential belongs in `headers`: what a server answers is shown without them, while an address can
+be in its answer and is in the log of `httpx`.
 
 A tool that runs any command the model writes is refused, and with it every server of the call: one named `bash` or `exec`,
 one whose description says so, or one that takes a `command`, or a `program` with any `args`. To take such a tool, name it with its server:

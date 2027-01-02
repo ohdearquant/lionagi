@@ -23,6 +23,7 @@ from lionagi.protocols.action.mcp_config import (
     _pass_env_names,
     _server_env,
     _validate_command,
+    _validate_transport,
     _validate_url,
     read_mcp_config,
     validate_mcp_tool_admission,
@@ -176,17 +177,18 @@ def _connection(name: str, config: Any, security: MCPSecurityConfig) -> Callable
     """How to connect to the server `config` describes, once `security` allows it."""
     if not isinstance(config, dict):
         raise ValueError("Config must be a dictionary")
+    _validate_transport(config, security)
     written, config = config, _filled(name, config)
     timeout = _seconds(name, config.get("timeout"))
     if "url" in config:
-        _validate_url(config["url"], security, shown=written["url"])
+        _validate_url(config["url"], security, written["url"])
         from lionagi.backends.mcp_http import MCPHTTPClient
 
         headers = config.get("headers")
         return partial(MCPHTTPClient, "server", config["url"], headers=headers, timeout=timeout)
     if "command" not in config:
         raise ValueError("Config must have either 'url' or 'command' key")
-    _validate_command(config["command"], security)
+    _validate_command(config["command"], security, written["command"])
     args, cwd = config.get("args", []), config.get("cwd")
     if not isinstance(args, list):
         raise ValueError("Config 'args' must be a list")

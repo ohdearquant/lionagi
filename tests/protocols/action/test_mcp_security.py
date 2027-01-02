@@ -9,6 +9,7 @@ from lionagi.protocols.action.mcp_config import (
     MCPSecurityConfig,
     _server_env,
     _validate_command,
+    _validate_transport,
     _validate_url,
 )
 
@@ -58,28 +59,50 @@ def test_which_variables_a_server_inherits(monkeypatch, config, left):
 @pytest.mark.parametrize(
     ("check", "value", "config", "refused"),
     [
-        (_validate_command, "node", MCPSecurityConfig(), (PermissionError, "allow_commands=False")),
-        (_validate_command, "/bin/sh", MCPSecurityConfig(), (PermissionError, "'/bin/sh'")),
         (_validate_command, "node", MCPSecurityConfig.trusted(), None),
         (_validate_command, "/usr/bin/node", MCPSecurityConfig.trusted(), None),
         (_validate_command, "node", LISTED, None),
-        (_validate_command, "bash", LISTED, (ValueError, "'bash' not in allowlist")),
+        (_validate_command, "bash", LISTED, (ValueError, "' not in allowlist")),
         (_validate_command, "/usr/bin/node", LISTED, (ValueError, "bare command name 'node'")),
         (_validate_command, "bin\\node", LISTED, (ValueError, "not in allowlist")),
-        (_validate_command, "/bin/bash", LISTED, (ValueError, "'/bin/bash' not in allowlist")),
-        (_validate_url, "https://a.com", MCPSecurityConfig(), (PermissionError, "allow_urls")),
-        (_validate_url, "http://a.com", MCPSecurityConfig(), (PermissionError, "'http://a.com'")),
+        (_validate_command, "/bin/bash", LISTED, (ValueError, "' not in allowlist")),
         (_validate_url, "https://a.com/mcp", MCPSecurityConfig.trusted(), None),
-        (_validate_url, "wss://a.com/mcp", MCPSecurityConfig.trusted(), None),
-        (_validate_url, "http://a.com", MCPSecurityConfig.trusted(), (ValueError, "https or wss")),
+        (_validate_url, "wss://a.com/mcp", MCPSecurityConfig.trusted(), (ValueError, "an https")),
+        (_validate_url, "http://a.com", MCPSecurityConfig.trusted(), (ValueError, "an https")),
+        (_validate_url, "https://", MCPSecurityConfig.trusted(), (ValueError, "an https")),
+        (_validate_url, 5, MCPSecurityConfig.trusted(), (ValueError, "an https")),
         (_validate_url, "https://api.example.com/mcp", LISTED, None),
         (_validate_url, "https://evil.example.org", LISTED, (ValueError, "not in allowlist")),
-        (_validate_url, "https://api.example.com@evil.org", LISTED, (ValueError, "'evil.org'")),
+        (_validate_url, "https://api.example.com@evil.org", LISTED, (ValueError, "no user")),
     ],
 )
 def test_which_commands_and_addresses_are_refused(check, value, config, refused):
     if refused is None:
-        check(value, config)
+        check(value, config, "${IT}")
     else:
-        with pytest.raises(refused[0], match=refused[1]):
-            check(value, config)
+        with pytest.raises(refused[0], match=refused[1]) as error:
+            check(value, config, "${IT}")
+        assert str(value) not in str(error.value)
+
+
+@pytest.mark.parametrize(
+    ("server", "config", "refused"),
+    [
+        ({"command": "/bin/sh"}, MCPSecurityConfig(), "allow_commands=False.*'/bin/sh'"),
+        ({"command": "/bin/sh"}, MCPSecurityConfig(allow_urls=True), "allow_commands=False"),
+        ({"command": "/bin/sh"}, MCPSecurityConfig(allow_commands=True), None),
+        ({"url": "http://a.com"}, MCPSecurityConfig(), "allow_urls=False.*'http://a.com'"),
+        (
+            {"url": "http://a.com", "command": "x"},
+            MCPSecurityConfig(allow_commands=True),
+            "allow_urls",
+        ),
+        ({"url": "http://a.com", "command": "x"}, MCPSecurityConfig(allow_urls=True), None),
+    ],
+)
+def test_which_transports_are_refused(server, config, refused):
+    if refused is None:
+        _validate_transport(server, config)
+    else:
+        with pytest.raises(PermissionError, match=refused):
+            _validate_transport(server, config)

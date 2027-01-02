@@ -88,9 +88,9 @@ class MCPHTTPClient(MCPConnection):
         _endpoint(url)
         try:
             self._url = httpx.URL(url)
-        except httpx.InvalidURL:
+            _endpoint(str(self._url))  # as it will be connected to, should the two readings differ
+        except (httpx.InvalidURL, ValueError):
             raise ValueError(f"server {name!r}: url is not an address") from None
-        _endpoint(str(self._url))  # as it will be connected to, should the two readings differ
         self._headers = dict(headers or {})
         for header, value in self._headers.items():
             if not isinstance(header, str) or not _NAME.fullmatch(header):
