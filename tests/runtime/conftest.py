@@ -1,7 +1,6 @@
 """The runtime's tests run on each of its own stores. A warning fails the test, and the property tests search as
 widely as the run asks."""
 
-import gc
 import sys
 from pathlib import Path
 
@@ -60,16 +59,3 @@ def each_store(request, monkeypatch):
     A module of the runtime's tests takes it for every test with `pytestmark`."""
     monkeypatch.setattr(stores, "STORE_KIND", request.param)
     return request.param
-
-
-@pytest.fixture
-def no_collection():
-    """For a test that takes the interpreter to its recursion limit on purpose. A garbage collection
-    that happened to run there would run some other object's finalizer with no stack left, and the
-    RecursionError it raises, unraisable, would fail the test by chance. Collection comes back as it
-    was, whether the test passed or failed."""
-    was = gc.isenabled()
-    gc.disable()
-    yield
-    if was:
-        gc.enable()

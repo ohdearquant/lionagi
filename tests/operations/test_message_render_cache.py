@@ -155,6 +155,7 @@ def test_an_array_is_not_taken_for_the_bytes_it_has():
 
 @pytest.mark.parametrize("times", [1, 2])
 @pytest.mark.parametrize("by", [list, tuple])
+@pytest.mark.usefixtures("no_collection")
 def test_a_context_that_holds_itself_is_kept_as_it_is(by, times):
     inner: list = []
     cyclic = by([inner]) if by is tuple else inner
