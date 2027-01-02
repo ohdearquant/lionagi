@@ -44,9 +44,9 @@ Then the model is asked once, and the first row that fits its message holds:
 | --- | --- | --- |
 | is that of a plain chat ([ADR-0158](ADR-0158-branch-and-session-over-the-runtime.md) D2) | nothing, for nothing in it is read | ends as `Success` with the text. In a conversation it goes on: this was the reply |
 | holds the notification's own frame (`<system turn=`), two `OUT{}`, or a call or a program that cannot be read, or the backend refused it | nothing | goes on, a retry |
-| has no command and no `OUT{}`, in a conversation | nothing; the values and notes it declares are kept | goes on: it was the reply, and `wait` is asked next |
-| is text with no command, in a run that asks for an `answer` | nothing | ends as `Success` with the text ([ADR-0159](ADR-0159-the-operations-and-a-flow-over-the-runtime.md) D5) |
-| has no command and no `OUT{}`, in any other run | nothing; the values and notes it declares are kept | goes on. When it declares nothing the turn was idle, and the model is told |
+| has no command and no `OUT{}`, in a conversation | nothing; the values it declares are kept | goes on: it was the reply, and `wait` is asked next |
+| is text with no command, in a run that asks for an `answer` | nothing | ends as `Success` with the text. One that may have been meant as a command is asked about once first ([ADR-0159](ADR-0159-the-operations-and-a-flow-over-the-runtime.md) D5) |
+| has no command and no `OUT{}`, in any other run | nothing; the values it declares are kept | goes on. When it declares nothing the turn was idle, and the model is told |
 | has commands and no `OUT{}` | every command | goes on once they have ended. In a conversation with `reply_on_commands` it was the reply when all succeeded |
 | has an `OUT{}` that does not fit its form | every command | goes on, a retry |
 | has an `OUT{}` that a hook or `accept` refuses | every command | goes on, a retry. After `max_refusals` of these in a row it ends as `Refused` |
