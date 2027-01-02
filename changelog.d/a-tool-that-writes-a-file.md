@@ -4,6 +4,8 @@
   replaces one whole. `edit` only changes a file that is there, so a model could not make one. It is in
   `BUILTIN`, and a program that lists its tools by name adds it to the list. `LocalTree.write` makes the
   directories too, and a file it makes has the mode the umask leaves.
+- `edit` takes `replace_all`, as the editor tool of 1.x did. Without it a text that occurs more than once
+  is still refused.
 
 ### Fixed
 

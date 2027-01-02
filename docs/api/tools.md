@@ -83,7 +83,7 @@ with tempfile.TemporaryDirectory() as folder:
     assert set(branch.tools) == {"read", "list_dir"}
 ```
 
-`edit` changes a part of a file that is there. `write` makes a file, with the directories it needs, or replaces one
+`edit` changes a part of a file that is there, or with `replace_all` every place where a text occurs. `write` makes a file, with the directories it needs, or replaces one
 whole. A path outside the directory is refused. `bash` can be named too: it runs commands as your user and is not confined
 to the directory, so enable it only on a machine that confines it.
 

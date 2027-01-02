@@ -1,6 +1,6 @@
 """The coding tools over a tree (lionagi ADR-0157 D13): a file whole or by line
-number, a directory's names, a search, an edit that lands only where its text occurs once, and a
-file written whole.
+number, a directory's names, a search, an edit that lands where its text occurs once or, when
+asked to, everywhere it occurs, and a file written whole.
 
 They work through a `Tree`. `LocalTree` is a directory on this machine, so an edit or a write changes it;
 a tree held somewhere else implements the same four calls. Nothing is registered by importing this
@@ -92,13 +92,14 @@ class Search(BaseModel):
 class Edit(BaseModel):
     """Replace `old` with `new` in a file. `old` must occur exactly once, verbatim, so the edit lands
     where it was read; an `old` that occurs twice (overlapping counts) or not at all, or a `new` equal
-    to it, is refused and the file untouched."""
+    to it, is refused and the file untouched. With `replace_all` every `old` is replaced."""
 
     path: str = Field(description=_PATH)
     old: str = Field(min_length=1, description="the exact text to replace, as read_lines showed it")
     new: str = Field(
         description="what replaces it, its lines ended by \\n or \\r\\n; empty deletes"
     )
+    replace_all: bool = Field(default=False, description="replace every `old`, not one alone")
 
 
 class Write(BaseModel):
@@ -407,7 +408,8 @@ def replace_once(text: str, old: str, new: str) -> str:
         at = text.find(old, at + 1)
     if len(starts) != 1:
         raise ValueError(
-            f"`old` occurs {len(starts)} times; it must occur exactly once (widen it with a line around)"
+            f"`old` occurs {len(starts)} times; it must occur exactly once (widen it with a line around"
+            ", or set replace_all to replace each)"
         )
     return text[: starts[0]] + new + text[starts[0] + len(old) :]
 
@@ -433,6 +435,25 @@ def _edited(before: str, old: str, new: str) -> str:
     above = head[-1][len(_unended(head[-1])) :] if head else ""
     middle = reend("".join(touched), after[start : len(after) - rest], above)
     return "".join([*head, middle, *tail])
+
+
+def _edited_everywhere(before: str, old: str, new: str) -> tuple[str, int]:
+    """`before` with each `old` replaced, from the first on, and how many there were. `old` is matched as
+    `read_lines` shows the file. A new line ends as the text it is part of did, or as the line it is in."""
+
+    def put(found: re.Match[str]) -> str:
+        end = before.find("\n", found.start())
+        if end < 0:  # on the last line, which has no ending: as the line above it
+            end = before.rfind("\n")
+        return new.replace("\n", "\r\n") if end > 0 and before[end - 1] == "\r" else new
+
+    pattern = re.escape(old).replace("\\\n", "\r?\n")
+    if old.endswith("\r"):  # a CR that is text, not half of a line's ending
+        pattern += "(?!\n)"
+    after, count = re.subn(pattern, put, before)
+    if not count:
+        raise ValueError("`old` occurs 0 times")
+    return after, count
 
 
 def _shown(text: str, what: str) -> str:
@@ -494,9 +515,15 @@ def _handlers(code: Tree) -> dict[str, Handler]:
             raise ValueError("`old` and `new` are the same text; the edit would change nothing")
         async with edits:
             before = await code.read(req.path)
-            after = await asyncio.to_thread(_edited, before, req.old, new)
+            where = ""
+            if req.replace_all:
+                after, count = await asyncio.to_thread(_edited_everywhere, before, req.old, new)
+                where = f" in {count} place{'s' * (count > 1)}"
+            else:
+                after = await asyncio.to_thread(_edited, before, req.old, new)
             await code.write(req.path, after)
-        return f"edited {req.path}: {before.count(chr(10))} -> {after.count(chr(10))} lines"
+        lines = f"{before.count(chr(10))} -> {after.count(chr(10))} lines"
+        return f"edited {req.path}{where}: {lines}"
 
     async def write(req: Write, ctx: Context) -> str:
         async with edits:

@@ -526,6 +526,37 @@ def test_a_write_that_fails_leaves_the_file_as_it_was(tmp_path, store, monkeypat
     assert stat.S_IMODE(f.stat().st_mode) == 0o640  # the file keeps its mode
 
 
+@pytest.mark.parametrize(
+    ("before", "old", "new", "after", "places"),
+    [
+        (b"a b a\na\n", "a", "c", b"c b c\nc\n", "3 places"),
+        (b"a\n", "a", "", b"\n", "1 place"),
+        (b"}\n}\n}\n", "}\n}", "x", b"x\n}\n", "1 place"),  # from the first on
+        (b"a.b\r\nacb\r\na.b", "a.b", "x\ny", b"x\r\ny\r\nacb\r\nx\r\ny", "2 places"),
+        (b"a\r\nb\r\na\nb\n", "a\nb\n", "c\n", b"c\r\nc\n", "2 places"),  # each as it was
+        (b"a\r\nb\r\n", "\n", " ", b"a b ", "2 places"),  # no CR is left behind
+        (b"a\\1\n", "a", "\\1", b"\\1\\1\n", "1 place"),  # text, not a pattern
+    ],
+)
+def test_an_edit_with_replace_all_replaces_every_occurrence(
+    tmp_path, before, old, new, after, places
+):
+    (tmp_path / "a.txt").write_bytes(before)
+    edit = c._handlers(LocalTree(tmp_path))["edit"].fn
+    said = asyncio.run(edit(Edit(path="a.txt", old=old, new=new, replace_all=True), None))
+    assert (tmp_path / "a.txt").read_bytes() == after
+    assert said.startswith(f"edited a.txt in {places}: ")
+
+
+@pytest.mark.parametrize(("before", "old"), [(b"a\n", "b"), (b"a\r\n", "a\r")])
+def test_replace_all_of_a_text_that_is_not_there_is_refused(tmp_path, before, old):
+    (tmp_path / "a.txt").write_bytes(before)
+    edit = c._handlers(LocalTree(tmp_path))["edit"].fn
+    with pytest.raises(ValueError, match="occurs 0 times"):
+        asyncio.run(edit(Edit(path="a.txt", old=old, new="x", replace_all=True), None))
+    assert (tmp_path / "a.txt").read_bytes() == before
+
+
 def test_an_edit_that_changes_nothing_is_refused(tmp_path, store):
     (tmp_path / "a.py").write_text("x = 1\n")
     r = results(
