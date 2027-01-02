@@ -26,8 +26,8 @@ Two things are left:
 - **P1: any loaded `Element` can be named.** A program that has a subclass which does something when it is made, opens a file for instance, can
   be brought to make one by data that names it. #6069 asks whether a program should have to list the classes that may be loaded.
 - **P2: `from_dict` does not give the class it is asked for.** `Job.from_dict(data)` returns an `Invoice` when the data names one, and
-  `Message.from_dict(data)` a `Job`. A caller who writes the class down has said what they expect, and gets no check. `Branch`, `Session`,
-  `Log` and `Operation` have a `from_dict` of their own and refuse another class already.
+  `Message.from_dict(data)` a `Job`. A caller who writes the class down has said what they expect, and gets no check. `Branch`, `Session`
+  and `Operation` have a `from_dict` of their own and refuse another class already.
 
 | Concern | Decision |
 | --- | --- |
@@ -46,6 +46,11 @@ not think of either. It would cost every program that saves a class of its own o
 in a script's `__main__` included. The harm that matters most, running code of a module that the program does not use, is prevented by the rule on
 imports.
 
+- **Violated when**: a class of a module that is imported has to be listed before an element of it loads, or a module is imported for a name that is
+  not under an allowed prefix.
+- **Tests**: `test_a_class_loads_itself_and_what_is_under_it` and `test_a_module_is_imported_only_under_an_allowed_prefix` in
+  `tests/conversation/test_element_lion_class_loading.py`.
+
 ### D2: a class gives itself or one of its subclasses
 
 ```python
@@ -61,6 +66,11 @@ Element.from_dict(data)  # any Element, as today
   names something else.
 - A class with a `from_dict` of its own decides for itself, as today.
 
+- **Violated when**: `Job.from_dict` returns an object that is no `Job`, or a class that it refuses was made before the error.
+- **Tests**: `test_a_class_refuses_data_of_another_before_it_is_made`, `test_a_class_refuses_data_of_the_class_above_it`,
+  `test_a_saved_branch_makes_nothing_but_messages_of_its_messages` and `test_a_from_dict_of_its_own_restores_the_class_and_runs_once`, in the same
+  file.
+
 ### D3: data from someone else
 
 A saved element is trusted input, and the guide on stored data says so. `from_dict` leaves a choice to the data: any loaded class for
@@ -74,6 +84,9 @@ Job.model_validate(data)  # a Job, or a ValueError
 
 This makes a `Job` and looks no class up. Data that names any other class, a subclass of `Job` included, is refused. It is so today, and a test
 holds it now.
+
+- **Violated when**: `Job.model_validate` makes an object of another class, or runs code of the class that the data names.
+- **Tests**: `test_model_validate_makes_the_class_it_is_called_on_and_no_other`, in the same file.
 
 ## Consequences
 
@@ -95,3 +108,8 @@ holds it now.
 - **Let `X.from_dict` give an `X` alone.** A list of messages of several classes, which is what a Branch saves, could not be read with one call, and
   a program that wants this has `model_validate`.
 - **Leave P2.** It costs nothing. A caller who wants to be sure then has to look at the name in the metadata before the call, and few will.
+
+## Amendment 1 (2027-01-02): each decision names its tests
+
+D1, D2 and D3 say when they are violated and which tests would fail. The context no longer names `Log`, a class that is not in 2.0. What is decided
+is the same.
