@@ -17,7 +17,7 @@ LNDL is the notation for it. This record is its tag form, which a profile has un
 
 - `program`: the same requests written as a script ([ADR-0155](ADR-0155-the-program.md)).
 - `plain`: the model is told of no command, and nothing in its text is read for one ([ADR-0158](ADR-0158-branch-and-session-over-the-runtime.md) D2). Of what
-  follows only one thing holds under it: a native call is part of the text (C4).
+  follows only what a backend does holds under it: a native call is part of the text, and a provider's markup around a tag is read (C4).
 
 What a message sets going once it is read is ADR-0149, and what a command goes through is [ADR-0152](ADR-0152-command-handling-the-bus-and-hooks.md).
 
@@ -60,7 +60,8 @@ also when they came with CRLF. Without a closing line the value ends at the firs
 is text.
 
 The guidance shows this form first for a value of several lines or with quotes in it, and an `<lvar>` with a pointer to it second. Where all that is wanted is one output
-([ADR-0163](ADR-0163-one-spec-and-operable-and-the-operations-on-the-runtime.md) D5), it shows this form alone.
+([ADR-0163](ADR-0163-one-spec-and-operable-and-the-operations-on-the-runtime.md) D5), it shows this form alone for the arguments of a call, when the run has commands, and an
+`<lvar>` for a long field of the output.
 
 - **Violated when**: a line of a value that was closed is changed beyond its ending, or a closing line in one of these places is not seen.
 - **Tests**: `tests/runtime/test_lndl.py`, `tests/runtime/test_lndl_reading.py`, `tests/runtime/test_lndl_guidance.py`.
@@ -96,8 +97,8 @@ at times. A backend offers them when it is built for it ([ADR-0157](ADR-0157-bac
 
 - A call of an offered tool is written as the `<lact>` of its command.
 - With none offered, a call whose name is a tag as the model meant to write it, `lact a1`, `lvar x` or anything with a `>` in it, is written as that tag. Any other becomes a
-  `<lact>` with an alias made up for it, which begins with `auto_`. One that names no command of the profile ends as an unknown command, and the model is told. In a plain chat
-  the call stands in the answer, after the text.
+  `<lact>` with an alias made up for it, which begins with `auto_`. One that names no command of the profile ends as an unknown command, and the model is told. A name that
+  a call cannot have, as `from` or `web-search`, is written as `unoffered_tool`, with that name and the arguments the model gave. In a plain chat the call stands in the answer, after the text.
 - The backends that ask a provider over HTTP share this (`lionagi/backends/markup.py`), and so it is there that DeepSeek's markup around a tag is read and a closing tag that
   the markup swallowed is supplied. The reader of LNDL knows no provider.
 
@@ -116,7 +117,7 @@ made up without the frame are refused by nothing. The guidance says that results
 ### C5: a message without a construct is legal, and the model is told
 
 It ends nothing by itself (ADR-0149 C1 has the runs in which it is the reply or the answer). Otherwise the next notification says that the turn did nothing, or
-gave no answer where one output is all that is wanted, and the second time in a row it shows a call as an example when the run has commands. `<edit>` for a command `edit` is named
+gave no answer where one output is all that is wanted, and the second time in a row it shows a call as an example. It does not where one output is all that is wanted and the run has no commands. `<edit>` for a command `edit` is named
 as no call. When the reply was cut off at the output limit the notification says that in the place of all this. An `<lvar>` that holds `edit(...)` runs nothing, and is named too.
 
 - **Violated when**: such a message ends a run that has not asked for its text, other than by `max_idle`, or a call inside an `<lvar>` runs.
@@ -141,6 +142,8 @@ This comes from the maintainer's request of 2027-01-01 to remove the constraints
 
 - **A native call beside text is read.** With no tools offered such a turn used to be refused, or to fail in a plain chat, so that no message would be read by halves. Both
   halves are at hand, and C4 reads them.
-- **D1 to D4 have left as sections.** They named functions. C3 has what D1 decided, C4 what D2 and D4 did, and C2 what D3 did. That an alias holds for the whole run is
-  ADR-0149 C2.
+- **A native call to a name that LNDL cannot write is an unknown command** (C4). With no tools offered, one to `from` had the whole turn refused, and one to `web-search` was
+  kept as a value.
+- **D1 to D4 have left as sections.** They named functions. C3 has what D1 decided, C4 what D2 and D4 did, and C2 what D3 did. That a command's alias holds for the whole
+  run is ADR-0149 C2.
 - **The name of an argument** (C3) was an amendment of 2026-12-26 and is now part of the claim.

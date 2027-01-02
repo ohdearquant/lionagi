@@ -179,7 +179,10 @@ def tool_calls_text(calls: list[dict]) -> str:
         if not isinstance(args, dict):
             args = {"value": args}
         alias = _alias(json.dumps(call, sort_keys=True), seen)
-        parts.append(f"<lact {alias}>{name}({_written(args)})</lact>")
+        written = _written(args)
+        if not _made_up(name, {}):
+            name, written = _UNOFFERED, f"name={name!r}, arguments={raw!r}"
+        parts.append(f"<lact {alias}>{name}({written})</lact>")
     return "\n".join(parts)
 
 
