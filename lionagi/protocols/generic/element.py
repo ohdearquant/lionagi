@@ -15,6 +15,7 @@ from lionagi.ln import to_dict
 from lionagi.ln._json_dump import get_json_default, json_dumps
 from lionagi.ln._json_load import json_loads
 from lionagi.ln._utils import now_utc
+from lionagi.ln.fuzzy._to_dict import _METHODS
 from lionagi.ln.types import not_sentinel
 
 from .._concepts import Observable
@@ -275,8 +276,7 @@ def _has_fields(given: Any) -> bool:
         return True
     if isinstance(given, Sequence | set):
         return False
-    methods = ("model_dump", "to_dict", "dict", "to_json", "json")
-    return any(hasattr(given, name) for name in methods) or bool(getattr(given, "__dict__", None))
+    return any(hasattr(given, name) for name in _METHODS) or bool(getattr(given, "__dict__", None))
 
 
 def _mapping(metadata: Any) -> dict[str, Any]:
