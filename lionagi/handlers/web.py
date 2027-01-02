@@ -13,6 +13,7 @@ unless `web` is given a provider or `fetch=True`."""
 from __future__ import annotations
 
 import asyncio
+import codecs
 import contextlib
 import functools
 import json
@@ -79,7 +80,10 @@ class WebFetch(BaseModel):
         default=20000,
         ge=1,
         le=100_000,
-        description="the page's text is cut here, and a line after it says so",
+        description="how much of the page's text to show; a line after it says where to read on",
+    )
+    start: int = Field(
+        default=0, ge=0, description="how much of the page's text to skip, to read on after a cut"
     )
 
 
@@ -558,6 +562,7 @@ class Perplexity:
 # --- fetching a page -------------------------------------------------------------------------------
 
 _SKIP = frozenset({"script", "style", "noscript", "template", "svg"})
+# what a browser puts on lines of its own (https://html.spec.whatwg.org/multipage/rendering.html)
 _BREAK = frozenset(
     {
         "p",
@@ -575,15 +580,48 @@ _BREAK = frozenset(
         "table",
     }
     | {"h1", "h2", "h3", "h4", "h5", "h6", "pre", "blockquote", "hr", "dt", "dd", "title"}
+    | {"address", "aside", "caption", "center", "details", "dialog", "dl", "fieldset", "figcaption"}
+    | {
+        "figure",
+        "form",
+        "hgroup",
+        "legend",
+        "main",
+        "menu",
+        "optgroup",
+        "option",
+        "search",
+        "summary",
+    }
 )
 _REDIRECTS = 20  # the most a page's address may take, as httpx has it
-_TEXT_TYPES = ("application/json", "application/xhtml+xml", "application/xml")
+_TEXT_TYPES = ("application/json", "application/xml")
+# the bytes some encodings start a text with; a browser goes by them before any name
+_MARKS = (
+    (codecs.BOM_UTF8, "utf-8-sig"),
+    (codecs.BOM_UTF16_LE, "utf-16"),
+    (codecs.BOM_UTF16_BE, "utf-16"),
+)
+# the encoding a page names for itself, which it does in its first 1024 bytes
+_DECLARED = re.compile(
+    rb"""<(?:meta[^>]*?charset|\?xml[^>]*?encoding)\s*=\s*["']?\s*([\w.:-]+)""", re.IGNORECASE
+)
+# a name on the web stands for the larger set beside it (https://encoding.spec.whatwg.org/#names-and-labels)
+_LARGER = {
+    "ascii": "cp1252",
+    "iso8859-1": "cp1252",
+    "gb2312": "gb18030",
+    "gbk": "gb18030",
+    "shift_jis": "cp932",
+    "euc_kr": "cp949",
+}
 
 
 class _Text(HTMLParser):
     def __init__(self) -> None:
         super().__init__()
-        self.parts: list[str] = []
+        # the text in runs, each with whether its spaces are to be kept, as those of `<pre>` are
+        self.runs: list[tuple[bool, list[str]]] = [(False, [])]
         self.open: dict[
             str, int
         ] = {}  # skipped elements open, by tag: an end tag closes only its own
@@ -593,8 +631,15 @@ class _Text(HTMLParser):
             self.open[tag] = self.open.get(tag, 0) + 1
             if tag == "noscript":  # raw text to its end tag, as a browser running scripts reads it
                 self.set_cdata_mode(tag)
+        elif tag in ("td", "th"):
+            self.add(" | ")
         elif tag in _BREAK:
-            self.parts.append("\n")
+            self.add("\n")
+            if tag == "pre":
+                self.runs.append((True, []))
+
+    def add(self, text: str) -> None:
+        self.runs[-1][1].append(text)
 
     def handle_startendtag(self, tag: str, attrs: list) -> None:
         # in HTML `<script/>` opens a script like `<script>`; only svg, foreign content, closes itself
@@ -611,19 +656,47 @@ class _Text(HTMLParser):
             if self.open.get(tag):
                 self.open[tag] -= 1
         elif tag in _BREAK:
-            self.parts.append("\n")
+            if tag == "pre":
+                self.runs.append((False, []))
+            self.add("\n")
 
     def handle_data(self, data: str) -> None:
         if not any(self.open.values()):
-            self.parts.append(data)
+            self.add(data)
 
 
 def _html_text(html: str) -> str:
+    """The text of a page, without its blank lines. A cell of a table starts with `|`, and a line of
+    `<pre>` keeps its indentation."""
     parser = _Text()
     parser.feed(html)
     parser.close()
-    lines = (" ".join(line.split()) for line in "".join(parser.parts).splitlines())
-    return "\n".join(line for line in lines if line)
+    lines: list[str] = []
+    for kept, parts in parser.runs:
+        for line in "".join(parts).splitlines():
+            if kept:
+                if line.strip():
+                    lines.append(line.rstrip())
+            elif line.strip("| \t"):  # a row of empty cells says nothing
+                lines.append(" ".join(line.split()))
+    return "\n".join(lines)
+
+
+def _decoded(body: bytes, sent: str | None) -> str:
+    """`body` in the encoding its first bytes mark, else the one its header names, else the one it names
+    itself, else UTF-8."""
+    for mark, codec in _MARKS:
+        if body.startswith(mark):
+            return body.decode(codec, errors="replace")
+    declared = None if sent else _DECLARED.search(body, 0, 1024)
+    name = sent or (declared[1].decode("ascii") if declared else "utf-8")
+    try:
+        codec = codecs.lookup(name).name
+        if declared and codec.startswith("utf-16"):  # its own letters would not have been read
+            codec = "utf-8"
+        return body.decode(_LARGER.get(codec, codec), errors="replace")
+    except (LookupError, UnicodeError):  # a name Python does not know
+        return body.decode("utf-8", errors="replace")
 
 
 def _page_address(url: str | httpx.URL) -> httpx.URL:
@@ -712,34 +785,40 @@ async def _page(url: str) -> tuple[str, bool]:
             if not response.is_success:
                 raise WebError(f"web_fetch: {_status(response)}")
             kind = response.headers.get("content-type", "").split(";")[0].strip().lower()
-            if not (kind.startswith("text/") or kind in _TEXT_TYPES):
+            if not (
+                kind.startswith("text/") or kind in _TEXT_TYPES or kind.endswith(("+json", "+xml"))
+            ):
                 raise WebError(
                     f"web_fetch reads text pages; {at} is {kind or 'of no declared type'}"
                 )
             if response.headers.get("content-encoding", "identity").lower() != "identity":
                 raise WebError(f"web_fetch: {at} answered in an encoding not asked for")
             body, more = await _body(response)
-        try:
-            text = body.decode(response.charset_encoding or "utf-8", errors="replace")
-        except LookupError:  # a charset name Python does not know
-            text = body.decode("utf-8", errors="replace")
+        text = _decoded(body, response.charset_encoding)
         if kind in ("text/html", "application/xhtml+xml"):
             text = await asyncio.to_thread(_html_text, text)  # a long page takes a while
         return text, more
     raise WebError(f"web_fetch: {url} redirects too many times")
 
 
-async def _fetch(url: str, max_chars: int, timeout: float = TIMEOUT) -> str:
-    """One page as text. A public host serves what it likes: run the tool where reaching the open internet,
-    and only that, is acceptable."""
+async def _fetch(url: str, max_chars: int, start: int = 0, *, timeout: float = TIMEOUT) -> str:
+    """`max_chars` of one page's text from `start` on, and a line saying what is left out.
+    A public host serves what it likes: run the tool where reaching the open internet, and only that, is
+    acceptable."""
     try:
         async with asyncio.timeout(timeout):
-            text, cut = await _page(url)
+            text, more = await _page(url)
     except _FAILED as e:
         raise _failure("web_fetch", e, timeout) from None
-    if len(text) > max_chars:
-        text, cut = text[:max_chars], True
-    return text + (f"\n[cut at {len(text)} characters]" if cut else "")
+    total, end = len(text), start + max_chars
+    notes = []
+    if start and start >= total:
+        notes.append(f"[the text has {total} characters, so none are left at start={start}]")
+    elif end < total:
+        notes.append(f"[characters {start} to {end} of {total}; read on with start={end}]")
+    if more and end >= total:
+        notes.append(f"[the page goes on; no more than its first {MAX_BYTES:,} bytes are read]")
+    return "\n".join([text[start:end], *notes] if start < total else notes or [text])
 
 
 def web(
@@ -767,7 +846,7 @@ def web(
     if fetch:
 
         async def web_fetch(req: WebFetch, ctx: Context) -> str:
-            return await _fetch(req.url, req.max_chars)
+            return await _fetch(req.url, req.max_chars, req.start)
 
         made.append(Handler(WebFetch, web_fetch, effect="read"))
     return register(actor, made)

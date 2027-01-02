@@ -1040,7 +1040,7 @@ def test_html_becomes_text_without_scripts_styles_or_markup():
 def test_fetch_caps_the_text_at_max_chars(wire, public_dns):
     wire.answers = [Resp("x" * 500, "text/plain")]
     out = fetch("https://pages.example/long", 100)
-    assert out == "x" * 100 + "\n[cut at 100 characters]"
+    assert out == "x" * 100 + "\n[characters 0 to 100 of 500; read on with start=100]"
     (req,) = wire.requests
     assert req.method == "GET" and req.url.path == "/long"
 
@@ -1049,8 +1049,118 @@ def test_fetch_caps_what_it_reads_whatever_max_chars_asks(wire, public_dns, monk
     monkeypatch.setattr(w, "MAX_BYTES", 50)
     page = Counted(b"y" * 500)
     wire.answers = [httpx.Response(200, stream=page, headers={"Content-Type": "text/plain"})]
-    assert fetch("https://pages.example/huge", 10_000) == "y" * 50 + "\n[cut at 50 characters]"
+    said = "[the page goes on; no more than its first 50 bytes are read]"
+    assert fetch("https://pages.example/huge", 10_000) == "y" * 50 + "\n" + said
     assert page.read == 60  # to the first part past the cap, never the whole body
+
+
+@pytest.mark.parametrize(
+    ("start", "out"),
+    [
+        (0, "abcd\n[characters 0 to 4 of 10; read on with start=4]"),
+        (4, "efgh\n[characters 4 to 8 of 10; read on with start=8]"),
+        (8, "ij"),
+        (6, "ghij"),
+        (10, "[the text has 10 characters, so none are left at start=10]"),
+    ],
+)
+def test_fetch_reads_on_from_start(wire, public_dns, start, out):
+    wire.answers = [Resp("abcdefghij", "text/plain")]
+    assert fetch("https://pages.example/long", 4, start) == out
+
+
+def test_an_empty_page_is_an_empty_text(wire, public_dns):
+    wire.answers = [Resp("", "text/plain")]
+    assert fetch("https://pages.example/empty", 4) == ""
+
+
+def test_the_end_of_what_is_read_of_a_longer_page_says_so_past_its_last_character(
+    wire, public_dns, monkeypatch
+):
+    monkeypatch.setattr(w, "MAX_BYTES", 6)
+    wire.answers = [Resp("abcdefghij", "text/plain") for _ in range(3)]
+    goes_on = "[the page goes on; no more than its first 6 bytes are read]"
+    assert fetch("https://e.example/", 4) == (
+        "abcd\n[characters 0 to 4 of 6; read on with start=4]"
+    )
+    assert fetch("https://e.example/", 4, 4) == "ef\n" + goes_on
+    assert fetch("https://e.example/", 4, 6) == (
+        "[the text has 6 characters, so none are left at start=6]\n" + goes_on
+    )
+
+
+def test_the_lines_of_pre_keep_their_indentation():
+    page = (
+        "<p>Use   it:</p><pre><code>def f(x):\n    if x:\n\n        <b>return</b>  1\r\n</code></pre>"
+        "<p>   then   <pre>  a | b\n  |\n</pre>end"
+    )
+    assert w._html_text(page) == (
+        "Use it:\ndef f(x):\n    if x:\n        return  1\nthen\n  a | b\n  |\nend"
+    )
+
+
+def test_the_cells_of_a_table_and_the_blocks_of_a_page_do_not_run_together():
+    page = (
+        "<table><caption>Options</caption><tr><th>Name<th>Default<th>Type</tr>"
+        "<tr><td>retry</td><td></td><td>an int</td></tr><tr><td></td><td> </td></tr></table>"
+        "<figure><img><figcaption>Fig 1</figcaption></figure>"
+        "<details><summary>More</summary>text</details><select><option>x<option>y</select>"
+    )
+    assert w._html_text(page).split("\n") == [
+        "Options",
+        "| Name | Default | Type",
+        "| retry | | an int",
+        "Fig 1",
+        "More",
+        "text",
+        "x",
+        "y",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("head", "ctype", "codec"),
+    [
+        ('<meta charset="gbk">', "text/html", "gbk"),
+        ("<meta charset=gb2312>", "text/html", "gb18030"),
+        (
+            '<META http-equiv="Content-Type" content="text/html; charset=Big5">',
+            "text/html",
+            "big5",
+        ),
+        ('<meta charset="big5">', "text/html; charset=gbk", "gbk"),  # the header comes first
+        ('<?xml version="1.0" encoding="gbk"?>', "application/xhtml+xml", "gbk"),
+        ('<meta charset="utf-16">', "text/html", "utf-8"),  # not so, or this could not be read
+        ('<meta charset="no-such-codec">', "text/html", "utf-8"),
+        (" " * 1024 + '<meta charset="gbk">', "text/html", "utf-8"),
+        ("", "text/html", "utf-8"),
+        ("", "text/html", "utf-16"),  # which starts with its mark
+        ("", "text/html; charset=gbk", "utf-8-sig"),  # the mark comes before the header
+    ],
+)
+def test_a_page_is_read_in_the_encoding_it_names(wire, public_dns, head, ctype, codec):
+    said = "中文"
+    wire.answers = [Resp(f"{head}<p>{said}</p>".encode(codec), ctype)]
+    assert fetch("https://pages.example/zh", 100) == said
+
+
+@pytest.mark.parametrize(
+    ("name", "body", "text"),
+    [
+        ("gb2312", "镕".encode("gbk"), "镕"),  # not of gb2312 itself
+        ("iso-8859-1", b"\x93so\x94", "“so”"),
+        ("shift_jis", "①".encode("cp932"), "①"),
+    ],
+)
+def test_a_name_stands_for_the_set_browsers_read_it_as(wire, public_dns, name, body, text):
+    wire.answers = [Resp(body, f"text/plain; charset={name}")]
+    assert fetch("https://pages.example/a", 100) == text
+
+
+@pytest.mark.parametrize("ctype", ["application/atom+xml", "application/ld+json; charset=utf-8"])
+def test_fetch_reads_every_type_that_is_json_or_xml_by_its_suffix(wire, public_dns, ctype):
+    wire.answers = [Resp("<feed>a</feed>", ctype)]
+    assert fetch("https://pages.example/feed", 100) == "<feed>a</feed>"
 
 
 def test_fetch_asks_for_a_page_unpacked_and_reads_none_that_is_packed(wire, public_dns):
