@@ -80,7 +80,9 @@ The clone of a Branch has new messages, and their ids point to each other, as th
 `text`, then an `image_url` for each image. What cannot be rendered raises its error.
 
 - **An instruction** is shown as YAML, with the parts that say something in this order: guidance, instruction, context, tools, the schema of the answer and an example of it.
-  `plain_content` stands in place of all of these.
+  `plain_content` stands in place of all of these. **What is empty inside a part is shown**: that a list of errors is empty, or that a field is `None`, is a thing the program said,
+  and often the answer to what is asked. A part says nothing, and is left out, when it is empty itself, and the context also when each of its entries is.
+- **A call** is its function and its arguments. **A result** is those, with the output, also an empty one, and the error of a call that failed.
 - **A system message** is its text, with `System Time: ...` before it when it has a time. `True` is the present, in UTC and to the minute.
 - **An image** is a web address, a `data:` address, or base64 text, which is sent as the PNG, GIF, WebP or else JPEG it is. A `data:` address is of one of these four types. A web
   address is `http` or `https` and its host is public. lionagi does not fetch it. Who does may stand in a network where a private address leads somewhere, so such an address is
@@ -90,9 +92,10 @@ In the request of a Branch the system message is the head. After it each message
 class when its role is `user` or `assistant`. An `ActionRequest` is no turn, since its result shows the call. **Any other message is kept and shown to no model**, as a `Message`
 without a role.
 
-- **Violated when**: a content has a second way to be shown, a message that cannot be rendered is left out without an error, or a message of the user or the assistant is in the
+- **Violated when**: a value the program gave is missing from what is shown, without a word, a content has a second way to be shown, a message that cannot be rendered is left out without an error, or a message of the user or the assistant is in the
   Branch's view and not in the request.
-- **Tests**: `tests/protocols/messages/test_image_urls.py`, `tests/protocols/messages/test_response_format_fence.py`, `tests/conversation/test_compile.py`.
+- **Tests**: `tests/protocols/messages/test_instruction.py`, `tests/protocols/messages/test_action_messages.py`, `tests/protocols/messages/test_image_urls.py`,
+  `tests/protocols/messages/test_response_format_fence.py`, `tests/conversation/test_compile.py`.
 
 ## Alternatives considered
 
@@ -101,6 +104,8 @@ without a role.
   providers: a result is under `tool` with one and in a message of the user with another. A program that has the list knows which it is.
 - **Find the call of a result by its place.** It saves two ids, and fails where calls run at once or a part of the conversation is shown.
 - **Drop a name that the content does not have, as before.** Programs that give more than a message takes would run. Nobody would see that a part of a request was lost.
+- **Leave out what is empty at every depth, as before.** It saves a few words of a request: 24 of 442 tokens for a class with five optional fields. A model that is asked whether
+  there are errors and is shown none of the list cannot tell "none" from "not looked".
 - **Show a message without a role as the user's.** A program may keep notes in a Branch, and the model would be sent them.
 
 ## Amendment 2 (2027-01-01): what holds for 2.0
@@ -120,3 +125,13 @@ replaces the record of 2026-07-09 and its first amendment.
 - **Left with what they were about**: the callbacks on an added message (D4), which were for the observers of 1.x, and `Sendable` (D6). What a Session tells of a run is in
   [ADR-0161](ADR-0161-hooks-and-events-of-a-session.md).
 - **Left without another place**: the consequences, the table of deltas, and the diagram.
+
+## Amendment 3 (2027-01-02): what is empty is shown
+
+D4 changes: an instruction left out each `None`, blank text and empty list or mapping it held, at every depth and without a word, and so did the text of a call and of a result.
+1.x did the same, and no record gave a reason.
+
+- **Origin**: a failure that was measured. `context={"errors": [], "owner": None, "checked": 120}` reached the model as `checked: 120`, a list of rows lost the empty ones and
+  with them its count, and a `Literal["a", "", None]` was shown with the one choice `a`.
+- **What it costs**: the schema of a class says its defaults of `None` too, where an instruction shows one, which is without the runtime's own check of the answer.
+- **`drop_empties` of `minimal_yaml` has left**, since nothing asks for it.

@@ -21,25 +21,10 @@ def test_a_text_is_read_as_json():
     assert minimal_yaml(json.dumps(data)) == minimal_yaml(data) == written
 
 
-@pytest.mark.parametrize(
-    ("value", "kept"),
-    [
-        ({"a": 1, "b": None, "c": "", "d": " \n", "e": [], "f": {}, "g": (), "h": set()}, {"a": 1}),
-        ({"a": 0, "b": False, "c": 0.0}, {"a": 0, "b": False, "c": 0.0}),
-        (["a", "", None, [[], [None]], ["b"]], ["a", ["b"]]),
-        ({"a": {"b": {"c": None}, "d": [{}]}, "e": ((), (1, None))}, {"e": [[1]]}),
-        ({"a": {(None,), (1, None)}}, {"a": {(1,)}}),
-        ({"a": None}, {}),
-        ([None], []),
-    ],
-)
-def test_what_is_empty_is_left_out_at_every_depth(value, kept):
-    assert minimal_yaml(value) == minimal_yaml(kept, drop_empties=False)
-
-
-def test_what_is_empty_is_written_when_asked():
-    written = minimal_yaml({"a": None, "b": "", "c": [], "d": {}}, drop_empties=False)
-    assert written == "a: null\nb: ''\nc: []\nd: {}\n"
+def test_what_is_empty_is_written_at_every_depth():
+    value = {"a": None, "b": "", "c": [], "d": {"e": {}}, "f": [None, [""]]}
+    text = "a: null\nb: ''\nc: []\nd:\n  e: {}\nf:\n- null\n- - ''\n"
+    assert minimal_yaml(value) == text
 
 
 @pytest.mark.parametrize(
@@ -144,7 +129,7 @@ def test_text_round_trips_exactly():
     assert len(texts) > 4000
 
     for text in texts:
-        result = minimal_yaml({"t": text}, drop_empties=False)
+        result = minimal_yaml({"t": text})
         assert yaml.safe_load(result) == {"t": text}, (text, result)
         if not text.endswith("\n"):
             # Callers strip the document; only trailing line feeds may be lost to that.
@@ -255,7 +240,7 @@ class TestSameTextAsPyYAML:
         ]
         for text in texts:
             for value in ([text], {"k": text}, {text: "v"}, [[text], {"k": [text]}]):
-                assert minimal_yaml(value, drop_empties=False) == _reference(value), repr(value)
+                assert minimal_yaml(value) == _reference(value), repr(value)
 
     @pytest.mark.parametrize("seed", range(4))
     def test_values_of_any_depth(self, seed):
@@ -263,7 +248,7 @@ class TestSameTextAsPyYAML:
         for _ in range(5000):
             value = _value(r, 4)
             if not isinstance(value, str):  # a text is read as JSON
-                assert minimal_yaml(value, drop_empties=False) == _reference(value), repr(value)
+                assert minimal_yaml(value) == _reference(value), repr(value)
 
 
 class _Color(enum.Enum):

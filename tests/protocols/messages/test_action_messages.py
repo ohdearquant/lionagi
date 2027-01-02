@@ -152,9 +152,15 @@ def test_the_text_of_a_request():
         (0, "\nOutput: 0"),
         (False, "\nOutput: false"),
         ({"x": [1]}, "\nOutput:\n  x:\n  - 1"),
-        *((empty, "") for empty in (None, "", [], {})),
+        (None, "\nOutput: null"),
+        ("", "\nOutput: ''"),
+        ([], "\nOutput: []"),
+        ({}, "\nOutput: {}"),
     ],
 )
 def test_the_text_of_a_response(output, shown):
     content = ActionResponseContent(function="f", arguments={"a": 1}, output=output)
     assert content.rendered == "Function: f\nArguments:\n  a: 1" + shown
+    content.arguments, content.error = {}, "timeout"
+    shown = "" if output is None else shown
+    assert content.rendered == f"Function: f{shown}\nError: timeout"

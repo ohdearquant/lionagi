@@ -155,6 +155,7 @@ ResponseSchema:
       anyOf:
       - type: integer
       - type: 'null'
+      default: null
       title: Size
   required:
   - city
