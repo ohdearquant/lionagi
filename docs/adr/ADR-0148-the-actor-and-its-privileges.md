@@ -27,7 +27,7 @@ others, or none of them can be held to anything. This record is about that unit.
 
 The name of a Spec is its `__spec_name__`, or else the name of the class in snake_case. The guidance is made from the class: its name, the first line of its docstring, and each
 field with type, default, description and limits. A model that a field holds is told the same way, once, however deep it lies, since by its name alone its fields would be a
-guess. A type that is no model is told as its JSON schema, and by its name if it has none.
+guess. A dataclass, a TypedDict, a named tuple and an alias of a type are told as their JSON schema, and by their name if they have none. Any other type is told by its name.
 
 The arguments of a command are validated by the same class. What it finds wrong is the text the model reads next.
 
@@ -66,8 +66,9 @@ a hook sees no command that the profile could not run. The result's reason is `p
 
 ### C5: the model is told of the profile's commands and of no others
 
-The system message is the prose of the role, how to write commands in the profile's language, the profile's commands, and the outputs when the request names any. The prose is the
-program's own and can say anything. The rest is made from the profile's Specs. A command the model was not told of is refused all the same when it is asked for.
+The system message is the prose of the role with that of the conversation, how to write commands in the profile's language, the profile's commands, and the outputs when the
+request names any. The prose is the program's own and can say anything. The rest is made from the profile's Specs and the request. Under `plain` the message is the prose alone. A
+command the model was not told of is refused all the same when it is asked for.
 
 This holds for commands that the runtime runs. A backend with tools of its own could act beside it, and [ADR-0157](ADR-0157-backends-and-integrations-on-the-runtime.md) has
 what is done about that.
