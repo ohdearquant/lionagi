@@ -7,7 +7,7 @@ import json
 import sys
 
 import pytest
-from pydantic import BaseModel, create_model
+from pydantic import AliasChoices, AliasPath, BaseModel, Field, RootModel, create_model
 
 from lionagi.operations._forms import _same_words
 from lionagi.operations.types import ExtractionError
@@ -78,6 +78,57 @@ async def test_a_key_that_is_like_no_field_is_left_out_and_one_the_class_takes_i
     form = create_model("Open", __config__={"extra": "allow"}, note=(str, ""))
     got = await ask(a_branch({"notes": "fragile"}), "operate", form)
     assert got.notes == "fragile"
+
+
+def in_out(**fields):
+    """An answer in the command language, in each way a field of it can be named."""
+    literal = ", ".join(f"{key}: {json.dumps(value)}" for key, value in fields.items())
+    values = {key: one if isinstance(one, str) else json.dumps(one) for key, one in fields.items()}
+    said = [f"<lvar answer.{key} v{n}>{one}</lvar>" for n, (key, one) in enumerate(values.items())]
+    names = ", ".join(f"v{n}" for n in range(len(fields)))
+    return [
+        f"OUT{{answer: {{{literal}}}}}",
+        "\n".join([*said, f"OUT{{answer: [{names}]}}"]),
+        f"<lvar a>{json.dumps(fields)}</lvar>\nOUT{{answer: [a]}}",
+    ]
+
+
+async def operated(form, *texts):
+    branch = TestBranch.from_responses([{"type": "text", "content": text} for text in texts])
+    got = await branch.operate(instruction="go", response_format=form)
+    return got, TestBranch.calls(branch)
+
+
+@pytest.mark.parametrize("way", range(3), ids=["literal", "by_field", "whole"])
+async def test_the_keys_of_an_output_are_read_as_those_of_json(way):
+    right = in_out(name="x", can_ship=True)[way]
+    for key in ("can_shp", "cannot_ship"):
+        got, calls = await operated(Ship, in_out(name="x", **{key: True})[way], right)
+        assert got == Ship(name="x", can_ship=True) and len(calls) == 2
+        assert f"{key!r} is the name of no field" in str(calls[1].payload)
+    for key in ("canShip", "CAN_SHIP", "canship"):
+        got, calls = await operated(Ship, in_out(name="x", **{key: True})[way])
+        assert got == Ship(name="x", can_ship=True) and len(calls) == 1
+    got, calls = await operated(Ship, in_out(name="x", color="red")[way])
+    assert got == Ship(name="x") and len(calls) == 1
+
+
+async def test_a_key_the_class_reads_or_keeps_is_not_taken_for_another():
+    class Read(BaseModel):
+        price: int = Field(0, validation_alias=AliasChoices("cost", "costs"))
+        deep: int = Field(0, validation_alias=AliasPath("deeper", "one"))
+        minPrice: int = 0
+        min_price: int = 0
+
+    got, _ = await operated(Read, "OUT{read: {costs: 3, deeper: {one: 4}, min_price: 5}}")
+    assert (got.price, got.deep, got.minPrice, got.min_price) == (3, 4, 0, 5)
+    got, _ = await operated(Read, "OUT{read: {Cost: 3, MIN_PRICE: 5}}")
+    assert (got.price, got.minPrice, got.min_price) == (3, 0, 0)  # which of the two is not known
+    form = create_model("Open", __config__={"extra": "allow"}, note=(str, ""))
+    got, calls = await operated(form, 'OUT{open: {notes: "fragile"}}')
+    assert got.notes == "fragile" and len(calls) == 1
+    got, _ = await operated(RootModel[dict[str, int]], "OUT{root_model_dict_str_int: {Root: 1}}")
+    assert got.root == {"Root": 1}
 
 
 async def test_the_fields_of_a_request_are_matched_by_their_words():

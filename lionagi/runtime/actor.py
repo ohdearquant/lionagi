@@ -69,7 +69,7 @@ from .record import (
     parts_of,
     parts_text,
 )
-from .spec import Operable, Spec, field_keys, render_guidance, spec_name
+from .spec import Operable, Spec, field_keys, read_keys, render_guidance, spec_name
 
 __all__ = (
     "Role",
@@ -2072,7 +2072,7 @@ class Actor:
                 required = [n for n, f in spec.model_fields.items() if f.is_required()]
                 try:
                     if isinstance(value, dict):  # a pointed-at lvar is text; the field decides
-                        keys = field_keys(spec)
+                        value, keys = _by_key(spec, value), field_keys(spec)
                         out[key] = spec.model_validate(
                             {k: _coerce(spec, _field_named(keys, k), v) for k, v in value.items()}
                         )
@@ -2090,19 +2090,13 @@ class Actor:
                 continue
             fields: dict[str, Any] = {}
             whole: list[Any] = []
-            keys: dict[str, list[str | int]] | None = (
-                None  # taken when a field's alias first needs it
-            )
             for alias in value:
                 if alias not in run.values and run.record.get(alias) is None:
                     raise lndl.LNDLError(f"OUT{{{key}: ...}}: {alias!r} was never declared")
                 fld = run.fields.get(alias)
                 resolved = run.resolve(alias)
-                if fld is not None and spec is None:
+                if fld is not None:
                     fields[fld] = resolved
-                elif fld is not None:
-                    keys = keys if keys is not None else field_keys(spec)
-                    fields[fld] = _coerce(spec, _field_named(keys, fld), resolved)
                 else:
                     whole.append(resolved)
             if spec is None:
@@ -2110,7 +2104,10 @@ class Actor:
                 continue
             try:
                 if fields:
-                    out[key] = spec.model_validate(fields)
+                    fields, keys = _by_key(spec, fields), field_keys(spec)
+                    out[key] = spec.model_validate(
+                        {k: _coerce(spec, _field_named(keys, k), v) for k, v in fields.items()}
+                    )
                 elif len(whole) == 1:
                     out[key] = _validate_whole(spec, whole[0])
                 elif len(whole) == len(spec.model_fields):
@@ -2912,7 +2909,18 @@ def _validate_whole(spec: Spec, value: Any) -> BaseModel:
                 f"OUT{{{name}: [the aliases]}}, or one alias holding a JSON object"
             )
         value = _keyed(spec, {fields[0]: _coerce(spec, fields[0], value)})
+    else:
+        value = _by_key(spec, value)
     return spec.model_validate(value)
+
+
+def _by_key(spec: Spec, fields: dict[Any, Any]) -> dict[Any, Any]:
+    """`fields`, as the model wrote their keys, under the keys the Spec reads (`read_keys`)."""
+    try:
+        keys = read_keys(spec, fields)
+    except ValueError as e:
+        raise lndl.LNDLError(f"{spec_name(spec)}: {e}") from None
+    return {keys[key]: value for key, value in fields.items()}
 
 
 def _field_named(keys: dict[str, list[str | int]], key: str) -> str:

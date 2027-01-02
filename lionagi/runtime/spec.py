@@ -19,11 +19,16 @@ from collections.abc import Callable, Iterable, Iterator
 from pydantic import AliasChoices, BaseModel, PydanticUserError, RootModel, TypeAdapter
 from pydantic.fields import FieldInfo
 
+from lionagi.ln.fuzzy import string_similarity
+
 __all__ = (
     "Spec",
     "spec_name",
     "field_key",
     "field_keys",
+    "words",
+    "misspelled",
+    "read_keys",
     "render_guidance",
     "Operable",
 )
@@ -34,6 +39,8 @@ _CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
 # a key the actor's two readers both take bare: an OUT{} tag quotes a bare `[A-Za-z_]\w*` key (lndl's
 # `_BARE_KEY`), and a program reads a Python name, NFKC-normalized, never a keyword or a `__` name
 _BARE = re.compile(r"[A-Za-z_]\w*")
+_BETWEEN = re.compile(r"[\s_-]+")  # what separates the words of a key
+_ALIKE = 0.85  # from here on a key may be a field's name misspelled, or say the opposite of it
 
 
 def spec_name(spec: Spec) -> str:
@@ -80,6 +87,60 @@ def field_keys(spec: Spec) -> dict[str, list[str | int]]:
             chosen = {name: paths[name][0] for name in group}
         keys.update(chosen)
     return {name: keys[name] for name in paths}
+
+
+def words(key: str) -> str:
+    """`key` without case and separators. A key a model wrote is a field's when the two are the same in this."""
+    # A letter at a time: `lower` of a whole word has two forms of `Σ`, and `casefold` reads `ß` as `ss`
+    return "".join(map(_small, _BETWEEN.sub("", key))) or key
+
+
+def _small(letter: str) -> str:
+    # by way of its capital, which `ı` shares with `i`
+    return folded if len(folded := letter.upper().casefold()) == 1 else letter.lower()
+
+
+def misspelled(written: Iterable[object], fields: Iterable[str]) -> str | None:
+    """What is wrong with a written key that is no field's and very like one that was left out. The value would be
+    lost without a word where that field has a default."""
+    names = {words(name): name for name in fields}
+    said = {words(key): key for key in written if isinstance(key, str)}
+    if left_out := [word for word in names if word not in said]:
+        for word in (word for word in said if word not in names):
+            if alike := string_similarity(
+                word, left_out, threshold=_ALIKE, return_most_similar=True
+            ):
+                key, name = said[word], names[alike]
+                return (
+                    f"{key!r} is the name of no field, and there is no {name!r}. Write {name!r} if that is what it"
+                    f" is, and leave {key!r} out if it is not"
+                )
+    return None
+
+
+def read_keys(spec: Spec, written: Iterable[object]) -> dict[object, object]:
+    """For each key a model wrote, the one `spec` reads: another writing of a field's key is that key, and any other
+    stays as it is. A `ValueError` says which one is `misspelled`."""
+    keys = list(written)
+    if issubclass(spec, RootModel):  # the keys are the value
+        return {key: key for key in keys}
+    firsts = {name: {path[0] for path in _paths(spec, name)} for name in spec.model_fields}
+    read = {key for own in firsts.values() for key in own}
+    one = {name: key[0] for name, key in field_keys(spec).items() if len(key) == 1}
+    alike: dict[str, list[object]] = {}
+    for key in one.values():
+        alike.setdefault(words(str(key)), []).append(key)
+    found = {}
+    for key in keys:
+        same = alike.get(words(key), []) if isinstance(key, str) and key not in read else []
+        found[key] = same[0] if len(same) == 1 and same[0] not in keys else key
+    if spec.model_config.get("extra") != "allow":
+        said = set(found.values())
+        left_out = [str(key) for name, key in one.items() if not firsts[name] & said]
+        strays = [key for key in found.values() if key not in read]
+        if why := misspelled(strays, left_out):
+            raise ValueError(why)
+    return found
 
 
 def _index(paths: dict[str, list[list[str | int]]]) -> Callable[[list[str | int]], set[str]]:

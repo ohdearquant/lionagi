@@ -98,13 +98,16 @@ async def operate(
     name = "Operative" if kind is None else kind.__name__
     added = declared(field_models)
     more = bool(actions or reason or added)  # asked for beside the form the program named
+    made = None
+    if kind is None and response_format:  # a dict: its keys are the form, and the answer is a dict
+        kind, made = form_of(response_format)
     if clear_messages:
         branch.msgs.clear()
 
     shown_form = None
     if skip_validation:  # the form is in the instruction, and nobody reads the answer
         shown_form = response_format
-        if kind is not None or more:
+        if more or (kind is not None and made is None):
             asked = request_class(name, kind, reason=reason, actions=actions, added=added)
             shown_form = response_class(name, asked, actions=actions)
     request = request_of(
@@ -127,10 +130,7 @@ async def operate(
     if skip_validation or not (response_format or more):
         return await turn(branch, request)
 
-    if kind is None and not more:  # a dict: its keys are the form
-        form, made = form_of(response_format)
-    else:
-        form, made = form_class(name, kind, reason=reason, added=added), None
+    form = form_class(name, kind, reason=reason, added=added)
     calls = None
     if actions:
         action_strategy = action_strategy or "concurrent"
@@ -147,7 +147,7 @@ async def operate(
         branch,
         request,
         form,
-        wanted=form if made is None else response_format,
+        wanted=response_format if made is not None and form is kind else form,
         params=matching() if response_format else None,
         parser=parser,
         calls=calls,
@@ -155,8 +155,6 @@ async def operate(
     if answer.why:
         wanted = response_format if made is not None else kind or form
         return no_answer(answer.text, answer.why, answer.unfit, wanted, handle_validation)
-    if made is not None:
-        return made(answer.value)
     if form is None and not answer.calls:
         return answer.text  # there is no form to fit, so what the model said is the answer
 
@@ -171,14 +169,16 @@ async def operate(
 
     if calls is None:
         plain = form is kind or reason or added
-        return value if plain else filled(kind, value)
+        value = value if plain else filled(kind, value)
+        return value if made is None else made(value)
     asked = [request for request, _ in answer.calls]
     acted = {"action_required": bool(asked), "action_requests": asked, "action_responses": results}
     if form is not None:  # what the model said in a field of the form's own stays
         for field in ("action_required", "action_requests"):
             if field in form.model_fields:
                 del acted[field]
-    return filled(acted_class(name, form), value, **acted)
+    value = filled(acted_class(name, form), value, **acted)
+    return value if made is None else made(value)
 
 
 def _said(value: Any) -> Any:

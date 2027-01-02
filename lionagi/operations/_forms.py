@@ -4,7 +4,7 @@
 """The form of an answer: the class a model is asked for, and a text read into it."""
 
 import re
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Mapping
 from typing import Annotated, Any, TypeVar
 
 from pydantic import (
@@ -13,6 +13,7 @@ from pydantic import (
     BeforeValidator,
     Field,
     PlainValidator,
+    RootModel,
     ValidationError,
     WrapValidator,
     create_model,
@@ -27,9 +28,9 @@ from lionagi.ln import (
     is_pydantic_model_class,
     to_list,
 )
-from lionagi.ln.fuzzy import FuzzyMatchKeysParams, string_similarity
+from lionagi.ln.fuzzy import FuzzyMatchKeysParams
 from lionagi.ln.types import Undefined
-from lionagi.runtime.spec import spec_name
+from lionagi.runtime.spec import misspelled, spec_name, words
 
 from .fields import ActionRequestModel, ActionResponseModel, Reason
 from .types import ExtractionError, ParseError, SchemaRejectedError
@@ -204,7 +205,7 @@ def filled(cls: type[_M], made: BaseModel | None, **more: Any) -> _M:
     given = of | more
     left = {name: info for name, info in cls.model_fields.items() if name not in given}
     given |= {name: info.get_default(call_default_factory=True) for name, info in left.items()}
-    one = cls.model_construct()
+    one = cls.model_construct(*((None,) if issubclass(cls, RootModel) else ()))
     fields = {name: given[name] for name in cls.model_fields}
     extra = None if made is None else made.__pydantic_extra__
     if extra:  # a key the class of `made` had no field for may be a field here
@@ -232,19 +233,26 @@ def form_of(response_format: Any) -> tuple[type[BaseModel], Callable[[BaseModel]
 
 
 def _keyed_class(keys: Any) -> tuple[type[BaseModel], Callable[[BaseModel], dict[str, Any]]]:
-    """A class with these keys, each of any value, and what makes a dict of an answer in it. With a dict, what it
-    has under a key says what belongs there."""
+    """A class with these keys, each of any value, and what makes a dict of an answer in it or in a class made of it.
+    With a dict, what it has under a key says what belongs there."""
     says = keys if isinstance(keys, Mapping) else dict.fromkeys(keys)
-    names = {f"field_{n}": str(key) for n, key in enumerate(says)}
-    fields = {
-        name: (
-            Any,
-            Field(None, alias=key, description=None if says[key] is None else str(says[key])),
-        )
-        for name, key in names.items()
-    }
+    fields, names = {}, {}
+    for n, key in enumerate(says):
+        says_what = None if says[key] is None else str(says[key])
+        if _may_name_a_field(key := str(key)):
+            fields[key] = (Any, Field(None, description=says_what))
+        else:
+            fields[f"field_{n}"] = (Any, Field(None, alias=key, description=says_what))
+            names[f"field_{n}"] = key
     made = create_model("Answer", **fields)
-    return made, lambda value: {key: getattr(value, name) for name, key in names.items()}
+    return made, lambda value: {
+        names.get(name, name): getattr(value, name) for name in type(value).model_fields
+    }
+
+
+def _may_name_a_field(key: str) -> bool:
+    taken = hasattr(BaseModel, key) or key.startswith(("_", "model_", "field_"))
+    return key.isidentifier() and not taken
 
 
 def _class(
@@ -284,9 +292,6 @@ def _taken(owner: type[BaseModel], name: str) -> Any:
 
 # --- an answer read into a form
 
-_BETWEEN = re.compile(r"[\s_-]+")  # what separates the words of a key
-_ALIKE = 0.85  # from here on a key may be a field's name misspelled, or say the opposite of it
-
 
 def matching(
     *, similarity_algo: Any = None, similarity_threshold: float | None = None, **settings: Any
@@ -304,36 +309,8 @@ def matching(
     )
 
 
-def _words(key: str) -> str:
-    # A letter at a time: `lower` of a whole word has two forms of `Σ`, and `casefold` reads `ß` as `ss`
-    return "".join(map(_small, _BETWEEN.sub("", key))) or key
-
-
-def _small(letter: str) -> str:
-    # by way of its capital, which `ı` shares with `i`
-    return folded if len(folded := letter.upper().casefold()) == 1 else letter.lower()
-
-
 def _same_words(one: str, other: str) -> float:
-    return float(_words(one) == _words(other))
-
-
-def _check_alike(reply: Any, keys: Iterable[str]) -> None:
-    """Raises for a key that is no field's and very like one that the reply leaves out. The value would be lost
-    without a word where that field has a default."""
-    if not isinstance(reply, dict):
-        return
-    fields = {_words(name): name for name in keys}
-    said = {_words(key): key for key in reply if isinstance(key, str)}
-    if not (left_out := [word for word in fields if word not in said]):
-        return
-    for word in (word for word in said if word not in fields):
-        if alike := string_similarity(word, left_out, threshold=_ALIKE, return_most_similar=True):
-            key, name = said[word], fields[alike]
-            raise SchemaRejectedError(
-                f"{key!r} is the name of no field, and there is no {name!r}. Write {name!r} if that is what it"
-                f" is, and leave {key!r} out if it is not"
-            )
+    return float(words(one) == words(other))
 
 
 def _json_in(text: str) -> Any:
@@ -373,9 +350,11 @@ def _read_fields(
     if (
         params.similarity_algo is _same_words
         and params.fuzzy_match
+        and isinstance(reply, dict)
         and not _takes_any(response_format)
+        and (why := misspelled(reply, _keys(response_format)))
     ):
-        _check_alike(reply, _keys(response_format))
+        raise SchemaRejectedError(why)
     return _by_field(reply, response_format, params.to_dict())
 
 
