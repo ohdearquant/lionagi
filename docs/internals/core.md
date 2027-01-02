@@ -79,12 +79,10 @@ DNS-rebinding bypass.
 
 ## `protocols/`
 
-**`context_providers.py`** — `ContextProviderRegistry`: providers register
-in render order; when combined output exceeds `budget`, lowest-priority
-providers are dropped first. A raising provider is warned + skipped, never
-blocks the turn. `gather_writeback` (post-turn hook): providers with an
-optional `writeback(branch, action_responses)` method get a chance to persist
-from the turn's action responses, under the same raise-warns-skips containment.
+**`context_providers.py`** — `ContextProviderRegistry.gather` asks the providers of
+a Branch at the same time, each in a task of its own, and puts what they gave back in
+the order of registration. An error of one is logged and named in the report
+(ADR-0008).
 
 **`messages/message.py`** — `_rendered_once`: a part of a message is rendered
 again only when what is shown of it changed (see *What a message keeps of its

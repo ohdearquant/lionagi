@@ -164,8 +164,6 @@ async def operate(
         # a form of the program's own may have a field for calls
         if (own := getattr(value, "action_requests", None)) is not None:
             results += await _acted(branch, own, value, action_strategy, calls)
-    if results and branch._context_providers:
-        await branch._context_providers.gather_writeback(branch, results)
 
     if calls is None:
         plain = form is kind or reason or added

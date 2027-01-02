@@ -318,7 +318,7 @@ class Branch(Element):
 
     @property
     def providers(self) -> ContextProviderRegistry:
-        """What is asked for context before each chat. It is shown before the instruction, and is not kept."""
+        """What is asked for a text when an operation is about to ask its model, which reads it before the instruction."""
         if self._context_providers is None:
             from lionagi.protocols.context_providers import ContextProviderRegistry
 

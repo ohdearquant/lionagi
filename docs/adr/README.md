@@ -92,8 +92,8 @@ its area block.
 
 - [ADR-0006](ADR-0006-conversational-message-envelope-and-ordered-history.md) — Conversational
   message envelope and ordered history
-- [ADR-0008](ADR-0008-pre-turn-context-provider-execution-and-attribution.md) — Pre-turn context-
-  provider execution and attribution
+- [ADR-0008](ADR-0008-pre-turn-context-provider-execution-and-attribution.md) — What a program
+  looks up for a model before it is asked
 - 0009-0010 — unused (intentional gaps)
 - [ADR-0153](ADR-0153-the-notification.md) — The notification (sequential number; migrated from
   lion1, ADR-0147 Amendment 1 A7)
