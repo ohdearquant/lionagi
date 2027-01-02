@@ -7,6 +7,7 @@ import asyncio
 
 import pytest
 
+from lionagi.ln import json_dumps
 from lionagi.ln.types import Unset
 from lionagi.protocols.generic.event import EventStatus, Execution
 
@@ -95,4 +96,22 @@ def test_a_group_with_a_cancellation_is_written_with_its_members():
             {"error": "CancelledError", "message": "late"},
             {"error": "ValueError", "message": "a"},
         ],
+    }
+
+
+def test_of_a_group_in_a_hundred_others_the_members_are_counted():
+    """JSON writers and Python refuse what is nested too deep, and the error would not be written at all."""
+    group = ValueError("deep")
+    for _ in range(2_000):
+        group = ExceptionGroup("g", [group])
+    record = Execution(error=group).to_dict()
+    json_dumps(record)
+    written, levels = record["error"], 0
+    while "exceptions" in written:
+        (written,), levels = written["exceptions"], levels + 1
+    assert levels == 100
+    assert written == {
+        "error": "ExceptionGroup",
+        "message": "g (1 sub-exception)",
+        "nested_count": 1,
     }

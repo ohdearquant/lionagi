@@ -1,6 +1,6 @@
 ### Changed
 
-- **`Execution.add_error` is gone.** `execution.error = error` does what it did: nothing ever gave an execution a second error, so the group of up to a hundred had no use. An `ExceptionGroup` is written with every group inside it, where the hundredth level was the last, and a `BaseExceptionGroup` is now written with its members too.
+- **`Execution.add_error` is gone.** `execution.error = error` does what it did: nothing ever gave an execution a second error, so the group of up to a hundred had no use. A `BaseExceptionGroup` is now written with its members, as an `ExceptionGroup` is.
 
 ### Fixed
 

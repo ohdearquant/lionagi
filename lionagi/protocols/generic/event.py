@@ -32,11 +32,20 @@ class EventStatus(str, ln.types.Enum):
     ABORTED = "aborted"
 
 
-def _written(error: BaseException) -> dict[str, Any]:
-    """The name and the message of an error, and those of every error in a group."""
+# How many groups inside each other are written with their members. `ln.json_dumps` refuses what is nested some hundreds
+# of levels deep, and past Python's recursion limit no record would be written at all.
+_MAX_GROUPS = 100
+
+
+def _written(error: BaseException, groups: int = _MAX_GROUPS) -> dict[str, Any]:
+    """The name and the message of an error, and those of the errors in a group. Of a group in too many others the
+    number of its members is written."""
     written: dict[str, Any] = {"error": type(error).__name__, "message": str(error)}
     if isinstance(error, BaseExceptionGroup):
-        written["exceptions"] = [_written(one) for one in error.exceptions]
+        if groups:
+            written["exceptions"] = [_written(one, groups - 1) for one in error.exceptions]
+        else:
+            written["nested_count"] = len(error.exceptions)
     return written
 
 
