@@ -1,5 +1,5 @@
 """A provider's own markup around LNDL is the backend's to rewrite: the parser knows no provider
-(ADR-0151/D2), so `lionagi.backends.markup` turns a model's native tool-call syntax, in the text or
+(ADR-0151/C4), so `lionagi.backends.markup` turns a model's native tool-call syntax, in the text or
 parsed out into `tool_calls`, into the tags the parser reads."""
 
 import json

@@ -193,7 +193,7 @@ def test_every_default_command_is_presented_when_the_profile_has_them_all():
 
 
 def test_the_heredoc_is_named_before_the_pointer_form():
-    # ADR-0151/D3: the heredoc is the first form for a multi-line or quoted value
+    # ADR-0151/C2: the heredoc is the first form for a multi-line or quoted value
     for text in (guidance(), guidance(commands=())):
         heredoc = text.index("is written as a heredoc argument")
         pointer = text.index("or goes in its own <lvar s1>...</lvar> and is passed as a pointer")

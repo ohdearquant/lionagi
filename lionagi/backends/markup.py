@@ -1,4 +1,4 @@
-"""A provider's own markup around LNDL, rewritten to the tags the parser reads (ADR-0151/D2: the
+"""A provider's own markup around LNDL, rewritten to the tags the parser reads (ADR-0151/C4: the
 parser knows no provider; the backend adapts a provider's output). Two shapes come from models
 trained on function calling: their native tool-call markup wrapped around a tag in the text, and a
 turn the provider parsed out of the content into `tool_calls`."""
