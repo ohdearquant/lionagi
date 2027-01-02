@@ -12,9 +12,8 @@
 - **Relations**: decides step 4 of [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) D6, under its
   D4; takes the place of [ADR-0145](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0145-lionagi-2-0-0-compatibility.md)
   D4 and D5 for `chat`; amends [ADR-0149](ADR-0149-the-run.md) D1, [ADR-0151](ADR-0151-the-language.md) C1
-  and C5, [ADR-0153](ADR-0153-the-notification.md) and the store protocol of ADR-0147 D2; narrows
-  [ADR-0157](ADR-0157-backends-and-integrations-on-the-runtime.md) D9's row for `iModel` and answers
-  its D3 on where native tool calling is chosen; depends on
+  and C5, [ADR-0153](ADR-0153-the-notification.md) and the store protocol of ADR-0147 D2; says where
+  the native tool calls of [ADR-0157](ADR-0157-backends-and-integrations-on-the-runtime.md) D3 are chosen; depends on
   [ADR-0148](ADR-0148-the-actor-and-its-privileges.md) and
   [ADR-0154](ADR-0154-the-record-the-view-and-the-notes.md)
 
@@ -184,7 +183,7 @@ told of no command. This amends ADR-0151 C1 and C5, and ADR-0153, for such a pro
 - The turn writes no notification, on the record or to the model, and asks no section for text. The
   bounds on turns, time and cost are checked where they are now. The context bound is not applied:
   there is no notification to tell the model of it, and a request over the model's input ceiling is
-  refused by its backend (ADR-0157 D9, the row for ADR-0130).
+  refused by its backend (ADR-0157 D2).
 - The model's text is never parsed. LNDL in it, or the runtime's own frame, is text.
 - The first reply ends the run as `Success` with the text as its output, unless the request has `wait`,
   which keeps the conversation open as it does now. A reply the provider cut at its output limit is
@@ -207,8 +206,7 @@ collection. Each chat compiles the messages it is asked to show into the first e
 `RESULT`, and gives the instruction as the run's input. An entry's `meta` names the messages it was compiled from by id, so a reader can go from
 a run's record to the Branch's messages.
 
-The message types stay the public types of `lionagi.protocols.messages`. No backend sees them
-(ADR-0157 D9). `chat` adds no message to the Branch. `chat_and_record` adds the instruction and then
+The message types stay the public types of `lionagi.protocols.messages`. No backend sees them. `chat` adds no message to the Branch. `chat_and_record` adds the instruction and then
 the answer, once, after the run succeeded, through the path that tells the Branch's observers.
 
 ### D4: one admission, one run, and an ending that says what happened
@@ -275,8 +273,7 @@ a model call opens.
 ### D6: `iModel` stays as the way to name a model
 
 The documentation's examples name a model with `iModel(...)`, and no 1.x release warns that the name
-leaves. ADR-0157 D9 says the `iModel` facade is not carried. This record narrows that: the class that
-calls a provider, queues, limits and hooks is not carried, and the name is.
+leaves. The class of 1.x that calls a provider, queues, limits and hooks is not carried, and the name is.
 
 In 2.0 an `iModel` is a description: provider, model, credentials and request options, resolved through
 the catalog of ADR-0157 when it is made, so a wrong name fails there. It makes a backend for each run,
@@ -293,8 +290,7 @@ out, it is the provider and model of the settings, as today.
   of that name. Any other is sent as a field of the request, as 1.x does. Each HTTP backend gains
   `extra` for this and refuses a name it writes itself, such as `messages`. A command-line backend has
   no request body, so it refuses an option it does not know.
-- `concurrency_limit` is the most calls the model has in flight at once in the process. This is the cap
-  ADR-0157 D9's row on rate limiting names, which step 3 has not built.
+- `concurrency_limit` is the most calls the model has in flight at once in the process.
 - `native_tools=True` chooses the provider's native tool calling, which is the choice ADR-0157 D3 left
   to this record. The model makes its backend with the specs of the profile it is about to serve. It
   is off unless asked for (ADR-0147 D8), and a plain chat has no specs, so it changes nothing there.
@@ -341,7 +337,7 @@ The names were read from the 1.x classes. A test reads them again and fails if o
 How the ones with a counterpart in the runtime are carried:
 
 - **Tools.** A function or a pydantic model given to `tools=` or `register_tools` becomes a handler of
-  the Branch's actor (ADR-0157 Amendment 3). `chat` offers none of them, as today.
+  the Branch's actor (ADR-0157 D13). `chat` offers none of them, as today.
 - **Logs.** **Replaced by [ADR-0162](ADR-0162-the-data-classes-and-what-leaves-with-the-old-machinery.md) Amendment 4:** the logs leave, and
   the store's record of a call takes their place. Until then, `logs` held one `Log` per model call. Its content was the call's envelope, which is what the
   backend reported of the reply: the model, the usage, the cost and how the call ended, with the ids of
@@ -359,7 +355,7 @@ How the ones with a counterpart in the runtime are carried:
 
 ### D9: what a 1.x program loses
 
-**Amended by Amendment 3:** no removal waits for a warning in 1.x. ADR-0157 D9 decided most of these rows. 1.6.0 warns of each.
+**Amended by Amendment 3:** no removal waits for a warning in 1.x. 1.6.0 warns of each.
 **Amendment 1** adds ten rows and **Amendment 2** one.
 
 | Removed in 2.0.0 | Use instead |
@@ -369,7 +365,7 @@ How the ones with a counterpart in the runtime are carried:
 | `iModel(endpoint=<Endpoint>)` and `provider_catalog=` | nothing for a provider the core names; a backend given as `chat_model` for any other |
 | `iModel` for search and page reading: SearXNG, Brave, Tavily, Jina, Exa, Firecrawl, Perplexity search | the web tools of `lionagi.handlers` |
 | `iModel` for embeddings, audio, images and batches | none in 2.0.0; 1.x keeps them |
-| `iModel` for the Gemini command-line agent and pi | none in 2.0.0, until ADR-0157 Amendment 2's measurements pass |
+| `iModel` for the Gemini command-line agent and pi | none in 2.0.0 (ADR-0157 D6) |
 | `Branch.acts` and `ActionManager`; a `Tool` as a descriptor | `Branch.tools` and `register_tools`, with the function or model itself |
 | `Branch.connect` | `register_tools` with a function that makes the request |
 | `base_url` for Anthropic, Gemini or OpenAI's Responses endpoint | none in 2.0.0: their backends call the provider's own address. A server that speaks the OpenAI chat protocol is named with `openai_compatible=True` |
@@ -430,7 +426,7 @@ How the ones with a counterpart in the runtime are carried:
   references to write and to follow, and the second covers both uses.
 - **Keep only the last few runs in memory.** It bounds what is held, but a SQLite store would still
   write the square of the conversation, and a caller would lose runs without being told.
-- **Drop the name `iModel`, as ADR-0157 D9 reads.** It leaves one name fewer. Most 1.x programs would
+- **Drop the name `iModel`.** It leaves one name fewer. Most 1.x programs would
   have to change the line that names their model, for a class whose description 2.0 needs under some
   name anyway.
 - **Keep the system text in the first user message, as 1.x does.** It was decided first, so that a program moving from 1.x has the

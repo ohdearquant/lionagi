@@ -1,4 +1,4 @@
-"""The files Claude Code keeps of the sessions a backend opened (ADR-0157 Amendment 11): which are removed,
+"""The files Claude Code keeps of the sessions a backend opened (ADR-0157 D10): which are removed,
 when, and which never are. The program is a stand-in that keeps a session as Claude Code does, one file by the
 session's id in a folder for its directory, and resumes none whose file is gone."""
 

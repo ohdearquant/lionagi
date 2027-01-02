@@ -1,4 +1,4 @@
-"""`bash` as a runtime handler (lionagi ADR-0157 D9 and Amendment 3): one line under
+"""`bash` as a runtime handler (lionagi ADR-0157 D13): one line under
 `bash -o pipefail` from a directory, ended with its process group.
 
 The shell is not confined to that directory. The path rules of `LocalTree` bind the file tools and

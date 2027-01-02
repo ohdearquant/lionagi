@@ -1,4 +1,4 @@
-"""An MCP server at an address, for a server that is already running (lionagi ADR-0157 Amendment 8).
+"""An MCP server at an address, for a server that is already running (lionagi ADR-0157 D12).
 
 The client speaks MCP's Streamable HTTP transport: each message is one POST, and a request's answer is
 one JSON message or an event stream that ends with it. What it asks of a server, and how a server's

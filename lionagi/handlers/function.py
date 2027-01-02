@@ -1,4 +1,4 @@
-"""A Python function as a runtime handler (lionagi ADR-0157 D9 and Amendment 3).
+"""A Python function as a runtime handler (lionagi ADR-0157 D13).
 
 The function's parameters become its spec: the fields the model is told about and every call is
 validated against. A call runs the function with the validated fields passed by name, and what it

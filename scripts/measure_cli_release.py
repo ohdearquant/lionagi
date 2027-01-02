@@ -1,4 +1,4 @@
-"""Measure a release of a command-line backend's program as ADR-0157 Amendment 4 asks.
+"""Measure a release of a command-line backend's program as ADR-0157 D11 asks.
 
     uv run --with zstandard python scripts/measure_cli_release.py claude --out /path/outside/home/run1
     uv run --with zstandard python scripts/measure_cli_release.py codex --out /path/run2

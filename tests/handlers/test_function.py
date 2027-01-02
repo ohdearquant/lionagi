@@ -1,4 +1,4 @@
-"""A function as a runtime handler (lionagi ADR-0157 D9 and Amendment 3): its signature is the
+"""A function as a runtime handler (lionagi ADR-0157 D13): its signature is the
 spec the model reads and every call is held to, a call runs it with the validated fields by name, and
 what cannot be called by name is refused when the handler is built."""
 
