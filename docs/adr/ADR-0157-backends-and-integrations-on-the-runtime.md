@@ -152,6 +152,7 @@ arguments and environment. The program sends its login with the request, as it d
 
 Any program on this machine can post to that server while the check runs. So the prompt of the check holds a random word, which the program is given on its standard input. Only
 a request that holds the word shows that the program asked and that it offers the turn's tool. A request without it counts only against the release.
+This is no guard against a program of the same user that means harm: that one could write the result of the check, or the program itself, without asking anything.
 
 The check sees what the program puts in its request. It does not see a tool the provider adds on its side, nor one that a release offers only at its provider's own address,
 and it finds a release that came to offer more, not a program built to deceive.

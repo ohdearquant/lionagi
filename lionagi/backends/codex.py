@@ -498,7 +498,7 @@ class Codex:
         other form than plain JSON is not read, so the CLI is told not to compress it.
 
         Any program on this machine can post to the stand-in, so the prompt holds a word made for this
-        check, which the CLI is given on its stdin and no other program sees. Only a request with the word
+        check, which the CLI is given on its stdin and in no argument. Only a request with the word
         shows that the turn's tool was offered; one without it can still get the release refused."""
         word = secrets.token_hex(16)
         scratch = Path(tempfile.mkdtemp(prefix="lionagi-codex-"))
