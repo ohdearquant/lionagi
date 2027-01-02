@@ -29,19 +29,28 @@ _DSML_NOISE = re.compile(r"</?｜DSML｜[^>]*>")
 _MARKED = re.compile(r"</?(?:｜|\Z)")
 
 
-# a whole native call, whatever its name, but for a tag in the place of the name. One that is not closed ends with the
-# block of calls or with the text
+# where a parameter and a native call begin, whatever their names
+_PARAM_OPEN = r"<｜DSML｜\s*parameter\b"
+_INVOKE_OPEN = r"<｜DSML｜\s*invoke\b"
+# the rest of a parameter. No other begins in its value: where one does, the first was not closed
+_VALUE = rf"(?:(?!{_PARAM_OPEN}).)*?"
+_PARAM_CLOSE = r"</｜DSML｜\s*parameter\s*>"
+_DSML_PARAM = re.compile(
+    rf"""{_PARAM_OPEN}\s+name\s*=\s*["']([^"']+)["'](?:\s+string\s*=\s*["'](true|false)["'])?\s*>"""
+    rf"({_VALUE}){_PARAM_CLOSE}",
+    re.DOTALL,
+)
+# the whole call
 _DSML_INVOKE = re.compile(
-    r"""<｜DSML｜\s*invoke\b(?!\s+name\s*=\s*["']?l(?:act|var)\s)([^>]*)>"""
-    r"""(.*?)(?:(</｜DSML｜\s*invoke\s*>)|(?=</｜DSML｜\s*\w*calls\b)|\Z)""",
+    # a tag in the place of the name (`name="lact a1>`) is no call: `_DSML_TAG` reads it
+    rf"""{_INVOKE_OPEN}(?!\s+name\s*=\s*["']?l(?:act|var)\s)([^>]*)>"""
+    # its parameters, each passed over whole since a value may hold any text, and what stands between them
+    rf"((?:{_PARAM_OPEN}[^>]*>{_VALUE}{_PARAM_CLOSE}|(?!{_INVOKE_OPEN}).)*?)"
+    # its closing tag, or for a call without one the next call, the end of the block of calls or of the text
+    rf"(?:(</｜DSML｜\s*invoke\s*>)|(?={_INVOKE_OPEN})|(?=</｜DSML｜\s*\w*calls\b)|\Z)",
     re.DOTALL,
 )
 _DSML_NAME = re.compile(r"""\s+name\s*=\s*(["']?)([^"']+?)\1\s*""")
-_DSML_PARAM = re.compile(
-    r"""<｜DSML｜\s*parameter\s+name\s*=\s*["']([^"']+)["'](?:\s+string\s*=\s*["'](true|false)["'])?\s*>"""
-    r"""(.*?)</｜DSML｜\s*parameter\s*>""",
-    re.DOTALL,
-)
 
 
 def _alias(key: str, seen: dict[str, int]) -> str:
@@ -137,7 +146,6 @@ def normalize(text: str) -> str:
 def _normalize_gap(text: str, seen: dict[str, int]) -> str:
     if "｜DSML｜" not in text:
         return text
-    text = _DSML_TAG.sub(r"<\1 \2>", text)
     # a whole call converts to a finished <lact> whose argument may hold tag-shaped text: it is set
     # aside while the unclosed-tag repair runs, which would otherwise read that text as a new tag
     whole: list[str] = []
@@ -146,7 +154,7 @@ def _normalize_gap(text: str, seen: dict[str, int]) -> str:
         whole.append(_dsml_call(m, seen))
         return f"\0{len(whole) - 1}\0"
 
-    text = _DSML_INVOKE.sub(aside, text)
+    text = _DSML_TAG.sub(r"<\1 \2>", _DSML_INVOKE.sub(aside, text))
     text = _DSML_NOISE.sub("", _UNCLOSED.sub(_close_tag, text))
     return re.sub(r"\0(\d+)\0", lambda m: whole[int(m.group(1))], text)
 
