@@ -1,4 +1,4 @@
-"""`Branch.run(parts=True)`: an answer given as it is written, and its message after it (ADR-0159 Amendment 19)."""
+"""`Branch.run(parts=True)`: an answer given as it is written, and its message after it (ADR-0159 D12)."""
 
 import asyncio
 

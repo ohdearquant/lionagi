@@ -1,4 +1,4 @@
-"""The tools lionagi ships are put on a Branch as they are on an actor (ADR-0159 Amendment 6)."""
+"""The tools lionagi ships are put on a Branch as they are on an actor (ADR-0159 D4)."""
 
 import pytest
 

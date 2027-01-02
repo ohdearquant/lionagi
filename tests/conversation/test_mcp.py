@@ -1,4 +1,4 @@
-"""The tools of MCP servers on a Branch (ADR-0159 Amendment 4), against servers run as child processes."""
+"""The tools of MCP servers on a Branch (ADR-0159 D4), against servers run as child processes."""
 
 import asyncio
 import json
