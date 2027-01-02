@@ -38,7 +38,7 @@ filled by an import: importing a module of lionagi registers nothing. Two Branch
 
 ### D2: a declaration has no hash that lasts
 
-`ln.hash_dict()` is for sets and dicts inside one process. A run store keeps the entries of a run, and a saved Branch or Session keeps what it had. Neither is
+`ln.hash_obj()` is for sets and dicts inside one process. A run store keeps the entries of a run, and a saved Branch or Session keeps what it had. Neither is
 signed or compared by a hash, so there is no format of bytes that would have to be kept the same from release to release.
 
 ### D3: a check and a listener are different things
