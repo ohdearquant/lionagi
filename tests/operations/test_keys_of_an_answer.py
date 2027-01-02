@@ -9,6 +9,7 @@ import sys
 import pytest
 from pydantic import AliasChoices, AliasPath, BaseModel, Field, RootModel, create_model
 
+from lionagi import Branch
 from lionagi.operations._forms import _same_words
 from lionagi.operations.types import ExtractionError
 from lionagi.testing import TestBranch
@@ -339,3 +340,32 @@ async def test_a_dict_may_have_a_key_called_type(kind):
     said = {"type": "cat", "properties": ["soft"]}
     form = {"type": kind, "properties": "what it is like"}
     assert await a_branch(said).operate(instruction="go", response_format=form) == said
+
+
+@pytest.mark.parametrize("text", ["no JSON in here", "5", "[1]", "", '{"other": 1}'])
+async def test_an_answer_without_the_fields_asked_for_gives_none_of_them(text):
+    branch = Branch(chat_model=lambda messages: text)
+    fields = {"name": None}
+    found = await branch.communicate(
+        "go", request_fields=fields, fuzzy_match_kwargs={"handle_unmatched": "remove"}
+    )
+    assert found == {}
+
+
+class Size(BaseModel):
+    a: int = 1
+
+
+@pytest.mark.parametrize("form", [Quote, Size, ["a"]], ids=["required", "default", "keys"])
+@pytest.mark.parametrize("text", ["[1]", '["a"]', "[[1]]"])
+async def test_a_list_without_an_object_is_no_answer(form, text):
+    """A class whose fields all have defaults took it for an object without keys."""
+    seen = []
+
+    def model(messages):
+        seen.append(messages[-1].content)
+        return text
+
+    with pytest.raises(ExtractionError, match="where an object with the fields is wanted"):
+        await Branch(chat_model=model).communicate("Go.", response_format=form)
+    assert "where an object with the fields is wanted" in seen[-1]

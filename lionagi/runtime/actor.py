@@ -136,7 +136,7 @@ class Message:
         None  # the run whose record this renders: a backend keeping sessions keys on it
     )
     # a stand-in for entries the view no longer shows whole: a placeholder or a summary. A session that
-    # still holds the entry under this name holds more than the view, which it may keep (lion1 ADR-0009/C4)
+    # still holds the entry under this name holds more than the view, which it may keep
     folded: bool = False
     # the whole input when it holds images, its texts and its images in their places (ADR-0158 D7);
     # `content` is its texts alone. Empty for every other message
@@ -189,8 +189,8 @@ def reported_cost(cost: object) -> float:
 @dataclass(frozen=True)
 class SessionPlan:
     """What a backend keeping a session will do with the view it is about to get: its `plan(view,
-    forced=..., run=...)` answers before the notification is written, so the notification says it
-    (lion1 ADR-0009/C4). `restart`: the session starts over from the view, or from a point it passed
+    forced=..., run=...)` answers before the notification is written, so the notification says it.
+    `restart`: the session starts over from the view, or from a point it passed
     before the view changed. `frees`: estimated tokens the session holds that the view does not show,
     which a restart drops. `tokens`: the prompt count the call is expected to stand in, from the
     backend's own last count, or None when it has none."""
@@ -202,7 +202,7 @@ class SessionPlan:
 
 Backend = Callable[[list[Message]], "Awaitable[str] | str"]
 """A chat completion backend: the view in, the model's text out, a `Reply` when it knows the prompt's
-size (lion1 ADR-0009/C1, lion1 ADR-0009/C2). One that sends a message's images says so with an attribute
+size (ADR-0157 D2). One that sends a message's images says so with an attribute
 `images = True`; any other is never handed a view that holds one (ADR-0158 D7). One that gives its answer
 as it is written says so with `parts = True`: a run that wants the parts calls it as `backend(view,
 on_part=...)`, and it calls that with each `AnswerPart` and still returns the whole (ADR-0159 D12)."""
@@ -1231,7 +1231,7 @@ class Actor:
                     m.meta["unread"] = True  # a resumed log reads the refusal, not the turn again
                     # a turn refused whole held something: it was not idle, unless the reply was
                     # stopped at the output limit, which ran nothing and is counted like an idle turn
-                    # so a row of them ends at max_idle (ADR-0137 D2)
+                    # so a row of them ends at max_idle (ADR-0150)
                     run.idle_turns = run.idle_turns + 1 if limited else 0
                     run.repairs.update(
                         getattr(e, "repairs", ())
@@ -1314,26 +1314,10 @@ class Actor:
                     run.replied = True  # the reply; the other side speaks next
                 elif not spoke or (limited and not ran):
                     # a reply stopped at the output limit is no finished answer: one that set nothing
-                    # going is idle whatever it held, and the limit note names why (ADR-0137 D2)
+                    # going is idle whatever it held, and the limit note names why (ADR-0150)
                     run.idle_turns += 1
                     stray = lndl.stray_tags(text, subset.names())
-                    run.idle_note = (
-                        None
-                        if limited
-                        else (
-                            _unread(request, stray)
-                            + (
-                                f"; <{stray[0]}> is not a command call, write <lact a1>{stray[0]}(...)</lact>"
-                                if stray
-                                else ""
-                            )
-                        )
-                    )
-                    if run.idle_turns >= 2 and not limited and (request.read is None or subset):
-                        run.idle_note += (
-                            "; there is no tool-call API in this conversation, the tags are literal text "
-                            'in your reply, for example <lact a1>list_dir(path=".")</lact>'
-                        )
+                    run.idle_note = None if limited else _unread(run, stray, subset)
                 else:
                     run.idle_turns = 0
                 if failed is not None:
@@ -2161,8 +2145,8 @@ class Actor:
         lines.append("")  # the context figure, written once the fold below has settled the view
         folded: Directive | None = None
         # the figure the fold decides on: the view's estimate plus what the backend's last reported
-        # count stood above the view beyond its floor for this run, history the record never saw
-        # (lion1 ADR-0009/A3). The floor itself, the backend's fixed context, is never counted: a fold
+        # count stood above the view beyond its floor for this run, history the record never saw.
+        # The floor itself, the backend's fixed context, is never counted: a fold
         # cannot take it off, and counting it would fold every turn past a budget it exceeds.
         excess = 0
         if run.anchor is not None and run.floor is not None:
@@ -2211,7 +2195,7 @@ class Actor:
                 lines.append(
                     f"folded: the view was ~{used} of {run.request.view_budget} tokens{beyond}; "
                     f"{len(names)} older entries ({names[0]} to {names[-1]}, ~{freed} tokens) are "
-                    "placeholders now; *name or context.show reopens any"
+                    f"placeholders now; *{_reached_by(run)} reopens any"
                 )
             else:
                 lines.append(
@@ -2236,7 +2220,7 @@ class Actor:
         if run.plan is not None:
             # a backend keeping a session says what this call will stand in: its session may still hold
             # what a directive took out of the view (a restart that does not pay yet waits), or start
-            # over from it, dropping more than the view shows (lion1 ADR-0009/C4)
+            # over from it, dropping more than the view shows
             post = view
             if folded is not None:
                 post = self._fold(run, _consumed(run) + (dataclasses.replace(folded, at=r.seq),))
@@ -2309,7 +2293,7 @@ class Actor:
         gone = [r.by_seq(seq) for seq in sorted(run.viewed - visible)]
         if gone:
             names = ", ".join(f"{e.alias} ({e.name})" for e in gone)
-            lines.append(f"out of view now, still addressable by name or context.show: {names}")
+            lines.append(f"out of view now, still addressable by {_reached_by(run)}: {names}")
         if run.refused:
             lines.append("not executed:")
             for alias, why in run.refused:
@@ -2379,12 +2363,27 @@ class Actor:
         return fold(run.record, protect_input=not run.request.fold_inputs, consumed=consumed)
 
 
-def _unread(request: RunRequest, stray: list[str]) -> str:
-    """What a model is told of a turn with nothing in it to run."""
-    if request.read is None or not request.emits or stray:
-        return "your last turn contained no LNDL, so nothing was executed"
-    output = spec_name(request.emits[0])
-    return f"your last turn gave no answer: write it as OUT{{{output}: {{field: value, ...}}}}"
+def _unread(run: Run, stray: list[str], commands: Operable) -> str:
+    """What a model is told of a turn with nothing in it to run, from the second in a row on with a call as an
+    example."""
+    request, program = run.request, run.profile.language == "program"
+    call = "r1 = {}(...)" if program else "<lact a1>{}(...)</lact>"
+    if request.read is not None and request.emits and not stray:
+        output = spec_name(request.emits[0])
+        note = f"your last turn gave no answer: write it as OUT{{{output}: {{field: value, ...}}}}"
+    else:
+        held = "held no program" if program else "contained no LNDL"
+        note = f"your last turn {held}, so nothing was executed"
+    if stray:
+        note += f"; <{stray[0]}> is not a command call, write {call.format(stray[0])}"
+    if run.idle_turns >= 2 and commands:
+        example = call.format([*commands][-1])  # the actor's own commands come first
+        note += "; there is no tool-call API in this conversation, " + (
+            f"a program is text in your reply, in one fenced block, for example\n```\n{example}\n```"
+            if program
+            else f"the tags are literal text in your reply, for example {example}"
+        )
+    return note
 
 
 def _unanswered(stray: list[str], doubted: bool) -> str:
@@ -3253,6 +3252,12 @@ def _messages(run: Run, view: list[ViewEntry]) -> list[Message]:
     return messages
 
 
+def _reached_by(run: Run) -> str:
+    """How the model of the run gets at an entry that is out of its view."""
+    specs = run.profile.specs
+    return "name or context.show" if specs is None or "context.show" in specs else "name"
+
+
 def _placeholder(run: Run, entries: list[Entry]) -> Message:
     """Hidden entries, named with their size, so the model knows what it can reopen."""
     parts = []
@@ -3270,7 +3275,7 @@ def _placeholder(run: Run, entries: list[Entry]) -> Message:
         parts.append(part)
     return Message(
         "user",
-        "[hidden; *name or context.show reopens: " + ", ".join(parts) + "]",
+        f"[hidden; *{_reached_by(run)} reopens: " + ", ".join(parts) + "]",
         name=entries[0].name,
         run=run.id,
         folded=True,
@@ -3297,7 +3302,7 @@ def _message(run: Run, e: Entry) -> Message:
     res: Result = e.content
     body = _text(res.value) if res.ok else f"error: {res.error}"
     # the command that landed; a failed one left the view as it was. A session-keeping backend reads
-    # what a directive changed off the view itself, never off this mark (lion1 ADR-0009/C4)
+    # what a directive changed off the view itself, never off this mark
     spec = res.spec if res.ok else None
     label = "" if run.profile.language == "plain" else f"{e.name} {e.alias} "
     text = f"[{label}{res.spec}] {body}"

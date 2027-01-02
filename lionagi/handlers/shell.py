@@ -36,22 +36,6 @@ from lionagi.runtime.actor import Context, Handler
 
 __all__ = ("Bash", "bash_handler")
 
-# the names the shell's own environment is given from this process's: home, user, path, shell,
-# temporary directory, locale and time zone. It is the child's environment that carries no
-# credential; this process's is not out of its reach (see the module description). The backends
-# keep the same names (ADR-0157 D6).
-_ENV_KEPT = (
-    "HOME",
-    "USER",
-    "LOGNAME",
-    "PATH",
-    "SHELL",
-    "TMPDIR",
-    "LANG",
-    "LC_ALL",
-    "LC_CTYPE",
-    "TZ",
-)
 _DRAIN_S = 5.0  # how long output may still arrive once the group is ended
 _CUT = "output after the line ended was cut: a process outside its group still held it"
 _KEEP = 1024 * 1024  # bytes of a stream kept: its first half and its last half
@@ -74,10 +58,6 @@ class Bash(BaseModel):
         le=3600,
         description="seconds; the line and its process group are ended at this",
     )
-
-
-def _env() -> dict[str, str]:
-    return {name: os.environ[name] for name in _ENV_KEPT if name in os.environ}
 
 
 class _Kept:
@@ -113,7 +93,9 @@ async def _keep(stream: asyncio.StreamReader, kept: _Kept) -> None:
 
 async def _run(command: str, cwd: Path, timeout: float) -> dict[str, Any]:
     started = time.monotonic()
-    shell = await _child.start("bash", "-o", "pipefail", "-c", command, cwd=cwd, env=_env())
+    shell = await _child.start(
+        "bash", "-o", "pipefail", "-c", command, cwd=cwd, env=_child.environment()
+    )
     out, err = _Kept(), _Kept()
     reading = [
         asyncio.ensure_future(_keep(shell.stdout, out)),

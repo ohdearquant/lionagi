@@ -3,7 +3,7 @@ it and an edit of a message is what the next call reads."""
 
 import pytest
 
-from lionagi.backends import claude_code
+from lionagi.backends import _agent, claude_code
 from lionagi.backends.codex import Codex, _Program
 from lionagi.conversation import Branch, iModel
 
@@ -31,7 +31,7 @@ def claude(monkeypatch, releases_pass):
         }
 
     monkeypatch.setattr(claude_code, "_version", version)
-    monkeypatch.setattr(claude_code, "_identity", lambda cli: (cli, ()))
+    monkeypatch.setattr(_agent, "identity", lambda cli, error: (cli, ()))
     monkeypatch.setattr(claude_code, "_exec", ran)
     return sent
 

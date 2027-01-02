@@ -83,7 +83,7 @@ async def _post(
     headers and the text of any error, is redacted of the key before it leaves here; a body that needed
     it says so (`key_redacted`). `heard` takes the headers as soon as they are read, so a call cancelled
     while the body is still coming names its response. An error is returned and not raised, so none
-    carries the exception it came from, whose text the provider wrote (lion1 ADR-0009 S32). `stream` reads an
+    carries the exception it came from, whose text the provider wrote. `stream` reads an
     answer that comes as an event stream; one that comes whole all the same is read as without it."""
     windows = _windows(key) if key else {}
     # a header's name is case-insensitive and kept lowered, so it is matched in any case in one pass:
@@ -209,7 +209,7 @@ def _forms(text: str) -> dict[int, list[str]]:
 def _redact(text: str, key: str, windows: dict[int, frozenset[str]] | None = None) -> str:
     """The provider's text with the key, and eight of its characters in a row in any form `_windows`
     names, replaced: an echo of the request's credential that a reader could decode reaches no error,
-    envelope or reply (lion1 ADR-0028/C3). An echo built to evade, split or re-encoded, is not recognised:
+    envelope or reply. An echo built to evade, split or re-encoded, is not recognised:
     the provider holds the key already, and what this guards is an accidental copy into the records."""
     text = text.replace(key, "[key]")
     out, at = [], 0

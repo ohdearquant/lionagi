@@ -1,6 +1,5 @@
 """The backend catalog: which provider a model name resolves to, and what is known about its models
-(lionagi ADR-0157 D9: endpoint resolution lionagi ADR-0027, the validated catalog
-lionagi ADR-0028, provider discovery ADR-0140, and the output limit ADR-0137).
+(lionagi ADR-0157 D9).
 
 A catalog is composed explicitly from its providers and validated whole when it is built: every
 provider key and alias is canonical and none names two providers, every model key is lowercase, and
@@ -38,7 +37,7 @@ __all__ = (
     "context_window",
 )
 
-# the output limit sent where the catalog names no ceiling for the model (ADR-0137 D1): a turn is a
+# the output limit sent where the catalog names no ceiling for the model: a turn is a
 # whole program, and at 8192 tokens turns writing 40 to 52 actions were cut mid-tag
 DEFAULT_MAX_TOKENS = 32768
 
@@ -68,8 +67,8 @@ class Model:
 @dataclass(frozen=True)
 class Provider:
     """One provider: the names it answers to, the factory that makes its backend for a model, and its
-    table of models. The factory is called with `model=` and `max_tokens=`, with `max_input_tokens=`
-    where an input ceiling is checked, and with the caller's options.
+    table of models. The factory is called with `model=`, `max_tokens=` and `max_input_tokens=`, each
+    limit None where there is none, and with the caller's options.
 
     A model name reads the entry it contains that is longest (ADR-0140 D5), so a dated release reads
     its family's row; two entries of that length both contained in it is refused, not guessed."""
@@ -210,11 +209,9 @@ class Catalog:
                 f"{provider.key}/{model}: max_input_tokens {ceiling} is over the model's context"
                 f" window of {window}"
             )
-        if ceiling is not None:
-            # a factory written before the input ceiling takes `model` and `max_tokens` alone: it is
-            # handed a ceiling only where one is checked, so it still resolves where none is
-            options["max_input_tokens"] = ceiling
-        backend = provider.factory(model=model, max_tokens=limit, **options)
+        backend = provider.factory(
+            model=model, max_tokens=limit, max_input_tokens=ceiling, **options
+        )
         return Resolved(provider=provider.key, model=model, facts=facts, backend=backend)
 
 

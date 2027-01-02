@@ -117,6 +117,9 @@ async with await load_mcp_tools(".mcp.json", mcp_security=allowed) as tools:
         print(message.rendered)
 ```
 
+A tool is named `mcp__<server>__<tool>`, as `mcp__time__get_current_time`. A `.` in the server's own name for it is a `_`
+there. A name of more than 64 characters is an error, and a shorter name of the server in the file helps.
+
 The servers are closed at the end of the `async with`.
 
 A tool that runs any command the model writes is refused, and with it every server of the call: one named `bash` or `exec`,
