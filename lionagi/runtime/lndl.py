@@ -673,25 +673,23 @@ def _dotted(node: ast.AST) -> str | None:
     return ".".join([node.id, *reversed(parts)])
 
 
+# a string literal, to the end of the text when nothing closes it. The quotes inside a triple-quoted one are its own
+_STRING = "|".join(
+    rf"{q * 3}(?:[^{q}\\]++|\\.|{q}(?!{q * 2}))*+(?:{q * 3}|\\?\Z)|{q}(?:[^{q}\\]++|\\.)*+(?:{q}|\\?\Z)"
+    for q in "\"'"
+)
+_LITERAL = re.compile(_STRING, re.DOTALL)
+
+
 def _outside(text: str, start: int = 0):
     """Every (index, character) of `text` from `start` on that is not inside a string literal, quotes included: what a
-    scanner may read as syntax. A string's commas, braces and colons are its own; a triple-quoted
-    string is one literal, the quotes inside it included."""
-    quote, i = None, start
-    while i < len(text):
-        ch = text[i]
-        if quote:
-            if ch == "\\":
-                i += 1
-            elif text.startswith(quote, i):
-                i += len(quote) - 1
-                quote = None
-        elif ch in "\"'":
-            quote = ch * 3 if text.startswith(ch * 3, i) else ch
-            i += len(quote) - 1
+    scanner may read as syntax. A string's commas, braces and colons are its own."""
+    while start < len(text):
+        if text[start] in "\"'":
+            start = _LITERAL.match(text, start).end()
         else:
-            yield i, ch
-        i += 1
+            yield start, text[start]
+            start += 1
 
 
 def _split_top(text: str, sep: str = ",") -> list[str]:
@@ -784,11 +782,6 @@ _BEGINS = re.compile(
 
 _CODE_SPAN = re.compile(r"```.*?```|`[^`\n]*`", re.DOTALL)
 _STOPS = re.compile(r"[\"'=`<]")  # what `_closer` reads; a heredoc argument starts at its `=`
-# a string as `_outside` reads one, to the end of the text when nothing closes it
-_STRING = "|".join(
-    rf"{q * 3}(?:[^{q}\\]++|\\.|{q}(?!{q * 2}))*+(?:{q * 3}|\\?\Z)|{q}(?:[^{q}\\]++|\\.)*+(?:{q}|\\?\Z)"
-    for q in "\"'"
-)
 # the next brace that is in no string
 _BRACE = re.compile(rf"(?:[^\"'{{}}]++|{_STRING})*+([{{}}])", re.DOTALL)
 
