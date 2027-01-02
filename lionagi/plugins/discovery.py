@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -97,28 +98,22 @@ def _users_plugins() -> Path:
     return user_settings_path(check=False).parent / "plugins"
 
 
-def _plugin_dirs() -> list[Path]:
-    """``.lionagi/plugins`` of the working directory and of each one above it, and at the end that of the user. Each
-    once, by whatever name it is reached."""
-    cwd = Path.cwd()
-    places = [parent / ".lionagi/plugins" for parent in (cwd, *cwd.parents)]
-    found: dict[Path, Path] = {}
-    for plugins in (*places, _users_plugins()):
-        if plugins.is_dir():
-            # the user's is the last, by the name it has as the user's, where it is one of the others too
-            found.pop(plugins.resolve(), None)
-            found[plugins.resolve()] = plugins
-    return list(found.values())
-
-
 def discover_plugins() -> list[DiscoveredPlugin]:
     """Each directory with a ``plugin.toml`` among the plugins of a project and of the user, the nearest first.
 
-    One whose manifest is not valid has its ``error`` and no ``manifest``, and the others are read.
+    One whose manifest is not valid has its ``error`` and no ``manifest``, and the others are read. One that is
+    reached by several names is there once.
     """
-    discovered: list[DiscoveredPlugin] = []
-    for plugins_root in _plugin_dirs():
-        for child in sorted(plugins_root.iterdir()):
-            if (child / "plugin.toml").is_file():
-                discovered.append(_scan_one(child))
-    return discovered
+    cwd = Path.cwd()
+    places = [parent / ".lionagi/plugins" for parent in (cwd, *cwd.parents)]
+    users = _users_plugins()
+    found: dict[str, Path] = {}
+    for plugins in (*places, users):
+        for bundle in sorted(plugins.iterdir()) if plugins.is_dir() else ():
+            if (bundle / "plugin.toml").is_file():
+                at = os.path.realpath(bundle)
+                # the user's are the last, by the name they have as the user's, where they are a project's too
+                if plugins is users:
+                    found.pop(at, None)
+                found.setdefault(at, bundle)
+    return [_scan_one(bundle) for bundle in found.values()]

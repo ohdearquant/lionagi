@@ -35,6 +35,7 @@ target = "tools/impl.py:greet"
   listed as incompatible and not used. A key that is not known is an error, but for those at the top that begin with `x-`, which are left to others.
 - **A tool** is a function in a file of the plugin. The path stays in the directory, also when it is a link, and has one `:`. A name is declared once.
 - **A manifest that is not valid** makes that plugin invalid, with the reason in `PluginRecord.error`. The other plugins are read.
+- **A directory that is reached by several names**, as through a link, is one plugin.
 
 - **Violated when**: reading the plugins runs code of one or fails for a manifest, or a tool is taken from a file outside the directory of its plugin.
 - **Tests**: `tests/plugins/test_manifest.py`, `tests/plugins/test_discovery.py`.
@@ -46,8 +47,9 @@ listed as changed and not used.
 
 - **The user's file, and never one of a project.** A project that brings a plugin could otherwise say itself that it is trusted.
 - **All that is declared is shown.** `build_trust_disclosure` gives it, for a program to show before it asks.
-- **The manifest is hashed by its values**, so a comment in it changes nothing. A file that cannot be read is no content that can be trusted, and `trust_plugin` refuses the
-  plugin.
+- **The manifest is hashed by its values**, so a comment in it changes nothing. A file that cannot be read, such as a link to itself, is no content that can be
+  trusted, and `trust_plugin` refuses the plugin.
+- **What is recorded is the hashes alone.** With another key in its table, such as an `enabled = false` that belongs under `plugins` (D5), the plugin is one that changed.
 - **One content for a name.** Trusting another plugin of the name takes the place of the first.
 
 What this does not do: a file that a tool reads or imports beside its own is in no hash, and nothing holds the code back once it runs. Who trusts a plugin trusts whoever can
@@ -65,8 +67,8 @@ write to its directory with everything the program may do.
   that run. A file that changed since the plugins were read is refused. One that was loaded goes on as it was. A change of the manifest, or of another file, stops neither
   before the plugins are read again.
 - **A file is a module by itself.** It can import what is installed, and no other file of its plugin.
-- **A file that fails** is a `PluginActivationError` that names the plugin, the manifest and the error. It is run again when the tool is asked for again, as Python does with an
-  import.
+- **A file that fails, or does not have the function,** is a `PluginActivationError` that names the plugin, the manifest and the error. It is run again when the
+  tool is asked for again, as Python does with an import, unless another tool of the file is in use.
 - **Settings that cannot be read** end the operation that asks for a plugin's tool with a `SettingsError`, since nobody knows then what is trusted. Where there is no plugin it is
   no error.
 
@@ -128,3 +130,13 @@ replaces the record of 2026-07-12 and its first three amendments.
 - **Left with what they were about**: agent profiles, playbooks, packs, providers and hooks of a plugin, and the prefixes of their names (D2, D4, D6); the command `li plugin`
   (D7); and the trust of a project's directory in the second amendment. They are in 1.x.
 - **Left without another place**: the plan for packages (D8), which is an alternative above, the consequences, the implementation status and the notes.
+
+## Amendment 5 (2027-01-02): cases the text above did not hold in
+
+Each was found by reading the code against this record, and has a test that fails on the code before.
+
+- **D1**: a tool whose file is a link to itself ended the search for all plugins on Python 3.11 and 3.12. It is a file that cannot be read.
+- **D1**: a directory that was reached by two names was two plugins, so each call of a tool of it was a collision of the plugin with itself.
+- **D2**: a key in the table of the trust that is not lionagi's was ignored, so a plugin that was turned off there stayed on.
+- **D3**: a file that ran without the function of its tool was kept, and not run again. And a module had its name from its path alone, so after a change that was taken back the
+  classes of the first content named a module that held the second. The name has the hash in it now.
