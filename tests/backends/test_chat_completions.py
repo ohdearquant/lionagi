@@ -64,7 +64,7 @@ def test_an_https_or_an_http_address_is_taken(url):
     ],
 )
 def test_any_other_address_is_refused_when_the_backend_is_built(url):
-    with pytest.raises(ValueError, match="url is an https address"):
+    with pytest.raises(ValueError, match="url is an https or an http address"):
         ChatCompletions(model="m", url=url, routing=False)
 
 
@@ -199,7 +199,7 @@ def test_on_windows_the_variable_is_named_in_any_case(monkeypatch, platform):
 
 def test_an_address_is_checked_again_at_the_request():
     # the endpoint is a field anyone can set after construction
-    with pytest.raises(ValueError, match="url is an https address"):
+    with pytest.raises(ValueError, match="url is an https or an http address"):
         asyncio.run(
             mod._post(b"{}", "sk-made.up", 5.0, "ftp://api.example.com/v1/chat/completions")
         )
