@@ -1566,10 +1566,6 @@ class Actor:
                 )
             if is_head(e) and i:
                 raise ValueError(f"history entry {i} is a head, which is the first entry or none")
-            if language == "plain" and e.kind is Kind.SYSTEM and not is_head(e):
-                raise ValueError(
-                    f"history entry {i} is a notice of a run that acted, which a plain chat does not replay"
-                )
         if given.replays is None and given.replayed:
             raise ValueError(f"{given.replayed} entries are replayed from a run that is not named")
         if given.replays is not None and not 0 < given.replayed <= count:
@@ -2327,6 +2323,10 @@ class Actor:
         return [run.guidance, *_messages(run, view)]
 
     def _fold(self, run: Run, consumed: tuple[Directive, ...] = ()) -> list[ViewEntry]:
+        if run.profile.language == "plain":
+            # no notice of an earlier run, and nothing that one hid or summarized: this model has no
+            # command that could bring it back
+            return [ViewEntry(e) for e in run.record if e.kind is not Kind.SYSTEM]
         return fold(run.record, protect_input=not run.request.fold_inputs, consumed=consumed)
 
 

@@ -49,7 +49,8 @@ A profile's language is `core`, `program` or `plain`. `plain` is for a model tha
   refused by its backend (ADR-0157 D2).
 - The model's text is never read for a command. It ends the run as its output, unless the request has `wait`, which keeps the conversation open. One the
   provider cut at its output limit is the answer all the same, and the message says it was cut.
-- A notice of a run that acted is no part of a plain chat. A history that holds one is refused.
+- A notice of an earlier run, the one of how it ended included, is no part of a plain chat. It stays on the record and is left out of what the model is sent.
+  What the earlier run had hidden or summarized is sent whole, since this model has no command that could bring it back.
 - A message that says nothing is left out, since some providers refuse a request for an empty text. An instruction that held content and renders empty raises
   `EmptyOutgoingContentError` instead.
 
@@ -61,7 +62,7 @@ measured.
 
 - **Violated when**: a chat's model is sent a word that is not in the conversation, the providers' blocks or the instruction, or a request does not begin with
   the one before it though nothing was edited.
-- **Tests**: `tests/conversation/test_compile.py`, `tests/conversation/test_branch.py`, `tests/backends/test_request_fields.py`.
+- **Tests**: `tests/conversation/test_compile.py`, `tests/conversation/test_branch.py`, `tests/backends/test_request_fields.py`, `tests/runtime/test_plain.py`.
 
 ### D3: the Branch's messages are the conversation, and a record is compiled from them
 
@@ -226,3 +227,14 @@ because a copy there had a session of its own, which no model has here. In a flo
 five programs under way at once. So had a model of a provider that was read back with its Branch and was not used before the flow, since each clone made its own.
 
 The clones have the one model now. It costs time where no limit was given: such a flow had five agents at once, by the flow's own `max_concurrent`, and has three.
+
+## Amendment 7 (2027-01-02): a plain chat goes on from a stored run
+
+This comes from a failure that was measured on `main` at 3a039097, and is in D2 now. What takes its place is the project's own choice.
+
+D2 refused a history that holds a notice. Every run ends with one, which says how it ended, so a plain chat could not go on from the history that either store gave
+back, that of another plain chat included. A Branch did not meet it, since it compiles its own messages. The mark of the head was lost on the way back too, so
+the system text of a conversation came back as a notice.
+
+The notices are left out of what the model is sent, and the mark is kept. What is given up: a plain chat that is handed the history of a run that acted
+is no longer refused. Its model is sent the questions, the replies as they were written, commands included, and the results, all of them whole.

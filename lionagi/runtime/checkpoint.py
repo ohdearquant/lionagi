@@ -58,6 +58,7 @@ _KEEP = (
     "unread",
     "limited",
     "hook_failures",
+    "head",
 )
 
 
@@ -138,7 +139,7 @@ def entry_of(row: dict) -> Entry | None:
     """A log row (the chat log's `entry_row`, ADR-0156 D2) back as a record entry: a result as Result,
     the inbound marks, each result's execution fact and its two captures (the request the handler
     entered, its return before the after hooks) and what its hooks raised,
-    the mark of a reply cut at the output limit, the ids of the messages an entry was compiled from, the
+    the mark of a reply cut at the output limit, that of the head of a conversation, the ids of the messages an entry was compiled from, the
     context directives and a program's computed values kept, the seq as it was; None for a row of
     another kind (a USAGE row, or another app's: the log, not the record)."""
     if row["kind"] not in Kind.__members__:
