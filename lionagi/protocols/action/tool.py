@@ -79,7 +79,12 @@ class Tool(Element):
             self.tool_schema = function_to_schema(
                 self.func_callable, request_options=self.request_options, _spec=self.spec
             )
-
+        function = self.tool_schema.get("function")
+        name = function.get("name") if isinstance(function, dict) else None
+        if not (isinstance(name, str) and name):
+            raise ValueError(
+                'tool_schema names its function: {"function": {"name": ..., "parameters": ...}}'
+            )
         return self
 
     @property

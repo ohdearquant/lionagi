@@ -215,7 +215,10 @@ def _hit(title: Any, url: Any, snippet: Any, published: Any = None) -> Hit | Non
     if not isinstance(url, str) or not url:
         return None
     stamp = published if isinstance(published, str) and published else None
-    return Hit(title=_text(title), url=url, snippet=_text(snippet)[:SNIPPET_CHARS], published=stamp)
+    shown = _text(snippet)
+    if len(shown) > SNIPPET_CHARS:
+        shown = f"{shown[:SNIPPET_CHARS]} [cut]"
+    return Hit(title=_text(title), url=url, snippet=shown, published=stamp)
 
 
 _LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"

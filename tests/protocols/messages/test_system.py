@@ -57,3 +57,9 @@ def test_update_changes_what_it_is_given():
     assert system.rendered == "second" and system.recipient is MessageRole.USER
     system.update(system_datetime="2024-01-01")
     assert system.rendered == "System Time: 2024-01-01\n\nsecond"
+
+
+@pytest.mark.parametrize("text", [5, None, ["be exact"], {"role": "system"}])
+def test_a_system_message_that_is_no_text_is_refused(text):
+    with pytest.raises(TypeError, match=f"is a text, not {type(text).__name__}"):
+        System(content={"system_message": text})
