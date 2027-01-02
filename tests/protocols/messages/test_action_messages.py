@@ -6,6 +6,7 @@
 from types import SimpleNamespace
 
 import pytest
+from pydantic import BaseModel
 
 from lionagi.protocols.messages import (
     ActionRequest,
@@ -14,6 +15,11 @@ from lionagi.protocols.messages import (
     ActionResponseContent,
     MessageRole,
 )
+
+
+class _A(BaseModel):
+    a: int = 1
+
 
 BOTH = [(ActionRequest, ActionRequestContent), (ActionResponse, ActionResponseContent)]
 
@@ -72,19 +78,29 @@ def test_a_function_is_named_by_a_text_or_a_callable():
         (call, "inner"),
     ):
         assert ActionRequestContent.from_dict({"function": given}).function == name
-    with pytest.raises(ValueError, match="Function must be a string or callable"):
-        ActionRequestContent.from_dict({"function": 123})
+        assert ActionResponseContent.from_dict({"function": given}).function == name
+    for content in (ActionRequestContent, ActionResponseContent):
+        with pytest.raises(ValueError, match="Function must be a string or callable"):
+            content.from_dict({"function": 123})
 
 
-def test_arguments_are_a_copy_and_may_be_a_json_text():
+def test_arguments_are_a_copy():
     given = {"a": [1]}
     content = ActionRequestContent.from_dict({"function": "f", "arguments": given})
     given["a"].append(2)
     assert content.arguments == {"a": [1]}
-    for text in ('{"a": 1}', '[{"a": 1}]'):
-        assert ActionRequestContent.from_dict({"arguments": text}).arguments == {"a": 1}
-    with pytest.raises(ValueError, match="Arguments must be a dictionary"):
-        ActionRequestContent.from_dict({"function": "f", "arguments": "no json"})
+
+
+@pytest.mark.parametrize("content", [ActionRequestContent, ActionResponseContent])
+def test_arguments_are_those_of_one_call(content):
+    for one in ({"a": 1}, _A(), '{"a": 1}', '[{"a": 1}]', [{"a": 1}], [_A()], ['{"a": 1}']):
+        assert content.from_dict({"arguments": one}).arguments == {"a": 1}
+    for none in (None, "", [], (), "[]", "{}"):
+        assert content.from_dict({"arguments": none}).arguments == {}
+    two = [{"a": 1}, {"b": 2}]
+    for wrong in ("no json", "5", 5, two, '[{"a": 1}, {"b": 2}]', {1, 2}, [1]):
+        with pytest.raises(ValueError, match="Arguments must be a dictionary"):
+            content.from_dict({"function": "f", "arguments": wrong})
 
 
 def test_arguments_too_deep_to_copy_are_kept():

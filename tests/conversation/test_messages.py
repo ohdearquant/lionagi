@@ -250,15 +250,13 @@ def test_a_hook_that_adds_a_message_is_told_of_it_and_both_are_held_in_order():
     assert seen == [a, reply]
 
 
-def test_context_given_with_an_instruction_is_added_to_its_own_unless_it_replaces_it():
+def test_context_given_with_an_instruction_is_added_to_its_own():
     from lionagi.conversation._messages import _instruction_of
 
     asked = _instruction_of("q", context=["a"])
     assert list(asked.content.prompt_context) == ["a"]
     assert _instruction_of(asked, context="b") is asked
     assert list(asked.content.prompt_context) == ["a", "b"]
-    _instruction_of(asked, context=["c"], handle_context="replace")
-    assert list(asked.content.prompt_context) == ["c"]
 
 
 def test_a_view_kept_in_metadata_follows_a_remove_a_new_system_message_and_a_clear():

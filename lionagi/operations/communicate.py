@@ -59,7 +59,7 @@ async def communicate(
         branch.msgs.clear()
     request = request_of(
         branch,
-        instruction or "",
+        "" if instruction is None else instruction,
         guidance=guidance,
         context=context,
         plain_content=plain_content,

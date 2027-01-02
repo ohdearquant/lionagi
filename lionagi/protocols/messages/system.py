@@ -18,6 +18,8 @@ from .message import Message, MessageContent, MessageRole
 class SystemContent(MessageContent):
     """Content for system messages with optional datetime prefix."""
 
+    _ALSO_READ: ClassVar[frozenset[str]] = frozenset()
+
     system_message: str = "You are a helpful AI assistant. Let's think step by step."
     system_datetime: str | None = None
 
@@ -33,6 +35,7 @@ class SystemContent(MessageContent):
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> SystemContent:
         """Construct SystemContent from a dict; system_datetime=True generates current UTC time."""
+        cls._check_names(data)
         system_message = data.get(
             "system_message",
             cls.__dataclass_fields__["system_message"].default,

@@ -96,10 +96,9 @@ base64; active-content types (HTML, JS, SVG — can carry scripts) and other
 `data:` schemes are rejected by design. `_SHOWN` keeps, for each class given as
 `response_format`, the schema and the example a request shows of it; it is keyed
 weakly, so a class made while the program runs goes with its last message. A
-dict is read from the message's own copy each time, never from the caller's. `to_dict` includes
-`response_format` only when it's a plain dict (JSON-serializable); excluded
-for type/`BaseModel` references, which can't round-trip through
-`to_dict` → `from_dict`.
+dict is read from the message's own copy each time, never from the caller's. `to_dict`
+of the content has `response_format` only when it is a dict, since a class is no
+data, and a saved message has none (ADR-0006 D2).
 
 **`conversation/_tools.py`** — `Tools` keeps the tools of a Branch by name, and the
 Branch's actor runs each call: the arguments are validated against the tool's
