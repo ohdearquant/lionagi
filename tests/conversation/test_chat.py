@@ -484,23 +484,29 @@ async def test_a_model_learns_from_each_call_made_with_it(monkeypatch, fails):
     assert model._input_scale == 1.5
 
 
-@pytest.mark.parametrize(
-    ("model", "told"),
-    [
-        ("gpt-4.1-mini", "gpt-4.1-mini"),
-        ("a model of mine", "unknown"),
-        ("token-of-somebody", "unknown"),  # what is set in a model's place can be a secret
-        (None, "unknown"),
-    ],
-)
-async def test_a_models_name_is_told_only_when_it_is_one(model, told):
+class Mute:
+    def __call__(self, view):
+        return "ok"
+
+
+@pytest.mark.parametrize("model", ["gpt-4.1-mini", "@cf/meta/llama-3-8b", "a model of mine", None])
+async def test_a_models_name_is_told_as_it_is(model):
     def backend(view):
         return "ok"
 
     backend.model = model
     b = Branch(chat_model=backend)
     await b.chat("Hi")
-    assert [e.payload["model"] for e in b.actor.bus.events("model.asked")] == [told]
+    assert [e.payload["model"] for e in b.actor.bus.events("model.asked")] == [model]
+
+
+@pytest.mark.parametrize("model", [echo, Mute()])
+async def test_the_store_names_a_model_without_a_name_after_what_the_program_gave(model):
+    b = Branch(chat_model=model)
+    await b.chat("Hi")
+    started = b.actor.bus.events("run.started")[-1]
+    (call,) = await b.actor.store.calls(started.payload["run"])
+    assert call["model"] == ("echo" if model is echo else "Mute")
 
 
 async def test_a_model_given_with_a_chat_answers_that_chat_alone():

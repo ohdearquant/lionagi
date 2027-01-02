@@ -1765,7 +1765,11 @@ class Actor:
         await (
             admitted
         )  # set once the whole turn is in `pending`; already set under the default factory
-        self.bus.emit("command.requested", run=run.id, alias=la.alias, name=la.name, args=la.args)
+        try:
+            told = captured(la.args)  # a copy: one who hears of the call does not change it
+        except RecursionError:  # too deep to copy, for which `_execute` refuses it
+            told = {}
+        self.bus.emit("command.requested", run=run.id, alias=la.alias, name=la.name, args=told)
         cancelled: asyncio.CancelledError | None = None
         provenance: dict[
             str, Any
@@ -2430,9 +2434,10 @@ def _unanswered(stray: list[str], doubted: bool) -> str:
 
 
 def _model(backend: Any) -> str:
-    """What the call row names: the backend's model when it says, else the backend by its class."""
+    """What the call row names: the backend's model when it says, else the backend by its name,
+    or that of its class."""
     model = getattr(backend, "model", None)
-    return model if isinstance(model, str) and model else type(backend).__name__
+    return model if isinstance(model, str) and model else _hook_name(backend)
 
 
 def _counted(run: Run) -> str:

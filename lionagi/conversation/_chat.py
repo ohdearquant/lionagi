@@ -272,6 +272,8 @@ class Watched:
 
     def __init__(self, backend: Any, model: Any, branch: Branch) -> None:
         self.backend = backend
+        # the store names a call after it when the backend names no model
+        self.__name__ = getattr(backend, "__name__", None) or type(backend).__name__
         self.run: Run | None = None
         self._branch, self._model = branch, model
         self.admission: Admission | None = None

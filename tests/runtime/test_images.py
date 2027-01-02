@@ -182,7 +182,7 @@ def test_a_backend_that_sends_no_images_is_not_asked(language, says):
         blind.images = says
     profile = Profile("p", language=language)
     with pytest.raises(
-        JobError, match=r"holds an image, .*\(function\) sends none: it was not called"
+        JobError, match=r"holds an image, .*\(blind\) sends none: it was not called"
     ):
         asyncio.run(actor.run(profile, RunRequest(inputs=(("what?", PNG),)), blind))
     (run,) = runs

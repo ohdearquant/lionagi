@@ -120,8 +120,9 @@ A Session sends no messages from one Branch to another. Nothing in lionagi did.
 
 lionagi requires `httpx`, `pydantic`, `tiktoken` and `typing-extensions`.
 
-- **`httpx`** sends the requests of the model backends. The maintainer chose it on 2026-10-22 over a design on the standard library alone. It keeps its connections. A client on
-  `urllib` opened one for each call, which is 30 to 45 ms to a provider nearby, measured on 2027-01-01.
+- **`httpx`** sends the requests of the model backends. The maintainer chose it on 2026-10-22 over a design on the standard library alone. Each event loop
+  has one client, which keeps an unused connection for a minute and is closed when the loop ends. The time limit of a request is for the whole answer, its headers and its
+  body. A client on `urllib` opened a connection for each call, which is 30 to 45 ms to a provider nearby, measured on 2027-01-01.
 - **`tiktoken`** counts the input. An estimate in its place is DEFERRED: a limit that is wrong by a tenth fails a request at the provider. It is taken up again when a tokenizer
   of our own can count for these models.
 - **`orjson`** has left because `orjson.dumps` can overflow the heap on nested arrays (PYSEC-2026-4406), and no release of it had a fix.
