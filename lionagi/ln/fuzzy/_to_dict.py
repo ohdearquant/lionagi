@@ -147,8 +147,9 @@ def _convert_top_level_to_dict(
                 return dict(enumerate(converted))
             return dict(converted)
 
-    except Exception:  # noqa: S110  # intentional: exhausts every conversion strategy before giving up
-        pass
+    except Exception:
+        if kwargs:  # what follows takes no options, so it would leave out what was asked
+            raise
 
     if isinstance(obj, Iterable) and not isinstance(obj, str | bytes | bytearray):
         return dict(enumerate(obj))
@@ -184,7 +185,12 @@ def to_dict(
     ``recursive_python_only`` is true, other objects are converted through ``model_dump``,
     ``to_dict`` and the like. Strings inside the structure are left as they are, even when they
     hold JSON: ``to_dict({"a": '{"b": 1}'}, recursive=True)`` returns ``{"a": '{"b": 1}'}``.
+
+    Any other argument is for what reads the string, or for the method that converts the object, as
+    in ``to_dict(model, exclude={"name"})``. One that the method does not take is an error.
     """
+    if "use_model_dump" in kwargs:
+        raise TypeError("to_dict() has no argument 'use_model_dump'. It is 'prioritize_model_dump'")
     try:
         if not isinstance(max_recursive_depth, int):
             max_depth = 5

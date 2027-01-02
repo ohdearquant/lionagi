@@ -112,6 +112,16 @@ def test_which_method_of_a_model_is_asked():
     assert to_dict(Model()) == {"name": "model"}
 
 
+def test_an_argument_that_nothing_takes_is_an_error():
+    assert to_dict(Model(), exclude={"name"}) == {}
+    for given in (Model(), _giving("to_dict", {"k": 1}), Failing("a")):
+        with pytest.raises(TypeError, match="'wrong'"):
+            to_dict(given, wrong=1)
+    for given in (Model(), {"a": 1}, "{}"):
+        with pytest.raises(TypeError, match="It is 'prioritize_model_dump'"):
+            to_dict(given, use_model_dump=True, suppress=True)
+
+
 def test_an_enum_class_gives_its_members_or_their_values():
     assert to_dict(Color, use_enum_values=True) == {"RED": 1, "GREEN": [2]}
     held = {"of": [Color]}
