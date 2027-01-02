@@ -180,7 +180,8 @@ def test_the_output_count_holds_the_thoughts(served, usage, written, thought):
     assert call["usage"]["output_tokens"] == written
     assert call["usage"]["reasoning_output_tokens"] == thought
     assert call["usage"]["input_tokens"] == 40 and call["usage"]["cache_read_input_tokens"] == 60
-    assert call["usage_complete"] is (written is not None)
+    named = usage.get("thoughtsTokenCount")  # thoughts of a count that cannot be read are in no sum
+    assert call["usage_complete"] is (written is not None and named == thought)
 
 
 def test_a_blocked_prompt_is_an_error_by_its_reason_and_is_not_sent_again(served):

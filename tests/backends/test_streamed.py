@@ -515,8 +515,8 @@ def test_an_answer_is_the_turn_whatever_its_bill_looks_like(served, write, way):
 
 @pytest.mark.parametrize(
     ("cached", "fresh"),
-    [({"cached_tokens": 30}, 10), ({}, 40), ({"cached_tokens": None}, 40)]
-    + [({"cached_tokens": "30"}, None)],
+    [({"cached_tokens": 30}, 10), ({}, 40), (None, 40), ({"cached_tokens": None}, 40)]
+    + [({"cached_tokens": "30"}, None), ({"cached_tokens": 41}, None), ([30], None)],
 )
 @pytest.mark.parametrize("name", ["groq", "openai_responses"])
 def test_a_cached_part_that_cannot_be_read_is_not_a_zero(monkeypatch, name, cached, fresh):
@@ -530,7 +530,39 @@ def test_a_cached_part_that_cannot_be_read_is_not_a_zero(monkeypatch, name, cach
     assert ask(model).prompt_tokens == 40
     usage = model.calls[-1]["usage"]
     assert usage["input_tokens"] == fresh
-    assert usage["cache_read_input_tokens"] == (30 if fresh == 10 else None)
+    read = cached.get("cached_tokens") if isinstance(cached, dict) else None
+    assert usage["cache_read_input_tokens"] == (read if isinstance(read, int) else None)
+    assert model.calls[-1]["usage_complete"] is (fresh is not None)
+
+
+@pytest.mark.parametrize(
+    "odd",
+    [
+        {"prompt_tokens_details": {"cached_tokens": "30"}},
+        {"prompt_tokens_details": {"cached_tokens": 99}},
+        {"prompt_tokens_details": 30},
+        {"completion_tokens_details": {"reasoning_tokens": "5"}},
+        {"completion_tokens_details": 5},
+    ],
+)
+def test_a_sum_that_lacks_an_attempt_is_not_the_whole_usage(monkeypatch, odd):
+    (backend,) = (b for b in BACKENDS if b.name == "groq")
+    monkeypatch.setenv(backend.env, backend.key)
+    monkeypatch.setattr(_call_mod, "asyncio", _Clock())
+    cut = backend.answer("half", 40)
+    cut["choices"][0]["finish_reason"] = "error"
+
+    def asked(first):
+        bodies = [{**cut, "usage": {**cut["usage"], **first}}, backend.answer(TEXT, 40)]
+        answer_with(monkeypatch, lambda _: httpx.Response(200, json=bodies.pop(0)))
+        model = backend.make(retries=1)
+        assert ask(model) == TEXT and model.calls[-1]["attempts"] == 2
+        return model.calls[-1]
+
+    assert asked({})["usage_complete"] is True
+    call = asked(odd)
+    assert call["usage_complete"] is False
+    assert call["usage"]["prompt_tokens"] == 80  # what every attempt did report is whole
 
 
 @pytest.mark.parametrize("way", ["whole", "streamed"])

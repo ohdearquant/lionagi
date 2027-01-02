@@ -391,11 +391,18 @@ def _usage(spent: list[dict]) -> dict:
 
 
 def _counted(spent: list[dict]) -> bool:
-    """Whether every attempt reported all four counts and a prompt (`_prompt`), so the usage above is the
-    whole."""
-    return all(_n(s, k) is not None for s in spent for k in COUNTS) and all(
-        _prompt(s) for s in spent
+    """Whether every attempt reported all four counts and a prompt (`_prompt`), and no count of its
+    thinking that cannot be read, so the usage above is the whole."""
+    return all(
+        _n(s, "output_tokens") is not None and _prompt(s) and not _thought_unread(s) for s in spent
     )
+
+
+def _thought_unread(u: dict) -> bool:
+    part = u.get("output_tokens_details")
+    if part is None or (isinstance(part, dict) and part.get("thinking_tokens") is None):
+        return False  # it names none
+    return _n(part, "thinking_tokens") is None
 
 
 def _prices(u: dict) -> tuple[float, float, float, float, float] | None:

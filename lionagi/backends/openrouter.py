@@ -336,12 +336,12 @@ def _usage(spent: list[dict], last: dict) -> dict:
 
 def _fresh(s: dict) -> int | None:
     """The part of an attempt's prompt that no cache held: all of it where the provider names no cached
-    part, and None where it names one that is no count."""
+    part, and None where it names one that is no count or is more than the prompt."""
     prompt, cached = (
         s.get("prompt_tokens"),
         (s.get("prompt_tokens_details") or {}).get("cached_tokens", 0),
     )
-    return None if prompt is None or cached is None else prompt - cached
+    return None if prompt is None or cached is None or cached > prompt else prompt - cached
 
 
 def _total(figures) -> int | None:
@@ -350,8 +350,14 @@ def _total(figures) -> int | None:
 
 
 def _counted(spent: list[dict]) -> bool:
-    """Whether every attempt reported both token counts, so the usage above is the whole."""
-    return all(s.get(k) is not None for s in spent for k in _COUNTS)
+    """Whether every attempt is in every sum above: each reported both token counts, and no part of one
+    that it named could not be read."""
+    return all(
+        _fresh(s) is not None
+        and s.get("completion_tokens") is not None
+        and (s.get("completion_tokens_details") or {}).get("reasoning_tokens", 0) is not None
+        for s in spent
+    )
 
 
 def _cost(spent: list[dict]) -> float | None:
@@ -435,7 +441,8 @@ async def _post(
     return answer.data
 
 
-_COUNTS = ("prompt_tokens", "completion_tokens")
+_COUNTS = {"prompt_tokens", "completion_tokens", "cached_tokens", "reasoning_tokens"}
+_PARTS = {"prompt_tokens_details": "cached_tokens", "completion_tokens_details": "reasoning_tokens"}
 _REASONS = "reasoning_details"  # where a message holds what the model thought, as a list
 
 
@@ -444,10 +451,11 @@ def _figures(usage: object) -> dict:
     is None, and one given as null is left out. The answer is the turn whatever its bill looks like, and a
     figure not understood is unknown."""
     read = {k: v for k, v in _table(usage).items() if v is not None}
-    for name in read.keys() & {*_COUNTS, "cached_tokens", "reasoning_tokens"}:
+    for name in read.keys() & _COUNTS:
         read[name] = _n(read, name)
-    for name in read.keys() & {"prompt_tokens_details", "completion_tokens_details"}:
-        read[name] = _figures(read[name])
+    for name in read.keys() & _PARTS.keys():
+        part = read[name]
+        read[name] = _figures(part) if isinstance(part, dict) else {_PARTS[name]: None}
     if "cost" in read:
         cost = read["cost"]
         if isinstance(cost, dict):  # Perplexity gives the parts of it, and their sum
