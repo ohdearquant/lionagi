@@ -21,6 +21,7 @@ import re
 import secrets
 import shutil
 import stat
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Protocol
 
@@ -126,9 +127,10 @@ class LocalTree:
 
     Every call resolves its path, symbolic links included, and refuses with PermissionError a path
     that leaves the directory: a `..`, an absolute path elsewhere, or a link that points out,
-    whenever the link was made. The check and the open are two steps, so a link swapped in between
-    them by another process is not caught: the directory is trusted not to be changed under a call
-    by anything but these tools. With a command tool registered on the same root, the tree is a
+    whenever the link was made. A file is then opened from the root down, one directory at a time, and
+    a link met there was put in after the check: it is an error and never followed. `search` names its
+    path to another program, which opens it again, so for a search, and for every call on Windows, the
+    directory is trusted not to be changed under it by anything but these tools. With a command tool registered on the same root, the tree is a
     convention for the file tools, not a boundary. An error names a file by the path the caller gave,
     never by where the directory sits on the host.
 
@@ -164,17 +166,19 @@ class LocalTree:
     async def read(self, path: str) -> str:
         target = self.inside(path)
         with _named(path):
-            return await asyncio.to_thread(_read, target, path)
+            return await asyncio.to_thread(_read, self.root, target, path)
 
     async def write(self, path: str, text: str) -> None:
         target = self.inside(path)
+        if path.endswith("/"):
+            raise ValueError(f"{path} names a directory; give the file's name too")
         with _named(path):
-            await asyncio.to_thread(_write, target, path, text)
+            await asyncio.to_thread(_write, self.root, target, path, text)
 
     async def list_dir(self, path: str) -> list[str]:
         target = self.inside(path)
         with _named(path):
-            return await asyncio.to_thread(_names, target)
+            return await asyncio.to_thread(_names, self.root, target)
 
     async def search(self, pattern: str, path: str, include: str | None) -> str:
         where = self.inside(path).relative_to(self.root).as_posix()
@@ -294,47 +298,96 @@ async def _kept(stream: asyncio.StreamReader, limit: int, *, drain: bool) -> tup
     return bytes(kept), more
 
 
-def _read(target: Path, path: str) -> str:
-    # opened without waiting, so a FIFO with no writer answers at once and is refused below
-    with os.fdopen(os.open(target, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)), "rb") as f:
-        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
-            raise ValueError(f"{path} is not a regular file; the tools read files")
-        data = f.read(FILE_MAX + 1)
+_NO_LINK = getattr(os, "O_NOFOLLOW", 0)
+_BY_DESCRIPTOR = os.open in os.supports_dir_fd and bool(_NO_LINK)  # not on Windows
+# opens a directory to reach what is in it, which takes no permission to list it: Linux's flag, then macOS's
+_REACHED = getattr(os, "O_PATH", getattr(os, "O_SEARCH", os.O_RDONLY))
+
+
+@contextlib.contextmanager
+def _directory(root: Path, target: Path, *, make: bool = False) -> Iterator[tuple[str, int | None]]:
+    """The directory `target`, resolved and inside `root`, held open: what to put before a name in it, and
+    the descriptor to open the name from. Each directory on the way is opened from the one above and no
+    link is followed, so what is opened is what was checked. With `make` the missing ones are made."""
+    if not _BY_DESCRIPTOR:
+        if make:
+            target.mkdir(parents=True, exist_ok=True)
+        yield f"{target}{os.sep}", None
+        return
+    flags = _REACHED | os.O_DIRECTORY | _NO_LINK
+    at = os.open(root, flags)  # no link either: it was resolved when the tree was made
+    try:
+        for name in target.relative_to(root).parts:
+            try:
+                below = os.open(name, flags, dir_fd=at)
+            except FileNotFoundError:
+                if not make:
+                    raise
+                with contextlib.suppress(FileExistsError):  # another call made it meanwhile
+                    os.mkdir(name, dir_fd=at)
+                below = os.open(name, flags, dir_fd=at)
+            os.close(at)
+            at = below
+        yield "", at
+    finally:
+        os.close(at)
+
+
+def _read(root: Path, target: Path, path: str) -> str:
+    if target == root:
+        raise ValueError(f"{path} is not a regular file; the tools read files")
+    with _directory(root, target.parent) as (before, at):
+        # opened without waiting, so a FIFO with no writer answers at once and is refused below
+        flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | _NO_LINK
+        with os.fdopen(os.open(before + target.name, flags, dir_fd=at), "rb") as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                raise ValueError(f"{path} is not a regular file; the tools read files")
+            data = f.read(FILE_MAX + 1)
     if len(data) > FILE_MAX:
         raise ValueError(f"{path} is over {FILE_MAX} bytes; the tools read files up to that size")
     return data.decode("utf-8")  # newline untranslated, as the file has it
 
 
-def _write(target: Path, path: str, text: str) -> None:
+def _write(root: Path, target: Path, path: str, text: str) -> None:
     # text that cannot be encoded fails here, before any file is touched
     data = text.encode("utf-8")
-    try:
-        found = target.stat().st_mode
-    except FileNotFoundError:
-        found = None
-        target.parent.mkdir(parents=True, exist_ok=True)
-    if found is not None and not stat.S_ISREG(found):
+    if target == root:
         raise ValueError(f"{path} is not a regular file; the tools write files")
-    mode = 0o666 if found is None else stat.S_IMODE(found)
-    temp = target.with_name(f".{target.name}.{secrets.token_hex(4)}.tmp")
-    # opened with the mode it will have, less the umask, so its text is never open to more readers
-    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode & 0o666)
-    try:
-        with os.fdopen(fd, "wb") as f:
-            f.write(data)
-            f.flush()
-            os.fsync(f.fileno())
-        if found is not None:
-            os.chmod(temp, mode)
-        os.replace(temp, target)
-    except BaseException:
-        with contextlib.suppress(FileNotFoundError):
-            os.unlink(temp)
-        raise
+    with _directory(root, target.parent, make=True) as (before, at):
+        name = before + target.name
+        try:
+            found = os.stat(name, dir_fd=at, follow_symlinks=False).st_mode
+        except FileNotFoundError:
+            found = None
+        if found is not None and not stat.S_ISREG(found):
+            raise ValueError(f"{path} is not a regular file; the tools write files")
+        mode = 0o666 if found is None else stat.S_IMODE(found)
+        temp = f"{before}.{target.name}.{secrets.token_hex(4)}.tmp"
+        # opened with the mode it will have, less the umask, so its text is never open to more readers
+        fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode & 0o666, dir_fd=at)
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(data)
+                f.flush()
+                os.fsync(f.fileno())
+                if found is not None and hasattr(os, "fchmod"):
+                    os.fchmod(f.fileno(), mode)
+            os.replace(temp, name, src_dir_fd=at, dst_dir_fd=at)
+        except BaseException:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(temp, dir_fd=at)
+            raise
 
 
-def _names(target: Path) -> list[str]:
-    return sorted(p.name + ("/" if p.is_dir() else "") for p in target.iterdir())
+def _names(root: Path, target: Path) -> list[str]:
+    with _directory(root, target) as (before, at):
+        listed = before if at is None else os.open(".", os.O_RDONLY | os.O_DIRECTORY, dir_fd=at)
+        try:
+            with os.scandir(listed) as found:
+                return sorted(entry.name + ("/" if entry.is_dir() else "") for entry in found)
+        finally:
+            if at is not None:
+                os.close(listed)
 
 
 def _physical(text: str) -> list[str]:

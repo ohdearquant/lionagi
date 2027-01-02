@@ -613,6 +613,7 @@ def test_write_makes_a_file_and_its_directories_and_replaces_one_that_is_there(t
         ("out/x.txt", "outside the tree"),
         (".", "not a regular file"),
         ("pkg", "not a regular file"),
+        ("new/", "names a directory"),
         ("pipe", "not a regular file"),
         ("notes.txt/x.txt", "Not a directory"),
     ],
@@ -628,6 +629,131 @@ def test_write_refuses_what_is_no_file_of_the_tree_and_makes_nothing(tmp_path, s
     r = results(store, root, f'<lact w>write(path="{path}", text="x")</lact>', "done")
     assert r["w"].ok is False and said in r["w"].error and str(tmp_path) not in r["w"].error
     assert sorted(tmp_path.rglob("*")) == before
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda t: t.read("pkg/deep/a.txt"),
+        lambda t: t.write("pkg/deep/a.txt", "new"),
+        lambda t: t.write("pkg/deep/b.txt", "new"),
+        lambda t: t.write("pkg/deep/more/b.txt", "new"),
+        lambda t: t.list_dir("pkg/deep"),
+        lambda t: t.list_dir("pkg"),
+    ],
+)
+def test_a_directory_swapped_for_a_link_after_the_check_is_not_followed(tmp_path, call):
+    root, outside = tmp_path / "root", tmp_path / "outside"
+    for top in (root / "pkg", outside):
+        (top / "deep").mkdir(parents=True)
+        (top / "deep" / "a.txt").write_text(f"of {top.name}")
+
+    class Swapped(LocalTree):
+        def inside(self, path):
+            target = super().inside(path)
+            (root / "pkg").rename(root / "moved")
+            (root / "pkg").symlink_to(outside)
+            return target
+
+    before = sorted(outside.rglob("*"))
+    with pytest.raises(OSError, match="pkg") as refused:
+        asyncio.run(call(Swapped(root)))
+    assert str(tmp_path) not in str(refused.value)
+    assert sorted(outside.rglob("*")) == before
+    assert (outside / "deep" / "a.txt").read_text() == "of outside"
+
+
+@pytest.mark.parametrize(
+    "call",
+    [lambda t: t.read("a.txt"), lambda t: t.write("a.txt", "new"), lambda t: t.list_dir(".")],
+)
+def test_a_root_swapped_for_a_link_after_the_check_is_not_followed(tmp_path, call):
+    root, outside = tmp_path / "root", tmp_path / "outside"
+    for top in (root, outside):
+        top.mkdir()
+        (top / "a.txt").write_text(f"of {top.name}")
+
+    class Swapped(LocalTree):
+        def inside(self, path):
+            target = super().inside(path)
+            root.rename(tmp_path / "moved")
+            root.symlink_to(outside)
+            return target
+
+    with pytest.raises(OSError) as refused:
+        asyncio.run(call(Swapped(root)))
+    assert str(tmp_path) not in str(refused.value)
+    assert [(p.name, p.read_text()) for p in outside.iterdir()] == [("a.txt", "of outside")]
+
+
+def test_a_directory_that_cannot_be_listed_is_still_one_to_read_and_write_in(tmp_path):
+    (tmp_path / "drop" / "in").mkdir(parents=True)
+    tree = LocalTree(tmp_path)
+    (tmp_path / "drop").chmod(0o333)
+
+    async def calls():
+        await tree.write("drop/in/a.txt", "one")
+        await tree.write("drop/b.txt", "two")
+        return await tree.read("drop/in/a.txt"), await tree.read("drop/b.txt")
+
+    try:
+        assert asyncio.run(calls()) == ("one", "two")
+    finally:
+        (tmp_path / "drop").chmod(0o755)
+
+
+def test_a_file_swapped_for_a_link_after_the_check_is_not_read_or_written_through(tmp_path):
+    root, outside = tmp_path / "root", tmp_path / "outside.txt"
+    root.mkdir()
+    outside.write_text("outside")
+
+    class Swapped(LocalTree):
+        def inside(self, path):
+            target = super().inside(path)
+            target.unlink(missing_ok=True)
+            target.symlink_to(outside)
+            return target
+
+    with pytest.raises(OSError, match="a.txt"):
+        asyncio.run(Swapped(root).read("a.txt"))
+    (root / "a.txt").unlink()
+    with pytest.raises(ValueError, match="a.txt is not a regular file"):
+        asyncio.run(Swapped(root).write("a.txt", "new"))
+    assert outside.read_text() == "outside" and [p.name for p in root.iterdir()] == ["a.txt"]
+
+
+@pytest.mark.parametrize("by_descriptor", [True, False])
+def test_the_calls_of_a_tree_are_the_same_where_there_are_no_directory_descriptors(
+    tmp_path, monkeypatch, by_descriptor
+):
+    monkeypatch.setattr(c, "_BY_DESCRIPTOR", by_descriptor)
+    tree = LocalTree(tmp_path)
+
+    async def calls():
+        await tree.write("a/b/c.txt", "one")
+        await tree.write("a/b/c.txt", "two")
+        return await tree.read("a/b/c.txt"), await tree.list_dir("a"), await tree.list_dir("a/b")
+
+    assert asyncio.run(calls()) == ("two", ["b/"], ["c.txt"])
+
+
+def test_a_call_leaves_no_descriptor_open(tmp_path):
+    tree = LocalTree(tmp_path)
+
+    async def calls():
+        await tree.write("a/b/c.txt", "one")
+        await tree.read("a/b/c.txt")
+        await tree.list_dir("a/b")
+        for path in ("a/none/c.txt", "a/b/c.txt/d", "a/b"):
+            with pytest.raises((OSError, ValueError)):
+                await tree.read(path)
+
+    first = os.open(tmp_path, os.O_RDONLY)
+    os.close(first)
+    asyncio.run(calls())
+    after = os.open(tmp_path, os.O_RDONLY)
+    os.close(after)
+    assert after == first  # the lowest free number is the one it was
 
 
 def test_text_that_cannot_be_written_makes_no_directory(tmp_path):
