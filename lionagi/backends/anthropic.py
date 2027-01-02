@@ -241,9 +241,6 @@ class Anthropic(HTTPBackend):
             "cost_complete": _complete(spent),
         }
 
-    def _told(self, headers: dict) -> dict:
-        return {"limits": _limits(headers)}
-
 
 def _going_on(payload: bytes, paused: dict) -> bytes:
     """The request that carries a paused turn on: what came of it as it came, and the container its files are in."""
@@ -473,15 +470,6 @@ def _cost(spent: list[dict]) -> float | None:
 
 def _complete(spent: list[dict]) -> bool:
     return all(_attempt_cost(s) is not None for s in spent)
-
-
-def _limits(headers: dict) -> dict:
-    """The rate-limit headers of the answering response, and its request id."""
-    return {
-        k: v
-        for k, v in headers.items()
-        if k.startswith("anthropic-ratelimit-") or k == "request-id"
-    }
 
 
 async def _post(
