@@ -116,5 +116,5 @@ found = await session.memory.search(MemoryQuery(text="metric", limit=5))
 assert found[0].content == "The user prefers metric units."
 ```
 
-`InMemoryStore` is the default. A store of your own has the methods of `MemoryStore`: `store`, `retrieve` and
-`search`.
+`InMemoryStore` is the default. What it holds is gone when the process ends. A store of your own has the methods of
+`MemoryStore`: `store`, `retrieve` and `search`.

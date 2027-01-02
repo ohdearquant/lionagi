@@ -10,6 +10,7 @@ of both.
 from uuid import uuid4
 
 import pytest
+from pydantic import ValidationError
 
 from lionagi.protocols.generic.element import Element
 from lionagi.protocols.memory import InMemoryStore, MemoryItem, MemoryQuery, MemoryStore
@@ -85,3 +86,9 @@ async def test_a_search_gives_twenty_unless_it_is_told_another_number():
     for n in range(21):
         await store.store(MemoryItem(content=n))
     assert len(await store.search(MemoryQuery())) == 20
+
+
+@pytest.mark.parametrize("wrong", [{"tag": ["a"]}, {"limit": -1}])
+def test_a_query_that_says_something_wrong_is_an_error(wrong):
+    with pytest.raises(ValidationError, match=next(iter(wrong))):
+        MemoryQuery(**wrong)
