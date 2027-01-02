@@ -173,4 +173,4 @@ compares `requires` with the profile's privileges, then runs the before hooks.
   outside its arguments; whether a path exists, an id is the caller's or a service answers is the
   handler's question, behind the gate. A validator is also stable: built again from a canonical
   instance's fields it yields the same fields, so how many times a Spec was built changes nothing
-  (ADR-0152/C4, S8).
+  (ADR-0152/C4).

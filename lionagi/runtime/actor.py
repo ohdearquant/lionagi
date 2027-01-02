@@ -1903,7 +1903,7 @@ class Actor:
         """A validated request, from the privilege check on: every command's path, `out`'s too.
         `provenance` takes the request the handler entered and its return, once reached, and what a hook
         raised."""
-        admitted = await self.gate(run, la, request, handler.requires, befores, provenance)
+        admitted = await self._gate(run, la, request, handler.requires, befores, provenance)
         if isinstance(admitted, Result):
             return admitted, None
         request = admitted
@@ -1980,24 +1980,22 @@ class Actor:
                 result = seen
         return result, (ctx.directive if result.ok else None)
 
-    async def gate(
+    async def _gate(
         self,
         run: Run,
         la: Lact,
         request: BaseModel,
         requires: frozenset[str],
-        befores: list[BeforeFn] | None = None,
-        provenance: dict[str, Any] | None = None,
+        befores: list[BeforeFn],
+        provenance: dict[str, Any],
     ) -> Result | BaseModel:
-        """The privilege check, then the before hooks in registration order (the shared ones and the
-        actor's, or the list handed in: `out` adds the job's `accept` last, ADR-0150/C4): the refusal as
-        the command's Result, else the request the hooks left. A session CLI's own tool call asks it too
-        (lion1 ADR-0009/C6). `provenance` takes the text of what a hook raised."""
+        """The privilege check, then the before hooks in order: the refusal as the command's Result,
+        else the request the hooks left. `provenance` takes the text of what a hook raised."""
         if not requires <= run.profile.privileges:
             missing = sorted(requires - run.profile.privileges)
             return Result(la.name, False, error=f"{la.name} requires {missing}", reason="privilege")
         spec = type(request)
-        for hook in [*self.shared[0], *self.befores] if befores is None else befores:
+        for hook in befores:
             try:
                 verdict = hook(run, la, captured(request))
                 if inspect.isawaitable(verdict):
@@ -2007,18 +2005,12 @@ class Actor:
                     fields = verdict if isinstance(verdict, dict) else _fields(verdict)
                     request = spec.model_validate(fields)
             except Exception as e:
-                _hook_failed({} if provenance is None else provenance, hook, e)
+                _hook_failed(provenance, hook, e)
                 why = f"refused: {_hook_name(hook)} failed, {type(e).__name__}"
                 return Result(la.name, False, error=why, reason="refused")
             if isinstance(verdict, str):
                 return Result(la.name, False, error=f"refused: {verdict}", reason="refused")
-            if isinstance(verdict, BaseModel) and not isinstance(verdict, spec):
-                why = (
-                    f"refused: {_hook_name(hook)} returned {type(verdict).__name__}, "
-                    f"neither a dict nor {spec.__name__}"
-                )
-                return Result(la.name, False, error=why, reason="refused")
-            if verdict is not None and not isinstance(verdict, dict | BaseModel):
+            if verdict is not None and not isinstance(verdict, dict | spec):
                 # an answer it does not know, `False` among them, refuses: a gate fails closed
                 why = (
                     f"refused: {_hook_name(hook)} returned {type(verdict).__name__}, "
