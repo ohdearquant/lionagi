@@ -1,0 +1,4 @@
+# A server on this machine, which takes no key.
+
+protocol = "chat_completions"
+url = "http://localhost:11434/v1/chat/completions"

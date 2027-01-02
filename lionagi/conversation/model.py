@@ -18,10 +18,11 @@ from uuid import UUID, uuid4
 
 from pydantic import SecretStr
 
+from lionagi.backends import _configs
 from lionagi.backends._headers import merged
 from lionagi.backends._transport import _in_the_clear
 from lionagi.backends.anthropic import Anthropic
-from lionagi.backends.catalog import CATALOG, CatalogError
+from lionagi.backends.catalog import _AGENTS, CATALOG, CatalogError
 from lionagi.backends.credentials import (
     CredentialError,
     CredentialProvider,
@@ -41,11 +42,7 @@ __all__ = ("iModel",)
 
 # the command-line agents, by every name lionagi 1.x took for them
 _COMMAND_LINE = {
-    "claude_code": "claude_code",
-    "claude-code": "claude_code",
-    "claude": "claude_code",
-    "codex": "codex",
-    "openai-codex": "codex",
+    alias: name for name in _AGENTS for alias in (name, *_configs.of(name).get("aliases", ()))
 }
 # as in 1.x: an agent's calls in flight at once unless `concurrency_limit` says otherwise, and the seconds
 # a call may take unless `timeout` does

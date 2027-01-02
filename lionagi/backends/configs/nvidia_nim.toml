@@ -1,0 +1,11 @@
+protocol = "chat_completions"
+aliases = ["nvidia", "nim"]
+url = "https://integrate.api.nvidia.com/v1/chat/completions"
+key_variable = "NVIDIA_NIM_API_KEY"
+
+# The input tokens each model takes, carried from lionagi 1.x. A model reads the longest name its own contains.
+[models]
+nemotron-ultra = { context_window = 131_072 }
+nemotron-super = { context_window = 131_072 }
+llama-4-scout = { context_window = 10_485_760 }
+llama-4-maverick = { context_window = 1_048_576 }

@@ -86,7 +86,7 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from lionagi.backends import _agent, _kept
+from lionagi.backends import _agent, _configs, _kept
 from lionagi.backends.mcp_server import ToolServer, ToolServerError
 from lionagi.ln import _child
 from lionagi.runtime.actor import Actor, Message, Reply, SessionPlan
@@ -1177,45 +1177,21 @@ def _number(value: object) -> int | float | None:
     return value if math.isfinite(value) else None
 
 
-# a restart's price, a character written to the hour-long cache in reads of one, by model: a write is 2
-# times the model's input price and a read 0.1 times, except 0.05 on Opus 5.5 and 0.025 on Fable 5.1 and
-# Mythos 5.1 (Anthropic's published pricing table)
-_WRITE_OVER_READ = {"claude-opus-5-5": 40, "claude-fable-5-1": 80, "claude-mythos-5-1": 80}
-# what the CLI runs for a family alias unless ANTHROPIC_DEFAULT_<FAMILY>_MODEL names another (the
-# model Claude Code 2.1.287 reported serving for each, 2026-10-02); `--setting-sources ''` keeps user
-# and project settings from moving it
-_ALIASES = {
-    "opus": "claude-opus-5-5",
-    "fable": "claude-fable-5-1",
-    "sonnet": "claude-sonnet-5-5",
-    "haiku": "claude-haiku-4-5",
-}
+_PROGRAM = _configs.of("claude_code")
+# a restart's price: a character written to the hour-long cache in reads of one, by model
+_WRITE_OVER_READ = _PROGRAM["write_over_read"]
+# what the CLI runs for a family alias; `--setting-sources ''` keeps user and project settings from moving it
+_ALIASES = _PROGRAM["families"]
 _CONTEXT = frozenset({"context.hide", "context.show", "context.summarize"})
-_CACHE_TTL_S = (
-    3600.0  # the provider's cache life the CLI writes for (`ephemeral_1h`), from its last read
-)
+_CACHE_TTL_S = _PROGRAM["cache_life"]
 _RELEASE_S = 60.0  # how long the program has to print its release
 _CHECK_SYSTEM = "Answer with the one word asked for."
 _CHECK_FILE = "release-check.txt"  # its prompt names this file, and no request may hold its text
-_LOGIN = "CLAUDE_CODE_OAUTH_TOKEN"  # the variable that holds a login's token (`claude setup-token`)
-_CONFIG_DIR = "CLAUDE_CONFIG_DIR"  # and the one that names the program's configuration directory
+_LOGIN = _PROGRAM["login_variable"]
+_CONFIG_DIR = _PROGRAM["home_variable"]
 _ADDRESS = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _CHECK_BOX = "check-of-claude-code-"  # and a random end: nothing kept beside it begins so
-# the flags of every call: the program's own tools off, no settings read, no MCP server but the turn's,
-# no skill
-_FIXED = (
-    *("--tools", ""),
-    *("--setting-sources", ""),
-    "--strict-mcp-config",
-    "--disable-slash-commands",
-)
-# set for every call over whatever environment the child is given: what the flags leave on, off. The last
-# two would let words of a conversation have a file read into it or its effort raised
-_SWITCHES = {
-    "CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "1",
-    "ENABLE_TOOL_SEARCH": "false",
-    "CLAUDE_CODE_DISABLE_ATTACHMENTS": "1",
-    "CLAUDE_CODE_DISABLE_ULTRATHINK": "1",
-}
+_FIXED = tuple(_PROGRAM["flags"])
+_SWITCHES = _PROGRAM["environment"]
 _CANCELLED = "the call was cancelled before it answered"
 _clock = time.monotonic

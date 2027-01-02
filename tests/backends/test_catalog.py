@@ -4,7 +4,16 @@ resolved backend sends."""
 
 import pytest
 
-from lionagi.backends import CATALOG, Catalog, CatalogError, Model, OpenRouter, Provider
+from lionagi.backends import (
+    CATALOG,
+    Catalog,
+    CatalogError,
+    Model,
+    OpenRouter,
+    Provider,
+    _configs,
+    catalog,
+)
 from lionagi.backends.anthropic import Anthropic
 from lionagi.backends.catalog import DEFAULT_MAX_TOKENS
 
@@ -150,17 +159,40 @@ def test_a_fact_is_a_positive_token_count_or_unknown():
 def test_the_shipped_catalog_is_each_providers_own_endpoint_and_the_chat_completions_servers():
     keys = [p.key for p in CATALOG.providers]
     assert keys == [
-        "openrouter",
         "anthropic",
-        "openai",
-        "openai_responses",
-        "gemini",
         "deepseek",
+        "gemini",
         "groq",
         "nvidia_nim",
-        "perplexity",
         "ollama",
+        "openai",
+        "openai_responses",
+        "openrouter",
+        "perplexity",
     ]
+
+
+def test_a_server_of_the_chat_protocol_needs_no_more_than_its_file(tmp_path, monkeypatch):
+    (tmp_path / "a_new_one.toml").write_text(
+        """
+protocol = "chat_completions"
+url = "https://api.example.com/v1/chat/completions"
+key_variable = "A_NEW_ONES_KEY"
+
+[models]
+"large-2.5" = { context_window = 64_000, max_output = 8_000 }
+"""
+    )
+    monkeypatch.setattr(_configs, "_FILES", tmp_path)
+    monkeypatch.setenv("A_NEW_ONES_KEY", "made.up.key")
+    try:
+        made = Catalog((catalog._provider("a_new_one"),)).resolve("a_new_one/large-2.5-mini")
+    finally:
+        _configs.of.cache_clear()
+    assert made.facts == Model(context_window=64_000, max_output=8_000)
+    assert made.backend.url == "https://api.example.com/v1/chat/completions"
+    assert made.backend.credentials().value == "made.up.key"
+    assert made.backend.max_tokens == 8_000 and not made.backend.routing
 
 
 def test_an_anthropic_model_resolves_to_the_messages_backend_with_its_window():

@@ -1,0 +1,35 @@
+# Google's Gemini endpoint. The model's name follows the address.
+
+protocol = "gemini"
+aliases = ["gemini-api"]
+url = "https://generativelanguage.googleapis.com/v1beta/models"
+key_variable = "GEMINI_API_KEY"
+key_header = "x-goog-api-key"
+
+# The input tokens each model takes, carried from lionagi 1.x. A model reads the longest name its own contains.
+[models]
+gemini-4 = { context_window = 1_048_576 }
+gemini-3 = { context_window = 1_048_576 }
+"gemini-2.5-flash" = { context_window = 1_048_576 }
+"gemini-2.5-pro" = { context_window = 1_048_576 }
+"gemini-2.0-flash" = { context_window = 1_048_576 }
+gemini-helium = { context_window = 1_048_576 }
+
+# How each reason for the end of an answer reads as a chat completion's. Any other is kept as written, in lower case.
+[stop_reasons]
+STOP = "stop"
+MAX_TOKENS = "length"
+CONTINUATION = "length"
+SAFETY = "content_filter"
+RECITATION = "content_filter"
+BLOCKLIST = "content_filter"
+PROHIBITED_CONTENT = "content_filter"
+SPII = "content_filter"
+
+# The media type of an image, by the ending of its address.
+[image_types]
+png = "image/png"
+jpg = "image/jpeg"
+jpeg = "image/jpeg"
+gif = "image/gif"
+webp = "image/webp"

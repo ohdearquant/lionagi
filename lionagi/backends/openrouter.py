@@ -29,7 +29,7 @@ from typing import ClassVar
 from lionagi.runtime.actor import Message
 from lionagi.runtime.record import Image
 
-from . import _transport
+from . import _configs, _transport
 from ._call import BackendError, HTTPBackend, Said, _n, _table, _told_of
 from ._headers import merged
 from ._transport import _endpoint, _extra, _retry_after, _Stream
@@ -43,12 +43,13 @@ __all__ = (
     "OpenRouterError",
 )
 
-URL = "https://openrouter.ai/api/v1/chat/completions"
-ENV = "OPENROUTER_API_KEY"  # the variable the default credential provider reads
-_ROUTER_STEM = "sk-or-"  # how every OpenRouter key opens
-# the endings that say the answer was broken off, as the providers' pages name them: the first of OpenAI's, the
-# second of OpenRouter's, the last two of DeepSeek's. A server may have words of its own for a good one
-_BROKEN = ("content_filter", "error", "insufficient_system_resource", "aborted")
+_CONFIG = _configs.of("openrouter")
+URL = _CONFIG["url"]
+ENV = _CONFIG["key_variable"]  # the variable the default credential provider reads
+_ROUTER_STEM = _CONFIG["key_stem"]  # how every OpenRouter key opens
+# the endings that say the answer was broken off, as any provider's page names them. A server may have words of
+# its own for a good one
+_BROKEN = {end for name in _configs.names() for end in _configs.of(name).get("broken_endings", ())}
 
 
 def _router_key(credentials: object) -> bool:
@@ -392,7 +393,7 @@ async def _post(
     elif key:
         headers["Authorization"] = f"Bearer {key}"
     if attribution:  # unless the program gives its own
-        own = {"HTTP-Referer": "https://github.com/ohdearquant/lionagi", "X-Title": "lionagi"}
+        own = _CONFIG["headers"]
         headers = {**merged(own, given or {}), **headers}
 
     def completion(data: object) -> dict | None:

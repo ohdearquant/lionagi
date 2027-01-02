@@ -1,0 +1,33 @@
+# OpenAI's chat-completions endpoint. Its Responses endpoint is in openai_responses.toml.
+
+protocol = "chat_completions"
+url = "https://api.openai.com/v1/chat/completions"
+key_variable = "OPENAI_API_KEY"
+limit_field = "max_completion_tokens"   # the newer models take the output limit only under this name
+broken_endings = ["content_filter"]     # the ends of an answer that say it was broken off
+
+# The input tokens each model takes, carried from lionagi 1.x. A model reads the longest name its own contains.
+[models]
+"gpt-6.1-sol" = { context_window = 1_050_000 }
+"gpt-6.1-terra" = { context_window = 1_050_000 }
+gpt-6-astra = { context_window = 1_050_000 }
+gpt-6-sol = { context_window = 1_050_000 }
+gpt-6-luna = { context_window = 1_050_000 }
+"gpt-5.5" = { context_window = 1_000_000 }
+"gpt-5.4-mini" = { context_window = 1_000_000 }
+"gpt-5.4" = { context_window = 1_048_576 }
+gpt-5 = { context_window = 1_000_000 }
+"gpt-4.1-mini" = { context_window = 1_000_000 }
+"gpt-4.1-nano" = { context_window = 1_000_000 }
+"gpt-4.1" = { context_window = 1_000_000 }
+gpt-4o-mini = { context_window = 128_000 }
+gpt-4o = { context_window = 128_000 }
+gpt-4-turbo = { context_window = 128_000 }
+gpt-4 = { context_window = 128_000 }
+codex-mini = { context_window = 200_000 }
+o4-mini = { context_window = 200_000 }
+o3-mini = { context_window = 200_000 }
+o3 = { context_window = 200_000 }
+o1-pro = { context_window = 200_000 }
+o1-mini = { context_window = 128_000 }
+o1 = { context_window = 200_000 }

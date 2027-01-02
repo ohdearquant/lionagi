@@ -1,0 +1,14 @@
+protocol = "chat_completions"
+url = "https://api.deepseek.com/v1/chat/completions"
+key_variable = "DEEPSEEK_API_KEY"
+# the ends of an answer that say it was broken off
+broken_endings = ["insufficient_system_resource", "aborted"]
+
+# The input tokens each model takes, carried from lionagi 1.x. A model reads the longest name its own contains.
+[models]
+deepseek-v4 = { context_window = 1_000_000 }
+deepseek-chat = { context_window = 1_000_000 }
+deepseek-reasoner = { context_window = 1_000_000 }
+deepseek-coder-v2 = { context_window = 128_000 }
+deepseek-v3 = { context_window = 128_000 }
+deepseek-r1 = { context_window = 64_000 }

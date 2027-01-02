@@ -17,18 +17,19 @@ from typing import ClassVar
 from lionagi.runtime.actor import Message
 from lionagi.runtime.record import Image
 
+from . import _configs
 from ._transport import _extra, _Stream
 from .credentials import CredentialProvider, _Default
 from .openrouter import ChatCompletions, _post, _refuse_set, _roled
 
 __all__ = ("URL", "OpenAIResponses")
 
-URL = "https://api.openai.com/v1/responses"
+_CONFIG = _configs.of("openai_responses")
+URL = _CONFIG["url"]
 
 # what the envelope keeps of the response beside its answer and its counts; the rest repeats the request
 _KEPT = ("id", "model", "status", "incomplete_details", "service_tier", "created_at")
-# the failures the response names in words that a second attempt can pass, as the HTTP status each is
-_AS_STATUS = {"server_error": 500, "rate_limit_exceeded": 429}
+_AS_STATUS = _CONFIG["error_status"]
 
 
 @dataclass(kw_only=True)
@@ -39,7 +40,7 @@ class OpenAIResponses(ChatCompletions):
     _streamed: ClassVar[dict] = {"stream": True}
     _path: ClassVar[str] = "/responses"
 
-    credentials: CredentialProvider | None = _Default("OPENAI_API_KEY", URL)
+    credentials: CredentialProvider | None = _Default(_CONFIG["key_variable"], URL)
     url: str = URL
     routing: bool = False
 

@@ -17,6 +17,7 @@ from typing import ClassVar
 from lionagi.runtime.actor import Message
 from lionagi.runtime.record import Image
 
+from . import _configs
 from ._call import _n, _table
 from ._transport import _extra, _Stream
 from .anthropic import _EMPTY
@@ -25,28 +26,10 @@ from .openrouter import ChatCompletions, _post, _refuse_set
 
 __all__ = ("URL", "Gemini")
 
-URL = "https://generativelanguage.googleapis.com/v1beta/models"
-
-# how each reason Google gives for ending an answer reads as a chat completion's; any other is kept as
-# written, in lower case
-_FINISH = {
-    "STOP": "stop",
-    "MAX_TOKENS": "length",
-    "CONTINUATION": "length",
-    "SAFETY": "content_filter",
-    "RECITATION": "content_filter",
-    "BLOCKLIST": "content_filter",
-    "PROHIBITED_CONTENT": "content_filter",
-    "SPII": "content_filter",
-}
-# the media type an address tells by its ending
-_ENDINGS = {
-    "png": "image/png",
-    "jpg": "image/jpeg",
-    "jpeg": "image/jpeg",
-    "gif": "image/gif",
-    "webp": "image/webp",
-}
+_CONFIG = _configs.of("gemini")
+URL = _CONFIG["url"]
+_FINISH = _CONFIG["stop_reasons"]
+_ENDINGS = _CONFIG["image_types"]
 
 
 @dataclass(kw_only=True)
@@ -58,9 +41,9 @@ class Gemini(ChatCompletions):
 
     _streamed: ClassVar[dict] = {}  # the address asks for a stream, and no field does
     _path: ClassVar[str] = "/models"
-    _key_header: ClassVar[str] = "x-goog-api-key"
+    _key_header: ClassVar[str] = _CONFIG["key_header"]
 
-    credentials: CredentialProvider | None = _Default("GEMINI_API_KEY", URL)
+    credentials: CredentialProvider | None = _Default(_CONFIG["key_variable"], URL)
     url: str = URL
     routing: bool = False
 

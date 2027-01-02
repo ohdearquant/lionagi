@@ -9,6 +9,9 @@ the provider says whether it exists; its facts are unknown, never estimated.
 
 The facts are a model's context window, the input tokens it accepts, which an application reads to
 set a run's view budget, and its output ceiling, which is the limit a resolved backend sends.
+
+`CATALOG` is made of the files in `configs`, one for each provider: a model, its facts or an address is
+changed there.
 """
 
 from __future__ import annotations
@@ -20,11 +23,12 @@ from functools import partial
 from types import MappingProxyType
 from typing import Any
 
+from . import _configs
 from .anthropic import Anthropic
 from .credentials import _Default
 from .gemini import Gemini
 from .openai_responses import OpenAIResponses
-from .openrouter import ChatCompletions, OpenRouter
+from .openrouter import ChatCompletions
 
 __all__ = (
     "CATALOG",
@@ -215,182 +219,55 @@ class Catalog:
         return Resolved(provider=provider.key, model=model, facts=facts, backend=backend)
 
 
-# input tokens each Claude model accepts, as Anthropic's table of models gives them; a dated release and
-# a later one of the same generation read their family's row
-_ANTHROPIC_MODELS = {
-    "claude-fable-5": Model(context_window=1000000),
-    "claude-mythos-5": Model(context_window=1000000),
-    "claude-opus-5": Model(context_window=1000000),
-    "claude-sonnet-5": Model(context_window=1000000),
-    "claude-haiku-5": Model(context_window=1000000),
-    "claude-opus-4-8": Model(context_window=1000000),
-    "claude-opus-4-7": Model(context_window=1000000),
-    "claude-opus-4-6": Model(context_window=1000000),
-    "claude-opus-4": Model(context_window=200000),
-    "claude-sonnet-4-6": Model(context_window=1000000),
-    "claude-sonnet-4": Model(context_window=200000),
-    "claude-haiku-4": Model(context_window=200000),
-    "claude-3": Model(context_window=200000),
+_BACKENDS: dict[str, Callable[..., Any]] = {
+    "chat_completions": ChatCompletions,
+    "messages": Anthropic,
+    "responses": OpenAIResponses,
+    "gemini": Gemini,
 }
 
 
-# input tokens each model accepts, carried from lionagi 1.x's provider tables; a model none of these
-# names is sent as written with its window unknown
-_OPENROUTER_MODELS = {
-    # OpenRouter writes a version with a dot where Anthropic writes a dash; either is read
-    **{
-        f"anthropic/{spelled}": facts
-        for name, facts in _ANTHROPIC_MODELS.items()
-        for spelled in (name, re.sub(r"(\d)-(\d)", r"\1.\2", name))
-    },
-    "google/gemini-3.8-flash": Model(context_window=1048576),
-    "openai/gpt-6.1-sol": Model(context_window=1050000),
-    "openai/gpt-6.1-terra": Model(context_window=1050000),
-    "openai/gpt-6-astra": Model(context_window=1050000),
-    "openai/gpt-6-sol": Model(context_window=1050000),
-    "openai/gpt-6-luna": Model(context_window=1050000),
-    "google/gemini-2.5-flash": Model(context_window=1048576),
-    "google/gemini-2.5-pro": Model(context_window=1048576),
-    "openai/gpt-4.1": Model(context_window=1000000),
-    "meta-llama/llama-3.3-70b-instruct": Model(context_window=128000),
-}
+def _models(provider: str) -> dict[str, Model]:
+    """The models a provider's file names, after those it takes from the files of others."""
+    config = _configs.of(provider)
+    taken = {
+        before + name: facts
+        for other, before in config.get("models_of", {}).items()
+        for name, facts in _models(other).items()
+    }
+    return taken | {name: Model(**facts) for name, facts in config.get("models", {}).items()}
 
 
-# input tokens each OpenAI model accepts, carried from lionagi 1.x's table for that provider
-_OPENAI_MODELS = {
-    "gpt-6.1-sol": Model(context_window=1050000),
-    "gpt-6.1-terra": Model(context_window=1050000),
-    "gpt-6-astra": Model(context_window=1050000),
-    "gpt-6-sol": Model(context_window=1050000),
-    "gpt-6-luna": Model(context_window=1050000),
-    "gpt-5.5": Model(context_window=1000000),
-    "gpt-5.4-mini": Model(context_window=1000000),
-    "gpt-5.4": Model(context_window=1048576),
-    "gpt-5": Model(context_window=1000000),
-    "gpt-4.1-mini": Model(context_window=1000000),
-    "gpt-4.1-nano": Model(context_window=1000000),
-    "gpt-4.1": Model(context_window=1000000),
-    "gpt-4o-mini": Model(context_window=128000),
-    "gpt-4o": Model(context_window=128000),
-    "gpt-4-turbo": Model(context_window=128000),
-    "gpt-4": Model(context_window=128000),
-    "codex-mini": Model(context_window=200000),
-    "o4-mini": Model(context_window=200000),
-    "o3-mini": Model(context_window=200000),
-    "o3": Model(context_window=200000),
-    "o1-pro": Model(context_window=200000),
-    "o1-mini": Model(context_window=128000),
-    "o1": Model(context_window=200000),
-}
-
-
-# input tokens each Gemini model accepts, carried from lionagi 1.x's table for that provider
-_GEMINI_MODELS = {
-    "gemini-4": Model(context_window=1048576),
-    "gemini-3": Model(context_window=1048576),
-    "gemini-2.5-flash": Model(context_window=1048576),
-    "gemini-2.5-pro": Model(context_window=1048576),
-    "gemini-2.0-flash": Model(context_window=1048576),
-    "gemini-helium": Model(context_window=1048576),
-}
-
-
-# the same for the providers that serve others' models at a chat-completions server
-_DEEPSEEK_MODELS = {
-    "deepseek-v4": Model(context_window=1000000),
-    "deepseek-chat": Model(context_window=1000000),
-    "deepseek-reasoner": Model(context_window=1000000),
-    "deepseek-coder-v2": Model(context_window=128000),
-    "deepseek-v3": Model(context_window=128000),
-    "deepseek-r1": Model(context_window=64000),
-}
-_NVIDIA_MODELS = {
-    "nemotron-ultra": Model(context_window=131072),
-    "nemotron-super": Model(context_window=131072),
-    "llama-4-scout": Model(context_window=10485760),
-    "llama-4-maverick": Model(context_window=1048576),
-}
-_PERPLEXITY_MODELS = {"sonar-pro": Model(context_window=200000)}
-_GROQ_MODELS = {
-    "mixtral-8x7b-32768": Model(context_window=32768),
-    "gemma2-9b-it": Model(context_window=8192),
-}
-
-# the command-line agents, which the catalog does not resolve: each runs its provider's models, and
-# Claude Code names some of them by a word
-_AGENTS = {
-    "codex": _OPENAI_MODELS,
-    "claude_code": {
-        **_ANTHROPIC_MODELS,
-        "fable": Model(context_window=1000000),
-        "opus": Model(context_window=1000000),
-        "sonnet": Model(context_window=1000000),
-        "haiku": Model(context_window=200000),
-    },
-}
-
-
-def _compatible(url: str, variable: str | None, **settings: Any) -> Callable[..., ChatCompletions]:
-    """The OpenAI-compatible backend for one server: its endpoint, the variable its key is read from
-    (None for a server that takes no key), and any setting it needs beyond the defaults."""
-    credentials = _Default(variable, url) if variable else None
-    return partial(ChatCompletions, url=url, routing=False, credentials=credentials, **settings)
-
-
-# the backends offered (ADR-0157 D9): Anthropic's Messages endpoint, OpenAI's Responses endpoint,
-# Google's Gemini endpoint, and one chat-completions server per other provider, at the endpoint and key
-# variable lionagi 1.x used for it
-CATALOG = Catalog(
-    providers=(
-        Provider(
-            key="openrouter",
-            aliases=("open-router",),
-            factory=OpenRouter,
-            models=_OPENROUTER_MODELS,
+def _provider(key: str) -> Provider:
+    """The provider of one file. Without a `key_variable` its server takes no key."""
+    config = _configs.of(key)
+    url, variable = config["url"], config.get("key_variable")
+    settings = {"limit_field": config["limit_field"]} if "limit_field" in config else {}
+    if config["protocol"] == "chat_completions":
+        settings["routing"] = config.get("routing", False)
+    return Provider(
+        key=key,
+        factory=partial(
+            _BACKENDS[config["protocol"]],
+            url=url,
+            credentials=_Default(variable, url) if variable else None,
+            **settings,
         ),
-        Provider(key="anthropic", factory=Anthropic, models=_ANTHROPIC_MODELS, limit_required=True),
-        Provider(
-            key="openai",
-            # its newer models take the output limit only under this name
-            factory=_compatible(
-                "https://api.openai.com/v1/chat/completions",
-                "OPENAI_API_KEY",
-                limit_field="max_completion_tokens",
-            ),
-            models=_OPENAI_MODELS,
-        ),
-        Provider(key="openai_responses", factory=OpenAIResponses, models=_OPENAI_MODELS),
-        Provider(key="gemini", aliases=("gemini-api",), factory=Gemini, models=_GEMINI_MODELS),
-        Provider(
-            key="deepseek",
-            factory=_compatible("https://api.deepseek.com/v1/chat/completions", "DEEPSEEK_API_KEY"),
-            models=_DEEPSEEK_MODELS,
-        ),
-        Provider(
-            key="groq",
-            factory=_compatible("https://api.groq.com/openai/v1/chat/completions", "GROQ_API_KEY"),
-            models=_GROQ_MODELS,
-        ),
-        Provider(
-            key="nvidia_nim",
-            aliases=("nvidia", "nim"),
-            factory=_compatible(
-                "https://integrate.api.nvidia.com/v1/chat/completions", "NVIDIA_NIM_API_KEY"
-            ),
-            models=_NVIDIA_MODELS,
-        ),
-        Provider(
-            key="perplexity",
-            factory=_compatible("https://api.perplexity.ai/chat/completions", "PERPLEXITY_API_KEY"),
-            models=_PERPLEXITY_MODELS,
-        ),
-        Provider(
-            key="ollama",
-            # a server on this machine, which takes no key
-            factory=_compatible("http://localhost:11434/v1/chat/completions", None),
-        ),
+        aliases=config.get("aliases", ()),
+        models=_models(key),
+        limit_required=config.get("limit_required", False),
     )
-)
+
+
+# the command-line agents, which the catalog does not resolve: each runs its provider's models
+_AGENTS = {
+    name: _models(name)
+    for name in _configs.names()
+    if _configs.of(name)["protocol"] == "command_line"
+}
+
+# the backends offered (ADR-0157 D9): every provider that has a file in `configs`
+CATALOG = Catalog(tuple(_provider(name) for name in _configs.names() if name not in _AGENTS))
 # every row of every provider
 _EVERYONES = {name: facts for p in CATALOG.providers for name, facts in p.models.items()}
 

@@ -26,7 +26,7 @@ and which are not met because nothing asks for them.
 | operations                | the `Session`                             | that Session                                         |
 | hooks                     | the `Session`, the `Branch` or the actor  | what is in or under it                               |
 | context providers         | the `Branch`                              | that Branch                                          |
-| providers and models      | `lionagi/backends/catalog.py`, a constant | everyone                                             |
+| providers and models      | `lionagi/backends/configs`, read once     | everyone                                             |
 | plugins                   | `PluginRegistry`, one for the process     | everyone, once the user has trusted the plugin       |
 | classes that may be loaded | allowed prefixes, one set for the process | everyone, after a call of `register_type_prefix()`   |
 

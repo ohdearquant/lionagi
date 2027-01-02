@@ -108,13 +108,18 @@ The Gemini command-line agent and pi are not offered. The first takes no MCP ser
 
 ### D9: a model's name is looked up in a catalog
 
-`CATALOG` is a constant that names each provider, what makes its backend, and what is known of its models: the input they take and the longest answer. It is checked
-whole when it is made. A provider it does not have is refused, with the names it has. A model it does not list is sent as written, and nothing is assumed of it. An
-address cannot be given for a provider of the catalog, because its key would be sent there. A backend for another server is built with its own address and credentials.
+What lionagi knows of a provider is in one file, `lionagi/backends/configs/<provider>.toml`, which is part of the package: the address, the variable its key is in, the
+models with the input they take and the longest answer, the prices, and the words its answers and errors use. The files of the command-line agents have the flags and
+features that are turned off, too. How a protocol is spoken is in the code of its backend.
+
+`CATALOG` is made of these files, and is checked whole when it is made. A provider it does not have is refused, with the names it has. A model it does not list is sent as
+written, and nothing is assumed of it. An address cannot be given for a provider of the catalog, because its key would be sent there. A backend for another server is built
+with its own address and credentials.
 
 OpenRouter, OpenAI, DeepSeek, Groq, NVIDIA NIM, Perplexity and Ollama share one backend for chat completions. Anthropic's Messages, OpenAI's Responses and Google's
 Gemini have their own. Embeddings, audio, images as an answer and batches are not in 2.0.
 
+- **Violated when**: an address, a model, its window or a price of a provider is written in a module, or an installed package lacks the files.
 - **Tests**: `tests/backends/test_catalog.py`.
 
 ### D10: Claude Code is checked where it runs
@@ -328,3 +333,12 @@ such a server can be read on the way, and an `http://` that is written by mistak
 
 A server that repeated only the value in a header such as `token=<value>; scope=read` put it into an error, and so did one that wrote a header's value in another case.
 Both are taken out now, as for a model's headers in ADR-0158 D6.
+
+## Amendment 23 (2027-01-02): what is known of a provider is in a file
+
+This comes from the maintainer's request of 2027-01-02 that the constants and the configuration of each provider, such as its models and their context sizes, be in one TOML
+file for each provider, and not in the code, and that the files be part of a release. D9 says so now. The values are the ones the code had.
+
+Three things are the project's own choice. OpenAI's Responses endpoint, which the catalog has under a name of its own, has a file of its own and takes its models from
+OpenAI's. A provider that speaks the OpenAI chat protocol needs no more than its file. And the default of an argument, such as how long a call may take, stays in the
+signature, where a reader of the code looks for it.

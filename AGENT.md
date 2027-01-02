@@ -30,6 +30,7 @@ CI tests Python 3.11-3.14 on PRs into `main` and on `main`/`develop` pushes; oth
 - `lionagi/conversation/` — `Branch`, `Session`, `iModel`, and how one run is queued, opened and recorded
 - `lionagi/runtime/` — the actor that runs a model with tools, its handlers, its record and its stores
 - `lionagi/backends/` — one module per provider API or command-line agent, the MCP client and server
+- `lionagi/backends/configs/` — one TOML file per provider: its address, key variable, models and context windows, prices. Change a fact there, not in the code
 - `lionagi/handlers/` — the tools that ship with lionagi: files, search, shell, web
 - `lionagi/operations/` — what a Branch can be asked to do, one file each: run, communicate, operate, parse, ReAct, act; the builder and `flow`
 - `lionagi/protocols/` — core types: messages, generic, action

@@ -1,0 +1,8 @@
+protocol = "chat_completions"
+url = "https://api.groq.com/openai/v1/chat/completions"
+key_variable = "GROQ_API_KEY"
+
+# The input tokens each model takes, carried from lionagi 1.x. A model reads the longest name its own contains.
+[models]
+mixtral-8x7b-32768 = { context_window = 32_768 }
+gemma2-9b-it = { context_window = 8_192 }

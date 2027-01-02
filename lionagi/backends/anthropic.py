@@ -9,7 +9,7 @@ results adds more than that), and the current tail. One TTL per backend, on ever
 The key comes from the backend's credential provider, asked once per call, by default
 `ANTHROPIC_API_KEY` in the environment (ADR-0157 D5). It rides the request header only: never an envelope,
 an error or a log, and everything the provider sends back is scrubbed of it. Cost is computed from `PRICES`,
-dated below, per request at the request's tier; a served model the table lacks has no cost.
+read with their date from `configs/anthropic.toml`, per request at the request's tier; a served model the table lacks has no cost.
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ from typing import ClassVar
 from lionagi.runtime.actor import Message
 from lionagi.runtime.record import Image
 
-from . import _transport
+from . import _configs, _transport
 from ._call import BackendError, HTTPBackend, Said, _n, _table
 from ._headers import WRITTEN
 from ._transport import _endpoint, _extra, _retry_after, _Stream
@@ -38,42 +38,26 @@ __all__ = (
     "Anthropic",
 )
 
-URL = "https://api.anthropic.com/v1/messages"
-VERSION = "2023-06-01"
-ENV = "ANTHROPIC_API_KEY"  # the variable the default credential provider reads
-TTLS = ("5m", "1h")
+_CONFIG = _configs.of("anthropic")
+URL = _CONFIG["url"]
+VERSION = _CONFIG["version"]
+ENV = _CONFIG["key_variable"]  # the variable the default credential provider reads
+TTLS = tuple(_CONFIG["cache_lives"])
 _EMPTY = "[empty]"  # a text block must hold text; an empty entry is sent as this
-_STOP = {
-    "end_turn": "stop",
-    "stop_sequence": "stop",
-    "max_tokens": "length",
-    "model_context_window_exceeded": "length",
-    "server_timeout": "length",
-    "tool_use": "tool_calls",
-}
+_STOP = _CONFIG["stop_reasons"]
 # the requests one answer may take, where the provider pauses the turn
 _REQUESTS = 5
-# the errors a stream names in words, as the HTTP status each has when it is the answer itself
-_AS_STATUS = {
-    "rate_limit_error": 429,
-    "api_error": 500,
-    "timeout_error": 504,
-    "overloaded_error": 529,
-}
+_AS_STATUS = _CONFIG["error_status"]
 
-PRICES_DATED = "2026-10-09"
+PRICES_DATED = _CONFIG["prices_dated"]
 # dollars per million tokens: base input, 5m write, 1h write, cache read, output; keyed by the served
 # model, as the response names it. A tier is (prompt tokens the band ends at, prices); None ends nowhere
 PRICES: dict[str, tuple[tuple[int | None, tuple[float, float, float, float, float]], ...]] = {
-    "claude-haiku-5-5": (
-        (100_000, (0.10, 0.125, 0.20, 0.01, 0.50)),
-        (None, (0.50, 0.625, 1.00, 0.05, 2.50)),
-    ),
-    "claude-haiku-4-5": ((None, (1.00, 1.25, 2.00, 0.10, 5.00)),),
-    "claude-sonnet-5-5": ((None, (2.00, 2.50, 4.00, 0.10, 10.00)),),
-    "claude-sonnet-5": ((None, (2.00, 2.50, 4.00, 0.20, 10.00)),),
-    "claude-opus-5-5": ((None, (4.00, 5.00, 8.00, 0.20, 20.00)),),
-    "claude-opus-5": ((None, (5.00, 6.25, 10.00, 0.50, 25.00)),),
+    model: tuple(
+        (t.get("up_to"), (t["input"], t["write_5m"], t["write_1h"], t["read"], t["output"]))
+        for t in tiers
+    )
+    for model, tiers in _CONFIG["prices"].items()
 }
 
 
@@ -90,7 +74,7 @@ def priced(model: str) -> bool:
 class Anthropic(HTTPBackend):
     _error: ClassVar[type[BackendError]] = AnthropicError
     _path: ClassVar[str] = "/messages"
-    _key_header: ClassVar[str] = "x-api-key"
+    _key_header: ClassVar[str] = _CONFIG["key_header"]
     _written: ClassVar[frozenset[str]] = WRITTEN | {"anthropic-version"}
 
     # the model's thinking effort (low, medium, high), fixed for the run; None sends no thinking setting
@@ -487,7 +471,7 @@ async def _post(
     _endpoint(url)
     sent = {"anthropic-version": VERSION, "content-type": "application/json"}
     if key:
-        sent["x-api-key"] = key
+        sent[Anthropic._key_header] = key
     answer = await _transport._post(
         url,
         sent,
