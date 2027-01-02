@@ -187,7 +187,7 @@ class Catalog:
             # carry them to another one. A server the catalog does not name is built directly
             raise CatalogError(
                 f"{provider.key}: {', '.join(moved)} is the catalog's own; for another server, "
-                "build ChatCompletions with its url and its credentials"
+                "build the backend itself with its url and its credentials"
             )
         facts = provider.model(model)
         default = facts.max_output or DEFAULT_MAX_TOKENS

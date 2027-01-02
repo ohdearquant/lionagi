@@ -9,7 +9,6 @@ import pytest
 
 from lionagi.backends import CATALOG, ChatCompletionsError, OpenAIResponses
 from lionagi.backends import _call as loop
-from lionagi.backends import openai_responses as mod
 from lionagi.runtime import Message
 from tests.wire import answer_with
 
@@ -82,10 +81,10 @@ def test_the_request_carries_the_whole_view_and_asks_for_no_stored_copy(served):
     assert json.loads(req.content) == {
         "model": "gpt-6-luna",
         "input": [
-            {"role": "system", "content": "the head"},
-            {"role": "user", "content": "go"},
-            {"role": "assistant", "content": "went"},
-            {"role": "user", "content": "a notification"},
+            {"type": "message", "role": "system", "content": "the head"},
+            {"type": "message", "role": "user", "content": "go"},
+            {"type": "message", "role": "assistant", "content": "went"},
+            {"type": "message", "role": "user", "content": "a notification"},
         ],
         "max_output_tokens": 900,
         "store": False,
@@ -101,7 +100,6 @@ def test_the_request_carries_the_whole_view_and_asks_for_no_stored_copy(served):
     [
         {"provider": {"order": ["DeepSeek"]}},
         {"stop": ["END"]},
-        {"url": "https://api.example.com/v1/responses"},
         {"routing": True},
         {"limit_field": "max_completion_tokens"},
     ],
@@ -113,12 +111,13 @@ def test_a_setting_the_protocol_does_not_take_is_refused_when_the_backend_is_bui
         OpenAIResponses(model="m", **setting)
 
 
-def test_the_key_goes_to_openai_alone_even_where_the_url_is_set_afterwards(served):
-    sent = served(_answer(_said("fine")))
-    backend = OpenAIResponses(model="m")
-    backend.url = "https://api.example.com/v1/responses"
-    _call(backend)
-    assert [str(r.url) for r in sent] == [mod.URL]
+def test_the_cost_another_server_of_the_protocol_gives_is_the_cost(served):
+    usage = {"input_tokens": 100, "output_tokens": 40}
+    served(_answer(_said("fine"), usage={**usage, "cost": {"currency": "USD", "total_cost": 0.02}}))
+    backend = OpenAIResponses(
+        model="m", url="https://api.example.com/v1/responses", credentials=None
+    )
+    assert _call(backend).cost == 0.02 and backend.calls[-1]["cost_complete"] is True
 
 
 def test_the_text_is_every_messages_in_order_and_other_items_are_passed_over(served):

@@ -53,17 +53,18 @@ _ENDINGS = {
 class Gemini(ChatCompletions):
     """One model behind Google's `generateContent` endpoint. `reasoning` is the protocol's own
     `thinkingConfig` table, such as `{"thinkingLevel": "low"}`, and an `extra` with a `generationConfig`
-    adds to the one this backend writes, such as `{"generationConfig": {"topP": 0.9}}`. The key is read
-    for Google's own address, so `url` is not a setting."""
+    adds to the one this backend writes, such as `{"generationConfig": {"topP": 0.9}}`. `url` is where the
+    models are, whose names follow it."""
 
     _streamed: ClassVar[dict] = {}  # the address asks for a stream, and no field does
+    _path: ClassVar[str] = "/models"
 
     credentials: CredentialProvider | None = Environment("GEMINI_API_KEY")
     url: str = URL
     routing: bool = False
 
     def _check_protocol(self) -> None:
-        _refuse_set(self, ("provider", "url", "routing", "limit_field"))
+        _refuse_set(self, ("provider", "routing", "limit_field"))
 
     def _check_extra(self, extra: object) -> None:
         _extra(extra, ("contents", "systemInstruction"))
@@ -125,7 +126,7 @@ class Gemini(ChatCompletions):
             payload,
             key,
             self.timeout,
-            f"{URL}/{urllib.parse.quote(self.model, safe='')}:{asked}",
+            f"{self.url}/{urllib.parse.quote(self.model, safe='')}:{asked}",
             False,
             header="x-goog-api-key",
             read=_completion,

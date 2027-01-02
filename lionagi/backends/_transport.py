@@ -10,6 +10,7 @@ import asyncio
 import base64
 import datetime
 import email.utils
+import ipaddress
 import json
 import math
 import re
@@ -66,6 +67,34 @@ class _Stream:
 
 # what reading an event in another shape than the protocol's raises
 _MISREAD = (ValueError, RecursionError, TypeError, AttributeError, KeyError, IndexError)
+
+
+def _endpoint(url: object) -> None:
+    """Refuses an endpoint that is not https, or plain http to a loopback address. A URL carrying a
+    user or a password is refused too: the key rides the header, never the address."""
+    parts = urllib.parse.urlsplit(url) if isinstance(url, str) else None
+    host = (parts.hostname or "") if parts else ""
+    if parts and host and not (parts.username or parts.password):
+        if parts.scheme == "https" or (parts.scheme == "http" and _loopback(host)):
+            return
+    # named without its user, password, query or fragment, where a refused address may carry a key
+    shown = (
+        urllib.parse.urlunsplit((parts.scheme, parts.netloc.rpartition("@")[2], parts.path, "", ""))
+        if parts
+        else type(url).__name__
+    )
+    raise ValueError(
+        f"url is an https address, or http to a loopback address, with no user in it: not {shown!r}"
+    )
+
+
+def _loopback(host: str) -> bool:
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
 
 
 async def _post(

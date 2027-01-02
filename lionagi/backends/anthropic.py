@@ -25,7 +25,7 @@ from lionagi.runtime.record import Image
 
 from . import _transport
 from ._call import BackendError, HTTPBackend, Said, _n, _table
-from ._transport import _extra, _retry_after, _Stream
+from ._transport import _endpoint, _extra, _retry_after, _Stream
 from .credentials import CredentialProvider, Environment
 
 __all__ = (
@@ -88,6 +88,7 @@ def priced(model: str) -> bool:
 @dataclass(kw_only=True)
 class Anthropic(HTTPBackend):
     _error: ClassVar[type[BackendError]] = AnthropicError
+    _path: ClassVar[str] = "/messages"
 
     # the model's thinking effort (low, medium, high), fixed for the run; None sends no thinking setting
     # and the model decides. The current models take adaptive thinking under an effort; a budget in
@@ -97,6 +98,7 @@ class Anthropic(HTTPBackend):
     # so nothing is written to the provider's cache
     ttl: str | None = "5m"
     credentials: CredentialProvider | None = Environment(ENV)
+    url: str = URL
     # the previous call's tail, by entry name
     _tail: str | None = field(default=None, init=False, repr=False)
 
@@ -171,7 +173,7 @@ class Anthropic(HTTPBackend):
         content: list[dict] = []
         for left in reversed(range(_REQUESTS)):
             stream = None if say is None else _Blocks(say, content)
-            data = await _post(payload, self.timeout, key, heard, stream)
+            data = await _post(payload, self.timeout, key, heard, stream, url=self.url)
             content += data.get("content") or []
             if data.get("stop_reason") != "pause_turn" or data.get("error") or not left:
                 break
@@ -181,8 +183,9 @@ class Anthropic(HTTPBackend):
 
     def _spend(self, data: dict) -> dict:
         # the request's TTL beside the usage: every breakpoint carried it, so a write the response does not
-        # split is still priced at it
-        return {**_table(data.get("usage")), "model": data.get("model"), "ttl": self.ttl}
+        # split is still priced at it. `PRICES` are Anthropic's, so another server's bill is not known
+        model = data.get("model") if self.url == URL else None
+        return {**_table(data.get("usage")), "model": model, "ttl": self.ttl}
 
     def _said(self, data: dict) -> Said:
         content = data.get("content") or []
@@ -479,15 +482,20 @@ def _limits(headers: dict) -> dict:
 async def _post(
     payload: bytes,
     timeout: float,
-    key: str,
+    key: str | None,
     heard: Callable[[dict], None] | None = None,
     stream: _Stream | None = None,
+    *,
+    url: str = URL,
 ) -> dict:
-    """One request under the key: the parsed body, redacted of the key. `heard` takes the response's
+    """One request under the key, if there is one: the parsed body, redacted of the key. `heard` takes the response's
     headers, lowercased and redacted too, as soon as they are read."""
-    sent = {"x-api-key": key, "anthropic-version": VERSION, "content-type": "application/json"}
+    _endpoint(url)
+    sent = {"anthropic-version": VERSION, "content-type": "application/json"}
+    if key:
+        sent["x-api-key"] = key
     answer = await _transport._post(
-        URL,
+        url,
         sent,
         payload,
         key,

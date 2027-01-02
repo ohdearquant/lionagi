@@ -21,10 +21,8 @@ The key comes from the backend's credential provider, asked once per call, by de
 from __future__ import annotations
 
 import hmac
-import ipaddress
 import json
 import os
-import urllib.parse
 from collections.abc import Callable
 from dataclasses import dataclass, fields
 from typing import ClassVar
@@ -34,7 +32,7 @@ from lionagi.runtime.record import Image
 
 from . import _transport
 from ._call import BackendError, HTTPBackend, Said, _n, _table, _told_of
-from ._transport import _extra, _retry_after, _Stream
+from ._transport import _endpoint, _extra, _retry_after, _Stream
 from .credentials import CredentialProvider, Environment, Key
 
 __all__ = (
@@ -91,6 +89,7 @@ class ChatCompletions(HTTPBackend):
     _error: ClassVar[type[BackendError]] = ChatCompletionsError
     # a stream counts its tokens only when it is asked to
     _streamed: ClassVar[dict] = {"stream": True, "stream_options": {"include_usage": True}}
+    _path: ClassVar[str] = "/chat/completions"
 
     provider: dict | None = None  # OpenRouter provider routing, e.g. {"order": ["DeepSeek"]}
     reasoning: dict | None = None  # OpenRouter reasoning control, e.g. {"enabled": False}
@@ -103,15 +102,6 @@ class ChatCompletions(HTTPBackend):
     routing: bool = True  # OpenRouter's own request fields and headers; off for every other server
     # the body field the output limit rides: OpenAI's newer models take only max_completion_tokens
     limit_field: str = "max_tokens"
-
-    def __post_init__(self) -> None:
-        _endpoint(self.url)
-        if _router_key(self.credentials) and self.url != URL:
-            raise ValueError(
-                "credentials are given for any url but OpenRouter's own: a provider, or None "
-                f"for a server that takes no key; {ENV} is read for OpenRouter's address alone"
-            )
-        super().__post_init__()
 
     def _check_protocol(self) -> None:
         if self.limit_field not in ("max_tokens", "max_completion_tokens"):
@@ -145,15 +135,8 @@ class ChatCompletions(HTTPBackend):
             body["tools"] = [{"type": "function", "function": tool} for tool in self._offered]
         return body | (self.extra or {})
 
-    async def _asked(self) -> tuple[str | None, str | None]:
-        if _router_key(self.credentials) and self.url != URL:
-            raise OpenRouterError(
-                f"the credentials read {ENV}, which is for OpenRouter's own address, and url "
-                "is another: give the backend credentials for it"
-            )
-        if self.credentials is None:
-            return None, None
-        return await super()._asked()
+    def _strays(self) -> bool:
+        return super()._strays() or (_router_key(self.credentials) and self.url != URL)
 
     def _check_key(self, key: Key) -> None:
         if self.url != URL and _router_value(key.value):
@@ -281,34 +264,6 @@ class _Chunks(_Stream):
             message["tool_calls"] = self._calls
         body = {**self._body, "choices": [{**self._choice, "message": message}]}
         return body | ({"object": "chat.completion"} if "object" in body else {})
-
-
-def _endpoint(url: object) -> None:
-    """Refuses an endpoint that is not https, or plain http to a loopback address. A URL carrying a
-    user or a password is refused too: the key rides the header, never the address."""
-    parts = urllib.parse.urlsplit(url) if isinstance(url, str) else None
-    host = (parts.hostname or "") if parts else ""
-    if parts and host and not (parts.username or parts.password):
-        if parts.scheme == "https" or (parts.scheme == "http" and _loopback(host)):
-            return
-    # named without its user, password, query or fragment, where a refused address may carry a key
-    shown = (
-        urllib.parse.urlunsplit((parts.scheme, parts.netloc.rpartition("@")[2], parts.path, "", ""))
-        if parts
-        else type(url).__name__
-    )
-    raise ValueError(
-        f"url is an https address, or http to a loopback address, with no user in it: not {shown!r}"
-    )
-
-
-def _loopback(host: str) -> bool:
-    if host == "localhost":
-        return True
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return False
 
 
 def _usage(spent: list[dict], last: dict) -> dict:

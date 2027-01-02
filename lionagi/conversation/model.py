@@ -18,7 +18,6 @@ from uuid import UUID, uuid4
 
 from pydantic import SecretStr
 
-from lionagi.backends.anthropic import URL as _ANTHROPIC
 from lionagi.backends.anthropic import Anthropic
 from lionagi.backends.catalog import CATALOG, CatalogError
 from lionagi.backends.credentials import CredentialError, CredentialProvider, Environment, Key
@@ -158,8 +157,8 @@ class iModel:  # noqa: N801
     settings name, and with no model it is that provider's model there. `api_key` is the key, the name of
     a variable holding it, or a credential provider; left out, it is the provider's own variable. A
     variable is read from the environment, or else from `.secrets.env`, `.env.local` or `.env` in the
-    directory the program started in, or `.env` in lionagi's home. `base_url` is another server that speaks the provider's chat protocol, and with
-    `openai_compatible=True` the provider may be any name.
+    directory the program started in, or `.env` in lionagi's home. `base_url` is another server that
+    speaks the provider's protocol, and with `openai_compatible=True` the provider may be any name.
 
     The server at `base_url` is sent the `api_key` given. With none given it is sent the key in the
     variable of the provider named, such as `OPENAI_API_KEY` for `openai`, when that is set, and nothing
@@ -354,7 +353,7 @@ class iModel:  # noqa: N801
                 ) from None
             made = ChatCompletions(
                 model=_model(provider, model),
-                url=_chat_url(self.base_url),
+                url=_at(self.base_url, ChatCompletions._path),
                 routing=False,
                 **{"credentials": None, **settings},
             )
@@ -393,15 +392,10 @@ class iModel:  # noqa: N801
     def _elsewhere(self, provider: str, made: Any) -> Any:
         """A provider's backend at the address given. With no key given it sends the provider's own
         variable when that is set, as 1.x does, and no key when it is not."""
-        if type(made) is not ChatCompletions:
-            if _server(self.base_url) == _server(getattr(made, "url", _ANTHROPIC)):
-                self.base_url = None  # the backend knows the path it calls there
-                return made
-            raise ValueError(
-                f"{provider} is called at its own address; for a server that speaks the OpenAI chat "
-                "protocol, name another provider and pass openai_compatible=True"
-            )
-        url = _chat_url(self.base_url)
+        if type(made) is not ChatCompletions and _server(self.base_url) == _server(made.url):
+            self.base_url = None  # the backend knows the path it calls there
+            return made
+        url = _at(self.base_url, made._path)
         if url == made.url:
             return made
         key = made.credentials
@@ -555,12 +549,13 @@ def _for_endpoint(provider: str, endpoint: str) -> str:
     raise ValueError(f"{provider} has no endpoint {endpoint!r} in lionagi 2, which chats only")
 
 
-def _chat_url(base_url: str | None) -> str:
+def _at(base_url: str | None, path: str) -> str:
+    """The address of the endpoint *path* at a server, which may be given with it."""
     parts = urllib.parse.urlsplit(str(base_url))
     if parts.query or parts.fragment:
         raise ValueError("base_url is an address with no query and no fragment")
     url = str(base_url).rstrip("/")
-    return url if url.endswith("/chat/completions") else f"{url}/chat/completions"
+    return url if url.endswith(path) else f"{url}{path}"
 
 
 def _server(url: str | None) -> tuple[str, str]:

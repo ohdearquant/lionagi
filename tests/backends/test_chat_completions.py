@@ -73,7 +73,9 @@ def test_the_default_key_rides_only_openrouters_own_address(monkeypatch):
     # the default reads OpenRouter's variable, so it is refused for any other server unless that
     # server is given its credentials, a provider or None
     other = "https://api.example.com/v1/chat/completions"
-    with pytest.raises(ValueError, match="credentials are given for any url but OpenRouter's own"):
+    with pytest.raises(
+        ValueError, match="credentials are given for any url but the provider's own"
+    ):
         ChatCompletions(model="m", url=other, routing=False)
     assert ChatCompletions(model="m").credentials == Environment("OPENROUTER_API_KEY")
     assert (
@@ -107,9 +109,13 @@ def test_openrouters_key_never_rides_another_address_however_the_backend_got_the
     other = "https://api.example.com/v1/chat/completions"
     kw = {"credentials": Environment("OPENROUTER_API_KEY")} if given else {}
     backend = ChatCompletions(model="m", routing=False, **kw)
-    with pytest.raises(ValueError, match="credentials are given for any url but OpenRouter's own"):
+    with pytest.raises(
+        ValueError, match="credentials are given for any url but the provider's own"
+    ):
         dataclasses.replace(backend, url=other)
-    with pytest.raises(ValueError, match="credentials are given for any url but OpenRouter's own"):
+    with pytest.raises(
+        ValueError, match="credentials are given for any url but the provider's own"
+    ):
         ChatCompletions(model="m", url=other, routing=False, **kw)
     moved = copy.deepcopy(backend)
     moved.url = other
@@ -184,7 +190,7 @@ def test_on_windows_the_variable_is_named_in_any_case(monkeypatch, platform):
     spelled = Environment("openrouter_api_key")
     if platform == "nt":
         with pytest.raises(
-            ValueError, match="credentials are given for any url but OpenRouter's own"
+            ValueError, match="credentials are given for any url but the provider's own"
         ):
             ChatCompletions(model="m", url=other, routing=False, credentials=spelled)
     else:

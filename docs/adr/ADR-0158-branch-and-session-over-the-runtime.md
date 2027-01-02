@@ -49,8 +49,8 @@ A profile's language is `core`, `program` or `plain`. `plain` is for a model tha
   refused by its backend (ADR-0157 D2).
 - The model's text is never read for a command. It ends the run as its output, unless the request has `wait`, which keeps the conversation open. One the
   provider cut at its output limit is the answer all the same, and the message says it was cut.
-- A notice of an earlier run, the one of how it ended included, is no part of a plain chat. It stays on the record and is left out of what the model is sent.
-  What the earlier run had hidden or summarized is sent whole, since this model has no command that could bring it back.
+- A notice is no part of a plain chat, be it of this run or of an earlier one, and the one of how a run ended included. It stays on the record and is left out of
+  what the model is sent. What an earlier run had hidden or summarized is sent whole, since this model has no command that could bring it back.
 - A message that says nothing is left out, since some providers refuse a request for an empty text. An instruction that held content and renders empty raises
   `EmptyOutgoingContentError` instead.
 
@@ -131,10 +131,10 @@ backend. Left out, the model is the one the settings name.
   environment and then in the dotenv files the settings are read from. One that is set to nothing in the environment hides the file. It is read at each call, so
   a key that changes is used from the next call on. A text that is the name of a setting, or of a variable that is set, is never sent as a key: one without a
   value fails before a request is made and the error names it. A key is never shown or written.
-- **`base_url`** is another server that speaks the OpenAI chat protocol: an https address, or plain http to this machine, with no query, fragment or user in it. It
-  is sent the key given, or else the provider's own when its variable is set. OpenRouter's key goes to no other address. A provider the catalog does not hold needs
-  `openai_compatible=True`. Anthropic, Gemini and OpenAI's Responses endpoint are called at their own address alone. An address read from stored data is sent no key
-  unless the caller gives one.
+- **`base_url`** is another server that speaks the provider's protocol: an https address, or plain http to this machine, with no query, fragment or user in it. It
+  is sent the provider's requests, and the key given, or else the provider's own when its variable is set. OpenRouter's key goes to no other address. A provider the
+  catalog does not hold needs `openai_compatible=True`, and is asked in the OpenAI chat protocol. An address read from stored data is sent no key unless the caller
+  gives one. A backend that is built directly with another `url` has no such default: it is given `credentials`, or None for a server that takes no key.
 - **`ANTHROPIC_ACCOUNTS`** spreads the calls of 1.x over accounts with budgets, and 2.0 has no such thing. While it is set, a model of Anthropic without an
   `api_key` is refused. It would spend on an account the program did not choose.
 - **Options**, of the model or of one chat, are the backend's settings where it has one of that name, and otherwise fields of the request. A name the backend
@@ -147,7 +147,7 @@ backend. Left out, the model is the one the settings name.
 
 - **Violated when**: a model with a wrong name is made without an error, a key is in a representation, an error or a saved model, or more calls of a model are
   under way than its `concurrency_limit`.
-- **Tests**: `tests/conversation/test_model.py`, `tests/conversation/test_slots.py`.
+- **Tests**: `tests/conversation/test_model.py`, `tests/conversation/test_slots.py`, `tests/backends/test_another_server.py`.
 
 ### D7: an input may hold images
 
@@ -238,3 +238,16 @@ the system text of a conversation came back as a notice.
 
 The notices are left out of what the model is sent, and the mark is kept. What is given up: a plain chat that is handed the history of a run that acted
 is no longer refused. Its model is sent the questions, the replies as they were written, commands included, and the results, all of them whole.
+
+## Amendment 8 (2027-01-02): every provider can be asked at another address
+
+This comes from a use that 1.x had and 2.0 lost ([#5934](https://github.com/ohdearquant/lionagi/issues/5934)), and is in D6 now. What takes its place is the
+project's own choice.
+
+D6 said that Anthropic, Gemini and OpenAI's Responses endpoint are called at their own address alone, so that a key read for a provider cannot go to another host.
+A gateway that speaks such a provider's protocol could not be used at all, while for every other provider but OpenRouter D6 sends the provider's key to the address
+the program names. Now there is the one rule. The address is the program's own choice, and it is where the program wants its requests to go.
+
+What is given up: a program that names a gateway and no key sends it the provider's key, where the three were refused before. The guide to the models says so
+beside the example. What a call of Anthropic's protocol cost at another server is unknown, so a `cost_budget` does not count it, and a warning in the log says so,
+as for every model whose cost is not told.

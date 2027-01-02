@@ -55,8 +55,9 @@ def test_chat_completions(provider):
 
 def test_openai_responses():
     assert body("openai_responses", *VIEW)["input"] == [
-        {"role": "system", "content": "Be brief."},
+        {"type": "message", "role": "system", "content": "Be brief."},
         {
+            "type": "message",
             "role": "user",
             "content": [
                 {"type": "input_text", "text": "what is this?"},
@@ -64,8 +65,8 @@ def test_openai_responses():
                 {"type": "input_image", "image_url": CAT.url, "detail": "low"},
             ],
         },
-        {"role": "assistant", "content": "a cat"},
-        {"role": "user", "content": "sure?"},
+        {"type": "message", "role": "assistant", "content": "a cat"},
+        {"type": "message", "role": "user", "content": "sure?"},
     ]
 
 

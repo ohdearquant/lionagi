@@ -34,17 +34,17 @@ _AS_STATUS = {"server_error": 500, "rate_limit_exceeded": 429}
 @dataclass(kw_only=True)
 class OpenAIResponses(ChatCompletions):
     """One model behind OpenAI's Responses endpoint. `reasoning` is the protocol's own table, such as
-    `{"effort": "low"}`. The protocol has no stop sequences, so `stop` is refused; the key is read for
-    OpenAI's own address, so `url` is not a setting."""
+    `{"effort": "low"}`. The protocol has no stop sequences, so `stop` is refused."""
 
     _streamed: ClassVar[dict] = {"stream": True}
+    _path: ClassVar[str] = "/responses"
 
     credentials: CredentialProvider | None = Environment("OPENAI_API_KEY")
     url: str = URL
     routing: bool = False
 
     def _check_protocol(self) -> None:
-        _refuse_set(self, ("provider", "stop", "url", "routing", "limit_field"))
+        _refuse_set(self, ("provider", "stop", "routing", "limit_field"))
 
     def _check_extra(self, extra: object) -> None:
         written = (
@@ -58,7 +58,9 @@ class OpenAIResponses(ChatCompletions):
         _extra(extra, written)
 
     def body(self, messages: list[Message]) -> dict:
-        body: dict = {"model": self.model, "input": _roled(messages, _part), "store": False}
+        # OpenAI takes a message without its type, and other servers of the protocol do not
+        view = [{"type": "message", **m} for m in _roled(messages, _part)]
+        body: dict = {"model": self.model, "input": view, "store": False}
         if self.max_tokens is not None:
             body["max_output_tokens"] = self.max_tokens
         if self.temperature is not None:
@@ -81,7 +83,9 @@ class OpenAIResponses(ChatCompletions):
         say: Callable[[str], None] | None = None,
     ) -> dict:
         stream = None if say is None else _Events(say)
-        return await _post(payload, key, self.timeout, URL, False, read=_completion, stream=stream)
+        return await _post(
+            payload, key, self.timeout, self.url, False, read=_completion, stream=stream
+        )
 
     def _broken(self, finish: str | None, message: dict) -> bool:
         # as `_completion` names them: any other is a status that is not `completed`, or its reason
@@ -135,6 +139,8 @@ def _completion(data: object) -> dict | None:
             "completion_tokens_details": usage.get("output_tokens_details"),
             "total_tokens": usage.get("total_tokens"),
         }
+        if "cost" in usage:  # OpenAI gives none, and other servers do
+            out["usage"]["cost"] = usage["cost"]
     error = data.get("error")
     if error:
         code = error.get("code") if isinstance(error, dict) else None
