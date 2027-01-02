@@ -3,16 +3,13 @@
 
 from __future__ import annotations
 
-import logging
 import re
 from decimal import Decimal
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from lionagi.ln import extract_json, to_dict, to_list
-
-logger = logging.getLogger(__name__)
+from lionagi.ln import to_dict
 
 # What each form a model fills in here takes: its own fields and no other.
 _FORM = ConfigDict(
@@ -115,64 +112,6 @@ class ActionRequestModel(BaseModel):
         )
 
         return validate_nullable_string_field(cls, value, "function", False)
-
-    @classmethod
-    def create(cls, content: str):
-        """Parse a string or JSON into ActionRequestModel instances; returns [] if nothing valid found."""
-
-        def parse_action_request(content: str | dict) -> list[dict]:
-            json_blocks = []
-
-            if isinstance(content, BaseModel):
-                json_blocks = [content.model_dump()]
-
-            elif isinstance(content, str):
-                json_blocks = extract_json(content, fuzzy_parse=True)
-                if not json_blocks:
-                    pattern2 = r"```python\s*(.*?)\s*```"
-                    _d = re.findall(pattern2, content, re.DOTALL)
-                    json_blocks = [extract_json(match, fuzzy_parse=True) for match in _d]
-                    json_blocks = to_list(json_blocks, dropna=True)
-
-                logger.debug("Parsed action request JSON blocks: %s", json_blocks)
-
-            elif content and isinstance(content, dict):
-                json_blocks = [content]
-
-            if json_blocks and not isinstance(json_blocks, list):
-                json_blocks = [json_blocks]
-
-            out = []
-
-            for i in json_blocks:
-                j = {}
-                if isinstance(i, dict):
-                    if "function" in i and isinstance(i["function"], dict):
-                        if "name" in i["function"]:
-                            i["function"] = i["function"]["name"]
-                    for k, v in i.items():
-                        k = k.replace("action_", "").replace("recipient_", "").replace("s", "")
-                        if k in ["name", "function", "recipient"]:
-                            j["function"] = v
-                        elif k in ["parameter", "argument", "arg", "param"]:
-                            j["arguments"] = to_dict(
-                                v,
-                                str_type="json",
-                                fuzzy_parse=True,
-                                suppress=True,
-                            )
-                    if j and all(key in j for key in ["function", "arguments"]) and j["arguments"]:
-                        out.append(j)
-
-            return out
-
-        try:
-            ctx = parse_action_request(content)
-            if ctx:
-                return [cls.model_validate(i) for i in ctx]
-            return []
-        except Exception:
-            return []
 
 
 class ActionResponseModel(BaseModel):
