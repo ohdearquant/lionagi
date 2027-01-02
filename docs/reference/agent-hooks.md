@@ -189,7 +189,9 @@ Beside what the table lists, each payload on the Session's bus has `branch`, the
 
 !!! warning
     `args` of `command.requested` are the arguments as the caller wrote them, and may hold anything: a path, a text, a
-    key. A function that writes events to a file or sends them somewhere leaves `args` out.
+    key. The `error` of `turn.retry` may quote the model's answer, and `instruction`, `reason` and `escalation_request` of
+    the two last `flow.operation` kinds are what the operation wrote. A function that writes events to a file or sends
+    them somewhere leaves these out.
 
 A refused call is `command.settled` with `ok` false and `reason` `refused`, or `privilege` when the Branch may not use the
 tool. `reason` is `unknown` when no tool the model was offered has the name, `invalid` when the arguments do not fit,

@@ -28,8 +28,8 @@ classes and a hook bus. A call passed two gates, the end of a run had three name
 
 ### D1: a Session and a Branch take the hooks of an actor
 
-`before` and `after` of a `Session` and of a `Branch` are those of ADR-0152, with the same arguments and the same answers. They are asked about every call of a tool on a Branch,
-whether the model made it or the program. This adds who is asked:
+`before` and `after` of a `Session` and of a `Branch` are those of ADR-0152, with the same arguments and the same answers. They are asked about every call of a tool that the
+Branch may make and whose arguments are valid, whether the model made it or the program. This adds who is asked:
 
 - The Session's hooks are first, then the Branch's, each in the order they were added. The first that refuses ends it.
 - A Branch that joins a Session has its hooks from then on, and one that leaves has them no more.
@@ -50,8 +50,9 @@ what the code tells.
 
 - **A run that was told to start is told to be over, once**: as `run.completed`, also when it was stopped, or as `run.failed`.
 - **A call is told once.** One that ends before the runtime has it is told as not executed, and its `run` is None.
-- **An event has names, counts and classes of errors**, and no text that a provider or a hook wrote: those are on the record of the run. `command.requested` is the exception. It
-  has the arguments of the call, and who writes events down leaves them out.
+- **The ends of a run, of a call and of a request to a model are told by names, counts and classes of errors**, with no text that a provider, a tool or a hook wrote: those are on
+  the record of the run. Four kinds do hold what a model wrote, and who writes events down leaves it out: the `args` of `command.requested`, the `error` of `turn.retry`, the
+  `instruction` of `flow.operation.spawned` and the `reason` and `escalation_request` of `flow.operation.escalated`.
 - **The Branch tells `model.asked` and `model.answered`**, because the runtime knows a turn and not which provider took it. The names are those the model has.
 - **A flow waits for the handlers** that are still at work before it returns.
 - **The log is in memory.** It is in no saved Session and in no store.
@@ -62,8 +63,8 @@ what the code tells.
 ### D3: `on_turn` hears the conversation of one Branch
 
 `Branch(on_turn=...)` is called with each finished turn ([ADR-0159](ADR-0159-the-operations-and-a-flow-over-the-runtime.md) D6). The user's turn is told before the model is asked,
-and what the function raises is raised to the program, so it can stop a prompt there. It is not told of what is no turn of the conversation, as in `chat` and `parse`, and a clone
-has none. A guard that must see every request is `before_model`.
+and what the function raises is raised to the program, so it can stop a prompt there. It is not told of what is no turn of the conversation, as in `chat` and `parse`, nor of a
+message that a program adds itself. A clone has none, also in a flow. A guard that must see every request is `before_model`.
 
 - **Violated when**: the model is asked after `on_turn` raised at the prompt.
 - **Tests**: `tests/conversation/test_hooks_and_events.py`.
