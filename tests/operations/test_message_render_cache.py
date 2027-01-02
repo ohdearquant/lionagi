@@ -13,8 +13,7 @@ from pydantic import BaseModel, Field
 from lionagi import Branch
 from lionagi.conversation._compile import compile_chat
 from lionagi.conversation._messages import _instruction_of
-from lionagi.protocols.messages import AssistantResponse
-from lionagi.protocols.messages.instruction import Instruction, InstructionContent
+from lionagi.conversation.message import AssistantResponse, Instruction, InstructionContent
 
 
 class _SelectionResponse(BaseModel):

@@ -39,8 +39,8 @@ from lionagi.conversation._models import named
 from lionagi.conversation._operation import Feed, LoopBreak, LoopDirective, given
 from lionagi.conversation._tools import _Command, _why
 from lionagi.conversation._turns import Notices, ToolCall, Turn, called, over, tell, turn_of
+from lionagi.conversation.message import ActionRequest
 from lionagi.conversation.model import iModel
-from lionagi.protocols.messages import ActionRequest
 from lionagi.runtime import lndl
 from lionagi.runtime.actor import (
     DEFAULT_HANDLERS,
@@ -63,15 +63,15 @@ if TYPE_CHECKING:
 
     from lionagi.conversation._models import Model
     from lionagi.conversation.branch import Branch
-    from lionagi.protocols.action.tool import Tool, ToolRef
-    from lionagi.protocols.generic import ID
-    from lionagi.protocols.messages import (
+    from lionagi.conversation.element import ID
+    from lionagi.conversation.message import (
         ActionResponse,
         AssistantResponse,
         Instruction,
         RoledMessage,
         SenderRecipient,
     )
+    from lionagi.conversation.tool import Tool, ToolRef
     from lionagi.runtime.bus import Event
     from lionagi.runtime.parts import AnswerPart
     from lionagi.runtime.spec import Spec

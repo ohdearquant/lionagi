@@ -12,9 +12,9 @@ import pytest
 from pydantic import BaseModel, model_serializer
 
 from lionagi import Branch
+from lionagi.conversation.message import ActionRequest
 from lionagi.operations.act import act
 from lionagi.operations.fields import ActionRequestModel, ActionResponseModel
-from lionagi.protocols.messages import ActionRequest
 from lionagi.runtime.runstore import StoreError
 
 pytestmark = pytest.mark.asyncio

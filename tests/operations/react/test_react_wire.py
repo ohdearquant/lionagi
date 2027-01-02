@@ -7,8 +7,9 @@ from __future__ import annotations
 
 import pytest
 
-from lionagi.protocols.messages import Instruction, _context
-from lionagi.protocols.messages._context import _carries_context, _render_context
+from lionagi.conversation import _compile
+from lionagi.conversation._compile import _carries_context, _render_context
+from lionagi.conversation.message import Instruction
 
 MARKER = "candidate-menu-7f3a"
 
@@ -18,13 +19,13 @@ def test_a_context_that_cannot_be_rendered_is_left_out_of_nothing():
         def __repr__(self):
             raise ValueError("no text")
 
-    token = _context._react_context.set([Silent()])
+    token = _compile._react_context.set([Silent()])
     try:
         with pytest.raises(TypeError):
             _render_context([Silent()])
-        assert _context._shown_once() is None
+        assert _compile._shown_once() is None
     finally:
-        _context._react_context.reset(token)
+        _compile._react_context.reset(token)
 
 
 @pytest.mark.parametrize(

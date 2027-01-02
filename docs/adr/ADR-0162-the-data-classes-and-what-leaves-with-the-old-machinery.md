@@ -33,11 +33,12 @@ work. A helper stays when lionagi calls it. Everything else leaves, and the
 
 | Path | Names |
 | --- | --- |
-| `lionagi.protocols.messages` | `Message`, `RoledMessage`, `System`, `Instruction`, `AssistantResponse`, `ActionRequest`, `ActionResponse`, `MessageContent` and the contents of each, `MessageRole`, `SenderRecipient`, `MESSAGE_FIELDS`, `validate_image_url` |
-| `lionagi.protocols.generic` | `Element`, `ID`, `EventStatus`, `Execution` |
-| `lionagi.protocols.action` | `Tool`, `LionTool`, `MCPSecurityConfig`, `ActionGovernanceDeniedError`, each in its module |
-| `lionagi.protocols` | `ContextProvider`, `ContextProviderRegistry`, `ProviderReport`; `MemoryStore`, `InMemoryStore`, `MemoryItem`, `MemoryQuery`; `SpawnRequest`, `EscalationRequest`, each in its module |
+| `lionagi` | `Element`; `Message`, `System`, `Instruction`, `AssistantResponse`, `ActionRequest`, `ActionResponse`; `Tool`, `LionTool`, `MCPSecurityConfig`, `ActionGovernanceDeniedError`; `ContextProvider`, `ContextProviderRegistry`, `ProviderReport`; `MemoryStore`, `InMemoryStore`, `MemoryItem`, `MemoryQuery`; `SpawnRequest`, `EscalationRequest` |
+| `lionagi.conversation.message` | `RoledMessage`, `MessageContent` and the contents of each, `MessageRole`, `SenderRecipient`, `MESSAGE_FIELDS`, `validate_image_url` |
+| `lionagi.conversation.element` | `ID`, `EventStatus`, `Execution` |
 
+- Each class is defined beside what uses it: in `lionagi/conversation`, and the two requests of a flow in `lionagi/operations/node.py`. There is no package `lionagi.protocols`.
+  What was saved under a path of it loads, because a class of lionagi is looked up by its name.
 - The message classes stay because no type of Python says which kind of message it is, what it holds and how a model is shown it.
 - `branch.messages` and `session.branches` are tuples, and `branch.progression` is a tuple of ids. `Pile` and `Progression` have left: they did what a dictionary and a list do.
 - **A tuple and not a list.** A program that appends to it gets an error. A list would take the message, and the Branch would never see it.
@@ -46,8 +47,9 @@ work. A helper stays when lionagi calls it. Everything else leaves, and the
 - A Branch or a Session that 1.x saved loads, with its messages and Branches in order. A function reads the saved form of a `Pile`, without the class. Logs saved with a
   Branch are left out.
 
-- **Violated when**: appending to `branch.messages` raises nothing, or a saved Branch comes back with its messages in another order.
-- **Tests**: `tests/conversation/test_messages.py`, `tests/conversation/test_saved.py`, `tests/conversation/test_branch.py`.
+- **Violated when**: appending to `branch.messages` raises nothing, or a saved Branch comes back with its messages in another order,
+  or data saved under `lionagi.protocols` does not load.
+- **Tests**: `tests/conversation/test_messages.py`, `tests/conversation/test_saved.py`, `tests/conversation/test_branch.py`, `tests/test_class_registry.py`, `tests/test_lazy_names.py`.
 
 ### D3: one class has a Branch's messages and one its tools
 
@@ -176,3 +178,15 @@ replaces the record of 2026-12-27 and its six amendments.
 - **What that gives up**: a float below 0.0001 has another text than in 1.x (`1e-07` for `1e-7`), so a hash over such a text differs. The guide says so.
 - **Left without another place**: the lines counted in each package, the table of what two forms of the collections cost a program, the order of the work and its required
   checks, and the lists of the names that left. The guide has those names.
+
+## Amendment 2 (2027-01-02): the package `lionagi.protocols` leaves
+
+On 2027-01-02 the maintainer asked whether the package is still needed, and said that its old import paths need not be kept. That it leaves, and where each class goes, is the
+project's own choice.
+
+- **Changed in D2**: the classes that stay are in `lionagi/conversation`, the one part that makes and reads them, and the two requests of a flow are beside `Operation`. 24 files
+  became six and two additions to files that were there. The classes a program is handed most are imported from `lionagi`.
+- **No module passes the old names on.** An import from `lionagi.protocols` is a `ModuleNotFoundError`, and the guide has a row for each name.
+- **What that costs**: a program that imports a message class from its 1.x path changes that line. `message.py` has all kinds of message in one file of some 950 lines.
+- **Left without another place**: `to_uuid` and `canonical_id`, which nothing in lionagi called. `ID.get_id` takes an id, its text or an object with an `id`. It does not look at
+  an attribute `_id`.

@@ -7,8 +7,8 @@ from typing import Annotated, Any, ClassVar, List
 import pytest
 from pydantic import BaseModel, Field
 
+from lionagi.conversation.message import InstructionContent
 from lionagi.libs.schema.breakdown_pydantic_annotation import breakdown_pydantic_annotation
-from lionagi.protocols.messages.instruction import InstructionContent
 
 
 class Simple(BaseModel):

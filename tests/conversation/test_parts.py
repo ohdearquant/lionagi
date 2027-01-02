@@ -7,7 +7,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from lionagi.conversation import AnswerPart, Branch, LoopBreak
-from lionagi.protocols.messages import AssistantResponse, RoledMessage
+from lionagi.conversation.message import AssistantResponse, RoledMessage
 from lionagi.runtime import lndl
 from lionagi.runtime.parts import Parts
 from lionagi.testing import StreamResponse, TextResponse, scripted_imodel

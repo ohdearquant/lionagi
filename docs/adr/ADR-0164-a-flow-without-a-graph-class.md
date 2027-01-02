@@ -105,7 +105,7 @@ builder.add_operation(
   refused, and the guide to stored data shows how to read one with `json`.
 
 - **Violated when**: lionagi has a class of nodes or edges, or a Session that 1.x saved does not load.
-- **Tests**: `tests/test_lazy_names.py`, `tests/conversation/test_saved.py`, `tests/protocols/messages/test_message.py`.
+- **Tests**: `tests/test_lazy_names.py`, `tests/conversation/test_saved.py`, `tests/conversation/test_message.py`.
 
 ### D5: how a flow runs
 

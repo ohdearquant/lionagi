@@ -13,9 +13,9 @@ import pytest
 from lionagi import Branch, Operation, Session
 from lionagi._errors import OperationError
 from lionagi.conversation._messages import _instruction_of
+from lionagi.conversation.element import EventStatus
 from lionagi.operations import FlowEvent
-from lionagi.protocols.flow_requests import SpawnRequest
-from lionagi.protocols.generic.event import EventStatus
+from lionagi.operations.node import SpawnRequest
 from lionagi.testing import TestBranch
 
 

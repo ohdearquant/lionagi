@@ -23,18 +23,26 @@ if TYPE_CHECKING:
         RequestRefusedError,
     )
     from .conversation import Branch, Session, iModel, load_mcp_tools
-    from .ln import alcall, json_dumps, lcall, to_dict, to_list
-    from .operations.builder import Builder
-    from .operations.node import Operation
-    from .protocols.action.mcp_config import MCPSecurityConfig
-    from .protocols.context_providers import (
+    from .conversation._mcp_config import MCPSecurityConfig
+    from .conversation.context_providers import (
         ContextProvider,
         ContextProviderRegistry,
         ProviderReport,
     )
-    from .protocols.generic.element import Element
-    from .protocols.memory import InMemoryStore, MemoryItem, MemoryQuery, MemoryStore
-    from .protocols.messages import Message
+    from .conversation.element import Element
+    from .conversation.memory import InMemoryStore, MemoryItem, MemoryQuery, MemoryStore
+    from .conversation.message import (
+        ActionRequest,
+        ActionResponse,
+        AssistantResponse,
+        Instruction,
+        Message,
+        System,
+    )
+    from .conversation.tool import ActionGovernanceDeniedError, LionTool, Tool
+    from .ln import alcall, json_dumps, lcall, to_dict, to_list
+    from .operations.builder import Builder
+    from .operations.node import EscalationRequest, Operation, SpawnRequest
 
 logger = logging.getLogger(__name__)
 
@@ -44,17 +52,27 @@ _LAZY_MAP: dict[str, tuple[str, str | None]] = {
     "iModel": ("conversation.model", "iModel"),
     "Builder": ("operations.builder", "Builder"),
     "Operation": ("operations.node", "Operation"),
+    "SpawnRequest": ("operations.node", "SpawnRequest"),
+    "EscalationRequest": ("operations.node", "EscalationRequest"),
     "load_mcp_tools": ("conversation", "load_mcp_tools"),
-    "MCPSecurityConfig": ("protocols.action.mcp_config", "MCPSecurityConfig"),
-    "Element": ("protocols.generic.element", "Element"),
-    "Message": ("protocols.messages", "Message"),
-    "MemoryItem": ("protocols.memory", "MemoryItem"),
-    "MemoryQuery": ("protocols.memory", "MemoryQuery"),
-    "MemoryStore": ("protocols.memory", "MemoryStore"),
-    "InMemoryStore": ("protocols.memory", "InMemoryStore"),
-    "ContextProvider": ("protocols.context_providers", "ContextProvider"),
-    "ContextProviderRegistry": ("protocols.context_providers", "ContextProviderRegistry"),
-    "ProviderReport": ("protocols.context_providers", "ProviderReport"),
+    "MCPSecurityConfig": ("conversation._mcp_config", "MCPSecurityConfig"),
+    "Element": ("conversation.element", "Element"),
+    "Message": ("conversation.message", "Message"),
+    "System": ("conversation.message", "System"),
+    "Instruction": ("conversation.message", "Instruction"),
+    "AssistantResponse": ("conversation.message", "AssistantResponse"),
+    "ActionRequest": ("conversation.message", "ActionRequest"),
+    "ActionResponse": ("conversation.message", "ActionResponse"),
+    "Tool": ("conversation.tool", "Tool"),
+    "LionTool": ("conversation.tool", "LionTool"),
+    "ActionGovernanceDeniedError": ("conversation.tool", "ActionGovernanceDeniedError"),
+    "MemoryItem": ("conversation.memory", "MemoryItem"),
+    "MemoryQuery": ("conversation.memory", "MemoryQuery"),
+    "MemoryStore": ("conversation.memory", "MemoryStore"),
+    "InMemoryStore": ("conversation.memory", "InMemoryStore"),
+    "ContextProvider": ("conversation.context_providers", "ContextProvider"),
+    "ContextProviderRegistry": ("conversation.context_providers", "ContextProviderRegistry"),
+    "ProviderReport": ("conversation.context_providers", "ProviderReport"),
     "ConfigurationError": ("_errors", "ConfigurationError"),
     "EmptyOutgoingContentError": ("_errors", "EmptyOutgoingContentError"),
     "ExecutionError": ("_errors", "ExecutionError"),
@@ -83,6 +101,10 @@ def __getattr__(name: str):
 
 __all__ = (
     "__version__",
+    "ActionGovernanceDeniedError",
+    "ActionRequest",
+    "ActionResponse",
+    "AssistantResponse",
     "BaseModel",
     "Branch",
     "Builder",
@@ -92,11 +114,14 @@ __all__ = (
     "DataClass",
     "Element",
     "EmptyOutgoingContentError",
+    "EscalationRequest",
     "ExecutionError",
     "Field",
     "InMemoryStore",
     "InputTokenCapError",
+    "Instruction",
     "LionError",
+    "LionTool",
     "MCPSecurityConfig",
     "MemoryItem",
     "MemoryQuery",
@@ -109,6 +134,9 @@ __all__ = (
     "ProviderReport",
     "RequestRefusedError",
     "Session",
+    "SpawnRequest",
+    "System",
+    "Tool",
     "Undefined",
     "Unset",
     "alcall",

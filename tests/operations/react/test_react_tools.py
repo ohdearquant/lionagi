@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from lionagi.protocols.messages import ActionResponse
+from lionagi.conversation.message import ActionResponse
 from lionagi.testing import TestBranch
 
 from ._tool_trace import tool_branch

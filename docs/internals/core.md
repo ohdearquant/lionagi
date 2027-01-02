@@ -69,26 +69,16 @@ the Session's bus when the Branch joins or the actor is first made. In `run` the
 model's commands go to a bus of their own, and `_Acting._heard` passes on what the
 `act` of a call does not tell itself, so a call is told once.
 
-## `ln/`
-
-**`_ssrf.py`** — `_CANONICAL_LOCAL_HOSTS`: only the exact strings
-`"localhost"`, `"127.0.0.1"`, `"::1"` are accepted for `allow_local=True`.
-Alternate encodings (`2130706433`, `0x7f000001`, `127.1`,
-`::ffff:127.0.0.1`, etc.) are intentionally excluded to prevent
-DNS-rebinding bypass.
-
-## `protocols/`
-
 **`context_providers.py`** — `ContextProviderRegistry.gather` asks the providers of
 a Branch at the same time, each in a task of its own, and puts what they gave back in
 the order of registration. An error of one is logged and named in the report
 (ADR-0008).
 
-**`messages/message.py`** — `_rendered_once`: a part of a message is rendered
+**`message.py`** — `_rendered_once`: a part of a message is rendered
 again only when what is shown of it changed (see *What a message keeps of its
 rendering* below).
 
-**`messages/instruction.py`** — `_DATA_IMAGE_RE`: only a bitmap MIME
+`_DATA_IMAGE_RE`: only a bitmap MIME
 allowlist is accepted for inline image data URIs, payload must be non-empty
 base64; active-content types (HTML, JS, SVG — can carry scripts) and other
 `data:` schemes are rejected by design. `_SHOWN` keeps, for each class given as
@@ -98,7 +88,7 @@ dict is read from the message's own copy each time, never from the caller's. `to
 of the content has `response_format` only when it is a dict, since a class is no
 data, and a saved message has none (ADR-0006 D2).
 
-**`conversation/_tools.py`** — `Tools` keeps the tools of a Branch by name, and the
+**`_tools.py`** — `Tools` keeps the tools of a Branch by name, and the
 Branch's actor runs each call: the arguments are validated against the tool's
 model, `before` of the Session and of the Branch is asked with the validated
 request (ADR-0161), and `after` is given the result. A call whose arguments are
@@ -109,8 +99,6 @@ are on (`_of_a_plugin`, ADR-0088 D3). `lionagi.plugins` is imported only then (s
 `tests/test_imports.py`). What is found is not put into `self.registry`, so a plugin
 that is turned off is gone at the next call. Its description is kept while the
 plugin gives the same function.
-
-## protocols/ (additional entries)
 
 ### Collections are Python's own types
 
@@ -141,3 +129,11 @@ takes, so nothing has to note when a list or a dict of a message is changed.
 
 A content copies the lists and dicts it is given, so that a change the caller makes
 afterwards does not reach the message. `chat_msg` and `rendered` always render.
+
+## `ln/`
+
+**`_ssrf.py`** — `_CANONICAL_LOCAL_HOSTS`: only the exact strings
+`"localhost"`, `"127.0.0.1"`, `"::1"` are accepted for `allow_local=True`.
+Alternate encodings (`2130706433`, `0x7f000001`, `127.1`,
+`::ffff:127.0.0.1`, etc.) are intentionally excluded to prevent
+DNS-rebinding bypass.

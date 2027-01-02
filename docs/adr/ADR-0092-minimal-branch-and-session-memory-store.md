@@ -31,7 +31,7 @@ searched, differs from one program to another. What a program can share is the p
   each store says for itself. Its errors come through as they are, and the program closes what it opened.
 
 - **Violated when**: lionagi calls something else on a memory than these three, or a query leaves out a field it was given without an error.
-- **Test**: `tests/protocols/test_memory.py`.
+- **Test**: `tests/conversation/test_memory.py`.
 
 ### D2: lionagi's own store is a dict in the process
 
@@ -42,7 +42,7 @@ searched, differs from one program to another. What a program can share is the p
   `filters` all have to be equal to what `metadata` has under these keys, where a missing key counts as None. What is not given, or empty, leaves nothing out.
 
 - **Violated when**: using a memory needs a file, a service or another package.
-- **Test**: `tests/protocols/test_memory.py`.
+- **Test**: `tests/conversation/test_memory.py`.
 
 ### D3: the Branches of a Session share its memory, unless one came with its own
 

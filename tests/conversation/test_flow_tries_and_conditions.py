@@ -10,8 +10,8 @@ from pydantic import BaseModel
 
 from lionagi import Branch, Builder, Operation, Session
 from lionagi._errors import OperationError
-from lionagi.protocols.flow_requests import EscalationRequest, SpawnRequest
-from lionagi.protocols.generic.event import EventStatus
+from lionagi.conversation.element import EventStatus
+from lionagi.operations.node import EscalationRequest, SpawnRequest
 from lionagi.runtime.runstore import StoreError
 
 from ._programs import Gate, echo, kept, settle

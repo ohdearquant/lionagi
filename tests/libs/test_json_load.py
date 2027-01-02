@@ -7,9 +7,9 @@ import json
 import pytest
 
 from lionagi import ln
+from lionagi.conversation.element import Element
 from lionagi.libs.schema.minimal_yaml import minimal_yaml
 from lionagi.ln import _json_load
-from lionagi.protocols.generic.element import Element
 
 DEEP = 300
 TOO_DEEP = 1_000_000  # past what any release of Python follows

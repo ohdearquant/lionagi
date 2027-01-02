@@ -173,8 +173,7 @@ list or in a field of its result:
 
 <!-- the model answers: ["Part one is on costs.", "Part two is on sales."] -->
 ```python
-from lionagi import Branch, Builder, Session
-from lionagi.protocols.flow_requests import SpawnRequest
+from lionagi import Branch, Builder, Session, SpawnRequest
 
 session = Session(default_branch=Branch(chat_model="openai/gpt-4.1-mini"))
 

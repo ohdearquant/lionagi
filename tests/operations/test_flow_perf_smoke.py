@@ -12,7 +12,7 @@ import time
 import pytest
 
 from lionagi import Branch, Operation, Session
-from lionagi.protocols.generic.event import EventStatus
+from lionagi.conversation.element import EventStatus
 
 pytestmark = pytest.mark.xdist_group(name="flow_perf_smoke")
 

@@ -10,8 +10,8 @@ from copy import deepcopy
 import pytest
 
 from lionagi import Branch, Builder, Operation, Session
-from lionagi.protocols.flow_requests import EscalationRequest, SpawnRequest
-from lionagi.protocols.generic.event import EventStatus, Execution
+from lionagi.conversation.element import EventStatus, Execution
+from lionagi.operations.node import EscalationRequest, SpawnRequest
 
 pytestmark = pytest.mark.timeout(10)
 EITHER = pytest.mark.parametrize("independent", [False, True])

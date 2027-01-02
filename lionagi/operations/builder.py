@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from lionagi._errors import OperationError
-from lionagi.protocols.generic.element import ID
+from lionagi.conversation.element import ID
 
 from .node import Operation
 

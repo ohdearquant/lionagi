@@ -6,7 +6,7 @@
 from typing_extensions import assert_type
 
 from lionagi import Branch
-from lionagi.protocols.messages import AssistantResponse, Instruction
+from lionagi.conversation.message import AssistantResponse, Instruction
 
 
 async def assert_chat_return_types(branch: Branch, flag: bool) -> None:

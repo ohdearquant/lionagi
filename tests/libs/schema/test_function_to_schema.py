@@ -14,8 +14,8 @@ import pytest
 from pydantic import BaseModel, Field
 from pydantic_core import core_schema
 
+from lionagi.conversation.tool import Tool
 from lionagi.libs.schema.function_to_schema import FunctionSchema, function_to_schema
-from lionagi.protocols.action.tool import Tool
 
 
 class Form(BaseModel):

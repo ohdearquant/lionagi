@@ -3,9 +3,9 @@
 import pytest
 
 from lionagi.conversation import Branch
+from lionagi.conversation.message import ActionResponse
 from lionagi.handlers import BUILTIN, builtin, web
 from lionagi.handlers.web import Hit
-from lionagi.protocols.messages import ActionResponse
 from lionagi.runtime import Actor
 
 from ._programs import New, command, echo

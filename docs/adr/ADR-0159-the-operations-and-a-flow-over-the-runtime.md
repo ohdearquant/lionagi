@@ -261,7 +261,7 @@ The rule of 1.x took a tool named like a shell when its schema was proved to be 
 the servers used there, both refuse 111 and take 20, and 25 are refused by this rule alone. None is refused by the old rule and taken by this one.
 
 - **Violated when**: a tool that one of the three tells of is registered and `command_tools` does not have its name, or a name there lets another tool in.
-- **Tests**: `tests/protocols/action/test_mcp_descriptors.py`, `tests/conversation/test_mcp.py`.
+- **Tests**: `tests/conversation/test_mcp_descriptors.py`, `tests/conversation/test_mcp.py`.
 
 ### D12: `Branch.run` can give an answer as it is written
 

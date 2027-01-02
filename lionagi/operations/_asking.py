@@ -20,7 +20,7 @@ from lionagi._errors import InputTokenCapError, RequestRefusedError
 from lionagi.conversation._chat import Admission, chat, opening
 from lionagi.conversation._messages import _instruction_of
 from lionagi.conversation._turns import called
-from lionagi.protocols.messages import ActionRequest
+from lionagi.conversation.message import ActionRequest
 from lionagi.runtime import lndl
 from lionagi.runtime.actor import Exhausted, Prepared, Run, Stopped, Success
 from lionagi.runtime.spec import spec_name
@@ -33,10 +33,10 @@ from .types import ExtractionError, HandleValidation, SchemaRejectedError, Unpar
 
 if TYPE_CHECKING:
     from lionagi.conversation import Branch
+    from lionagi.conversation.message import ActionResponse, AssistantResponse, Instruction
+    from lionagi.conversation.tool import Tool
     from lionagi.ln import AlcallParams
     from lionagi.ln.fuzzy import FuzzyMatchKeysParams
-    from lionagi.protocols.action.tool import Tool
-    from lionagi.protocols.messages import ActionResponse, AssistantResponse, Instruction
 
 __all__ = ("Answer", "Calls", "Request", "ask", "no_answer", "parsed", "request_of", "turn")
 

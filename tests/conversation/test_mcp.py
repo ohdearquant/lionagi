@@ -17,8 +17,8 @@ from lionagi.backends.catalog import CATALOG
 from lionagi.backends.mcp_client import MCPClient, MCPConnection, MCPError, MCPToolError
 from lionagi.config import AppSettings
 from lionagi.conversation import Branch, MCPTools, _mcp, load_mcp_tools
-from lionagi.protocols.action.mcp_config import _KEPT_HERE, MCPSecurityConfig
-from lionagi.protocols.messages import ActionResponse
+from lionagi.conversation._mcp_config import _KEPT_HERE, MCPSecurityConfig
+from lionagi.conversation.message import ActionResponse
 
 from ._programs import New, echo
 
@@ -199,7 +199,7 @@ async def test_closing_stops_the_servers(declare):
 PROGRAM = """
 import asyncio, sys
 from lionagi.conversation import load_mcp_tools
-from lionagi.protocols.action.mcp_config import MCPSecurityConfig
+from lionagi.conversation._mcp_config import MCPSecurityConfig
 
 async def load():
     return await load_mcp_tools(sys.argv[1], mcp_security=MCPSecurityConfig.trusted())

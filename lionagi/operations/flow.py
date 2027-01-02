@@ -25,17 +25,16 @@ from pydantic import BaseModel
 from lionagi._errors import OperationError
 from lionagi.conversation._chat import Admission, admitted, entered
 from lionagi.conversation._operation import Feed, given
+from lionagi.conversation.element import EventStatus
+from lionagi.conversation.message import System
 from lionagi.libs.nested import deep_update
 from lionagi.ln import to_dict
 from lionagi.ln.concurrency import CapacityLimiter, Lock
-from lionagi.protocols.flow_requests import EscalationRequest, SpawnRequest
-from lionagi.protocols.generic.event import EventStatus
-from lionagi.protocols.messages import System
 from lionagi.runtime._waits import finished, loss_logged, seen_through
 from lionagi.runtime.actor import ending_of, error_text
 
 from .act import unrecorded_in
-from .node import FlowEvent, Operation
+from .node import EscalationRequest, FlowEvent, Operation, SpawnRequest
 
 if TYPE_CHECKING:
     from lionagi.conversation.branch import Branch

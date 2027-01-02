@@ -69,7 +69,7 @@ measured.
 A caller reads, adds to, edits and removes the messages of a Branch, and shows a model a part of them with `progression`. A record allows none of that. So each
 run compiles what it shows into its first entries: the system message into a `SYSTEM` entry marked as the head, a user message into an `INPUT`, an answer into a
 `TEXT` and a tool's result into a `RESULT`. Each entry's `meta` has the ids of the messages it was compiled from. A reply has none,
-since it is a message only later, and that message names the run. Nothing stored is changed by it. No backend sees a message type of `lionagi.protocols.messages`.
+since it is a message only later, and that message names the run. Nothing stored is changed by it. No backend sees a message type of `lionagi.conversation.message`.
 
 `chat` adds nothing to the Branch. `chat_and_record` adds the instruction and then the answer, once the model has answered, and adds neither when it failed. The
 answer's metadata has what the backend reported of the call (`model_response`) and the id of the run (`run`).

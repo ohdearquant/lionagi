@@ -6,8 +6,7 @@ from __future__ import annotations
 import pytest
 
 from lionagi import Branch
-from lionagi.protocols.action.lion_tool import LionTool
-from lionagi.protocols.action.tool import Tool
+from lionagi.conversation.tool import LionTool, Tool
 
 pytestmark = pytest.mark.unit
 

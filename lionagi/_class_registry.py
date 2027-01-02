@@ -12,14 +12,15 @@ __all__ = ("get_class",)
 
 # Where lionagi's own saved classes are. Old data names them without a module, or by one that is gone.
 _BUILTIN_MODULES = {
-    "Element": "lionagi.protocols.generic.element",
-    "Message": "lionagi.protocols.messages.message",
-    "RoledMessage": "lionagi.protocols.messages.message",
-    "System": "lionagi.protocols.messages.system",
-    "Instruction": "lionagi.protocols.messages.instruction",
-    "AssistantResponse": "lionagi.protocols.messages.assistant_response",
-    "ActionRequest": "lionagi.protocols.messages.action_request",
-    "ActionResponse": "lionagi.protocols.messages.action_response",
+    "Element": "lionagi.conversation.element",
+    "Message": "lionagi.conversation.message",
+    "RoledMessage": "lionagi.conversation.message",
+    "System": "lionagi.conversation.message",
+    "Instruction": "lionagi.conversation.message",
+    "AssistantResponse": "lionagi.conversation.message",
+    "ActionRequest": "lionagi.conversation.message",
+    "ActionResponse": "lionagi.conversation.message",
+    "MemoryItem": "lionagi.conversation.memory",
     "Branch": "lionagi.conversation.branch",
     "Session": "lionagi.conversation.session",
 }

@@ -21,11 +21,9 @@ from pydantic import (
     field_validator,
 )
 
-from lionagi.protocols.action.lion_tool import LionTool
-from lionagi.protocols.action.tool import ActionGovernanceDeniedError, Tool
-from lionagi.protocols.generic.element import Element
-from lionagi.protocols.generic.event import EventStatus, Execution
-from lionagi.protocols.messages.action_request import ActionRequest
+from .element import Element, EventStatus, Execution
+from .message import ActionRequest
+from .tool import ActionGovernanceDeniedError, LionTool, Tool
 
 if TYPE_CHECKING:
     from lionagi.runtime import Result

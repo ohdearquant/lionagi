@@ -10,7 +10,7 @@ import pytest
 
 from lionagi import Branch, Operation, Session
 from lionagi.conversation._messages import _instruction_of
-from lionagi.protocols.flow_requests import EscalationRequest, SpawnRequest
+from lionagi.operations.node import EscalationRequest, SpawnRequest
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.timeout(10)]
 

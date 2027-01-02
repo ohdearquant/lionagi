@@ -12,8 +12,8 @@ from lionagi.backends.catalog import CatalogError
 from lionagi.conversation import Branch
 from lionagi.conversation._messages import _instruction_of
 from lionagi.conversation._operation import operation
+from lionagi.conversation.message import ActionRequest, ActionResponse
 from lionagi.conversation.model import iModel
-from lionagi.protocols.messages import ActionRequest, ActionResponse
 from lionagi.runtime.actor import Reply
 from lionagi.runtime.runstore import StoreError
 

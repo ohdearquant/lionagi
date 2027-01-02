@@ -18,7 +18,7 @@ A message, a `Branch` and a `Session` are saved and loaded, and other objects re
 - **Which class was it?** A Branch saves a list of messages of several classes. The reader has a dictionary and the class `Message`, and must make an `Instruction` of one and an
   `ActionResponse` of another.
 
-`Element` (`lionagi/protocols/generic/element.py`) is the base class that answers both. Settings, a request and other values that are compared by what they hold are no `Element`s.
+`Element` (`lionagi/conversation/element.py`) is the base class that answers both. Settings, a request and other values that are compared by what they hold are no `Element`s.
 
 ## Decision
 
@@ -48,7 +48,7 @@ class Element(BaseModel):
   written as JSON.
 
 - **Violated when**: two Elements with one id are not equal, the id of a loaded object is another than that of the saved one, or a value given as metadata is dropped without an error.
-- **Tests**: `tests/protocols/generic/test_element.py`.
+- **Tests**: `tests/conversation/test_element.py`.
 
 ### D2: what is saved names its class, in the metadata
 
@@ -56,7 +56,7 @@ class Element(BaseModel):
 {
     "id": "00000000-0000-0000-0000-000000000001",
     "created_at": 1.0,
-    "metadata": {"source": "example", "lion_class": "lionagi.protocols.generic.element.Element"},
+    "metadata": {"source": "example", "lion_class": "lionagi.conversation.element.Element"},
 }
 ```
 
@@ -84,7 +84,7 @@ class Element(BaseModel):
 
 - **Violated when**: an object of a class at the top of a module is saved in one of the four forms and comes back from `Element.from_dict` or `from_json` with another class, id, time or
   metadata, or with a field changed that JSON can hold.
-- **Tests**: `tests/protocols/generic/test_element.py`, `tests/conversation/test_saved.py`.
+- **Tests**: `tests/conversation/test_element.py`, `tests/conversation/test_saved.py`.
 
 ### D3: the saved name is looked up, and a module is imported for it only when that is allowed
 
@@ -105,7 +105,7 @@ Any other name is a `ValueError`, which says how to allow a package.
   and its own `from_dict` still loads it.
 
 - **Violated when**: a module outside the allowed prefixes is imported for a name in saved data.
-- **Tests**: `tests/protocols/generic/test_element_lion_class_loading.py`.
+- **Tests**: `tests/conversation/test_element_lion_class_loading.py`.
 
 D4, the `content` and the `embedding` of `Node`, left with the class. [ADR-0164](ADR-0164-a-flow-without-a-graph-class.md) D4 says what a program does in its place.
 

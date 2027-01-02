@@ -13,8 +13,8 @@ import pytest
 
 import lionagi
 from lionagi._class_registry import _BUILTIN_MODULES, get_class
-from lionagi.protocols.generic.element import Element, _lion_class_type
-from lionagi.protocols.messages import (
+from lionagi.conversation.element import Element, _lion_class_type
+from lionagi.conversation.message import (
     ActionRequest,
     ActionResponse,
     AssistantResponse,
@@ -49,6 +49,16 @@ def test_each_name_that_old_data_may_hold_is_found():
     assert {n: get_class(n).__name__ for n in _BUILTIN_MODULES} == {
         n: "Message" if n == "RoledMessage" else n for n in _BUILTIN_MODULES
     }
+
+
+def test_each_class_saved_under_lionagi_protocols_is_found_where_it_is_now():
+    for kind in (Element, lionagi.MemoryItem, *map(type, MESSAGES)):
+        assert get_class(f"lionagi.protocols.any.{kind.__name__}") is kind
+    item = lionagi.MemoryItem(content="a note")
+    saved = item.to_dict(mode="json")
+    saved["metadata"]["lion_class"] = "lionagi.protocols.memory.MemoryItem"
+    for read in (Element, lionagi.MemoryItem):
+        assert type(back := read.from_dict(saved)) is lionagi.MemoryItem and back == item
 
 
 def test_a_class_of_a_program_is_found_by_its_full_name():
