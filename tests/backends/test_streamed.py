@@ -90,6 +90,15 @@ def messages_events(body):
         if block["type"] == "text":
             empty = {**block, "text": ""}
             deltas = [{"type": "text_delta", "text": t} for t in pieces(block["text"])]
+            if cited := block.get("citations"):
+                empty["citations"] = []
+                deltas += [{"type": "citations_delta", "citation": c} for c in cited]
+        elif block["type"] == "thinking":
+            empty = {**block, "thinking": "", "signature": ""}
+            deltas = [{"type": "thinking_delta", "thinking": t} for t in pieces(block["thinking"])]
+            deltas.append({"type": "signature_delta", "signature": block["signature"]})
+        elif "input" not in block:
+            empty, deltas = block, []
         else:
             empty = {**block, "input": {}}
             written = pieces(json.dumps(block["input"]), 3)
@@ -245,6 +254,31 @@ def test_texts_that_stand_side_by_side_are_one_text(served):
     whole = ask(backend.make(retries=0))
     streamed = ask(backend.make(retries=0), on_part=parts.append)
     assert whole == streamed == joined(parts) == "I look.\nThe sky is blue.\nDone."
+
+
+@pytest.mark.parametrize("served", [b for b in BACKENDS if b.name == "anthropic"], indirect=True)
+def test_a_paused_turn_is_carried_on_from_what_was_streamed(served):
+    backend, serve, sent = served
+    search = {"type": "server_tool_use", "id": "s1", "name": "web_search", "input": {"query": "q"}}
+    found = {"type": "web_search_tool_result", "tool_use_id": "s1", "content": [{"url": "u"}]}
+    cited = {"type": "text", "text": "The sky", "citations": [{"url": "u"}, {"url": "v"}]}
+    thinks = {"type": "thinking", "thinking": "I think of it", "signature": "signed"}
+    text = {"type": "text", "text": "I look."}
+    turns = [[thinks, text, search], [found, cited], [{"type": "text", "text": " is blue."}]]
+    answers = [{**backend.answer("", 40), "content": turn} for turn in turns]
+    for answer in answers[:2]:
+        answer["stop_reason"] = "pause_turn"
+    serve(
+        *(httpx.Response(200, json=answer) for answer in answers),
+        *(stream(written(events(backend, answer))) for answer in answers),
+    )
+    parts = []
+    whole = ask(backend.make(retries=0))
+    streamed = ask(backend.make(retries=0), on_part=parts.append)
+    assert whole == streamed == joined(parts) == "I look.\nThe sky is blue."
+    asked = [json.loads(request.content) for request in sent]
+    assert all(body.pop("stream") for body in asked[3:]) and asked[:3] == asked[3:]
+    assert [m["content"] for m in asked[2]["messages"][1:]] == turns[:2]
 
 
 def test_an_answer_in_parts_is_asked_for_as_a_stream_whatever_extra_says(served):

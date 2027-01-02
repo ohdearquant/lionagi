@@ -177,6 +177,19 @@ class HTTPBackend:
         read, and `say` the text of an answer that comes as a stream, as it comes."""
         raise NotImplementedError
 
+    async def _attempt(
+        self,
+        payload: bytes,
+        key: str | None,
+        messages: list[Message],
+        heard: Callable[[dict], None],
+        say: Callable[[str], None] | None,
+        paid: Callable[[dict], None],
+    ) -> dict:
+        """One attempt at an answer, as `_send` gives it. A protocol whose answer can take several requests gives
+        `paid` the body of each but the last."""
+        return await self._send(payload, key, messages, heard, say)
+
     def _spend(self, data: dict) -> dict:
         """What one answer reports it used, as `_bill` reads it."""
         return data.get("usage") or {}
@@ -278,6 +291,9 @@ class HTTPBackend:
             nonlocal headers
             headers = got
 
+        def paid(got: dict) -> None:
+            spent.append(self._spend(got))
+
         def failed(error: str, attempts: int, message: Any = None) -> None:
             self._bill_failure(spent, error, attempts, t0, headers, account, message)
 
@@ -293,7 +309,7 @@ class HTTPBackend:
                     posting = True
                     sent += 1
                     say = None if parts is None else _said_in(parts, sent)
-                    data = await self._send(payload, key, messages, heard, say)
+                    data = await self._attempt(payload, key, messages, heard, say, paid)
                 except BackendError as e:
                     posting = False
                     headers = e.headers or headers
@@ -306,7 +322,7 @@ class HTTPBackend:
                     failed(str(e), attempt + 1)
                     raise
                 posting = False
-                spent.append(self._spend(data))
+                paid(data)
                 if data.get("error"):
                     # a 200 whose body is the provider's error, not a choice: named by its own code and
                     # retried only when that code is transient, never because its prose says timeout

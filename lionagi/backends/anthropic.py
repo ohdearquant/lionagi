@@ -47,8 +47,11 @@ _STOP = {
     "stop_sequence": "stop",
     "max_tokens": "length",
     "model_context_window_exceeded": "length",
+    "server_timeout": "length",
     "tool_use": "tool_calls",
 }
+# the requests one answer may take, where the provider pauses the turn
+_REQUESTS = 5
 # the errors a stream names in words, as the HTTP status each has when it is the answer itself
 _AS_STATUS = {
     "rate_limit_error": 429,
@@ -156,17 +159,26 @@ class Anthropic(HTTPBackend):
             body["output_config"] = {"effort": self.effort}
         return body | (self.extra or {})
 
-    async def _send(
+    async def _attempt(
         self,
         payload: bytes,
         key: str | None,
         messages: list[Message],
         heard: Callable[[dict], None],
-        say: Callable[[str], None] | None = None,
+        say: Callable[[str], None] | None,
+        paid: Callable[[dict], None],
     ) -> dict:
         self._tail = messages[-1].name  # the provider may hold the prefix whatever comes back
-        stream = None if say is None else _Blocks(say)
-        return await _post(payload, self.timeout, key, heard, stream)
+        content: list[dict] = []
+        for left in reversed(range(_REQUESTS)):
+            stream = None if say is None else _Blocks(say, content)
+            data = await _post(payload, self.timeout, key, heard, stream)
+            content += data.get("content") or []
+            if data.get("stop_reason") != "pause_turn" or data.get("error") or not left:
+                break
+            paid(data)
+            payload = _going_on(payload, data)
+        return {**data, "content": content}
 
     def _spend(self, data: dict) -> dict:
         # the request's TTL beside the usage: every breakpoint carried it, so a write the response does not
@@ -177,13 +189,15 @@ class Anthropic(HTTPBackend):
         content = data.get("content") or []
         stop = data.get("stop_reason")
         spent = self._spend(data)
+        # the count holds what the provider's own tools brought, which the view does not
+        ran = any(str(b.get("type")).endswith("_tool_result") for b in content)
         fault = None
         if stop == "refusal":  # the same model usually declines the same request again
             details = data.get("stop_details") or {}
             why = details.get("explanation") or details.get("category")
             fault = f"the model declined: {why}" if why else "the model declined"
-        elif stop == "pause_turn":  # the same request would be paused at the same place
-            fault = "the provider paused the answer before its end, stop_reason=pause_turn"
+        elif stop == "pause_turn":  # as often as it was carried on
+            fault = f"the provider paused the answer {_REQUESTS} times, stop_reason=pause_turn"
         elif stop == "schema_enforcement_failed":
             fault = f"finish_reason={stop}"
         return Said(
@@ -199,7 +213,7 @@ class Anthropic(HTTPBackend):
             ],
             finish=_STOP.get(stop, stop),
             native_finish=stop,
-            prompt=_prompt(spent),
+            prompt=None if ran else _prompt(spent),
             kept={
                 **{k: v for k, v in data.items() if k not in ("content", "usage")},
                 "tier": _tier(spent),
@@ -224,6 +238,15 @@ class Anthropic(HTTPBackend):
         return {"limits": _limits(headers)}
 
 
+def _going_on(payload: bytes, paused: dict) -> bytes:
+    """The request that carries a paused turn on: what came of it as it came, and the container its files are in."""
+    body = json.loads(payload)
+    body["messages"].append({"role": "assistant", "content": paused["content"]})
+    if container := paused.get("container"):
+        body["container"] = container["id"]
+    return json.dumps(body).encode()
+
+
 def _text(content: list[dict]) -> str:
     """The text of an answer. Blocks of text that stand side by side are one text, which citations cut anywhere, and
     one that another block stands before is a line of its own."""
@@ -233,16 +256,16 @@ def _text(content: list[dict]) -> str:
 
 
 class _Blocks(_Stream):
-    """The events of a message, whose blocks come one after the other."""
+    """The events of a message, whose blocks come one after the other, and after those of `before`."""
 
-    def __init__(self, say: Callable[[str], None]) -> None:
+    def __init__(self, say: Callable[[str], None], before: list[dict]) -> None:
         super().__init__(say)
         self._message: dict = {}
         self._usage: dict = {}
         self._blocks: dict[int, dict] = {}
         self._written: dict[int, list[str]] = {}  # the text of a block, or the JSON of its input
         # whether another block came since the last text, if there was one
-        self._between: bool | None = None
+        self._between: bool | None = before[-1]["type"] != "text" if _text(before) else None
 
     def add(self, event: dict) -> str:
         kind = event["type"]
@@ -262,6 +285,12 @@ class _Blocks(_Stream):
                 return self._add(event["index"], delta["text"])
             if delta["type"] == "input_json_delta":
                 self._written.setdefault(event["index"], []).append(delta["partial_json"])
+            block = self._blocks[event["index"]]
+            if delta["type"] in ("thinking_delta", "signature_delta"):
+                name = delta["type"].removesuffix("_delta")
+                block[name] = (block.get(name) or "") + delta[name]
+            if delta["type"] == "citations_delta":
+                block["citations"] = [*(block.get("citations") or ()), delta["citation"]]
         elif kind == "message_delta":
             self._message |= event["delta"]
             # the counts so far, those of the start among them
