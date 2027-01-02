@@ -6,4 +6,4 @@
 ### Fixed
 
 - `iModel(provider="ollama", base_url="https://ollama.com/v1")` sends the key in `OLLAMA_API_KEY`. lionagi had a
-  setting of that name and sent its value nowhere. An Ollama server on this machine is sent none, as before.
+  setting of that name and sent its value nowhere. Any other Ollama server is sent no key unless `api_key=` gives one, as before.

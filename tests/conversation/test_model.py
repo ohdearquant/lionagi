@@ -106,17 +106,24 @@ def test_a_known_provider_at_another_address_is_sent_that_providers_requests(mon
     assert whole.backend().url == "https://gateway.example/v1/chat/completions"
 
 
-def test_an_ollama_server_elsewhere_is_sent_the_key_of_ollama(monkeypatch):
+def test_the_key_of_ollama_is_sent_to_ollamas_own_server_alone(monkeypatch):
     def asked(**given):
         return iModel(provider="ollama", model="m", **given).backend().credentials
 
-    elsewhere = {"base_url": "https://ollama.com/v1"}
-    assert asked(**elsewhere) is None
+    hosted = {"base_url": "https://ollama.com/v1"}
+    assert asked(**hosted) is None
     monkeypatch.setenv("OLLAMA_API_KEY", "a.made.up.key")
-    assert asked(**elsewhere)().value == "a.made.up.key"
-    assert asked(**elsewhere, api_key="another.key")().value == "another.key"
-    assert asked() is None  # the one on this machine asks for none
-    stored = iModel(provider="ollama", model="m", **elsewhere).to_dict()
+    assert asked(**hosted)().value == "a.made.up.key"
+    assert asked(**hosted, api_key="another.key")().value == "another.key"
+    assert asked() is None
+    for url in (
+        "http://127.0.0.1:11500/v1",
+        "https://ollama.example/v1",
+        "https://ollama.com.example/v1",
+    ):
+        assert asked(base_url=url) is None, url
+        assert asked(base_url=url, api_key="OLLAMA_API_KEY")().value == "a.made.up.key", url
+    stored = iModel(provider="ollama", model="m", **hosted).to_dict()
     assert iModel.from_dict(stored).backend().credentials is None
 
 

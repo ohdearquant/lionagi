@@ -33,7 +33,7 @@ its program.
 | `groq` | `GROQ_API_KEY` |
 | `nvidia_nim` | `NVIDIA_NIM_API_KEY` |
 | `perplexity` | `PERPLEXITY_API_KEY` |
-| `ollama` | none on this machine, `OLLAMA_API_KEY` for a server at a `base_url` |
+| `ollama` | none; `OLLAMA_API_KEY` with `base_url="https://ollama.com/v1"` |
 | `claude_code`, `codex` | the program's own sign-in |
 
 A key is read from the environment, or else from `.secrets.env`, `.env.local` or `.env` in the directory the program
