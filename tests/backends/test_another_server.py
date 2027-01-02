@@ -1,12 +1,15 @@
 """A backend whose requests go to another server that speaks its provider's protocol (ADR-0158 D6)."""
 
 import asyncio
+import copy
+from dataclasses import replace
 
 import httpx
 import pytest
 
 from lionagi.backends import Anthropic, ChatCompletions, Gemini, OpenAIResponses
-from lionagi.backends.credentials import Key
+from lionagi.backends.catalog import CATALOG
+from lionagi.backends.credentials import Environment, Key
 from lionagi.runtime import Message
 from tests.backends.test_conformance import BACKENDS
 from tests.wire import answer_with
@@ -67,10 +70,22 @@ def test_the_providers_own_key_goes_there_only_when_it_is_given(monkeypatch, bac
         make(name, url=THERE)
 
     answer_with(monkeypatch, lambda request: pytest.fail(f"asked {request.url}"))
-    model = make(name)
-    model.url = THERE
-    with pytest.raises(backend.error, match="url is another: give the backend credentials for it"):
-        ask(model)
+    for model in (make(name), copy.deepcopy(make(name))):
+        model.url = THERE
+        with pytest.raises(
+            backend.error, match="url is another: give the backend credentials for it"
+        ):
+            ask(model)
+
+
+@pytest.mark.parametrize("provider", [p for p in CATALOG.providers if p.key != "ollama"])
+def test_a_backend_of_the_catalog_keeps_its_key_for_its_own_address(provider):
+    made = CATALOG.resolve(f"{provider.key}/claude-haiku-5-5").backend
+    with pytest.raises(ValueError, match="credentials are given for any url but the provider's"):
+        replace(made, url=THERE)
+    mine = Environment(made.credentials.variable)  # given on purpose, as a program may
+    if provider.key != "openrouter":
+        assert replace(made, url=THERE, credentials=mine).credentials is mine
 
 
 @pytest.mark.parametrize("name", MADE)

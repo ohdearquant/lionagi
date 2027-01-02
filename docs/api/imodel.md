@@ -44,8 +44,7 @@ With no model named, the settings `LIONAGI_CHAT_PROVIDER` and `LIONAGI_CHAT_MODE
 
 ## Another server
 
-Any server that speaks the OpenAI chat protocol is named by its address. It must be https, or a port of this
-machine:
+Any server that speaks the OpenAI chat protocol is named by its address:
 
 ```python
 from lionagi import iModel
@@ -58,6 +57,12 @@ model = iModel(
 )
 assert model.model_name == "my-model"
 ```
+
+The address may be `http://` for a server on your own network or in another container. **A key given over plain http can be
+read on the way, and so can what is asked and answered.** The key in a provider's own variable is never sent so: with
+`provider="openai"`, an `http://` address of another machine and `OPENAI_API_KEY` set, the model is refused until you give
+`api_key=`. For a server that takes none, give a word of eight characters or more that is not the name of a variable, such
+as `"not-needed"`. An `http://` written by mistake for a public address is taken too.
 
 A provider of the table is asked at another address in the same way, such as a company's gateway that speaks its
 protocol:

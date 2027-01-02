@@ -20,7 +20,7 @@ from lionagi.runtime.record import Image
 from ._call import _n, _table
 from ._transport import _extra, _Stream
 from .anthropic import _EMPTY
-from .credentials import CredentialProvider, Environment
+from .credentials import CredentialProvider, _Default
 from .openrouter import ChatCompletions, _post, _refuse_set
 
 __all__ = ("URL", "Gemini")
@@ -60,7 +60,7 @@ class Gemini(ChatCompletions):
     _path: ClassVar[str] = "/models"
     _key_header: ClassVar[str] = "x-goog-api-key"
 
-    credentials: CredentialProvider | None = Environment("GEMINI_API_KEY")
+    credentials: CredentialProvider | None = _Default("GEMINI_API_KEY", URL)
     url: str = URL
     routing: bool = False
 

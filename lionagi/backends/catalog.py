@@ -21,7 +21,7 @@ from types import MappingProxyType
 from typing import Any
 
 from .anthropic import Anthropic
-from .credentials import Environment
+from .credentials import _Default
 from .gemini import Gemini
 from .openai_responses import OpenAIResponses
 from .openrouter import ChatCompletions, OpenRouter
@@ -333,7 +333,7 @@ _AGENTS = {
 def _compatible(url: str, variable: str | None, **settings: Any) -> Callable[..., ChatCompletions]:
     """The OpenAI-compatible backend for one server: its endpoint, the variable its key is read from
     (None for a server that takes no key), and any setting it needs beyond the defaults."""
-    credentials = Environment(variable) if variable else None
+    credentials = _Default(variable, url) if variable else None
     return partial(ChatCompletions, url=url, routing=False, credentials=credentials, **settings)
 
 
