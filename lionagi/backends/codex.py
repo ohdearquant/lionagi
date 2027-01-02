@@ -1,4 +1,4 @@
-"""Codex CLI as a chat-completion backend (lion1 ADR-0009): `codex exec`, one call per turn.
+"""Codex CLI as a chat-completion backend (lionagi ADR-0157 D6): `codex exec`, one call per turn.
 
 The view goes in as one prompt with its roles marked, the model's final message comes out. The
 CLI is an agent, so every feature that lets the model act is switched off by flag (shell, exec,
@@ -47,11 +47,11 @@ with no message (a reasoning-heavy turn that ran out of output). Each call has i
 directory, reused by its retries and removed once its child is joined; a call that fails for good
 lands on `calls` as a failed envelope carrying its attempts' usage and the last attempt's raw
 stream and stderr, since the scratch is gone: each text, the error's too, by its head and tail
-within `claude_code._DIAGNOSTIC_CHARS` characters, counting what it left out. The notes of any call
+within `_agent.DIAGNOSTIC_CHARS` characters, counting what it left out. The notes of any call
 (its events of note, each failed attempt's reason) are kept to the first `_NOTES`, each of them by
 its head and tail within the same cap, then one entry counting the rest.
 
-`CodexSession` is the same CLI kept on one thread per run (lion1 ADR-0009/C7): the first call starts a
+`CodexSession` is the same CLI kept on one thread per run: the first call starts a
 thread, each later call resumes it (`codex exec resume <thread>`) with only what the view gained,
 and the run's system prompt is the CLI's instructions. Measured on 0.156.1: a resumed thread
 remembers its turns and takes the same flags and catalogue; resumed from another directory it is
@@ -98,30 +98,9 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from lionagi.backends import _kept
+from lionagi.backends import _agent, _kept
 from lionagi.backends._stand_in import StandIn
 from lionagi.backends._transport import _retries
-from lionagi.backends.claude_code import (
-    _CHECK_S,
-    _CHECK_SERVER,
-    _ENV_KEPT,
-    _REPLY,
-    ClaudeCodeError,
-    _beyond,
-    _check_server,
-    _child_env,
-    _clipped,
-    _identity,
-    _named,
-    _new,
-    _plain,
-    _Point,
-    _prefix,
-    _prompt,
-    _refuse_images,
-    _Step,
-    _transcript,
-)
 from lionagi.backends.mcp_server import ToolServer, ToolServerError
 from lionagi.ln import _child
 from lionagi.runtime.actor import Actor, Message, Reply, SessionPlan
@@ -188,10 +167,9 @@ _CATALOG_S = 60.0  # how long the CLI has to print its catalogue: it reads a fil
 # a restart's price, a character sent outside the provider's cache in reads of one inside it: the
 # provider's published prices put cached input at a tenth of fresh input and charge nothing more
 # to write. A subscription bills neither; the ratio only weighs a restart. Assumed, not measured
-# (lion1 ADR-0009/A4)
 _FRESH_OVER_CACHED = 10
 # the provider's cache life from its last read: 5 to 10 minutes idle by its documentation, the low
-# end taken (lion1 ADR-0009/A4)
+# end taken
 _CACHE_TTL_S = 300.0
 _TAIL = 65536  # the most of a thread's session file read for its last token count
 _THREAD = re.compile(
@@ -323,19 +301,17 @@ class Codex:
         return argv
 
     async def __call__(self, messages: list[Message]) -> str:
-        _refuse_images(messages, CodexError)
-        prompt = _transcript(messages).encode()
+        _agent.refuse_images(messages, CodexError)
+        prompt = _agent.transcript(messages).encode()
         usage_total: Counter = Counter()
         notes: list[str] = []
         t0 = time.monotonic()
         error: str | None = None
         try:
             program = await self._program()
-        except (
-            CodexError
-        ) as e:  # no attempt went out; the call still lands its envelope (lion1 ADR-0009/C5)
+        except CodexError as e:  # no attempt went out; the call still lands its envelope
             self.calls.append(
-                {**self._envelope(usage_total, notes, t0, 0), "error": _clipped(str(e))}
+                {**self._envelope(usage_total, notes, t0, 0), "error": _agent.clipped(str(e))}
             )
             raise
         # this call's own directory: its retries reuse it, and it goes once the child is joined
@@ -370,7 +346,7 @@ class Codex:
                 break
         except BaseException as e:
             # a cancel in a backoff, or anything raised in a later attempt, after an attempt came back:
-            # that attempt's usage still lands on `calls` (lion1 ADR-0009/C5)
+            # that attempt's usage still lands on `calls`
             if answered:
                 envelope = {
                     **self._envelope(usage_total, notes, t0, sent),
@@ -386,20 +362,24 @@ class Codex:
         if unknown:
             envelope["usage_unknown"] = True
         if error is not None:
-            # the billed attempts' usage and the last attempt's raw stream ride on the failed envelope
-            # (lion1 ADR-0009/C5): the scratch that held the stream is gone. Each text is kept by head and tail
+            # the billed attempts' usage and the last attempt's raw stream ride on the failed envelope:
+            # the scratch that held the stream is gone. Each text is kept by head and tail
             self.calls.append(
-                {**envelope, "error": _clipped(error), **{k: _clipped(v) for k, v in raw.items()}}
+                {
+                    **envelope,
+                    "error": _agent.clipped(error),
+                    **{k: _agent.clipped(v) for k, v in raw.items()},
+                }
             )
             raise CodexError(error)
         self.calls.append(envelope)
-        # the answering attempt's input count, cache read included, is the prompt it sent (lion1 ADR-0009/C2);
+        # the answering attempt's input count, cache read included, is the prompt it sent;
         # the envelope sums every attempt for the bill
         return Reply(text, prompt_tokens=usage.get("input_tokens"))
 
     def _envelope(self, usage_total: Counter, notes: list[str], t0: float, attempts: int) -> dict:
         cached = usage_total.get("cached_input_tokens", 0)
-        kept = [_clipped(n) for n in notes[:_NOTES]]
+        kept = [_agent.clipped(n) for n in notes[:_NOTES]]
         if len(notes) > _NOTES:
             kept.append(f"[{len(notes) - _NOTES} more note(s) omitted]")
         return {
@@ -421,7 +401,7 @@ class Codex:
     def _env(self) -> dict[str, str]:
         """The child's whole environment: `env`, else the kept names of this process's (lionagi
         ADR-0157 D6), with `home` as its CODEX_HOME."""
-        env = _child_env(self.env)
+        env = _child.environment(self.env)
         if self.home:
             env["CODEX_HOME"] = self.home
         return env
@@ -435,10 +415,7 @@ class Codex:
         so a file whose check has not passed is started by no call under way. A CLI that is refused,
         or prints no release or no catalogue, or exits non-zero whatever it printed, fails the call, and
         so does a `model` its catalogue does not list. Either way no prompt has gone out."""
-        try:
-            file, stamp = _identity(self.cli)
-        except ClaudeCodeError as e:
-            raise CodexError(str(e)) from None
+        file, stamp = _agent.identity(self.cli, CodexError)
         seen = (file, stamp, self.model, self.effort, self._env())
         held = self._checked
         if held is None or seen != held.seen or time.time() >= held.until:
@@ -446,7 +423,7 @@ class Codex:
             release = re.search(r"\d+\.\d+\.\d+[^\s]*", out) if code == 0 else None
             if release is None:
                 raise CodexError(
-                    f"a CLI that printed no release ({_clipped(out + err)!r}) is not started: {file}"
+                    f"a CLI that printed no release ({_agent.clipped(out + err)!r}) is not started: {file}"
                 )
             code, out, err = await self._ask(file, "debug", "models")
             try:
@@ -461,7 +438,7 @@ class Codex:
             except (ValueError, KeyError, TypeError, RecursionError):
                 raise CodexError(
                     f"codex debug models printed no model catalogue (exit {code}): "
-                    f"{_clipped(err.strip() or out.strip())}"
+                    f"{_agent.clipped(err.strip() or out.strip())}"
                 ) from None
             slugs = {entry["slug"] for entry in entries if isinstance(entry.get("slug"), str)}
             if self.model is not None and self.model not in slugs:
@@ -485,14 +462,16 @@ class Codex:
             "lionagi": __version__,
             "args": self.argv(file, Path()),
             "catalog": catalog,
-            "env": {k: v for k, v in self._env().items() if k == "HOME" or k not in _ENV_KEPT},
+            "env": {
+                k: v for k, v in self._env().items() if k == "HOME" or k not in _child.ENV_KEPT
+            },
         }
         try:
             until, refused = await _kept.once(
                 "codex",
                 depends,
                 lambda folder: self._offers(file, release, catalog),
-                wait=2 * _CHECK_S,
+                wait=2 * _agent.CHECK_S,
             )
         except (_kept.NotKeptError, OSError, ToolServerError) as e:
             raise CodexError(f"codex-cli {release} could not be checked: {e}") from None
@@ -516,7 +495,7 @@ class Codex:
             (scratch / "AGENTS.md").write_text(SCRATCH_AGENTS_MD)
             (scratch / "instructions.md").write_text(INSTRUCTIONS)
             (scratch / "models.json").write_text(catalog)
-            async with _check_server() as server, StandIn() as asked:
+            async with _agent.check_server() as server, StandIn() as asked:
                 address = json.dumps(f"{asked.url}/backend-api/codex")
                 told = ["-c", f"openai_base_url={address}"]
                 told += ["-c", "features.enable_request_compression=false"]
@@ -528,23 +507,25 @@ class Codex:
                     raise CodexError(error)
                 proc = await _child.start(*argv, stdin=True, cwd=scratch, env=env)
                 try:
-                    out, err = await proc.communicate(f"Reply with OK. {word}\n".encode(), _CHECK_S)
+                    out, err = await proc.communicate(
+                        f"Reply with OK. {word}\n".encode(), _agent.CHECK_S
+                    )
                     said = f"exited {proc.returncode}: {(out + err).decode(errors='replace')}"
                 except TimeoutError:
-                    said = f"nothing within {_CHECK_S:.0f}s"
+                    said = f"nothing within {_agent.CHECK_S:.0f}s"
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
         own = [body for body in asked.requests if word in json.dumps(body)]
         if not own and not asked.unread:
             raise CodexError(
-                f"codex-cli {release} could not be checked: it sent its model no request: {_clipped(said)}"
+                f"codex-cli {release} could not be checked: it sent its model no request: {_agent.clipped(said)}"
             )
         offered = {name for body in asked.requests for name in _offered(body)}
-        mine = {f"mcp__{_CHECK_SERVER}{sep}release_check" for sep in (".", "__")}
+        mine = {f"mcp__{_agent.CHECK_SERVER}{sep}release_check" for sep in (".", "__")}
         if asked.unread:
             why = "sent a request that cannot be read, so what it offers is not known"
         elif more := sorted(offered - mine - _RESOURCES):
-            why = f"offers its model tools the turn did not: {_clipped(', '.join(more))}"
+            why = f"offers its model tools the turn did not: {_agent.clipped(', '.join(more))}"
         elif mine.isdisjoint(name for body in own for name in _offered(body)):
             why = "did not offer its model the turn's tool"
         else:
@@ -585,7 +566,7 @@ class Codex:
         try:
             code, out, err = await self._ask(argv[0], *_LIST, settings=settings, cwd=cwd, env=env)
             if code != 0:
-                raise ValueError(f"exit {code}: {_clipped(err.strip())}")
+                raise ValueError(f"exit {code}: {_agent.clipped(err.strip())}")
             on = {}
             for entry in json.loads(out):
                 name, enabled, transport = entry["name"], entry["enabled"], entry["transport"]
@@ -773,7 +754,7 @@ class CodexSession(Codex):
     restarts: int = 0  # threads started over because the view changed under them
     _last: dict | None = field(default=None, repr=False)
     _system: str | None = field(default=None, repr=False)
-    _point: _Point | None = field(
+    _point: _agent.Point | None = field(
         default=None, repr=False
     )  # what the current thread's last call left
     _run: str | None = field(default=None, repr=False)  # the record the current thread serves
@@ -789,7 +770,7 @@ class CodexSession(Codex):
             )
 
     async def __call__(self, messages: list[Message]) -> str:
-        _refuse_images(messages, CodexError)
+        _agent.refuse_images(messages, CodexError)
         system = messages[0].content if messages and messages[0].role == "system" else ""
         body = messages[1:] if system else messages
         run = messages[0].run if messages else None
@@ -807,11 +788,9 @@ class CodexSession(Codex):
         error: str | None = None
         try:
             program = await self._program()
-        except (
-            CodexError
-        ) as e:  # no attempt went out; the call still lands its envelope (lion1 ADR-0009/C5)
+        except CodexError as e:  # no attempt went out; the call still lands its envelope
             self.calls.append(
-                {**self._envelope(usage_total, notes, t0, 0), "error": _clipped(str(e))}
+                {**self._envelope(usage_total, notes, t0, 0), "error": _agent.clipped(str(e))}
             )
             raise
         if actor is not None and live is not None:
@@ -875,7 +854,7 @@ class CodexSession(Codex):
             for attempt in range(self.retries + 1):
                 if attempt and step.base is not None:
                     whole = body + tail
-                    step = _Step("full", None, whole, _prompt(whole), 0, None)
+                    step = _agent.Step("full", None, whole, _agent.prompt(whole), 0, None)
                     notes.append("the retry starts a new thread from the whole view")
                 server = None
                 if actor is not None and live is not None:
@@ -937,7 +916,6 @@ class CodexSession(Codex):
         except BaseException as e:
             # a cancel, or anything raised out of an attempt: the thread it went out on is not gone
             # on from, and the attempts that came back still land their usage on `calls`
-            # (lion1 ADR-0009/C5)
             if resumed:
                 self._keep(run, _NO_THREAD)
             if answered:
@@ -966,12 +944,16 @@ class CodexSession(Codex):
             if resumed:
                 self._keep(run, _NO_THREAD)
             self.calls.append(
-                {**envelope, "error": _clipped(error), **{k: _clipped(v) for k, v in raw.items()}}
+                {
+                    **envelope,
+                    "error": _agent.clipped(error),
+                    **{k: _agent.clipped(v) for k, v in raw.items()},
+                }
             )
             raise CodexError(error)
         metered, last = self._meter(thread)
         envelope.update(metered)
-        # the prompt the answering attempt stood in, cache read included (lion1 ADR-0009/C2): the input
+        # the prompt the answering attempt stood in, cache read included: the input
         # count of the last request the thread's session file holds. Without it, a chat's call is one
         # request, so its share of the thread's input is that prompt; an acting call makes a request per
         # round of tool calls and its share sums them, which is no prompt's size, so none is handed
@@ -987,9 +969,14 @@ class CodexSession(Codex):
         content = (base.content if base is not None else ()) + tuple(
             (m.name, hash(m.content), len(m.content)) for m in step.sends
         )
-        content += ((_REPLY, hash(text), len(text)),)
-        point = _Point(thread, content, chars + len(text), chars, count, totals, _clock())
-        state = {"session_id": thread, "sent": _named(content), "_last": envelope, "_point": point}
+        content += ((_agent.REPLY, hash(text), len(text)),)
+        point = _agent.Point(thread, content, chars + len(text), chars, count, totals, _clock())
+        state = {
+            "session_id": thread,
+            "sent": _agent.named(content),
+            "_last": envelope,
+            "_point": point,
+        }
         if base is None and count is not None:
             state["base"] = (count, chars)
         self._keep(run, state)
@@ -999,37 +986,41 @@ class CodexSession(Codex):
         self, view: list[Message], *, forced: bool = False, run: str | None = None
     ) -> SessionPlan:
         """What the next call on this view does, asked before the notification is written: whether
-        the thread is started over, what it holds beyond the view, and the count it will stand in
-        (lion1 ADR-0009/C7). The call decides the same on the same view, unless the thread's cache life
+        the thread is started over, what it holds beyond the view, and the count it will stand in.
+        The call decides the same on the same view, unless the thread's cache life
         ends between the two. `run` names the record even when its view is still empty, so another
         run's thread is never the one planned."""
         run = run if run is not None else view[0].run if view else None
         if run is not None:
             self._switch(run)
         step = self._step(list(view), [], forced)
-        beyond = _beyond(view, self._point.content) if self._point is not None else 0
+        beyond = _agent.beyond(view, self._point.content) if self._point is not None else 0
         return SessionPlan(step.kind == "full", max(0, beyond) // 4, step.tokens)
 
-    def _step(self, view: list[Message], tail: list[Message], forced: bool) -> _Step:
+    def _step(self, view: list[Message], tail: list[Message], forced: bool) -> _agent.Step:
         """The call's step: start a thread, go on in it, or start over from the whole view (`full`).
         `view` decides; `tail`, new either way, rides whatever is sent."""
         cur = self._point
         if cur is None:
             tokens = None
             if self.base is not None:
-                tokens = self.base[0] + (len(_prompt(view)) - self.base[1]) // 4
-            return _Step("start", None, view + tail, _prompt(view + tail), 0, tokens)
-        new = _new(view, cur.content)
-        sends = new + [m for m in _new(tail, cur.content) if m not in new] or (view + tail)[-1:]
-        cont = _Step("continue", cur, sends, _plain(sends), 0, None)
-        kept = cur.chars + len(_plain(new))  # what the thread holds going on, the tail aside
+                tokens = self.base[0] + (len(_agent.prompt(view)) - self.base[1]) // 4
+            return _agent.Step("start", None, view + tail, _agent.prompt(view + tail), 0, tokens)
+        new = _agent.new(view, cur.content)
+        sends = (
+            new + [m for m in _agent.new(tail, cur.content) if m not in new] or (view + tail)[-1:]
+        )
+        cont = _agent.Step("continue", cur, sends, _agent.plain(sends), 0, None)
+        kept = cur.chars + len(_agent.plain(new))  # what the thread holds going on, the tail aside
         if cur.count is not None:
             cont.tokens = cur.count + (kept - cur.prompt) // 4
-        if not forced and _prefix(cur.content, view) is not None:
+        if not forced and _agent.prefix(cur.content, view) is not None:
             return cont
-        whole = len(_prompt(view))
+        whole = len(_agent.prompt(view))
         tokens = None if self.base is None else self.base[0] + (whole - self.base[1]) // 4
-        full = _Step("full", None, view + tail, _prompt(view + tail), kept - whole, tokens)
+        full = _agent.Step(
+            "full", None, view + tail, _agent.prompt(view + tail), kept - whole, tokens
+        )
         if forced:
             return full
         # the view changed under the thread: starting over, priced against going on. What it sends
@@ -1037,7 +1028,7 @@ class CodexSession(Codex):
         # on would send anyway, and less the thread itself once its cache life has passed
         system = len(self._system or "")
         stale = system + cur.chars if _clock() - cur.read >= _CACHE_TTL_S else 0
-        writes = system + whole - len(_plain(new)) - stale
+        writes = system + whole - len(_agent.plain(new)) - stale
         if full.frees > 0 and self.payback * full.frees >= _FRESH_OVER_CACHED * writes:
             return full
         return cont
@@ -1149,7 +1140,9 @@ def _codex_home(env: dict[str, str]) -> Path:
 
 def _cause(e: BaseException) -> str:
     """What a call's envelope says ended it when something was raised out of an attempt."""
-    return "cancelled" if isinstance(e, CancelledError) else _clipped(f"{type(e).__name__}: {e}")
+    return (
+        "cancelled" if isinstance(e, CancelledError) else _agent.clipped(f"{type(e).__name__}: {e}")
+    )
 
 
 def _counts(totals: dict) -> dict[str, int]:

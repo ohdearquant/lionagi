@@ -136,7 +136,7 @@ class Message:
         None  # the run whose record this renders: a backend keeping sessions keys on it
     )
     # a stand-in for entries the view no longer shows whole: a placeholder or a summary. A session that
-    # still holds the entry under this name holds more than the view, which it may keep (lion1 ADR-0009/C4)
+    # still holds the entry under this name holds more than the view, which it may keep
     folded: bool = False
     # the whole input when it holds images, its texts and its images in their places (ADR-0158 D7);
     # `content` is its texts alone. Empty for every other message
@@ -189,8 +189,8 @@ def reported_cost(cost: object) -> float:
 @dataclass(frozen=True)
 class SessionPlan:
     """What a backend keeping a session will do with the view it is about to get: its `plan(view,
-    forced=..., run=...)` answers before the notification is written, so the notification says it
-    (lion1 ADR-0009/C4). `restart`: the session starts over from the view, or from a point it passed
+    forced=..., run=...)` answers before the notification is written, so the notification says it.
+    `restart`: the session starts over from the view, or from a point it passed
     before the view changed. `frees`: estimated tokens the session holds that the view does not show,
     which a restart drops. `tokens`: the prompt count the call is expected to stand in, from the
     backend's own last count, or None when it has none."""
@@ -202,7 +202,7 @@ class SessionPlan:
 
 Backend = Callable[[list[Message]], "Awaitable[str] | str"]
 """A chat completion backend: the view in, the model's text out, a `Reply` when it knows the prompt's
-size (lion1 ADR-0009/C1, lion1 ADR-0009/C2). One that sends a message's images says so with an attribute
+size (ADR-0157 D2). One that sends a message's images says so with an attribute
 `images = True`; any other is never handed a view that holds one (ADR-0158 D7). One that gives its answer
 as it is written says so with `parts = True`: a run that wants the parts calls it as `backend(view,
 on_part=...)`, and it calls that with each `AnswerPart` and still returns the whole (ADR-0159 D12)."""
@@ -1231,7 +1231,7 @@ class Actor:
                     m.meta["unread"] = True  # a resumed log reads the refusal, not the turn again
                     # a turn refused whole held something: it was not idle, unless the reply was
                     # stopped at the output limit, which ran nothing and is counted like an idle turn
-                    # so a row of them ends at max_idle (ADR-0137 D2)
+                    # so a row of them ends at max_idle (ADR-0150)
                     run.idle_turns = run.idle_turns + 1 if limited else 0
                     run.repairs.update(
                         getattr(e, "repairs", ())
@@ -1314,7 +1314,7 @@ class Actor:
                     run.replied = True  # the reply; the other side speaks next
                 elif not spoke or (limited and not ran):
                     # a reply stopped at the output limit is no finished answer: one that set nothing
-                    # going is idle whatever it held, and the limit note names why (ADR-0137 D2)
+                    # going is idle whatever it held, and the limit note names why (ADR-0150)
                     run.idle_turns += 1
                     stray = lndl.stray_tags(text, subset.names())
                     run.idle_note = (
@@ -2162,8 +2162,8 @@ class Actor:
         lines.append("")  # the context figure, written once the fold below has settled the view
         folded: Directive | None = None
         # the figure the fold decides on: the view's estimate plus what the backend's last reported
-        # count stood above the view beyond its floor for this run, history the record never saw
-        # (lion1 ADR-0009/A3). The floor itself, the backend's fixed context, is never counted: a fold
+        # count stood above the view beyond its floor for this run, history the record never saw.
+        # The floor itself, the backend's fixed context, is never counted: a fold
         # cannot take it off, and counting it would fold every turn past a budget it exceeds.
         excess = 0
         if run.anchor is not None and run.floor is not None:
@@ -2237,7 +2237,7 @@ class Actor:
         if run.plan is not None:
             # a backend keeping a session says what this call will stand in: its session may still hold
             # what a directive took out of the view (a restart that does not pay yet waits), or start
-            # over from it, dropping more than the view shows (lion1 ADR-0009/C4)
+            # over from it, dropping more than the view shows
             post = view
             if folded is not None:
                 post = self._fold(run, _consumed(run) + (dataclasses.replace(folded, at=r.seq),))
@@ -3298,7 +3298,7 @@ def _message(run: Run, e: Entry) -> Message:
     res: Result = e.content
     body = _text(res.value) if res.ok else f"error: {res.error}"
     # the command that landed; a failed one left the view as it was. A session-keeping backend reads
-    # what a directive changed off the view itself, never off this mark (lion1 ADR-0009/C4)
+    # what a directive changed off the view itself, never off this mark
     spec = res.spec if res.ok else None
     label = "" if run.profile.language == "plain" else f"{e.name} {e.alias} "
     text = f"[{label}{res.spec}] {body}"

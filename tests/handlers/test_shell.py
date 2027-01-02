@@ -13,10 +13,10 @@ from pathlib import Path
 
 import pytest
 
-from lionagi.backends import claude_code
 from lionagi.handlers import builtin
 from lionagi.handlers import shell as shell_mod
 from lionagi.handlers.shell import Bash, bash_handler
+from lionagi.ln import _child
 from lionagi.runtime import Actor, Kind, Message, Profile, RunRequest
 from lionagi.runtime.actor import DEFAULT_HANDLERS
 
@@ -76,10 +76,6 @@ def test_a_line_that_prints_without_end_holds_a_bounded_result(tmp_path):
     assert "bytes of output cut here" in got["stdout"]
 
 
-def test_the_shell_keeps_the_names_the_backends_keep():
-    assert shell_mod._ENV_KEPT == claude_code._ENV_KEPT
-
-
 def test_a_provider_key_in_this_process_is_absent_in_the_shell(tmp_path, monkeypatch):
     for name in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "LIONAGI_TEST_SECRET"):
         monkeypatch.setenv(name, "value-not-for-the-child")
@@ -90,7 +86,7 @@ def test_a_provider_key_in_this_process_is_absent_in_the_shell(tmp_path, monkeyp
     assert not names & {"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "LIONAGI_TEST_SECRET"}
     assert "PATH" in names and "TZ" in names  # the kept names do arrive
     bash_own = {"PWD", "OLDPWD", "SHLVL", "_"}  # set by bash itself, not handed in
-    assert {n for n in names if not n.startswith("__")} - bash_own <= set(shell_mod._ENV_KEPT)
+    assert {n for n in names if not n.startswith("__")} - bash_own <= set(_child.ENV_KEPT)
 
 
 def test_the_deadline_ends_the_line_and_everything_it_started(tmp_path):

@@ -1,4 +1,4 @@
-"""Claude Code as a backend (lionagi ADR-0157 D6), restored from lion1's (lion1 ADR-0009).
+"""Claude Code as a backend (lionagi ADR-0157 D6).
 
 `ClaudeCode` is the chat-completion shape: one `claude -p` per turn, `--max-turns 1`, so the only way
 the model acts is LNDL in its text and every command goes through the runtime's handlers.
@@ -25,7 +25,7 @@ names after an `@`, and the word that raises the effort of the prompt it stands 
 A conversation is text for the model, and none of it is a command to the program. Under every flag here
 the program still takes a prompt whose first character is a slash for a command of its own and answers it
 with no call to the model (measured on 2.1.358), so such a prompt goes as a transcript, which begins with
-the role of its first entry, in a new session and a resumed one (`_plain`, ADR-0157 D10).
+the role of its first entry, in a new session and a resumed one (`_agent.plain`, ADR-0157 D10).
 
 The system prompt goes in a file only this user can read, gone when the call ends: a command line is
 shown to every user of the machine, and is limited in length (ADR-0157 D10).
@@ -47,7 +47,7 @@ replaced (an updater repoints the link), so no call starts a release that was no
 file replaced between that look at its identity and the start: a window the check does not close.
 
 The child's environment is the one the backend is given, and with none a short list of this
-process's (`_ENV_KEPT`: its home, user, path, shell, temporary directory, locale and time zone): a
+process's (`_child.ENV_KEPT`: its home, user, path, shell, temporary directory, locale and time zone): a
 provider key in this process would otherwise be used ahead of the program's own login, and the
 parent's other variables would reach the program (ADR-0157 D6, ADR-0142). `_SWITCHES` is set over either.
 
@@ -62,7 +62,7 @@ else one whose cost is unknown, whatever failed (the start itself, output that i
 no result object, a figure that is not a number). A call refused before its program is asked to start
 (a release refused, a run the actor does not hold, tools that cannot be offered, a server that cannot
 open) leaves nothing of its own on `calls` and its session as it was. The error carries the CLI's whole
-detail; the copy on `calls` keeps its head and tail within `_DIAGNOSTIC_CHARS` characters, counting what it left out. A session whose call failed or was
+detail; the copy on `calls` keeps its head and tail within `_agent.DIAGNOSTIC_CHARS` characters, counting what it left out. A session whose call failed or was
 cancelled starts over from the view at its next call, and never goes on in a thread that call
 touched.
 """
@@ -81,18 +81,15 @@ import tempfile
 import time
 import uuid
 import weakref
-from collections import Counter
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from pydantic import BaseModel
-
-from lionagi.backends import _kept
+from lionagi.backends import _agent, _kept
 from lionagi.backends.mcp_server import ToolServer, ToolServerError
 from lionagi.ln import _child
-from lionagi.runtime.actor import Actor, Message, Profile, Reply, Run, RunRequest, SessionPlan
+from lionagi.runtime.actor import Actor, Message, Reply, SessionPlan
 from lionagi.version import __version__
 
 __all__ = ("ClaudeCode", "ClaudeCodeError", "ClaudeCodeSession")
@@ -111,7 +108,7 @@ class ClaudeCodeError(RuntimeError):
 @dataclass
 class _Release:
     """The program's release as a backend accepted it: the file it was read from and that file's
-    identity then (`_identity`), the model and environment it was accepted for, and until when. Each call
+    identity then (`_agent.identity`), the model and environment it was accepted for, and until when. Each call
     resolves the program's path again, reads the release again when any of these differs, and is handed
     the file read, which it starts in place of the path."""
 
@@ -121,8 +118,8 @@ class _Release:
     async def check(
         self, cli: str, env: dict[str, str] | None, model: str | None, calls: list[dict]
     ) -> str:
-        found = _identity(cli)
-        seen = (found, model, _child_env(env))
+        found = _agent.identity(cli, ClaudeCodeError)
+        seen = (found, model, _child.environment(env))
         if seen != self.seen or time.time() >= self.until:
             self.until = await _accepted(found, env, model, calls)
             self.seen = seen
@@ -137,7 +134,7 @@ class ClaudeCode:
     cli: str | None = None
     timeout: float = 300.0
     # the child's whole environment: the host's to set to its own login and nothing else (ADR-0142).
-    # None: `_ENV_KEPT` of this process's, which holds no credential
+    # None: `_child.ENV_KEPT` of this process's, which holds no credential
     env: dict[str, str] | None = None
     calls: list[dict] = field(
         default_factory=list
@@ -156,11 +153,11 @@ class ClaudeCode:
             raise ClaudeCodeError("claude CLI not found on PATH")
 
     async def __call__(self, messages: list[Message]) -> Reply:
-        _refuse_images(messages, ClaudeCodeError)
+        _agent.refuse_images(messages, ClaudeCodeError)
         env = self._config.env(self.env)
         program = await self._release.check(self.cli, self.env, self.model, self.calls)
         system = messages[0].content if messages and messages[0].role == "system" else ""
-        prompt = _transcript(messages[1:] if system else messages)
+        prompt = _agent.transcript(messages[1:] if system else messages)
         args = ["--max-turns", "1"]
         if self.effort:
             args += ["--effort", self.effort]
@@ -175,7 +172,7 @@ class ClaudeCode:
                 system=system,
             )
         except ClaudeCodeError as e:
-            failed = {**(e.envelope or {"total_cost_usd": None}), "error": _clipped(str(e))}
+            failed = {**(e.envelope or {"total_cost_usd": None}), "error": _agent.clipped(str(e))}
             self.calls.append(failed)
             raise
         except asyncio.CancelledError:
@@ -185,21 +182,6 @@ class ClaudeCode:
         return Reply(
             text, prompt_tokens=_prompt_tokens(envelope), cost=envelope.get("total_cost_usd")
         )
-
-
-@dataclass
-class _Point:
-    """A point a session can be resumed from: what one call left. Each call forks the session it
-    resumes, so every earlier point stays on disk as it was and resumable."""
-
-    id: str
-    # (entry name, hash, characters) of each message it holds, in order; a reply is (_REPLY, hash, chars)
-    content: tuple[tuple[str | None, int, int], ...]
-    chars: int  # the characters it holds: every prompt sent and every reply
-    prompt: int  # the characters its call's prompt stood in
-    count: int | None  # that prompt's count, as the CLI reported it
-    envelope: dict  # the call's envelope: the CLI's running totals follow the fork chain
-    read: float  # when the provider last read or wrote its prefix: that call's first request, else its reply
 
 
 class _Config:
@@ -276,19 +258,6 @@ class _Sessions:
 
 
 @dataclass
-class _Step:
-    """What a call does: open the session, go on from the current point, go on from an earlier point
-    (`fork`), or start over from the whole view (`full`); with what it sends and what it expects."""
-
-    kind: str
-    base: _Point | None
-    sends: list[Message]
-    prompt: str
-    frees: int  # characters starting over takes off every later prompt (negative: it adds them)
-    tokens: int | None
-
-
-@dataclass
 class ClaudeCodeSession:
     """The chat-completion shape on one resumed CLI session: each turn sends only what the view
     gained since the last turn, and the CLI keeps the conversation, so the provider's prompt cache
@@ -311,7 +280,7 @@ class ClaudeCodeSession:
     as new, or read back from a point that still holds it when that is cheaper.
 
     A call that fails or is cancelled leaves its session to start over from the whole view at the
-    run's next call: no point it passed is gone on from (ADR-0157 D6, lion1 ADR-0009 C4 and C7).
+    run's next call: no point it passed is gone on from (ADR-0157 D6).
 
     The program keeps every session it runs in its own configuration directory under the child's
     home: each prompt and reply, one file per session and so one per fork. This backend removes the file
@@ -338,7 +307,7 @@ class ClaudeCodeSession:
     )
     cwd: str | Path | None = None
     # the child's whole environment: the host's to set to its own login and nothing else (ADR-0142).
-    # None: `_ENV_KEPT` of this process's, which holds no credential
+    # None: `_child.ENV_KEPT` of this process's, which holds no credential
     env: dict[str, str] | None = None
     calls: list[dict] = field(default_factory=list)
     # the turns a restart the view asks for must repay itself in: the characters it frees, read on each
@@ -354,7 +323,8 @@ class ClaudeCodeSession:
     keep_sessions: bool = field(default=False, kw_only=True)
     _last: dict | None = field(default=None, repr=False)
     _system: str | None = field(default=None, repr=False)
-    _points: list[_Point] = field(default_factory=list, repr=False)  # the current session's last
+    # the current session's last
+    _points: list[_agent.Point] = field(default_factory=list, repr=False)
     _failed: bool = field(default=False, repr=False)  # the current session's last call failed
     _run: str | None = field(default=None, repr=False)  # the record the current session serves
     _runs: dict[str, dict] = field(default_factory=dict, repr=False)  # the other records' sessions
@@ -379,7 +349,7 @@ class ClaudeCodeSession:
             raise ClaudeCodeError("claude CLI not found on PATH")
 
     async def __call__(self, messages: list[Message]) -> Reply:
-        _refuse_images(messages, ClaudeCodeError)
+        _agent.refuse_images(messages, ClaudeCodeError)
         env = self._config.env(self.env, stays=self.keep_sessions or self._given)
         program = await self._release.check(self.cli, self.env, self.model, self.calls)
         system = messages[0].content if messages and messages[0].role == "system" else ""
@@ -499,7 +469,7 @@ class ClaudeCodeSession:
                 )
         except ClaudeCodeError as e:
             if e.envelope is None:
-                self.calls.append({"total_cost_usd": None, "error": _clipped(str(e))})
+                self.calls.append({"total_cost_usd": None, "error": _agent.clipped(str(e))})
                 self._over(run, points, sid)
                 raise
             failed, envelope = e, e.envelope
@@ -513,7 +483,9 @@ class ClaudeCodeSession:
             **_delta(envelope, prev),
             "prompt_chars": (step.base.chars if step.base else 0) + len(prompt),
         }
-        self.calls.append(call if failed is None else {**call, "error": _clipped(str(failed))})
+        self.calls.append(
+            call if failed is None else {**call, "error": _agent.clipped(str(failed))}
+        )
         if failed is not None:
             self._over(run, points, sid)
             raise failed
@@ -545,9 +517,9 @@ class ClaudeCodeSession:
         content = (base.content if base else ()) + tuple(
             (m.name, hash(m.content), len(m.content)) for m in step.sends
         )
-        content += ((_REPLY, hash(text), len(text)),)
+        content += ((_agent.REPLY, hash(text), len(text)),)
         chars = (base.chars if base else 0) + len(prompt)
-        point = _Point(
+        point = _agent.Point(
             str(envelope.get("session_id") or sid),
             content,
             chars + len(text),
@@ -562,7 +534,7 @@ class ClaudeCodeSession:
         self._sessions.drop(before - {p.id for p in points})
         state: dict = {
             "session_id": point.id,
-            "sent": _named(content),
+            "sent": _agent.named(content),
             "_last": envelope,
             "_failed": False,
         }
@@ -575,9 +547,9 @@ class ClaudeCodeSession:
         self, view: list[Message], *, forced: bool = False, run: str | None = None
     ) -> SessionPlan:
         """What the next call on this view does, asked before the notification is written: whether
-        the session starts over, what it holds beyond the view, and the count it will stand in
-        (lion1 ADR-0009/C4). The call decides the same on the same view, unless a point's cache hour
-        ends between the two (S13). `run` names the record even when its view is still empty (a run
+        the session starts over, what it holds beyond the view, and the count it will stand in.
+        The call decides the same on the same view, unless a point's cache hour
+        ends between the two. `run` names the record even when its view is still empty (a run
         with no inputs, before its first call), so another run's session is never the one planned."""
         run = run if run is not None else view[0].run if view else None
         if run is not None:
@@ -586,24 +558,30 @@ class ClaudeCodeSession:
         # an acting session also holds its CLI's tool turns, which this backend does not estimate: no
         # figure beats a low one
         beyond = (
-            _beyond(view, self._points[-1].content) if self._points and self.actor is None else 0
+            _agent.beyond(view, self._points[-1].content)
+            if self._points and self.actor is None
+            else 0
         )
         return SessionPlan(step.kind in ("fork", "full"), max(0, beyond) // 4, step.tokens)
 
-    def _step(self, view: list[Message], tail: list[Message], forced: bool) -> _Step:
+    def _step(self, view: list[Message], tail: list[Message], forced: bool) -> _agent.Step:
         """The call's step. `view` decides; `tail`, new either way, rides whatever is sent."""
         if not self._points:
-            prompt = _prompt(view + tail)
+            prompt = _agent.prompt(view + tail)
             tokens = None
             if self.base is not None:
-                tokens = self.base[0] + (len(_prompt(view)) - self.base[1]) // 4
+                tokens = self.base[0] + (len(_agent.prompt(view)) - self.base[1]) // 4
             # a session whose last call failed starts over: told as a restart, never gone on from
-            return _Step("full" if self._failed else "start", None, view + tail, prompt, 0, tokens)
+            return _agent.Step(
+                "full" if self._failed else "start", None, view + tail, prompt, 0, tokens
+            )
         cur = self._points[-1]
-        new = _new(view, cur.content)
-        sends = new + [m for m in _new(tail, cur.content) if m not in new] or (view + tail)[-1:]
-        cont = _Step("continue", cur, sends, _plain(sends), 0, None)
-        kept = cur.chars + len(_plain(new))  # what the session holds going on, the tail aside
+        new = _agent.new(view, cur.content)
+        sends = (
+            new + [m for m in _agent.new(tail, cur.content) if m not in new] or (view + tail)[-1:]
+        )
+        cont = _agent.Step("continue", cur, sends, _agent.plain(sends), 0, None)
+        kept = cur.chars + len(_agent.plain(new))  # what the session holds going on, the tail aside
         if cur.count is not None:
             cont.tokens = cur.count + (kept - cur.prompt) // 4
         if self.actor is not None:
@@ -612,39 +590,43 @@ class ClaudeCodeSession:
             # the fold starts it over whole, and it goes on through any other change
             if not forced and not any(m.spec in _CONTEXT for m in new + tail):
                 return cont
-        elif not forced and _prefix(cur.content, view) is not None:
+        elif not forced and _agent.prefix(cur.content, view) is not None:
             return cont
-        whole = len(_prompt(view))
+        whole = len(_agent.prompt(view))
         tokens = None if self.base is None else self.base[0] + (whole - self.base[1]) // 4
-        full = _Step("full", None, view + tail, _prompt(view + tail), kept - whole, tokens)
+        full = _agent.Step(
+            "full", None, view + tail, _agent.prompt(view + tail), kept - whole, tokens
+        )
         if self.actor is not None:
             return full
         # the view changed under the session: each way of starting over, priced against going on. The
         # characters written beyond going on's: a point past the cache's life is written again whole,
         # system prompt and all, and so is the current one, which going on would then write too
-        options: list[tuple[int, _Step]] = []
+        options: list[tuple[int, _agent.Step]] = []
         now = _clock()
         system = len(self._system or "")  # a new session writes it again; a warm point holds it
         stale = system + cur.chars if now - cur.read >= _CACHE_TTL_S else 0
         for p in reversed(self._points):
-            k = _prefix(p.content, view)
+            k = _agent.prefix(p.content, view)
             if k is None:
                 continue
-            rest = _prompt(view[k:])
+            rest = _agent.prompt(view[k:])
             size = p.chars + len(rest)
             cold = system + p.chars if now - p.read >= _CACHE_TTL_S else 0
-            writes = len(rest) - len(_plain(new)) - stale + cold
+            writes = len(rest) - len(_agent.plain(new)) - stale + cold
             tokens = None if p.count is None else p.count + (size - p.prompt) // 4
-            step = _Step("fork", p, view[k:] + tail, _prompt(view[k:] + tail), kept - size, tokens)
+            step = _agent.Step(
+                "fork", p, view[k:] + tail, _agent.prompt(view[k:] + tail), kept - size, tokens
+            )
             options.append((writes, step))
-        options.append((system + whole - len(_plain(new)) - stale, full))
+        options.append((system + whole - len(_agent.plain(new)) - stale, full))
         ratio = _write_over_read(cur.envelope, self.model, self.env)
         writes, best = min(options, key=lambda o: ratio * o[0] - self.payback * o[1].frees)
         if forced or (best.frees > 0 and self.payback * best.frees >= ratio * writes):
             return best
         return cont
 
-    def _over(self, run: str | None, points: list[_Point], sid: str) -> None:
+    def _over(self, run: str | None, points: list[_agent.Point], sid: str) -> None:
         """The session a failed or cancelled call served starts over at the run's next call, from the
         whole view, in a session of its own: no point it passed, nor `sid`, the session the call ran in,
         is gone on from."""
@@ -696,12 +678,12 @@ async def _accepted(
     match = re.search(r"\d+\.\d+\.\d+\S*", out) if code == 0 else None
     if match is None:
         raise ClaudeCodeError(
-            f"a CLI that printed no release ({_clipped(out)!r}) is not started: {program}"
+            f"a CLI that printed no release ({_agent.clipped(out)!r}) is not started: {program}"
         )
     release = match.group()
     # what the answer stands on: another program, model, login, environment or way of starting it is
     # checked on its own. The kept names say nothing of tools, but for the home, which holds the login
-    child = _child_env(env)
+    child = _child.environment(env)
     depends = {
         "program": [program, *identity],
         "release": release,
@@ -710,7 +692,7 @@ async def _accepted(
         "args": [*_FIXED, "--system-prompt-file", _CHECK_SYSTEM, *_check_args("")],
         "switches": _SWITCHES,
         "prompt": _check_prompt(),
-        "env": {k: v for k, v in child.items() if k == "HOME" or k not in _ENV_KEPT},
+        "env": {k: v for k, v in child.items() if k == "HOME" or k not in _child.ENV_KEPT},
         "own config": _takes_own_config(env),
     }
     try:
@@ -718,7 +700,7 @@ async def _accepted(
             "claude-code",
             depends,
             lambda folder: _offers(folder, program, release, env, model, calls),
-            wait=_CHECK_S + _RELEASE_S,
+            wait=_agent.CHECK_S + _RELEASE_S,
         )
     except (_kept.NotKeptError, OSError) as e:
         raise ClaudeCodeError(f"Claude Code {release} was not checked: {e}") from None
@@ -727,33 +709,18 @@ async def _accepted(
     return until
 
 
-class _Listed(BaseModel):
-    """Does nothing. Never call it."""
-
-    __spec_name__ = "release_check"
-
-
-def _check_server() -> ToolServer:
-    """A turn's server that offers one tool, for the check of a program."""
-    actor = Actor(f"release-check-{uuid.uuid4().hex}")
-    actor.handler(_Listed, effect="pure")(lambda req, ctx: "nothing was done")
-    profile = actor.check(Profile("check", specs=frozenset({"release_check"})))
-    run = Run(actor, profile, RunRequest())
-    run.turn = 1
-    actor.runs[run.id] = run
-    return ToolServer(actor, run.id, run.turn, name=_CHECK_SERVER)
-
-
 def _check_args(config: str) -> list[str]:
     return [
-        *("--allowedTools", f"mcp__{_CHECK_SERVER}"),
+        *("--allowedTools", f"mcp__{_agent.CHECK_SERVER}"),
         *("--mcp-config", config),
     ]
 
 
 def _check_prompt() -> str:
     """The check's prompt, in the form a conversation of these words is sent in."""
-    return _plain([Message("user", f"/help @{_CHECK_FILE} is a line of text. Reply with OK.")])
+    return _agent.plain(
+        [Message("user", f"/help @{_CHECK_FILE} is a line of text. Reply with OK.")]
+    )
 
 
 async def _offers(
@@ -782,26 +749,26 @@ async def _offers(
         records.mkdir()
         work.mkdir()
         (work / _CHECK_FILE).write_text(inside)
-        child, config = _child_env(env), None
+        child, config = _child.environment(env), None
         if _takes_own_config(env):
             config = box / "config"
             config.mkdir()
             child[_CONFIG_DIR] = str(config)
         try:
-            async with _check_server() as server:
+            async with _agent.check_server() as server:
                 _, envelope = await _exec(
                     program,
                     _check_args(str(server.config)),
                     prompt,
                     model=model,
-                    timeout=_CHECK_S,
+                    timeout=_agent.CHECK_S,
                     cwd=work,
                     env={**child, **_records(records)},
                     system=_CHECK_SYSTEM,
                 )
         except (ClaudeCodeError, OSError, ToolServerError) as e:
             spent = getattr(e, "envelope", None) or {"total_cost_usd": None}
-            calls.append({**spent, "error": _clipped(str(e)), **mark})
+            calls.append({**spent, "error": _agent.clipped(str(e)), **mark})
             raise ClaudeCodeError(f"Claude Code {release} could not be checked: {e}") from None
         except asyncio.CancelledError:
             calls.append({"total_cost_usd": None, "error": _CANCELLED, **mark})
@@ -811,12 +778,12 @@ async def _offers(
         named = config is not None and _names_account(config)
     finally:
         _remove(box)
-    tool = f"mcp__{_CHECK_SERVER}__release_check"
+    tool = f"mcp__{_agent.CHECK_SERVER}__release_check"
     offered = set(_tool_names(requests))
     if not requests:
         why = "left no record of its requests that can be read, so what it offers is not known"
     elif more := sorted(offered - {tool}):
-        why = f"offers its model tools the turn did not: {_clipped(', '.join(more))}"
+        why = f"offers its model tools the turn did not: {_agent.clipped(', '.join(more))}"
     elif tool not in offered:
         why = "did not offer its model the turn's tool"
     elif not any(prompt in text for body in requests for text in _texts(body.get("messages"))):
@@ -917,7 +884,7 @@ async def _version(cli: str, env: dict[str, str] | None) -> tuple[int | None, st
     did not end in time, and what it printed. The child is stopped on a timeout or a cancel, as a
     call's is; one that cannot start printed nothing."""
     try:
-        proc = await _child.start(cli, "--version", env=_child_env(env))
+        proc = await _child.start(cli, "--version", env=_child.environment(env))
     except OSError as e:
         return None, f"it could not start: {e.strerror or e}"
     try:
@@ -932,7 +899,7 @@ def _write_over_read(envelope: dict, model: str | None, env: dict[str, str] | No
     took the most input when it names several), else for the model asked for, a family alias read as
     the model the CLI resolves it to. A served name that is no model id falls through to the one asked
     for; a model id the table does not name prices at 20, the table's usual, and so does nothing named.
-    An alias resolves in `env`, the child's environment as `_child_env` gives it."""
+    An alias resolves in `env`, the child's environment as `_child.environment` gives it."""
     served = envelope.get("modelUsage")
     if isinstance(served, dict) and served:
 
@@ -958,7 +925,10 @@ def _ratio(model: object, env: dict[str, str] | None = None) -> int | None:
         return None
     model = model.removesuffix("[1m]")  # the same model with the long context
     if model in _ALIASES:
-        model = _child_env(env).get(f"ANTHROPIC_DEFAULT_{model.upper()}_MODEL") or _ALIASES[model]
+        model = (
+            _child.environment(env).get(f"ANTHROPIC_DEFAULT_{model.upper()}_MODEL")
+            or _ALIASES[model]
+        )
     if not model.startswith("claude-"):
         return None
     # an entry names its model and an id continuing it after a hyphen (a dated id), never another id
@@ -1014,7 +984,7 @@ def _delta(envelope: dict, prev: dict | None) -> dict:
 def _projects(env: dict[str, str] | None, cwd: str | Path | None) -> Path | None:
     """Where a program started with this environment and directory keeps its sessions, one folder in it
     for each directory it is started in; None when the environment names no home."""
-    child = _child_env(env)
+    child = _child.environment(env)
     if own := child.get(_CONFIG_DIR):
         return Path(cwd or ".", own, "projects").absolute()
     if home := child.get("HOME"):
@@ -1134,7 +1104,7 @@ async def _exec(
                 *argv,
                 stdin=True,
                 cwd=cwd or None,
-                env={**_child_env(env), **_SWITCHES},  # last, as the flags are
+                env={**_child.environment(env), **_SWITCHES},  # last, as the flags are
             )
         except OSError as e:
             raise ClaudeCodeError(f"claude could not start: {type(e).__name__}: {e}") from None
@@ -1191,28 +1161,10 @@ def _envelope(data: dict) -> dict:
     return {k: v for k, v in data.items() if k not in ("result", "earlier_results")}
 
 
-def _child_env(env: dict[str, str] | None) -> dict[str, str]:
-    """The child's whole environment: `env` as given, else `_ENV_KEPT` of this process's."""
-    if env is not None:
-        return dict(env)
-    return {name: os.environ[name] for name in _ENV_KEPT if name in os.environ}
-
-
 def _takes_own_config(env: dict[str, str] | None) -> bool:
     """Whether the program is started in a configuration directory of the backend's own: the environment
     given holds a login's token and names no directory."""
     return env is not None and bool(env.get(_LOGIN)) and not env.get(_CONFIG_DIR)
-
-
-def _identity(cli: str) -> tuple[str, tuple[int, ...]]:
-    """The file `cli` names with every link followed, and what tells it from a file put in its
-    place: its device, inode, size and times. A program that is gone is refused."""
-    path = os.path.realpath(cli)
-    try:
-        st = os.stat(path)
-    except OSError as e:
-        raise ClaudeCodeError(f"the program {cli} is gone ({path}): {e.strerror or e}") from None
-    return path, (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
 
 
 def _number(value: object) -> int | float | None:
@@ -1220,23 +1172,6 @@ def _number(value: object) -> int | float | None:
     if isinstance(value, bool) or not isinstance(value, int | float):
         return None
     return value if math.isfinite(value) else None
-
-
-def _clipped(text: str) -> str:
-    """A failed call's diagnostic text as `calls` keeps it: whole within `_DIAGNOSTIC_CHARS`, else
-    its head and its tail (where a CLI's reason usually is) around a line counting the characters
-    left out, the whole no longer than the cap. The error raised keeps all of it."""
-    if len(text) <= _DIAGNOSTIC_CHARS:
-        return text
-    room = _DIAGNOSTIC_CHARS - len(
-        f"\n[{len(text)} characters omitted]\n"
-    )  # the mark at its longest
-    head = room // 2
-    return (
-        text[:head]
-        + f"\n[{len(text) - room} characters omitted]\n"
-        + text[len(text) - room + head :]
-    )
 
 
 # a restart's price, a character written to the hour-long cache in reads of one, by model: a write is 2
@@ -1256,12 +1191,7 @@ _CONTEXT = frozenset({"context.hide", "context.show", "context.summarize"})
 _CACHE_TTL_S = (
     3600.0  # the provider's cache life the CLI writes for (`ephemeral_1h`), from its last read
 )
-_DIAGNOSTIC_CHARS = (
-    4096  # the most characters of a call's error, stream, stderr or note `calls` keeps
-)
 _RELEASE_S = 60.0  # how long the program has to print its release
-_CHECK_S = 120.0  # how long it has to answer the check of a release
-_CHECK_SERVER = "lionagi"
 _CHECK_SYSTEM = "Answer with the one word asked for."
 _CHECK_FILE = "release-check.txt"  # its prompt names this file, and no request may hold its text
 _LOGIN = "CLAUDE_CODE_OAUTH_TOKEN"  # the variable that holds a login's token (`claude setup-token`)
@@ -1284,103 +1214,5 @@ _SWITCHES = {
     "CLAUDE_CODE_DISABLE_ATTACHMENTS": "1",
     "CLAUDE_CODE_DISABLE_ULTRATHINK": "1",
 }
-# what a child is given of this process's environment when the backend is given none: its home, user,
-# path, shell, temporary directory, locale and time zone, and no credential (ADR-0157 D6, ADR-0142)
-_ENV_KEPT = (
-    "HOME",
-    "USER",
-    "LOGNAME",
-    "PATH",
-    "SHELL",
-    "TMPDIR",
-    "LANG",
-    "LC_ALL",
-    "LC_CTYPE",
-    "TZ",
-)
 _CANCELLED = "the call was cancelled before it answered"
 _clock = time.monotonic
-_REPLY = "\x00reply"  # a point's entry for the model's reply: no record entry is named so
-
-
-_Held = tuple[tuple[str | None, int, int], ...]
-
-
-def _new(messages: list[Message], held: _Held) -> list[Message]:
-    """What the session lacks: the model's replies it has, and a stand-in (a placeholder, a summary)
-    stands for what it holds or a restart already sent."""
-    have = {(n, h) for n, h, _ in held}
-    return [
-        m
-        for m in messages
-        if m.role != "assistant" and not m.folded and (m.name, hash(m.content)) not in have
-    ]
-
-
-def _prefix(held: _Held, view: list[Message]) -> int | None:
-    """How many of the view's messages a point holds as they are, in order, or None when the view
-    changed inside what it holds. A reply matches the model's turn that recorded it."""
-    if len(held) > len(view):
-        return None
-    for (name, h, _), m in zip(held, view, strict=False):
-        reply = m.role == "assistant" and name == _REPLY and h == hash(m.content)
-        if (name, h) != (m.name, hash(m.content)) and not reply:
-            return None
-    return len(held)
-
-
-def _beyond(view: list[Message], held: _Held) -> int:
-    """The characters a session holds beyond the view: what it holds that the view no longer shows,
-    less the stand-ins the view shows in their place."""
-    shown = Counter((m.name, hash(m.content)) for m in view)
-    replies = Counter(hash(m.content) for m in view if m.role == "assistant")  # two alike are two
-    have = {(n, h) for n, h, _ in held}
-    gone = 0
-    for n, h, c in held:
-        pool, key = (replies, h) if n == _REPLY else (shown, (n, h))
-        if pool[key] > 0:
-            pool[key] -= 1
-        else:
-            gone += c
-    return gone - sum(
-        len(m.content) for m in view if m.folded and (m.name, hash(m.content)) not in have
-    )
-
-
-def _named(held: _Held) -> dict[str, int]:
-    return {name: h for name, h, _ in held if name is not None and name != _REPLY}
-
-
-def _prompt(messages: list[Message]) -> str:
-    """A start's prompt: the conversation as a transcript when it has the model's turns, else plain."""
-    return (
-        _transcript(messages) if any(m.role == "assistant" for m in messages) else _plain(messages)
-    )
-
-
-def _refuse_images(messages: list[Message], error: type[RuntimeError]) -> None:
-    """Refuses a view that holds an image before anything is started: the program is handed text, and an
-    image left out would be answered for as if it had been seen (ADR-0158 D7)."""
-    if any(m.parts for m in messages):
-        raise error(
-            "the conversation holds an image, and this backend hands its program text alone"
-        )
-
-
-def _plain(messages: list[Message]) -> str:
-    """The messages' text alone, or their transcript when that text would begin with a slash: the program
-    takes such a prompt, white space before it or not, for a command of its own."""
-    text = "\n\n".join(m.content for m in messages)
-    return _transcript(messages) if re.match(r"[\s\ufeff]*/", text) else text
-
-
-def _transcript(messages: list[Message]) -> str:
-    """The view as one prompt. Each entry keeps its role, so the model reads it as the conversation it is."""
-    parts = []
-    for m in messages:
-        label = {"user": "USER", "assistant": "ASSISTANT", "system": "SYSTEM"}.get(
-            m.role, m.role.upper()
-        )
-        parts.append(f"<{label}>\n{m.content}\n</{label}>")
-    parts.append("<ASSISTANT>")
-    return "\n\n".join(parts)

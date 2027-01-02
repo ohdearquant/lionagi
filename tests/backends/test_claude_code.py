@@ -16,7 +16,7 @@ from types import SimpleNamespace
 import pytest
 from pydantic import BaseModel
 
-from lionagi.backends import claude_code
+from lionagi.backends import _agent, claude_code
 from lionagi.backends.claude_code import ClaudeCode, ClaudeCodeError, ClaudeCodeSession
 from lionagi.ln import _child
 from lionagi.runtime import Actor, Exhausted, Kind, Message, Profile, Run, RunRequest
@@ -34,10 +34,10 @@ def program(monkeypatch, releases_pass):
 
     monkeypatch.setattr(claude_code, "_version", version)
     # the program's path names itself and no file is read for it, unless a case says otherwise
-    monkeypatch.setattr(claude_code, "_identity", lambda cli: (cli, ()))
+    monkeypatch.setattr(_agent, "identity", lambda cli, error: (cli, ()))
 
 
-_IDENTITY = claude_code._identity  # the real read of the file the program's path names
+_IDENTITY = _agent.identity  # the real read of the file the program's path names
 
 
 def _fake_exec(calls: list[dict]):
@@ -155,8 +155,8 @@ def test_a_prompt_that_would_begin_with_a_slash_goes_as_a_transcript(monkeypatch
         assert call["prompt"] == (
             f"<USER>\n{text}\n</USER>\n\n<SYSTEM>\n{notice.content}\n</SYSTEM>\n\n<ASSISTANT>"
         )
-    assert claude_code._plain([IN0, told]) == f"[in0] go\n\n{text}"
-    assert claude_code._plain([Message("user", "a/b")]) == "a/b"
+    assert _agent.plain([IN0, told]) == f"[in0] go\n\n{text}"
+    assert _agent.plain([Message("user", "a/b")]) == "a/b"
 
 
 def test_a_failed_context_directive_does_not_restart_the_session(monkeypatch, tmp_path):
@@ -573,22 +573,22 @@ def test_a_failed_calls_error_on_calls_keeps_its_head_and_tail_within_the_cap(tm
             assert len(head) + int(m[1]) + len(tail) == len(
                 whole
             )  # counted in characters, not bytes
-            assert len(kept) <= claude_code._DIAGNOSTIC_CHARS
+            assert len(kept) <= _agent.DIAGNOSTIC_CHARS
             assert (
                 backend.calls[-1]["total_cost_usd"] == cost
                 and "cost_complete" not in backend.calls[-1]
             )
     prefix = len("claude exited 1: ")
     for size in (
-        claude_code._DIAGNOSTIC_CHARS,
-        claude_code._DIAGNOSTIC_CHARS + 1,
+        _agent.DIAGNOSTIC_CHARS,
+        _agent.DIAGNOSTIC_CHARS + 1,
     ):  # at the cap, one past
         backend = claude_code.ClaudeCode(cli=_cli(tmp_path, f"at{size}", "y" * (size - prefix), 1))
         with pytest.raises(ClaudeCodeError) as e:
             asyncio.run(backend([Message("user", "go")]))
         kept = backend.calls[-1]["error"]
-        assert len(str(e.value)) == size and len(kept) <= claude_code._DIAGNOSTIC_CHARS
-        assert (kept == str(e.value)) is (size == claude_code._DIAGNOSTIC_CHARS)
+        assert len(str(e.value)) == size and len(kept) <= _agent.DIAGNOSTIC_CHARS
+        assert (kept == str(e.value)) is (size == _agent.DIAGNOSTIC_CHARS)
 
 
 def test_each_failed_session_call_lands_its_envelope_and_the_next_call_bills_only_its_own_share(
@@ -1786,7 +1786,7 @@ def test_a_continued_chats_first_figure_stands_on_the_last_session_calls_count(m
     monkeypatch.setattr(claude_code, "_exec", fake)
     _, _, three = _views(_chat(400))
     body = three[1:-1]
-    prompt = claude_code._transcript(body)
+    prompt = _agent.transcript(body)
     s = ClaudeCodeSession(cli="/bin/claude", base=(31000, len(prompt) - 400))
     assert s.plan(body) == claude_code.SessionPlan(False, 0, 31100)
     assert (
@@ -1908,11 +1908,11 @@ def test_a_whole_view_restart_prices_the_system_prompt_it_writes_again(monkeypat
 def test_what_the_session_holds_beyond_the_view_counts_each_of_two_identical_replies():
     view = [Message("assistant", "ok" * 200)]
     held = (
-        (claude_code._REPLY, hash("ok" * 200), 400),
-        (claude_code._REPLY, hash("ok" * 200), 400),
+        (_agent.REPLY, hash("ok" * 200), 400),
+        (_agent.REPLY, hash("ok" * 200), 400),
     )
-    assert claude_code._beyond(view, held) == 400  # one shown, the other held beyond it
-    assert claude_code._beyond(view + view, held) == 0
+    assert _agent.beyond(view, held) == 400  # one shown, the other held beyond it
+    assert _agent.beyond(view + view, held) == 0
 
 
 def test_each_call_reads_the_release_of_the_file_its_path_names_now_and_starts_that_file(
@@ -1927,7 +1927,7 @@ def test_each_call_reads_the_release_of_the_file_its_path_names_now_and_starts_t
 
     monkeypatch.setattr(claude_code._kept, "once", once)
     monkeypatch.setattr(claude_code, "_version", _VERSION)
-    monkeypatch.setattr(claude_code, "_identity", _IDENTITY)
+    monkeypatch.setattr(_agent, "identity", _IDENTITY)
     old = tmp_path / "old"
     new = tmp_path / "new"
     first = _program(old)
@@ -1960,7 +1960,7 @@ def test_each_call_reads_the_release_of_the_file_its_path_names_now_and_starts_t
 def test_a_program_given_no_environment_gets_the_hosts_home_and_no_credential(
     tmp_path, monkeypatch
 ):
-    """With no `env` the child is handed `_ENV_KEPT` of this process's environment and nothing else:
+    """With no `env` the child is handed `ENV_KEPT` of this process's environment and nothing else:
     no provider key, and nothing that says another Claude Code started it. An `env` given is the
     child's whole environment. Over either go the switches that turn off the advisor, tool search, the
     reading of files a prompt names and its effort word, which no `env` can turn on again."""
@@ -1995,7 +1995,7 @@ def test_a_program_given_no_environment_gets_the_hosts_home_and_no_credential(
     assert "ANTHROPIC_API_KEY" not in kept and "CLAUDECODE" not in kept
     assert kept["HOME"] == str(tmp_path / "home")
     # what the platform's own start-up adds is named with leading underscores
-    assert {k for k in kept if not k.startswith("__")} <= {*claude_code._ENV_KEPT, *off}
+    assert {k for k in kept if not k.startswith("__")} <= {*_child.ENV_KEPT, *off}
     assert given["ANTHROPIC_API_KEY"] == "given" and given["HOME"] == "/h"
     assert "CLAUDECODE" not in given
 

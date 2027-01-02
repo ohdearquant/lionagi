@@ -1,4 +1,4 @@
-"""The OpenAI-compatible chat-completion backend (lion1 ADR-0009, lionagi ADR-0157 D9): the view in as
+"""The OpenAI-compatible chat-completion backend (lionagi ADR-0157 D9): the view in as
 a real message array, text out. One backend per base URL: OpenRouter by default, and any server that
 speaks the OpenAI chat-completions protocol (OpenAI, DeepSeek, Groq, NVIDIA NIM, Perplexity, Ollama,
 a model served on the user's own machine) by its `url`. OpenRouter's own request fields, usage

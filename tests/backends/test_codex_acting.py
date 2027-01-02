@@ -15,6 +15,7 @@ from pydantic import BaseModel
 
 from lionagi.backends import codex as codex_mod
 from lionagi.backends.codex import DISABLED, CodexError, CodexSession
+from lionagi.ln import _child
 from lionagi.runtime import Actor, Kind, Message, Profile, Run, RunRequest
 
 pytestmark = pytest.mark.usefixtures("releases_pass")
@@ -437,7 +438,6 @@ def test_with_no_environment_given_the_child_gets_the_kept_names_and_no_provider
     """A host that passes no `env`: the child is handed this process's home, user, path, shell,
     temporary directory, locale and time zone (lionagi ADR-0157 D6), and a provider key set here
     does not reach it."""
-    from lionagi.backends import claude_code
 
     monkeypatch.setenv("OPENAI_API_KEY", "sk-of-the-host")
     monkeypatch.setenv("LEAK_CANARY", "1")
@@ -445,7 +445,7 @@ def test_with_no_environment_given_the_child_gets_the_kept_names_and_no_provider
     assert asyncio.run(s([SYSTEM, IN0, SYS1])) == "chatted"
     (names,) = _numbered(tmp_path, "env")
     assert "OPENAI_API_KEY" not in names and "LEAK_CANARY" not in names and "PATH" in names
-    assert {n for n in names if not n.startswith("__")} <= set(claude_code._ENV_KEPT)
+    assert {n for n in names if not n.startswith("__")} <= set(_child.ENV_KEPT)
 
 
 def _home(directory: Path) -> str:
