@@ -1,4 +1,4 @@
-"""An answer given as it is written (lionagi ADR-0159 Amendment 19)."""
+"""An answer given as it is written (lionagi ADR-0159 D12)."""
 
 from __future__ import annotations
 

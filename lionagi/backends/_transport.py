@@ -1,6 +1,6 @@
 """What the HTTP backends share: the form a key takes, the redaction that keeps every readable copy
 of it out of what the provider sends back, the one request they send, on connections kept between
-requests, the reading of an answer that comes as a stream (ADR-0159 Amendment 19), and the wait before
+requests, the reading of an answer that comes as a stream (ADR-0159 D12), and the wait before
 a retry (lionagi ADR-0157 D5).
 """
 

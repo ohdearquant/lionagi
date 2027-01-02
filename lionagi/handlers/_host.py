@@ -1,5 +1,5 @@
 """Where an application puts a tool of this package: on an actor of the runtime, or on a Branch, which keeps
-its tools itself and has its actor run each call (lionagi ADR-0159 D4 and Amendment 6)."""
+its tools itself and has its actor run each call (lionagi ADR-0159 D4)."""
 
 from __future__ import annotations
 

@@ -93,7 +93,7 @@ class HTTPBackend:
     """One model behind one endpoint. Every setting but the model is given by name."""
 
     images: ClassVar[bool] = True  # a message's images are sent (lionagi ADR-0158 D7)
-    # an answer is given as it is written, to `on_part` (ADR-0159 Amendment 19)
+    # an answer is given as it is written, to `on_part` (ADR-0159 D12)
     parts: ClassVar[bool] = True
     _error: ClassVar[type[BackendError]] = BackendError
     # the fields that ask for an answer as it is written
