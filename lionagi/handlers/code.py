@@ -300,6 +300,8 @@ async def _kept(stream: asyncio.StreamReader, limit: int, *, drain: bool) -> tup
 
 _NO_LINK = getattr(os, "O_NOFOLLOW", 0)
 _BY_DESCRIPTOR = os.open in os.supports_dir_fd and bool(_NO_LINK)  # not on Windows
+# opens a directory to reach what is in it, which takes no permission to list it: Linux's flag, then macOS's
+_REACHED = getattr(os, "O_PATH", getattr(os, "O_SEARCH", os.O_RDONLY))
 
 
 @contextlib.contextmanager
@@ -312,18 +314,18 @@ def _directory(root: Path, target: Path, *, make: bool = False) -> Iterator[tupl
             target.mkdir(parents=True, exist_ok=True)
         yield f"{target}{os.sep}", None
         return
-    flags = os.O_RDONLY | os.O_DIRECTORY
-    at = os.open(root, flags)
+    flags = _REACHED | os.O_DIRECTORY | _NO_LINK
+    at = os.open(root, flags)  # no link either: it was resolved when the tree was made
     try:
         for name in target.relative_to(root).parts:
             try:
-                below = os.open(name, flags | _NO_LINK, dir_fd=at)
+                below = os.open(name, flags, dir_fd=at)
             except FileNotFoundError:
                 if not make:
                     raise
                 with contextlib.suppress(FileExistsError):  # another call made it meanwhile
                     os.mkdir(name, dir_fd=at)
-                below = os.open(name, flags | _NO_LINK, dir_fd=at)
+                below = os.open(name, flags, dir_fd=at)
             os.close(at)
             at = below
         yield "", at
@@ -378,11 +380,14 @@ def _write(root: Path, target: Path, path: str, text: str) -> None:
 
 
 def _names(root: Path, target: Path) -> list[str]:
-    with (
-        _directory(root, target) as (before, at),
-        os.scandir(before if at is None else at) as found,
-    ):
-        return sorted(entry.name + ("/" if entry.is_dir() else "") for entry in found)
+    with _directory(root, target) as (before, at):
+        listed = before if at is None else os.open(".", os.O_RDONLY | os.O_DIRECTORY, dir_fd=at)
+        try:
+            with os.scandir(listed) as found:
+                return sorted(entry.name + ("/" if entry.is_dir() else "") for entry in found)
+        finally:
+            if at is not None:
+                os.close(listed)
 
 
 def _physical(text: str) -> list[str]:

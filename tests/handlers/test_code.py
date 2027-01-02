@@ -663,6 +663,45 @@ def test_a_directory_swapped_for_a_link_after_the_check_is_not_followed(tmp_path
     assert (outside / "deep" / "a.txt").read_text() == "of outside"
 
 
+@pytest.mark.parametrize(
+    "call",
+    [lambda t: t.read("a.txt"), lambda t: t.write("a.txt", "new"), lambda t: t.list_dir(".")],
+)
+def test_a_root_swapped_for_a_link_after_the_check_is_not_followed(tmp_path, call):
+    root, outside = tmp_path / "root", tmp_path / "outside"
+    for top in (root, outside):
+        top.mkdir()
+        (top / "a.txt").write_text(f"of {top.name}")
+
+    class Swapped(LocalTree):
+        def inside(self, path):
+            target = super().inside(path)
+            root.rename(tmp_path / "moved")
+            root.symlink_to(outside)
+            return target
+
+    with pytest.raises(OSError) as refused:
+        asyncio.run(call(Swapped(root)))
+    assert str(tmp_path) not in str(refused.value)
+    assert [(p.name, p.read_text()) for p in outside.iterdir()] == [("a.txt", "of outside")]
+
+
+def test_a_directory_that_cannot_be_listed_is_still_one_to_read_and_write_in(tmp_path):
+    (tmp_path / "drop" / "in").mkdir(parents=True)
+    tree = LocalTree(tmp_path)
+    (tmp_path / "drop").chmod(0o333)
+
+    async def calls():
+        await tree.write("drop/in/a.txt", "one")
+        await tree.write("drop/b.txt", "two")
+        return await tree.read("drop/in/a.txt"), await tree.read("drop/b.txt")
+
+    try:
+        assert asyncio.run(calls()) == ("one", "two")
+    finally:
+        (tmp_path / "drop").chmod(0o755)
+
+
 def test_a_file_swapped_for_a_link_after_the_check_is_not_read_or_written_through(tmp_path):
     root, outside = tmp_path / "root", tmp_path / "outside.txt"
     root.mkdir()
