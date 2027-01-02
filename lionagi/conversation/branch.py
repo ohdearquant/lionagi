@@ -44,7 +44,7 @@ if TYPE_CHECKING:
     from lionagi.protocols.context_providers import ContextProviderRegistry, ProviderReport
     from lionagi.protocols.memory import MemoryStore
     from lionagi.protocols.messages import ActionRequest
-    from lionagi.runtime.actor import Actor, AfterFn, Backend, BeforeFn
+    from lionagi.runtime.actor import Actor, AfterFn, Backend, BeforeFn, Handler
     from lionagi.runtime.bus import Event
     from lionagi.runtime.parts import AnswerPart
     from lionagi.runtime.runstore import RunStore
@@ -160,7 +160,11 @@ class Branch(Element):
         system_sender: SenderRecipient | None = None,
         chat_model: Model | None = None,
         parse_model: Model | None = None,
-        tools: FuncTool | LionTool | list[FuncTool | LionTool] | None = None,
+        tools: FuncTool
+        | LionTool
+        | Handler
+        | Iterable[FuncTool | LionTool | Handler]
+        | None = None,
         system_datetime: bool | str | None = None,
         memory: MemoryStore | None = None,
         store: RunStore | None = None,
@@ -252,7 +256,9 @@ class Branch(Element):
         return self._action_manager.registry
 
     def register_tools(
-        self, tools: FuncTool | LionTool | list[FuncTool | LionTool], update: bool = False
+        self,
+        tools: FuncTool | LionTool | Handler | Iterable[FuncTool | LionTool | Handler],
+        update: bool = False,
     ) -> None:
         """Adds one tool or several. A name that is taken is refused unless `update` is true."""
         from ._tools import each

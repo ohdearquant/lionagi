@@ -430,6 +430,33 @@ async def test_an_operation_offers_the_function_it_is_given_or_none(operation):
     assert b.tools["add"].func_callable is add and not b.messages
 
 
+class Alike:
+    """A function object that is equal to every other."""
+
+    def __init__(self, name: str) -> None:
+        self.__name__ = name
+
+    def __call__(self, a: str) -> str:
+        return self.__name__
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, Alike)
+
+    __hash__ = None
+
+    def read(self, a: str) -> str:
+        return a
+
+
+async def test_a_tool_that_only_equals_another_is_not_taken_for_it():
+    one, two = Alike("one"), Alike("two")
+    branch, _ = a_branch(one, one.read)
+    offered = branch._action_manager.offered
+    assert [t.function for t in offered([two, one, one.read])] == ["two", "one", "read"]
+    with pytest.raises(ValueError, match="read is already registered"):
+        offered(two.read)
+
+
 async def test_a_tool_put_in_the_place_of_another_is_the_one_called():
     b, _ = a_branch(add)
     with pytest.raises(ValueError, match="already registered"):

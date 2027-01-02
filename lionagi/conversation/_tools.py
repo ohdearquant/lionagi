@@ -10,6 +10,7 @@ import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from functools import partial
+from types import BuiltinMethodType, MethodType
 from typing import TYPE_CHECKING, Any
 
 from pydantic import (
@@ -329,7 +330,8 @@ class Tools:
 
     def _given(self, given: Any) -> Tool:
         for tool in self.registry.values():
-            if given in (tool, tool.func_callable, self.command(tool).made_of or tool):
+            made_of = self.command(tool).made_of or tool
+            if any(_same(given, one) for one in (tool, tool.func_callable, made_of)):
                 return tool
         return self.register_tool(given)
 
@@ -430,6 +432,12 @@ def _untouched(run: Run, result: Result) -> bool:
             first = entry.meta.get("returned", {})
             return all(first.get(k, first) is v for k, v in vars(result).items())
     return False
+
+
+def _same(a: Any, b: Any) -> bool:
+    """Whether they are one object. A method is another object each time it is read, so two methods are compared."""
+    methods = (MethodType, BuiltinMethodType)
+    return a is b or (isinstance(a, methods) and isinstance(b, methods) and a == b)
 
 
 def each(tools: Any) -> Iterable[Any]:
