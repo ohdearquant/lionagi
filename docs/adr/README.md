@@ -145,6 +145,8 @@ its area block.
   ADR-0147 Amendment 1 A7)
 - [ADR-0156](ADR-0156-the-chat-loop-the-restore-and-the-flow-driver.md) — The chat loop, the
   restore and the flow driver (sequential number; restated from lion1, ADR-0147 Amendment 1 A7)
+- [ADR-0167](ADR-0167-the-command-line-and-the-mcp-server-are-packages-of-their-own.md) — The command
+  line and the MCP server are packages of their own, over one module of the library (sequential number)
 - [ADR-0160](ADR-0160-delegation-between-actors.md) — Delegation between actors (sequential number;
   migrated from lion1, ADR-0147 Amendment 1 A7)
 

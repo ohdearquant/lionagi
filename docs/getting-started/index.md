@@ -11,7 +11,8 @@ pip install "lionagi @ git+https://github.com/ohdearquant/lionagi@main"
 2.0 is in development and has no release yet, so it is installed from its source, which needs `git`.
 `pip install lionagi` installs 1.x, which has [its own docs](https://ohdearquant.github.io/lionagi/).
 
-The extras `rich`, `pandas` and `xml` add printing in color, data frames and XML. Write `lionagi[all] @` in the line above to install them all.
+The extras `rich`, `pandas` and `xml` add printing in color, data frames and XML. `cli` adds the [`lion` command](../api/cli.md) and `mcp` an [MCP server](../api/mcp.md); until the first release of
+2.0 they are installed from a checkout, with `uv sync --all-extras`. Write `lionagi[rich,pandas,xml] @` in the line above to install the first three.
 
 ## Give it a key
 

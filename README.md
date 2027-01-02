@@ -16,12 +16,12 @@ Branches and runs a graph of operations over them.
 
 > **Looking for lionagi 1.x? It is on the [`release/1.x`](https://github.com/ohdearquant/lionagi/tree/release/1.x) branch.**
 > 1.x is the default: `pip install lionagi` installs it until 2.0.0 is final, planned for March 2027. This page is about
-> 2.0, the core library alone on a new runtime. It is in development and has no release yet.
+> 2.0, the core library on a new runtime. It is in development and has no release yet.
 >
 > | | 1.x | 2.0, in development |
 > |--|--|--|
 > | Install | `pip install lionagi` | `pip install "lionagi @ git+https://github.com/ohdearquant/lionagi@main"` |
-> | Holds | the library, the `li` command, Lion Studio, `lionhub` | the library |
+> | Holds | the library, the `li` command, Lion Studio, `lionhub` | the library, the `lion` command, an MCP server |
 > | Gets | fixes, until at least 2027-09-30 | new features, and changes before 2.0.0 |
 > | Branch | [`release/1.x`](https://github.com/ohdearquant/lionagi/tree/release/1.x) | [`main`](https://github.com/ohdearquant/lionagi/tree/main) |
 > | Docs | [1.x docs](https://ohdearquant.github.io/lionagi/) | [2.0 docs](https://ohdearquant.github.io/lionagi/2.0/) |
@@ -74,6 +74,8 @@ if __name__ == "__main__":
 - **A record.** What was asked, what was said and each call with its result, in memory or in a SQLite file.
 - **Many models.** OpenAI, Anthropic, Gemini, OpenRouter, DeepSeek, Groq, NVIDIA NIM, Perplexity, Ollama, any server
   that speaks the OpenAI chat protocol, the Claude Code and Codex command-line agents, or a function of yours.
+- **Without a program.** The [`lion` command](https://github.com/ohdearquant/lionagi/blob/main/docs/api/cli.md) and an
+  [MCP server](https://github.com/ohdearquant/lionagi/blob/main/docs/api/mcp.md) run the agents a directory describes.
 
 ## Docs
 

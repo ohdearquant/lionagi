@@ -69,10 +69,21 @@ xml = [
     "xmltodict>=0.12.0",
 ]
 
+# the packages of apps/, which are released with this one and have its version
+cli = [
+    "lionagi-cli==2.0.0.dev0",
+]
+
+mcp = [
+    "lionagi-mcp==2.0.0.dev0",
+]
+
 all = [
     "lionagi[rich]",
     "lionagi[pandas]",
     "lionagi[xml]",
+    "lionagi[cli]",
+    "lionagi[mcp]",
 ]
 
 
@@ -96,7 +107,7 @@ ignore = [
 
 [tool.ruff.lint.isort]
 # Keep first-party classification stable when a module file moves between roots.
-known-first-party = ["lionagi"]
+known-first-party = ["lionagi", "lionagi_cli", "lionagi_mcp"]
 
 [tool.ruff.lint.flake8-bugbear]
 # pydantic.Field in a default is the documented way to attach a description to a
@@ -138,6 +149,7 @@ addopts = "-q -ra --strict-config --strict-markers --tb=short --maxfail=5 -n aut
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "session"
 testpaths = ["tests"]
+pythonpath = ["apps/cli", "apps/mcp"]
 python_files = ["test_*.py"]
 python_classes = ["Test*"]
 python_functions = ["test_*"]
@@ -193,6 +205,7 @@ exclude = [
 [tool.pyright]
 include = [
     "lionagi",
+    "apps",
     "tests/typing/branch_chat.py",
 ]
 exclude = [
@@ -226,6 +239,13 @@ reportUnknownMemberType = "none"
 reportUnknownArgumentType = "none"
 reportUnknownVariableType = "none"
 reportUnknownParameterType = "none"
+
+[tool.uv.workspace]
+members = ["apps/cli", "apps/mcp"]
+
+[tool.uv.sources]
+lionagi-cli = { workspace = true }
+lionagi-mcp = { workspace = true }
 
 [tool.uv]
 # Force minimum versions for transitive deps with known vulnerabilities

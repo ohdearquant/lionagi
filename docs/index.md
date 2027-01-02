@@ -39,10 +39,11 @@ print(city.population)
 - [Branch](api/branch.md), [models](api/imodel.md), [tools](api/tools.md), [runs](api/run.md),
   [sessions](api/session.md), [flows](api/flow.md), [stores](api/storage.md), [hooks](reference/agent-hooks.md)
   and [testing](api/testing.md).
+- [The command line](api/cli.md) and [the MCP server](api/mcp.md): run agents without writing a program.
 - [Troubleshooting](reference/troubleshooting.md).
 
 ## Coming from 1.x
 
-lionagi 2.0 is the core library alone. `lionhub`, Lion Studio and the `li` command ship with the 1.x line, the
-default install, which is kept with fixes. A program that needs them should require `lionagi<2`. See
+lionagi 2.0 is the core library, with a [command line](api/cli.md) and an [MCP server](api/mcp.md) as packages beside it.
+`lionhub`, Lion Studio and the `li` command ship with the 1.x line, the default install, which is kept with fixes. A program that needs them should require `lionagi<2`. See
 [moving a program](migration/1.x-to-2.0.0-code.md) and [loading stored data](migration/1.x-to-2.0.0-data.md).

@@ -45,6 +45,10 @@ def _imported(folder, own):
 
 
 IMPORTED = _imported("lionagi", {"lionagi"})
+APPS = {
+    path.parent.name: tomllib.loads(path.read_text())
+    for path in sorted((ROOT / "apps").glob("*/pyproject.toml"))
+}
 REQUIRED = _names(PROJECT["dependencies"])
 EXTRAS = {
     name: _names(rows) for name, rows in PROJECT["optional-dependencies"].items() if name != "all"
@@ -60,12 +64,25 @@ def test_the_package_requires_what_it_imports_and_nothing_else():
     assert not REQUIRED - set(IMPORTED)
 
 
-def test_an_extra_names_a_package_that_is_imported():
+def test_an_extra_names_a_package_that_is_imported_or_one_of_apps():
     assert EXTRAS
     for name, rows in EXTRAS.items():
-        assert rows <= set(IMPORTED) - REQUIRED, name
+        ours = {APPS[name]["project"]["name"]} if name in APPS else set(IMPORTED) - REQUIRED
+        assert rows <= ours, name
     whole = {f"lionagi[{name}]" for name in EXTRAS}
     assert set(PROJECT["optional-dependencies"]["all"]) == whole
+
+
+def test_the_apps_are_released_with_the_library():
+    """Each has the version of the library, asks for that one, and is an extra that asks for it in turn."""
+    assert set(APPS) == {"cli", "mcp"}
+    version = PROJECT["version"]
+    for name, app in APPS.items():
+        row = app["project"]
+        assert (row["version"], row["dependencies"]) == (version, [f"lionagi=={version}"])
+        assert PROJECT["optional-dependencies"][name] == [f"{row['name']}=={version}"]
+        assert row["requires-python"] == PROJECT["requires-python"]
+        assert set(_imported(f"apps/{name}", {"lionagi", row["name"].replace("-", "_")})) == set()
 
 
 def test_every_other_import_is_known():
@@ -77,7 +94,11 @@ def test_what_the_tests_and_scripts_import_is_declared(folder):
     """A package that only another one brings leaves with it, and a full environment does not show that."""
     folders = ("tests", "scripts", "benchmarks")
     own = {path.stem for name in folders for path in (ROOT / name).rglob("*.py")}
-    own |= {"lionagi", *folders}
+    own |= {
+        "lionagi",
+        *folders,
+        *(app["project"]["name"].replace("-", "_") for app in APPS.values()),
+    }
     declared = REQUIRED.union(*EXTRAS.values(), _names(PYPROJECT["dependency-groups"]["dev"]))
     needed = {name for name, always in _imported(folder, own).items() if always}
     assert not needed - declared

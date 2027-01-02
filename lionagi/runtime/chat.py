@@ -43,11 +43,13 @@ async def chat(
     max_turns: int | None = None,
     origin: str = "console",
     history: tuple[Entry, ...] = (),
+    replays: str | None = None,
     notice: str | None = None,
 ) -> Run | None:
     """Run one conversation. `ask` returns the next message, or None to end; `say` gets each record
     entry once, in order, as the run grows, the replayed `history` included, and whatever the record
-    holds when the run ends however it ends. The first message is asked for when `first` is None. A
+    holds when the run ends however it ends. `replays` names the run of the same store that `history` is
+    the whole of, and its entries are then not written again. The first message is asked for when `first` is None. A
     `notice` reaches the model as an inbound INPUT from `origin` in the first turn: what the console
     knows and the model must hear (a previous session that ended with commands unsettled). `max_turns`
     left out is the profile's, and 200 where it names none.
@@ -95,6 +97,8 @@ async def chat(
         max_turns=profile.defaults.get("max_turns", 200) if max_turns is None else max_turns,
         wait=wait,
         history=history,
+        replays=replays if history else None,
+        replayed=len(history) if replays is not None else None,
         # a plain profile's model is told of no OUT{}, so there is none to refuse
         accept=None if profile.language == "plain" else _no_out,
     )

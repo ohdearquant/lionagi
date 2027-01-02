@@ -11,7 +11,8 @@
 ## Context
 
 Three parts of the runtime stand on top of a run: the loop that keeps one run open as a conversation, the restore that goes on from what a run wrote, and the
-driver that runs a file of named steps. A terminal, the commands that start a run, and a server over them are a program's own and are built on these.
+driver that runs a file of named steps. The command line and the MCP server
+of [ADR-0167](ADR-0167-the-command-line-and-the-mcp-server-are-packages-of-their-own.md) are built on these, and so can a program of your own be.
 
 ## Decision
 

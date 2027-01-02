@@ -1,0 +1,26 @@
+[project]
+name = "lionagi-mcp"
+version = "2.0.0.dev0"
+description = "An MCP server over a lionagi project: its profiles and flows as tools of another agent."
+authors = [{ name = "HaiyangLi" }]
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = ["lionagi==2.0.0.dev0"]
+license = "Apache-2.0"
+
+[project.urls]
+Documentation = "https://ohdearquant.github.io/lionagi/2.0/api/mcp/"
+Source = "https://github.com/ohdearquant/lionagi/tree/main/apps/mcp"
+
+[project.scripts]
+lionagi-mcp = "lionagi_mcp.server:main"
+
+[tool.uv.sources]
+lionagi = { workspace = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["lionagi_mcp"]
