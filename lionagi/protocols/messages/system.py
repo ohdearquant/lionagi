@@ -23,6 +23,11 @@ class SystemContent(MessageContent):
     system_message: str = "You are a helpful AI assistant. Let's think step by step."
     system_datetime: str | None = None
 
+    def __post_init__(self) -> None:
+        MessageContent.__post_init__(self)
+        if not isinstance(self.system_message, str):
+            raise TypeError(f"a system message is a text, not {type(self.system_message).__name__}")
+
     @property
     def rendered(self) -> str:
         """Render system message, prepending datetime if set."""

@@ -46,6 +46,15 @@ def test_a_function_that_takes_any_arguments_needs_a_schema_of_its_own():
         Tool(func_callable=find)
 
 
+@pytest.mark.parametrize(
+    "schema",
+    [{}, {"name": "find"}, {"function": "find"}, {"function": {}}, {"function": {"name": ""}}],
+)
+def test_a_schema_that_names_no_function_is_refused(schema):
+    with pytest.raises(ValueError, match="tool_schema names its function"):
+        Tool(func_callable=find, tool_schema=schema)
+
+
 @pytest.mark.parametrize("name", ["preprocessor", "postprocessor"])
 def test_a_function_run_around_the_call_is_refused_by_name(name):
     with pytest.raises(TypeError, match=f"no longer accepts '{name}': put what it does"):
