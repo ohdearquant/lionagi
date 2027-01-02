@@ -1608,12 +1608,8 @@ class Actor:
                     continue
                 try:
                     program = _read(str(e.content))
-                except lndl.LNDLError as err:
-                    # refused by today's reader and not by the one that ran it: what that reader
-                    # admitted rides the error, or nothing does and the turn was refused then too
-                    program = getattr(err, "program", None)
-                    if program is None:
-                        continue
+                except lndl.LNDLError:
+                    continue
                 _admit(run, program, replayed.seq)
             if language == "program":  # the values a program computed, bound again as they were
                 for alias, seq, line, source in e.meta.get(

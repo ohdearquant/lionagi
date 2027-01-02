@@ -4,7 +4,6 @@ to name stays a string: an event's kind (any handler may emit its own) and a che
 why (each taker passes its own lists)."""
 
 import asyncio
-import json
 import typing
 
 import pytest
@@ -24,7 +23,7 @@ from lionagi.runtime.actor import (
     Spent,
 )
 from lionagi.runtime.bus import Event
-from lionagi.runtime.checkpoint import Var, entry_of, entry_row, load_log
+from lionagi.runtime.checkpoint import Var
 from lionagi.runtime.record import Directive, Entry, Kind, Op
 from lionagi.runtime.runstore import CallStatus, RunStore
 from tests.runtime.stores import store
@@ -104,27 +103,6 @@ def test_each_field_is_annotated_with_its_set(cls, field, alias):
 
 def test_a_call_closes_with_a_status_of_its_set():
     assert typing.get_type_hints(RunStore.call_close, localns={"Run": Run})["status"] == CallStatus
-
-
-def test_a_stored_result_whose_reason_the_set_lacks_reads_back_with_none_and_its_error(tmp_path):
-    # a hook could give a result any reason before the set was closed, and such a row is in the store
-    row = entry_row(
-        Entry(4, Kind.RESULT, Result("echo", False, error="took too long", reason="failed"))
-    )
-    row["content"]["reason"] = "timeout"
-    back = entry_of(json.loads(json.dumps(row)))
-    assert (back.content.reason, back.content.error, back.content.ok) == (
-        None,
-        "took too long",
-        False,
-    )
-    log = tmp_path / "old.jsonl"
-    log.write_text(json.dumps(row) + "\n")
-    assert [e.content.reason for e in load_log(log)] == [None]
-    kept = entry_row(Entry(4, Kind.RESULT, Result("echo", False, error="no", reason="refused")))
-    assert (
-        entry_of(json.loads(json.dumps(kept))).content.reason == "refused"
-    )  # one of the set stands
 
 
 def test_a_result_with_no_reason_is_one_that_succeeded_or_was_never_given_one():

@@ -1011,14 +1011,10 @@ def _parse_constructs(text: str, repairs: list[str]) -> Program:
     if (
         len(outs) > 1
     ):  # a second finish refuses the message whole, as the loop's own frame does (ADR-0149/C1)
-        err = LNDLError(
+        raise LNDLError(
             f"one OUT{{...}} per turn and this turn carries {len(outs)}, so nothing in it was executed: "
             "write it again with one OUT{...}"
         )
-        # a log written before this rule ran the turn's values and calls: a replay of that log admits
-        # them from here (ADR-0156 D3); a live turn is refused whole
-        err.program = Program(lvars, lacts, None, problems)
-        raise err
     out = None
     if outs:
         # an unreadable finish does not lose the turn's commands: they run, and the model is told

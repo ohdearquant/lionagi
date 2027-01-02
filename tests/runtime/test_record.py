@@ -1,5 +1,4 @@
 import dataclasses
-import json
 import sys
 
 import pytest
@@ -325,7 +324,7 @@ def test_pinned_seqs_are_what_the_fold_reads_never_the_names():
     assert shape(fold(r)) == ["_r0 hidden", "_r1", "_r2"]
 
 
-def test_an_unknown_op_is_refused_when_made_and_a_row_carrying_one_reads_back_without_it():
+def test_an_unknown_op_is_refused_when_made_and_when_read_from_a_row():
     with pytest.raises(
         ValueError, match="directive op 'delete' is not one of hide, show, summarize"
     ):
@@ -333,21 +332,12 @@ def test_an_unknown_op_is_refused_when_made_and_a_row_carrying_one_reads_back_wi
     r = make(Kind.TEXT, Kind.RESULT)
     row = entry_row(direct(r, "hide", "_m0", "_r1"))
     known = row["meta"]["directive"]
-    unknown = {**known, "op": "delete"}  # as a later runtime might write it
-    row["meta"].update(directive=unknown, consumed=[unknown, known])
-    back = entry_of(json.loads(json.dumps(row)))
-    assert "directive" not in back.meta and [d.op for d in back.meta["consumed"]] == ["hide"]
-    replayed = make(Kind.TEXT, Kind.RESULT)  # the carrier read back, its consumed hides left aside
-    replayed.append(
-        back.kind, back.content, **{k: v for k, v in back.meta.items() if k != "consumed"}
-    )
-    assert shape(fold(replayed)) == ["_m0", "_r1", "_r2"]
-    malformed = {
-        k: v for k, v in known.items() if k != "op"
-    }  # no op at all is no directive, never skipped
-    for meta in ({"directive": malformed}, {"consumed": [known, malformed]}):
-        with pytest.raises(KeyError, match="op"):
-            entry_of({**row, "meta": meta})
+    unknown = {**known, "op": "delete"}
+    malformed = {k: v for k, v in known.items() if k != "op"}
+    for wrong, error in ((unknown, ValueError), (malformed, KeyError)):
+        for meta in ({"directive": wrong}, {"consumed": [known, wrong]}):
+            with pytest.raises(error, match="op"):
+                entry_of({**row, "meta": meta})
 
 
 def test_a_system_entry_carries_the_runtimes_own_hide():
