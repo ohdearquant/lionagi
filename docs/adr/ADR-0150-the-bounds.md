@@ -53,25 +53,27 @@ In this order: time, cost, turns, idle turns, context. So a deadline that falls 
 ### C3: the model is told what is left, and can ask for more
 
 The notification names turns and time in each turn, the cost when it has a budget, and the context. It names idle turns and refusals once there is one, and from the start
-where the first would end the run.
+where the first would end the run. Under the language `plain` there is no notification ([ADR-0158](ADR-0158-branch-and-session-over-the-runtime.md) D2): the model is told of no
+bound and has no way to ask, and the context, which the notification measures, is not held to its bound.
 
-`run.more(bound, amount, reason)` asks for more, and the request's `extend` answers. A yes raises the bound by that amount for what comes next, and what is spent stays spent. A
-no leaves it, and the run goes on until the bound is spent. Two in one turn are answered one after the other. The default `extend` says yes: a program that wants another answer
-passes its own, and a profile whose model must never ask leaves `run.more` out of its commands.
+`run.more(bound, amount, reason)` asks for more, and the request's `extend` answers. A yes raises the bound by that amount for what comes next, a count by whole numbers, and what
+is spent stays spent. A no leaves it, and the run goes on until the bound is spent. A bound that is not set has nothing to raise, and the command fails. Two in one turn are
+answered one after the other. The default `extend` says yes: a program that wants another answer passes its own, and a profile whose model must never ask leaves `run.more` out of
+its commands.
 
 There is no last turn for a goodbye. A model that wants one asks while there is room.
 
 **More time that comes after the deadline** counts for the turns after this one. A command of the turn that has not started by then is refused, and its hooks may have seen it by
 that time. One that is running ends with its turn.
 
-- **Violated when**: a run ends by a bound that no notification named, or anything but `extend` answers a `run.more`.
+- **Violated when**: a run that has notifications ends by a bound that none of them named, or anything but `extend` answers a `run.more`.
 - **Tests**: `tests/runtime/test_actor.py`, `tests/runtime/test_actor_edges.py`.
 
 ### C4: `OUT{}` is a command, and `accept` is the last of its hooks
 
-`OUT{}` is assembled from what it points at and held to the outputs of the request: no field that is none of theirs, none missing, each value valid. Then it goes through the
-hooks as every command does ([ADR-0152](ADR-0152-command-handling-the-bus-and-hooks.md)). What a hook makes of it is held to the outputs again, and then the request's `accept`
-is asked.
+`OUT{}` is assembled from what it points at and held to the outputs of the request: no field that is none of theirs, none missing but one that could be made of its defaults
+alone, each value valid. Then it goes through the hooks as every command does ([ADR-0152](ADR-0152-command-handling-the-bus-and-hooks.md)). What a hook makes of it is held to the
+outputs again, and then the request's `accept` is asked.
 
 - **`accept` approves with None or True.** A text refuses and is the reason. Any other answer refuses too, `False` among them, and the reason names its class.
 - **It is given the run beside the output**, and can look on the record for an effect that the output does not name. A command that is still running is not there yet. After a
@@ -85,7 +87,7 @@ is asked.
 ### C5: a cost is what the backend says it is
 
 The run sums the `cost` of each reply. A backend that knows none gives None, and then the call is not counted: a `cost_budget` holds only a run whose model says what it costs.
-That shows only in the reply, so the run starts, and its first such reply is logged as a warning.
+That shows only in the reply, so such a run starts, and a warning is logged once, at the first such reply.
 
 - **A cost is exactly an `int` or a `float`, finite, and zero or more.** Anything else counts as spent and never as room. `True`, a `Decimal` or a subclass of the two is not the
   figure that is owed, and a negative one would hand back what was spent.
