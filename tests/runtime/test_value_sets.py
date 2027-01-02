@@ -144,14 +144,12 @@ def test_an_entrys_kind_is_a_member_of_kind_and_its_bare_value_is_refused():
 
 def test_a_call_status_outside_its_set_is_refused_before_anything_is_written(monkeypatch):
     s = store()
-    assert typing.get_args(CallStatus) == ("ok", "refused", "cut", "failed")
+    assert typing.get_args(CallStatus) == ("ok", "cut", "failed")
     writes: list = []
     monkeypatch.setattr(
         s, "_tx", lambda fn, *, write: writes.append(fn)
     )  # each write, one transaction
-    with pytest.raises(
-        ValueError, match="call status 'done' is not one of ok, refused, cut, failed"
-    ):
+    with pytest.raises(ValueError, match="call status 'done' is not one of ok, cut, failed"):
         asyncio.run(s.call_close(None, "c1", status="done"))
     assert writes == []
 

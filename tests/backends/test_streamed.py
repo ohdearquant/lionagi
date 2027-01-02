@@ -205,7 +205,7 @@ def test_a_streamed_answer_is_the_whole_one_given_in_parts(served, case):
     parts, models = [], [backend.make(retries=0, tools=tools) for _ in range(2)]
     whole, streamed = ask(models[0]), ask(models[1], on_part=parts.append)
     assert str(streamed) == str(whole) == joined(parts)
-    for field in ("prompt_tokens", "cost", "refused", "limited"):
+    for field in ("prompt_tokens", "cost", "limited"):
         assert getattr(streamed, field) == getattr(whole, field)
     envelopes = [told(model) for model in models]
     for envelope in envelopes:  # what names the shape it came in

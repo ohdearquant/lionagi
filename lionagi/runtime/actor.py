@@ -87,7 +87,6 @@ __all__ = (
     "Handler",
     "ProfileError",
     "JobError",
-    "ReplyError",
     "Reason",
     "Result",
     "Success",
@@ -153,13 +152,11 @@ class Reply(str):
     """A backend's text with the provider's prompt count for the call (fresh input, cache read and cache
     write), None when the provider did not say; the actor anchors its `context:` figure on it. `cost` is
     what the call cost when the provider says, summed by the run against its `cost_budget`. With
-    `refused`, the backend would not hand the text on as a turn: none of it runs and the model is told why.
-    With `limited`, the provider stopped the reply at its output limit: the text is what came before the
+    `limited`, the provider stopped the reply at its output limit: the text is what came before the
     cut, and the model is told its end was never received."""
 
     prompt_tokens: int | None
     cost: float | None
-    refused: str | None
     limited: bool
 
     def __new__(
@@ -167,13 +164,11 @@ class Reply(str):
         text: str,
         prompt_tokens: int | None = None,
         cost: float | None = None,
-        refused: str | None = None,
         limited: bool = False,
     ) -> Reply:
         reply = super().__new__(cls, text)
         reply.prompt_tokens = prompt_tokens
         reply.cost = cost
-        reply.refused = refused
         reply.limited = limited
         return reply
 
@@ -313,11 +308,6 @@ class JobError(Exception):
     def __init__(self, message: str, reason: Spent | None = None) -> None:
         super().__init__(message)
         self.reason = reason
-
-
-class ReplyError(Exception):
-    """A plain chat's reply its backend would not hand on, with the backend's reason. An acting model is
-    told why and answers again; a plain chat has no place to tell it (ADR-0158 D2)."""
 
 
 # --- results and outcomes ----------------------------------------------------------------------
@@ -1183,7 +1173,6 @@ class Actor:
                         run.call = None
                 reported = getattr(text, "prompt_tokens", None)
                 cost = getattr(text, "cost", None)
-                refused = getattr(text, "refused", None)
                 limited = run.limited = getattr(text, "limited", False) is True
                 if isinstance(text, str):
                     text = str(
@@ -1216,7 +1205,7 @@ class Actor:
                     beyond = reported - run.view_est
                     run.floor = beyond if run.floor is None else min(run.floor, beyond)
                 previous = run.record.latest(Kind.TEXT)
-                said: dict[str, Any] = {"refused": refused} if refused else {}
+                said: dict[str, Any] = {}
                 if limited and (
                     plain or request.answer
                 ):  # no notification may say it: the entry does
@@ -1231,19 +1220,16 @@ class Actor:
                     self.store.call_close(
                         run,
                         call,
-                        status="refused" if refused else "ok",
+                        status="ok",
                         reply_seq=m.seq,
                         tokens_in=reported if counted else None,
                         cost=figure if priced else None,
-                        error=refused,
                     )
                 )
                 call = None  # closed: a request that raises later is not this call
                 if (
                     plain
                 ):  # the text is the reply, whatever it holds: nothing in it is read for a command
-                    if refused:
-                        raise ReplyError(refused)
                     if not isinstance(text, str):
                         raise TypeError(f"the backend answered a {type(text).__name__}, not text")
                     if request.wait is None:
@@ -1252,7 +1238,7 @@ class Actor:
                     run.replied, run.outcome = True, Continue()
                     continue
                 try:
-                    program = _read(text, run.profile.language, refused)
+                    program = _read(text, run.profile.language)
                     run.repairs.update(
                         program.repairs
                     )  # applied by the reading, whatever the check says
@@ -1621,7 +1607,7 @@ class Actor:
                 ):  # the live loop refused it: nothing of it was admitted
                     continue
                 try:
-                    program = _read(str(e.content), refused=e.meta.get("refused"))
+                    program = _read(str(e.content))
                 except lndl.LNDLError as err:
                     # refused by today's reader and not by the one that ran it: what that reader
                     # admitted rides the error, or nothing does and the turn was refused then too
@@ -2570,12 +2556,8 @@ _OWN = "alias {alias!r} starts with _, which the record keeps for its own names 
 _TAKEN = "alias {alias!r} already names {where}; aliases are unique for the whole run"
 
 
-def _read(text: str, language: str = "core", refused: str | None = None) -> Program | Script:
+def _read(text: str, language: str = "core") -> Program | Script:
     """A turn as the loop reads it, live or resumed; LNDLError is what the model is told."""
-    if (
-        refused
-    ):  # the backend refused the turn (a mixed response, ADR-0151/C4); the record keeps why
-        raise lndl.LNDLError(refused)
     seen = "".join(
         c for c in text if unicodedata.category(c) != "Cf"
     )  # zero-width characters hide nothing

@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Kind**: Retrospective
-- **Implementation-status**: implemented; lion1 recorded it as operating (the refusal of a mixed response and the DeepSeek markup read in the backend are pinned by tests)
+- **Implementation-status**: implemented; lion1 recorded it as operating (a native call read beside text and the DeepSeek markup read in the backend are pinned by tests)
 - **Area**: utilities
 - **Date**: 2026-09-23
 - **Relations**: migrated whole from lion1's record 0004 by [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) Amendment 1 A7; depends on [ADR-0148](ADR-0148-the-actor-and-its-privileges.md), [ADR-0149](ADR-0149-the-run.md)
@@ -42,8 +42,8 @@ in `lionagi/runtime/actor.py`; a provider's own formats are read in the backend
 - **reading**: one attempt to parse a call's body.
 - **repair**: what a reading past the first supplied; escaping a line break inside a string literal
   changes nothing the model would rewrite, so the model is not told of it; it is only counted.
-- **native tool call**: a provider's structured call in the response, emitted although no tool
-  schema was sent.
+- **native tool call**: a provider's structured call in the response, in a field of its own beside the
+  text, whether or not a tool schema was sent.
 - **program**: the same requests written as a script; a profile option
   ([ADR-0155](ADR-0155-the-program.md)).
 
@@ -122,19 +122,31 @@ run.
 
 ### C4: A provider's native tool call is read back as the text the model wrote, then dispatched _(enforced: mechanical)_ ^c4
 
-> **Amended by [ADR-0157](ADR-0157-backends-and-integrations-on-the-runtime.md) D3.** A backend built for native calling sends the specs of the
-> profile it serves as the provider's tool schemas, and rebuilds a native call beside text
-> as the text followed by the call. For every other backend this constraint holds unchanged.
-
 - **Subject**: every backend response.
-- **Violated when**: a tool schema is forwarded to a provider, a native tool call carrying LNDL is
-  refused, or a message carrying the loop's own frame is executed.
+- **Violated when**: a part of the model's turn is dropped, or the turn refused or asked for again, because
+  the provider put a call in a field of its own; or a message carrying the loop's own frame is executed.
 
-No backend forwards a tool schema. A native call in a response with empty content is read, not
-retried; beside non-empty content the message is refused as a retry naming both channels, so nothing
-runs on a message read by halves. A call named `lact...` or `lvar...` is the tag the model wrote,
-rebuilt with its arguments; any other becomes `<lact auto_hash>name(...)</lact>`, dispatched like a
-typed one (ADR-0152). DeepSeek's markup around a tag reads as the tag; a swallowed closer is closed.
+The turn is the answer's text, then each native call in the order the provider gives them. This holds
+whether or not tools were offered. A backend sends tool schemas only when it is built for native calling
+([ADR-0157](ADR-0157-backends-and-integrations-on-the-runtime.md) D3); a model that was offered none still
+answers with a native call at times. A call of an offered tool is written as the `<lact>` of its command.
+With none offered, a call named `lact...` or `lvar...` is the tag the model wrote, rebuilt with its
+arguments, and any other becomes `<lact auto_hash>name(...)</lact>`, dispatched like a typed one
+(ADR-0152). DeepSeek's markup around a tag reads as the tag; a swallowed closer is closed.
+
+**Amended 2027-01-01: a native call beside text is read, and tool schemas may be sent.** The claim said that
+no backend forwards a tool schema, which stopped being true with ADR-0157 D3. It also refused a turn that came
+back as text and a native call when no tools had been offered, so that nothing would run on a message read by
+halves. Reading both halves answers that, and a turn with tools offered was read so already.
+
+| A turn of text and a native call, with no tools offered | Before | Now |
+| --- | --- | --- |
+| a run that acts | nothing of the turn ran, and the model was told to write it again as text | the commands in the text and the call are dispatched; a call that names no command of the profile ends as `unknown command`, and the model is told |
+| a plain chat | it failed, with an `ExecutionError` for the caller of `Branch.chat` | the answer is the text, with the call written after it |
+
+A native call alone, with no text beside it, is read as it was before. The amendment comes from the maintainer's request of 2027-01-01
+to remove the constraints this project had set for itself; that the two cases are read the same way is the
+project's own choice.
 
 A message containing `<system turn=`, in any case or spacing after `system`, is refused whole, even
 inside backticks, naming its line. Only the loop writes that frame; its results were never observed
@@ -164,15 +176,14 @@ line break escaped in a string is counted and carries no note.
 ### D2: Native tool calls are rebuilt at the backend boundary ^d2
 
 Serves C4. The backend adapts a provider's output before `parse` reads it, so `lionagi/runtime/lndl.py`
-reads LNDL and knows no provider. `tool_calls_text` is applied by the OpenRouter backend when the
-message content is empty (lion1 ADR-0009/D1). `normalize`, which reads DeepSeek
-markup and closes a swallowed closer, lives in `lionagi/backends/markup.py` and runs in that backend. A
-mixed response returns a `Reply` carrying `refused`: a retry, its reason kept on the turn's entry so
-a resumed run declares nothing from it.
+reads LNDL and knows no provider. The code is shared by every backend that calls a provider over HTTP
+(`lionagi/backends/_call.py`). `native_calls_text` writes the calls of offered tools and `tool_calls_text` the
+others, each after the answer's text. `normalize` reads DeepSeek markup and closes a swallowed closer. The
+three are in `lionagi/backends/markup.py`. No backend refuses a turn: one that has no answer raises.
 
 - **Landing evidence**: `tests/backends/test_openrouter.py`:
   `test_a_native_tool_call_answer_is_the_models_turn_as_text_and_is_not_retried`,
-  `test_a_native_tool_call_beside_text_refuses_the_turn_whole_and_the_model_is_told`,
+  `test_a_native_tool_call_beside_text_runs_with_what_the_text_asks`,
   `test_the_backend_rewrites_native_markup_and_a_swallowed_closer_before_the_parser`; the markup
   cases in `tests/backends/test_markup.py`.
 
@@ -204,7 +215,8 @@ is unique for the whole run and a value declared again rebinds, the rules the ac
 | ------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
 | Failing every unreadable message                     | a turn lost each time, and the text was complete short of its closers (A2)                      |
 | A raw-body form where the tag body is the value   | a command needs a name and fields to validate; a non-call body becomes a value instead (C3)      |
-| Native tool calling as the channel                | a provider's wire format, and no native form for a pointer from one call into another in the same message (ADR-0152) |
+| Native tool calling as the only channel           | a provider's wire format, and no native form for a pointer from one call into another in the same message (ADR-0152) |
+| Refusing a turn of text and a native call         | both halves are at hand, so nothing is read by halves; the refusal costs a turn (C4, as amended)  |
 | Substituting aliases into arguments               | reversed: pointers dereference at execution, so a value is never repeated in the text            |
 | Matching the tag's exact bytes                    | `<SYSTEM turn=`, `&lt;system turn=` and a zero-width space inside `system` each passed it      |
 | Sparing the tag inside an inline code span        | a frame whose opener alone is in backticks is then read and its commands run; a rule on syntax cannot tell a mention from a frame made to look like one |

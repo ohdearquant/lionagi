@@ -448,7 +448,7 @@ def test_a_call_that_fails_after_a_billed_attempt_keeps_the_bill_with_its_accoun
     assert failed["limits"] == {"request-id": "req_cut"} and failed["cost_complete"] is False
 
 
-def test_a_tool_use_block_alone_is_the_turn_as_text_and_beside_text_refuses_the_turn(monkeypatch):
+def test_a_tool_use_block_alone_is_the_turn_as_text_and_beside_text_follows_it(monkeypatch):
     monkeypatch.setattr(_call, "asyncio", _NoSleep)
     use = {"type": "tool_use", "id": "tu_1", "name": "run", "input": {"cmd": "ls"}}
     alone = _ok("", stop="tool_use", blocks=[use])
@@ -456,17 +456,13 @@ def test_a_tool_use_block_alone_is_the_turn_as_text_and_beside_text_refuses_the_
     monkeypatch.setattr(mod, "_post", _answers(alone, mixed))
     backend = Anthropic(model="claude-haiku-5-5", retries=3)
     text = asyncio.run(backend([Message("user", "hi", name="j")]))
-    assert (
-        text.startswith("<lact auto_")
-        and text.endswith(">run(cmd='ls')</lact>")
-        and text.refused is None
-    )
+    assert text.startswith("<lact auto_") and text.endswith(">run(cmd='ls')</lact>")
     assert backend.calls[-1]["attempts"] == 1
     (kept,) = backend.calls[-1]["tool_calls"]
     assert kept["id"] == "tu_1" and kept["function"] == {"name": "run", "arguments": {"cmd": "ls"}}
     assert backend.calls[-1]["finish_reason"] == "tool_calls"
     both = asyncio.run(backend([Message("user", "hi", name="j")]))
-    assert both == "<lvar v1>kept</lvar>" and "two channels" in both.refused
+    assert both == f"<lvar v1>kept</lvar>\n{text}"
 
 
 def test_a_tool_use_block_beside_whitespace_only_text_is_still_the_turn_as_text(monkeypatch):
@@ -477,11 +473,7 @@ def test_a_tool_use_block_beside_whitespace_only_text_is_still_the_turn_as_text(
     monkeypatch.setattr(mod, "_post", _answers(blank))
     backend = Anthropic(model="claude-haiku-5-5", retries=3)
     text = asyncio.run(backend([Message("user", "hi", name="j")]))
-    assert (
-        text.startswith("<lact auto_")
-        and text.endswith(">run(cmd='ls')</lact>")
-        and text.refused is None
-    )
+    assert text.startswith("<lact auto_") and text.endswith(">run(cmd='ls')</lact>")
 
 
 def test_a_turn_cut_at_the_output_cap_reads_length_and_thinking_blocks_are_not_kept(monkeypatch):

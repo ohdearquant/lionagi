@@ -320,12 +320,14 @@ class HTTPBackend:
                     # tools were offered, and the answer is its text then its calls in order, each
                     # written as the LNDL of the same command (lionagi ADR-0157 D3)
                     text = native_calls_text(text, said.calls, self._names)
-                elif not text.strip() and said.calls:
-                    # No tools were offered, so the model wrote its turn in its native tool-call format
-                    # and the provider parsed it out of the content. That is the model's turn: the tag
-                    # text sits in the call's name, and it is handed back as the text the model wrote
-                    # (40 of 952 Mini-50 turns came this way; as a JSON dump 21 of them were unreadable)
-                    text = tool_calls_text(said.calls)
+                elif said.calls:
+                    # No tools were offered, so the model wrote a part of its turn in its native tool-call
+                    # format and the provider parsed it out of the content. That part is put back as the
+                    # text the model wrote, after the text that stayed (ADR-0151/C4): the tag text sits in
+                    # the call's name (40 of 952 Mini-50 turns came this way; as a JSON dump 21 of them
+                    # were unreadable)
+                    calls = tool_calls_text(said.calls)
+                    text = f"{text}\n{calls}" if text.strip() else calls
                 if text or said.finish == "length":
                     break
                 if said.finished:
@@ -364,15 +366,6 @@ class HTTPBackend:
                 envelope["account"] = account
             if len(spent) > 1:
                 envelope["attempt_usage"] = spent
-            refused = None
-            if not self.tools and said.calls and said.text.strip():
-                # the model's turn in both channels: read by halves, either could run without the other,
-                # so none of it runs and the model is told (ADR-0151/C4); the envelope keeps the calls
-                refused = (
-                    "the turn came back in two channels, as text and as a native tool call, and nothing "
-                    "in it was executed: write the whole turn as text, the tags included; this "
-                    "conversation has no tool-call API"
-                )
             # the prompt the answering attempt sent; the envelope's usage sums every attempt for the bill
             self._input_scale = _calibrated(self._input_scale, counted, said.prompt)
             # the provider's own markup around a tag is rewritten to the tag before the runtime reads it
@@ -380,7 +373,6 @@ class HTTPBackend:
                 normalize(text),
                 prompt_tokens=said.prompt,
                 cost=envelope["total_cost_usd"],
-                refused=refused,
                 limited=said.finish == "length",
             )
             if parts is not None:
