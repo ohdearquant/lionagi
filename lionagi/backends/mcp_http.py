@@ -59,13 +59,13 @@ def _open(url: httpx.URL, timeout: float) -> httpx.AsyncClient:
 
 
 class MCPHTTPClient(MCPConnection):
-    """One MCP server at `url`, an https address or http to a loopback one; `async with` opens and
-    ends the session with it.
+    """One MCP server at `url`, an https or an http address; `async with` opens and ends the session
+    with it.
 
     `headers` go with every request to that address, and are where a credential belongs: no error of
     this client's and no printed form of it holds a value given there, as it was sent or
     percent-encoded, escaped, in base64 or in hex. One of a single character may take ordinary words out
-    with it. `timeout` bounds the start and each listing, every page of it together; `call_timeout`,
+    with it. Over plain http to another machine they can be read on the way. `timeout` bounds the start and each listing, every page of it together; `call_timeout`,
     when given, each tool call.
 
     A call is sent once. One whose connection fails after the server may have it fails, saying it may

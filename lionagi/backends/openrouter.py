@@ -385,7 +385,7 @@ async def _post(
     Authorization header is sent. `header` names the header the key rides alone, where it is not
     `Authorization` as a bearer token; `read` turns another protocol's answer into a chat completion, or
     gives None for one it cannot read; `stream` puts one that comes as a stream together first."""
-    _endpoint(url, anywhere=True)
+    _endpoint(url)
     headers = {"Content-Type": "application/json"}
     if key and header:
         headers[header] = key

@@ -184,7 +184,7 @@ def test_a_provider_the_catalog_does_not_hold_needs_to_be_said_to_be_compatible(
 
 def test_an_address_that_cannot_be_used_is_refused_when_the_model_is_named():
     for address in ("ftp://gateway.example/v1", "http://a:b@10.0.0.7/v1", "10.0.0.7:8000/v1"):
-        with pytest.raises(ValueError, match="url is an https address, or http address") as refused:
+        with pytest.raises(ValueError, match="url is an https or an http address") as refused:
             iModel(provider="openai", base_url=address, model="m")
         assert "a:b" not in str(refused.value)
     for ending in ("?k=v", "#there", "?", "#"):
