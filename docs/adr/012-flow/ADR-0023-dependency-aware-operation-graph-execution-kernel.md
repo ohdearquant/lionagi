@@ -1,12 +1,16 @@
+---
+adr: ADR-0023
+status: accepted
+kind: retrospective
+area: flow
+date: 2026-07-09
+---
+
 # ADR-0023: Dependency-aware operation-graph execution kernel
 
-- **Status**: Accepted; Amendment 1 (2026-12-02) is Accepted (2026-12-02); Amendment 2
-  (2026-12-05) is Accepted (2026-12-05); Amendment 3 (2026-12-05) is Accepted (2026-12-05);
-  Amendment 4 (2026-12-29) is Accepted (2026-12-29)
-- **Kind**: Retrospective
-- **Area**: flow
-- **Date**: 2026-07-09
-- **Relations**: none
+**Status**: Accepted; Amendment 1 (2026-12-02) is Accepted (2026-12-02); Amendment 2
+(2026-12-05) is Accepted (2026-12-05); Amendment 3 (2026-12-05) is Accepted (2026-12-05);
+Amendment 4 (2026-12-29) is Accepted (2026-12-29)
 
 > **[ADR-0164](ADR-0164-a-flow-without-a-graph-class.md) proposes**, for the 2.0 line, that a flow has no graph class
 > and one implementation. Until it is accepted, and for 1.x after it, this record holds.
@@ -73,7 +77,7 @@ This ADR deliberately does **not** decide:
 - Deterministic conflict resolution for shared context. The current completion-timing behavior is
   recorded as shipped truth and retained as a delta, not specified as an ideal reducer.
 
-## Decision
+## Decisions
 
 ### D1 — `Operation` is the executable node; the builder only constructs graph state
 

@@ -1,13 +1,17 @@
+---
+adr: ADR-0119
+status: accepted
+kind: retrospective
+implementation: implemented
+area: architecture
+date: 2026-08-16
+---
+
 # ADR-0119: Deterministic declaration and configuration substrate
 
-- **Status**: Accepted
-- **Kind**: Retrospective
-- **Implementation-status**: implemented
-- **Area**: architecture
-- **Date**: 2026-08-16
-- **Relations**: [ADR-0050](ADR-0050-foundational-utility-and-typed-adaptation-strata.md) says where `lionagi.ln` stands;
-  [ADR-0163](../011-operations/ADR-0163-one-spec-and-operable-and-the-operations-on-the-runtime.md) says how a form is declared;
-  [ADR-0165](ADR-0165-what-three-earlier-records-mean-for-2-0.md) D1 and D2 say what became of registries and digests
+**Relations**: [ADR-0050](ADR-0050-foundational-utility-and-typed-adaptation-strata.md) says where `lionagi.ln` stands;
+[ADR-0163](../011-operations/ADR-0163-one-spec-and-operable-and-the-operations-on-the-runtime.md) says how a form is declared;
+[ADR-0165](ADR-0165-what-three-earlier-records-mean-for-2-0.md) D1 and D2 say what became of registries and digests
 
 ## Context
 
@@ -17,7 +21,7 @@ value, compare it and hash it. That is on `release/1.x`, and so is
 with D1 to D8. `main` kept two base classes, `Params` and `DataClass`, and the two values `Undefined` and `Unset`. The options of `alcall` are a
 `Params`, and the content of a message is a `DataClass`. This is what holds for them.
 
-## Decision
+## Decisions
 
 ### D1: three ways to have no value
 

@@ -1,14 +1,18 @@
+---
+adr: ADR-0152
+status: accepted
+kind: retrospective
+implementation: implemented
+area: command
+date: 2026-09-23
+---
+
 # ADR-0152: Command handling, the bus and hooks
 
-- **Status**: Accepted
-- **Kind**: Retrospective
-- **Implementation-status**: implemented
-- **Area**: command
-- **Date**: 2026-09-23
-- **Relations**: taken over from lion1 by [ADR-0147](../001-architecture/ADR-0147-lionagi-2-on-the-lion1-kernel.md); depends on [ADR-0148](../004-actor/ADR-0148-the-actor-and-its-privileges.md),
-  [ADR-0149](../005-run/ADR-0149-the-run.md), [ADR-0150](../005-run/ADR-0150-the-bounds.md) and [ADR-0151](../003-language/ADR-0151-the-language.md); the hooks of a session are
-  [ADR-0161](ADR-0161-hooks-and-events-of-a-session.md); the full text of 2026 is on
-  [`release/1.x`](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0152-command-handling-the-bus-and-hooks.md)
+**Relations**: taken over from lion1 by [ADR-0147](../001-architecture/ADR-0147-lionagi-2-on-the-lion1-kernel.md); depends on [ADR-0148](../004-actor/ADR-0148-the-actor-and-its-privileges.md),
+[ADR-0149](../005-run/ADR-0149-the-run.md), [ADR-0150](../005-run/ADR-0150-the-bounds.md) and [ADR-0151](../003-language/ADR-0151-the-language.md); the hooks of a session are
+[ADR-0161](ADR-0161-hooks-and-events-of-a-session.md); the full text of 2026 is on
+[`release/1.x`](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0152-command-handling-the-bus-and-hooks.md)
 
 ## Context
 
@@ -22,7 +26,7 @@ where the hooks are, and how a program can watch.
 - **after hook**: a function that is shown the result.
 - **bus**: it tells its subscribers of events and decides nothing.
 
-## Decision
+## Claims
 
 ### C1: every command goes through the same steps
 

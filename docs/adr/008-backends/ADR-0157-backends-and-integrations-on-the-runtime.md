@@ -1,13 +1,17 @@
+---
+adr: ADR-0157
+status: accepted
+kind: retrospective
+implementation: implemented
+area: backends
+date: 2026-12-20
+---
+
 # ADR-0157: Backends and integrations on the runtime
 
-- **Status**: Accepted
-- **Kind**: Retrospective
-- **Implementation-status**: implemented
-- **Area**: backends
-- **Date**: 2026-12-20
-- **Relations**: depends on [ADR-0148](../004-actor/ADR-0148-the-actor-and-its-privileges.md), [ADR-0149](../005-run/ADR-0149-the-run.md),
-  [ADR-0151](../003-language/ADR-0151-the-language.md) and [ADR-0152](../006-command/ADR-0152-command-handling-the-bus-and-hooks.md); under
-  [ADR-0147](../001-architecture/ADR-0147-lionagi-2-on-the-lion1-kernel.md)
+**Relations**: depends on [ADR-0148](../004-actor/ADR-0148-the-actor-and-its-privileges.md), [ADR-0149](../005-run/ADR-0149-the-run.md),
+[ADR-0151](../003-language/ADR-0151-the-language.md) and [ADR-0152](../006-command/ADR-0152-command-handling-the-bus-and-hooks.md); under
+[ADR-0147](../001-architecture/ADR-0147-lionagi-2-on-the-lion1-kernel.md)
 
 ## Context
 
@@ -15,7 +19,7 @@ A run asks a model for its turn and gives it tools. Models are reached over HTTP
 a few that lionagi ships. This record says what a backend owes the runtime, how each kind of tool reaches a model, and what is done about programs that bring tools
 of their own.
 
-## Decision
+## Decisions
 
 ### D1: backends and tools are built on the runtime, and the runtime knows none of them
 

@@ -1,10 +1,14 @@
+---
+adr: ADR-0004
+status: accepted
+kind: retrospective
+area: flow
+date: 2026-07-09
+---
+
 # ADR-0004: Directed graph structural invariants
 
-- **Status**: Accepted
-- **Kind**: Retrospective
-- **Area**: flow
-- **Date**: 2026-07-09
-- **Relations**: extends ADR-0003
+**Relations**: extends ADR-0003
 
 > **[ADR-0164](ADR-0164-a-flow-without-a-graph-class.md) proposes**, for the 2.0 line, that a flow has no graph class
 > and one implementation. Until it is accepted, and for 1.x after it, this record holds.
@@ -61,7 +65,7 @@ This ADR deliberately does **not** decide:
   model; or
 - a domain ontology for edge labels and properties; generic Edge accepts caller-defined properties.
 
-## Decision
+## Decisions
 
 ### D1 — Graph stores Nodes and directed property-bearing Edges
 

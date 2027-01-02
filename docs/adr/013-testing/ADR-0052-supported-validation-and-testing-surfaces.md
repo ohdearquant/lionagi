@@ -1,11 +1,16 @@
+---
+adr: ADR-0052
+status: accepted
+kind: retrospective
+implementation: implemented
+area: testing
+date: 2026-07-09
+---
+
 # ADR-0052: Supported validation and testing surfaces
 
-- **Status**: Accepted
-- **Kind**: Retrospective
-- **Area**: testing
-- **Date**: 2026-07-09
-- **Relations**: [ADR-0162](../002-data/ADR-0162-the-data-classes-and-what-leaves-with-the-old-machinery.md) D6 took the helpers and the sample data
-  out of `lionagi.testing`
+**Relations**: [ADR-0162](../002-data/ADR-0162-the-data-classes-and-what-leaves-with-the-old-machinery.md) D6 took the helpers and the sample data
+out of `lionagi.testing`
 
 ## Context
 
@@ -14,7 +19,7 @@ A program built on lionagi has to be tested without a provider. This record was 
 [the record as it was](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0052-supported-validation-and-testing-surfaces.md),
 with D1 to D3. This is what holds for `main`.
 
-## Decision
+## Decisions
 
 ### D4: `lionagi.testing` is public
 

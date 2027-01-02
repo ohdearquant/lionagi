@@ -1,12 +1,16 @@
+---
+adr: ADR-0122
+status: accepted
+kind: aspirational
+implementation: implemented
+area: architecture
+date: 2026-08-16
+---
+
 # ADR-0122: Feature boundaries and optional runtime profiles
 
-- **Status**: Accepted
-- **Kind**: Aspirational
-- **Implementation-status**: implemented
-- **Area**: architecture
-- **Date**: 2026-08-16
-- **Relations**: says for the packages of [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) what each may import;
-  [ADR-0165](ADR-0165-what-three-earlier-records-mean-for-2-0.md) D1 says that an import registers nothing
+**Relations**: says for the packages of [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) what each may import;
+[ADR-0165](ADR-0165-what-three-earlier-records-mean-for-2-0.md) D1 says that an import registers nothing
 
 ## Context
 
@@ -15,7 +19,7 @@ imported one another in circles. Those are on `release/1.x`, and so is
 [the record as it was](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0122-feature-boundaries-and-optional-runtime-profiles.md),
 with D1 to D8, their phases and their acceptance criteria. `main` is the library. This is what holds for it.
 
-## Decision
+## Decisions
 
 ### D7: lionagi is one distribution
 

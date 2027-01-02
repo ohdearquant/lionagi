@@ -1,15 +1,19 @@
+---
+adr: ADR-0158
+status: accepted
+kind: retrospective
+implementation: implemented
+area: conversation
+date: 2026-12-25
+---
+
 # ADR-0158: Branch and Session over the runtime
 
-- **Status**: Accepted
-- **Kind**: Retrospective
-- **Implementation-status**: implemented
-- **Area**: conversation
-- **Date**: 2026-12-25
-- **Relations**: under [ADR-0147](../001-architecture/ADR-0147-lionagi-2-on-the-lion1-kernel.md); builds on [ADR-0149](../005-run/ADR-0149-the-run.md),
-  [ADR-0154](../007-record/ADR-0154-the-record-the-view-and-the-notes.md) and [ADR-0157](../008-backends/ADR-0157-backends-and-integrations-on-the-runtime.md). The operations
-  but `chat` are [ADR-0159](../011-operations/ADR-0159-the-operations-and-a-flow-over-the-runtime.md), hooks and events
-  [ADR-0161](../006-command/ADR-0161-hooks-and-events-of-a-session.md), and the collections of a Branch and a Session
-  [ADR-0162](../002-data/ADR-0162-the-data-classes-and-what-leaves-with-the-old-machinery.md)
+**Relations**: under [ADR-0147](../001-architecture/ADR-0147-lionagi-2-on-the-lion1-kernel.md); builds on [ADR-0149](../005-run/ADR-0149-the-run.md),
+[ADR-0154](../007-record/ADR-0154-the-record-the-view-and-the-notes.md) and [ADR-0157](../008-backends/ADR-0157-backends-and-integrations-on-the-runtime.md). The operations
+but `chat` are [ADR-0159](../011-operations/ADR-0159-the-operations-and-a-flow-over-the-runtime.md), hooks and events
+[ADR-0161](../006-command/ADR-0161-hooks-and-events-of-a-session.md), and the collections of a Branch and a Session
+[ADR-0162](../002-data/ADR-0162-the-data-classes-and-what-leaves-with-the-old-machinery.md)
 
 ## Context
 
@@ -23,7 +27,7 @@ Three things were measured before it was decided, with stand-in models on Python
 - 400 chats on one conversation, of 800 characters a message, held 206 MB when each run kept the whole conversation, and grew with the square of their number.
 - Of 50 actors whose last reference was dropped, 50 were still alive, because a table of the runtime held them by name.
 
-## Decision
+## Decisions
 
 ### D1: the layer is a package of its own
 

@@ -1,14 +1,18 @@
+---
+adr: ADR-0088
+status: accepted
+kind: retrospective
+implementation: implemented
+area: tools
+date: 2026-07-12
+---
+
 # ADR-0088: Plugins, which are tools in a directory the user trusts
 
-- **Status**: Accepted
-- **Kind**: Retrospective
-- **Implementation-status**: implemented
-- **Area**: tools
-- **Date**: 2026-07-12
-- **Relations**: how a Branch has its tools is in [ADR-0011](ADR-0011-function-tool-descriptor-and-branch-registry.md) D3, the settings file in
-  [ADR-0162](../002-data/ADR-0162-the-data-classes-and-what-leaves-with-the-old-machinery.md) D7, and why there is one registry for the process in
-  [ADR-0165](../001-architecture/ADR-0165-what-three-earlier-records-mean-for-2-0.md) D1. The text of 2026 is [this file before
-  2027-01-01](https://github.com/ohdearquant/lionagi/blob/e6b6d6e0e61b461954276df052ea0badc7b4b68a/docs/adr/ADR-0088-plugin-system.md)
+**Relations**: how a Branch has its tools is in [ADR-0011](ADR-0011-function-tool-descriptor-and-branch-registry.md) D3, the settings file in
+[ADR-0162](../002-data/ADR-0162-the-data-classes-and-what-leaves-with-the-old-machinery.md) D7, and why there is one registry for the process in
+[ADR-0165](../001-architecture/ADR-0165-what-three-earlier-records-mean-for-2-0.md) D1. The text of 2026 is [this file before
+2027-01-01](https://github.com/ohdearquant/lionagi/blob/e6b6d6e0e61b461954276df052ea0badc7b4b68a/docs/adr/ADR-0088-plugin-system.md)
 
 ## Context
 
@@ -16,7 +20,7 @@ A program gives its Branches functions as tools. A plugin is for a tool that a p
 of the user. Its code runs in the process, with all the rights the process has. So three questions have to be answered: whether the user agreed to this code, which code a name
 leads to, and what it costs a program that has plugins and one that has none.
 
-## Decision
+## Decisions
 
 ### D1: a plugin is a directory with a manifest, and its manifest is data
 

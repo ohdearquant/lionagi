@@ -1,4 +1,4 @@
-"""Write docs/adr/INDEX.md, the list of the decision records, from the head of each record.
+"""Write docs/adr/INDEX.md, the list of the decision records, from the front matter of each record.
 
 uv run scripts/gen_adr_index.py            # writes the index
 uv run scripts/gen_adr_index.py --check    # exit 1 when the index on disk is another one
@@ -12,8 +12,13 @@ from pathlib import Path
 
 ADR_DIR = Path(__file__).resolve().parent.parent / "docs" / "adr"
 
-_TITLE = re.compile(r"# ADR-(\d{4}): (.+)")
-_FIELD = re.compile(r"^- \*\*([\w-]+)\*\*: (.+)$", re.M)
+_TITLE = re.compile(r"^# ADR-(\d{4}): (.+)$", re.M)
+_FIELD = re.compile(r"^(\w+): (.+)$", re.M)
+
+
+def fields(text: str) -> dict[str, str]:
+    """The front matter of a record."""
+    return dict(_FIELD.findall(text.partition("\n---\n")[0])) if text.startswith("---\n") else {}
 
 
 def render(adr_dir: Path = ADR_DIR) -> str:
@@ -29,12 +34,12 @@ def render(adr_dir: Path = ADR_DIR) -> str:
         ]
         for path in sorted(topic.glob("ADR-*.md")):
             text = path.read_text(encoding="utf-8")
-            number, title = _TITLE.match(text).groups()
-            head = dict(_FIELD.findall(text.partition("\n## ")[0]))
-            status = re.split(r"[;( ]", head["Status"])[0]
-            code = re.split(r"[;( ]", head.get("Implementation-status", "-"))[0]
+            number, title = _TITLE.search(text).groups()
+            head = fields(text)
             link = f"[ADR-{number}]({topic.name}/{path.name})"
-            lines.append(f"| {link} | {title} | {status} | {code} |")
+            lines.append(
+                f"| {link} | {title} | {head['status']} | {head.get('implementation', '-')} |"
+            )
     return "\n".join(lines) + "\n"
 
 

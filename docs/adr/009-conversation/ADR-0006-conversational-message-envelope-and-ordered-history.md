@@ -1,14 +1,18 @@
+---
+adr: ADR-0006
+status: accepted
+kind: retrospective
+implementation: implemented
+area: conversation
+date: 2026-07-09
+---
+
 # ADR-0006: Conversational message envelope and ordered history
 
-- **Status**: Accepted
-- **Kind**: Retrospective
-- **Implementation-status**: implemented
-- **Area**: conversation
-- **Date**: 2026-07-09
-- **Relations**: a message is an `Element` of [ADR-0001](../002-data/ADR-0001-element-identity-and-polymorphic-serialization-envelope.md). Which object holds the
-  messages of a Branch and their order is in [ADR-0162](../002-data/ADR-0162-the-data-classes-and-what-leaves-with-the-old-machinery.md) D2 and D3, and what a request is made of them in
-  [ADR-0158](ADR-0158-branch-and-session-over-the-runtime.md) D2 and D3. The text of 2026 is
-  [this file before 2027-01-01](https://github.com/ohdearquant/lionagi/blob/e6b6d6e0e61b461954276df052ea0badc7b4b68a/docs/adr/ADR-0006-conversational-message-envelope-and-ordered-history.md)
+**Relations**: a message is an `Element` of [ADR-0001](../002-data/ADR-0001-element-identity-and-polymorphic-serialization-envelope.md). Which object holds the
+messages of a Branch and their order is in [ADR-0162](../002-data/ADR-0162-the-data-classes-and-what-leaves-with-the-old-machinery.md) D2 and D3, and what a request is made of them in
+[ADR-0158](ADR-0158-branch-and-session-over-the-runtime.md) D2 and D3. The text of 2026 is
+[this file before 2027-01-01](https://github.com/ohdearquant/lionagi/blob/e6b6d6e0e61b461954276df052ea0badc7b4b68a/docs/adr/ADR-0006-conversational-message-envelope-and-ordered-history.md)
 
 ## Context
 
@@ -20,7 +24,7 @@ answers, a call of a tool and the result of that call. Three things follow from 
 - **A record can contradict itself** when its role is a value beside its content. What says `assistant` and holds an instruction has no right place in a request.
 - **A call and its result are not always neighbours.** Calls run at once, and a program shows a model a part of the conversation.
 
-## Decision
+## Decisions
 
 ### D1: each kind of message is a class, and the class says the role
 

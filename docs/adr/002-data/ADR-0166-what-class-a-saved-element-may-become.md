@@ -1,12 +1,16 @@
+---
+adr: ADR-0166
+status: accepted
+kind: aspirational
+implementation: implemented
+area: data
+date: 2026-12-31
+---
+
 # ADR-0166: What class a saved element may become
 
-- **Status**: Accepted
-- **Kind**: Aspirational
-- **Implementation-status**: implemented with this record
-- **Area**: data
-- **Date**: 2026-12-31
-- **Relations**: amends [ADR-0001](ADR-0001-element-identity-and-polymorphic-serialization-envelope.md) (D3, what the prefix does not stop); builds on
-  [ADR-0164](../012-flow/ADR-0164-a-flow-without-a-graph-class.md) D4; answers #6069
+**Relations**: amends [ADR-0001](ADR-0001-element-identity-and-polymorphic-serialization-envelope.md) (D3, what the prefix does not stop); builds on
+[ADR-0164](../012-flow/ADR-0164-a-flow-without-a-graph-class.md) D4; answers #6069
 
 ## Context
 
@@ -31,7 +35,7 @@ Two things are left:
 | What `X.from_dict` may return | D2: an `X`, which includes any subclass of `X` |
 | Data from someone else | D3: `X.model_validate`, which makes an `X` and nothing else |
 
-## Decision
+## Decisions
 
 ### D1: a program does not list its classes
 

@@ -1,14 +1,18 @@
+---
+adr: ADR-0154
+status: accepted
+kind: retrospective
+implementation: implemented
+area: record
+date: 2026-09-23
+---
+
 # ADR-0154: The record and the view
 
-- **Status**: Accepted
-- **Kind**: Retrospective
-- **Implementation-status**: implemented
-- **Area**: record
-- **Date**: 2026-09-23
-- **Relations**: taken over from lion1 by [ADR-0147](../001-architecture/ADR-0147-lionagi-2-on-the-lion1-kernel.md); depends on [ADR-0149](../005-run/ADR-0149-the-run.md) and
-  [ADR-0153](ADR-0153-the-notification.md); [ADR-0156](../005-run/ADR-0156-the-chat-loop-the-restore-and-the-flow-driver.md) D2 and D3 write a record down and
-  read it back; the full text of 2026 is on
-  [`release/1.x`](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0154-the-record-the-view-and-the-notes.md)
+**Relations**: taken over from lion1 by [ADR-0147](../001-architecture/ADR-0147-lionagi-2-on-the-lion1-kernel.md); depends on [ADR-0149](../005-run/ADR-0149-the-run.md) and
+[ADR-0153](ADR-0153-the-notification.md); [ADR-0156](../005-run/ADR-0156-the-chat-loop-the-restore-and-the-flow-driver.md) D2 and D3 write a record down and
+read it back; the full text of 2026 is on
+[`release/1.x`](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0154-the-record-the-view-and-the-notes.md)
 
 ## Context
 
@@ -21,7 +25,7 @@ as the new request begins the same way. A value that is cut short is asked for a
 - **directive**: an instruction to hide, show or summarize named entries, kept on the entry that made it.
 - **fold**: the building of the view from the record and its directives.
 
-## Decision
+## Claims
 
 ### C1: four kinds of entry, and a name for each
 
@@ -84,6 +88,8 @@ It fails as a whole and says which names it did not find. A result of the same t
 
 - **Violated when**: such a command ends as a success.
 - **Test**: `test_a_directive_naming_nothing_on_the_record_is_refused_not_stored_empty`.
+
+## Decisions
 
 ### D2: a directive is kept on the entry that made it
 

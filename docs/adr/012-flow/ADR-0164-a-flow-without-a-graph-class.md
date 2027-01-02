@@ -1,14 +1,20 @@
+---
+adr: ADR-0164
+status: accepted
+kind: retrospective
+implementation: implemented
+area: flow
+date: 2026-12-31
+---
+
 # ADR-0164: A flow without a graph class
 
-- **Status**: Accepted; that `Graph`, `Edge` and `Node` leave (D4) waits for the maintainer's word before a release, a pre-release included, carries it
-- **Kind**: Retrospective
-- **Implementation-status**: implemented
-- **Area**: flow
-- **Date**: 2026-12-31
-- **Relations**: beside [ADR-0159](../011-operations/ADR-0159-the-operations-and-a-flow-over-the-runtime.md), which has the record of a flow. On the 2.0 line it takes the place of
-  [ADR-0004](ADR-0004-directed-graph-structural-invariants.md), [ADR-0023](ADR-0023-dependency-aware-operation-graph-execution-kernel.md) and
-  [ADR-0033](ADR-0033-operation-graph-orchestration-boundary.md). The text of 2026, with the defects that were found in 1.x, the order of the work and its required checks, is
-  [this file before 2027-01-01](https://github.com/ohdearquant/lionagi/blob/ff24026d6428ce869185711e2ebc73be3bc5d646/docs/adr/ADR-0164-a-flow-without-a-graph-class.md)
+**Status**: Accepted; that `Graph`, `Edge` and `Node` leave (D4) waits for the maintainer's word before a release, a pre-release included, carries it
+
+**Relations**: beside [ADR-0159](../011-operations/ADR-0159-the-operations-and-a-flow-over-the-runtime.md), which has the record of a flow. On the 2.0 line it takes the place of
+[ADR-0004](ADR-0004-directed-graph-structural-invariants.md), [ADR-0023](ADR-0023-dependency-aware-operation-graph-execution-kernel.md) and
+[ADR-0033](ADR-0033-operation-graph-orchestration-boundary.md). The text of 2026, with the defects that were found in 1.x, the order of the work and its required checks, is
+[this file before 2027-01-01](https://github.com/ohdearquant/lionagi/blob/ff24026d6428ce869185711e2ebc73be3bc5d646/docs/adr/ADR-0164-a-flow-without-a-graph-class.md)
 
 ## Context
 
@@ -23,7 +29,7 @@ after it. A *clone* is a new Branch with the tools, the model and the conversati
 
 Out of scope: the runner of flow files in `lionagi.runtime.flow`, which runs the steps of a file in order, and going on with a flow in another process.
 
-## Decision
+## Decisions
 
 ### D1: what a program writes
 

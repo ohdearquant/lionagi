@@ -12,10 +12,10 @@ Three properties are asserted over every ``ADR-*.md`` under ``docs/adr/``:
 - every filename matches ``ADR-NNNN-<slug>.md`` (four-digit number);
 - no two files share a number — a failure names both filenames, since the fix
   is renumbering one of them and the reviewer needs to know which two collided;
-- the first line is ``# ADR-NNNN: Human Title`` carrying the filename's number,
+- the first line after the front matter is ``# ADR-NNNN: Human Title`` carrying the filename's number,
   which is the same drift class and equally invisible in a diff.
 
-The title is read from the first physical line only, per the ADR style standard
+The title is read from that one line only, per the ADR style standard
 (docs/adr/TEMPLATE.md). Scanning the whole document would let
 a matching heading further down — including one inside a code fence — stand in
 for a missing or misnumbered title.
@@ -37,7 +37,7 @@ DEFAULT_ADR_DIR = REPO_ROOT / "docs" / "adr"
 _FILENAME_RE = re.compile(r"^ADR-(\d{4})-[a-z0-9][a-z0-9-]*\.md$")
 _HEADING_RE = re.compile(r"^# ADR-(\d{4}):")
 
-# The first line is read from a bounded prefix, which keeps the check from
+# The title is read from a bounded prefix, which keeps the check from
 # streaming a file that never ends (a character device, say) until the CI job
 # times out. The bound is not a title-length limit: a first line longer than
 # this comes back truncated, and the heading pattern is decided by the line's
@@ -50,7 +50,7 @@ _MAX_SHOWN_CHARS = 80
 
 
 def _read_title_line(path: Path) -> tuple[str | None, str | None]:
-    """Return ``(first line, reason it could not be read)``; exactly one is None.
+    """Return ``(first line after the front matter, reason it could not be read)``; exactly one is None.
 
     The line may be truncated at ``_MAX_TITLE_BYTES``. Callers must only use it
     to match a prefix pattern, never to validate the line's full content.
@@ -60,11 +60,14 @@ def _read_title_line(path: Path) -> tuple[str | None, str | None]:
             head = fh.read(_MAX_TITLE_BYTES)
     except OSError as exc:
         return None, f"unreadable: {exc.strerror or exc}"
+    whole = len(head) < _MAX_TITLE_BYTES
+    if head.startswith(b"---\n"):
+        head = head.partition(b"\n---\n")[2].lstrip(b"\n")
     line, newline, _ = head.partition(b"\n")
     # A truncated read can split a multi-byte character, which is not the same
     # defect as a file that is genuinely not UTF-8. Decoding non-final leaves
     # an incomplete trailing sequence buffered instead of raising on it.
-    complete = bool(newline) or len(head) < _MAX_TITLE_BYTES
+    complete = bool(newline) or whole
     try:
         text = codecs.getincrementaldecoder("utf-8")().decode(line, final=complete)
     except UnicodeDecodeError:
