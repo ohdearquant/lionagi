@@ -152,7 +152,7 @@ what was measured and not a proof that there is no fourth:
   otherwise. A dict is a member of `FuncTool`, so `tool in self` at `lionagi/protocols/action/manager.py::ActionManager.register_tool` was `False` for
   a dict even when that name was registered, the `update=False` guard passed, and `lionagi/protocols/action/manager.py::ActionManager.register_tool`
   overwrote. The displacement was the same as the `update=True` case and it needed no
-  flag. ADR-0011 lines 330-332 record this behavior. #2950 later added the `dict` arm
+  flag. The 2026 text of ADR-0011 records this behavior. #2950 later added the `dict` arm
   that delta #8 asks for, so a one-entry dict whose name is already registered now
   raises under `update=False` and still replaces under `update=True`.
 
@@ -555,7 +555,7 @@ This is a narrowing, not a security property: server-supplied descriptions and s
 still reach the model unchanged, and D3's fail-closed behavior matters here — a partially
 registered server was previously indistinguishable from a fully registered one.
 
-**Relation to ADR-0011 delta #2, stated rather than left silent.** 0011 delta #2 moves MCP
+**Relation to delta #2 of the 2026 text of ADR-0011, stated rather than left silent.** It moves MCP
 configuration, discovery, namespacing and pool lifecycle into a service-owned factory, and
 its acceptance has three clauses: `protocols.action` carries no service-layer import,
 remote identities are collision-free, and per-tool request models resolve by canonical

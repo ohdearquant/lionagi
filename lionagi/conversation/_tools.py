@@ -7,7 +7,7 @@ import asyncio
 import inspect
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import TYPE_CHECKING, Any
@@ -21,6 +21,7 @@ from pydantic import (
     field_validator,
 )
 
+from lionagi.protocols.action.lion_tool import LionTool
 from lionagi.protocols.action.tool import ActionGovernanceDeniedError, Tool
 from lionagi.protocols.generic.element import Element
 from lionagi.protocols.generic.event import EventStatus, Execution
@@ -63,6 +64,7 @@ class _Command:
     effect: str = "write"  # what orders it among the calls of one turn (ADR-0152 C6)
     # what a run tells its model of the tool, which `operations.run` makes
     told: dict[bool, tuple[dict[str, Any], type[BaseModel]]] = field(default_factory=dict)
+    made_of: Any = None  # the `Handler` or `LionTool` that was registered, where it was one
 
 
 class RevalidationDeniedError(ActionGovernanceDeniedError):
@@ -171,7 +173,7 @@ class Tools:
             return tool.__name__ in self.registry
         return False
 
-    def register_tool(self, tool: Any, update: bool = False) -> None:
+    def register_tool(self, tool: Any, update: bool = False) -> Tool:
         """Adds a tool. A name that is taken is refused unless `update` is true."""
         command = _command(tool)  # a tool that could not be called is refused here
         name = command.tool.function
@@ -179,6 +181,7 @@ class Tools:
             raise ValueError(f"Tool {name} is already registered.")
         self.registry[name] = command.tool
         self._commands[name] = command
+        return command.tool
 
     def command(self, tool: Tool) -> _Command:
         command = self._commands.get(tool.function)
@@ -303,49 +306,32 @@ class Tools:
                 self.not_made(calling.function, calling.arguments, _why(error))
         return calling
 
-    @property
-    def schema_list(self) -> list[dict[str, Any]]:
-        return [tool.tool_schema for tool in self.registry.values()]
-
-    def get_tool_schema(
-        self,
-        tools: Any = False,
-        auto_register: bool = True,
-        update: bool = False,
-    ) -> dict:
-        if isinstance(tools, list | tuple) and len(tools) == 1:
-            tools = tools[0]
-        if isinstance(tools, bool):
-            if tools is True:
-                return {"tools": self.schema_list}
+    def offered(self, asked: Any) -> list[Tool]:
+        """The tools an operation offers its model: all there are for True, and else those asked for, each by its
+        name or as it was registered. One that is new to the Branch is registered, so another tool under a name
+        that is taken is refused."""
+        if not asked:
             return []
-        else:
-            schemas = self._get_tool_schema(tools, auto_register=auto_register, update=update)
-            return {"tools": schemas}
+        if asked is True:
+            return list(self.registry.values())
+        found: dict[str, Tool] = {}
+        for one in each(list(asked) if isinstance(asked, dict) else asked):  # `branch.tools` is one
+            tool = self._named(one) if isinstance(one, str) else self._given(one)
+            found[tool.function] = tool
+        return list(found.values())
 
-    def _get_tool_schema(self, tool: Any, auto_register: bool = True, update: bool = False) -> Any:
-        if _is_handler(tool):
-            made = _command(tool)
-            if made.tool.function not in self.registry and auto_register:
-                self.register_tool(tool, update=update)
-            tool = made.tool.function
-        if isinstance(tool, dict):
-            return tool
-        if isinstance(tool, Tool | str):
-            name = tool.function if isinstance(tool, Tool) else tool
-            if name in self.registry:
-                return self.registry[name].tool_schema
-            raise ValueError(f"Tool {name} is not registered.")
-        if isinstance(tool, list):
-            return [self._get_tool_schema(t, auto_register=auto_register) for t in tool]
-        if callable(tool):
-            name = tool.__name__
-            if name not in self.registry:
-                if not auto_register:
-                    raise ValueError(f"Tool {name} is not registered.")
-                self.register_tool(tool, update=update)
-            return self.registry[name].tool_schema
-        raise TypeError(f"Unsupported type {type(tool)}")
+    def _named(self, name: str) -> Tool:
+        tool = self.registry.get(name) or self._resolve_plugin_tool(name)
+        if tool is None:
+            has = ", ".join(self.registry) or "none"
+            raise ValueError(f"the Branch has no tool {name!r}; it has: {has}")
+        return tool
+
+    def _given(self, given: Any) -> Tool:
+        for tool in self.registry.values():
+            if given in (tool, tool.func_callable, self.command(tool).made_of or tool):
+                return tool
+        return self.register_tool(given)
 
     def not_made(self, name: Any, arguments: Any, reason: str) -> None:
         """Tells of a call that went to no tool, as the runtime tells of one it refuses. It has no run."""
@@ -446,6 +432,12 @@ def _untouched(run: Run, result: Result) -> bool:
     return False
 
 
+def each(tools: Any) -> Iterable[Any]:
+    """One tool or several, as several."""
+    one = isinstance(tools, str | dict | Tool) or callable(tools)
+    return tools if isinstance(tools, Iterable) and not one else [tools]
+
+
 def _is_handler(tool: Any) -> bool:
     """A `Handler` of the runtime, or an object an actor would register as one."""
     spec = getattr(tool, "spec", None)
@@ -453,6 +445,9 @@ def _is_handler(tool: Any) -> bool:
 
 
 def _command(given: Any) -> _Command:
+    made = given() if isinstance(given, type) and issubclass(given, LionTool) else given
+    if isinstance(made, LionTool):
+        return replace(_command(made.to_tool()), made_of=given)
     if _is_handler(given):
         return _of_handler(given)
     if isinstance(given, dict):
@@ -491,6 +486,7 @@ def _of_handler(handler: Any) -> _Command:
         lambda _, request, context: run(request, context),
         frozenset(getattr(handler, "requires", ())),
         getattr(handler, "effect", "write"),
+        made_of=handler,
     )
     shown._command = command  # type: ignore[attr-defined]
     return command

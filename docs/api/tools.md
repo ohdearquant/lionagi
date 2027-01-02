@@ -25,8 +25,9 @@ said = [m async for m in branch.run("What is 10 dollars in euros?", tools=["conv
 assert said[-1].response == "9.2 euros."
 ```
 
-`tools` of an operation names which tools it offers. A call of any other is refused, and the refusal is what the
-model gets as the result. An error a tool raises is given to the model as the result as well, and both are logged as a
+`tools` of an operation says which tools it offers: `True` for all, or some, each by its name or as the function itself.
+A function that is new to the Branch is registered. Another function under a name that is taken is an error. A call of a
+tool that was not offered is refused, and the refusal is what the model gets as the result. An error a tool raises is given to the model as the result as well, and both are logged as a
 warning on the logger `lionagi.operations.act`.
 
 A `run` also offers three commands of its own, `context.hide`, `context.show` and `context.summarize`, with which the

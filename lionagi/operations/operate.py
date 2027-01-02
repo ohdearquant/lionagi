@@ -83,14 +83,9 @@ async def operate(
     offered: list[str] = []
     if actions:
         # fixed before the model is asked, whatever is registered later
-        tool_schemas = branch._action_manager.get_tool_schema(
-            tools=True if tools is None else tools or []
-        )
-        if isinstance(tool_schemas, dict):
-            tool_schemas = tool_schemas.get("tools", [])
-        if isinstance(tool_schemas, dict):
-            tool_schemas = [tool_schemas]
-        offered = [schema["function"]["name"] for schema in tool_schemas]
+        found = branch._action_manager.offered(True if tools is None else tools)
+        offered = [tool.function for tool in found]
+        tool_schemas = [tool.tool_schema for tool in found]
 
     kind = type(response_format) if isinstance(response_format, BaseModel) else response_format
     kind = kind if is_pydantic_model_class(kind) else None

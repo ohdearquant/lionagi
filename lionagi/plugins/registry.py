@@ -84,7 +84,7 @@ class PluginActivationError(RuntimeError):
 
 @dataclass
 class ToolTarget:
-    """A plugin-declared tool resolved for a consumer (e.g. ``ActionManager``):
+    """A plugin-declared tool resolved for a consumer (the tools of a Branch):
     which plugin owns it, and its ``target`` string for ``activate_target``."""
 
     plugin_name: str
@@ -361,7 +361,7 @@ class PluginRegistry:
 
     @classmethod
     def resolve_tool_target(cls, tool_name: str) -> ToolTarget | None:
-        """ADR-0088 D3: ``ActionManager`` tool-name-resolution miss. Returns
+        """ADR-0088 D3: a tool name that a Branch does not have. Returns
         the target when exactly one live-eligible plugin declares *tool_name*,
         ``None`` on a true miss, raises ``PluginToolCollisionError`` on >1 (D6).
         """

@@ -20,7 +20,7 @@ from lionagi.conversation import (
 )
 from lionagi.conversation._messages import _instruction_of, _system_of
 from lionagi.conversation._operation import Feed, operation
-from lionagi.operations.run import _Acting, _offered
+from lionagi.operations.run import _Acting
 from lionagi.protocols.action.tool import Tool
 from lionagi.protocols.messages import (
     ActionRequest,
@@ -147,7 +147,7 @@ async def test_an_acting_run_closed_before_it_begins_asks_nothing():
     store = Kept()
     program = New(store=store, tools=[add])
     branch = program.branch
-    offered = _offered(branch, True)
+    offered = branch._action_manager.offered(True)
     feed = Feed()
     acting = _Acting(branch, feed, offered, branch.chat_model, None, {})
     feed.close()
@@ -632,8 +632,8 @@ async def test_the_names_of_tools_are_checked_before_the_model_is_asked():
     program = New(tools=[add, broken])
     with pytest.raises(ValueError, match="no tool 'subtract'; it has: add, broken"):
         await everything(program.branch.run("Go", tools=["add", "subtract"]))
-    with pytest.raises(TypeError, match="takes the names of tools"):
-        await everything(program.branch.run("Go", tools=[add]))
+    with pytest.raises(TypeError, match="a tool is a function"):
+        await everything(program.branch.run("Go", tools=[5]))
     assert not program.branch.messages
 
 

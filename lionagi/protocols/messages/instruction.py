@@ -111,8 +111,7 @@ class InstructionContent(MessageContent):
             inst.prompt_context = ctx if isinstance(ctx, list) else [] if ctx is None else [ctx]
 
         if ts := data.get("tool_schemas"):
-            # Accept a flat list or the {"tools": [...]} wrapper from
-            # ActionManager.get_tool_schema; store flat to avoid nesting.
+            # a list, or the {"tools": [...]} that 1.x made and saved
             if isinstance(ts, dict):
                 ts = ts.get("tools", [ts])
             inst.tool_schemas = ts if isinstance(ts, list) else [ts]

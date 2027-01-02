@@ -8,7 +8,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from collections.abc import AsyncGenerator, Callable, Iterable, Mapping
+from collections.abc import AsyncGenerator, Callable, Mapping
 from copy import deepcopy
 from dataclasses import replace
 from functools import partial
@@ -63,7 +63,7 @@ if TYPE_CHECKING:
 
     from lionagi.conversation._models import Model
     from lionagi.conversation.branch import Branch
-    from lionagi.protocols.action.tool import Tool
+    from lionagi.protocols.action.tool import Tool, ToolRef
     from lionagi.protocols.generic import ID
     from lionagi.protocols.messages import (
         ActionResponse,
@@ -100,7 +100,7 @@ def run(
     branch: Branch,
     instruction: Instruction | JsonValue = "",
     *,
-    tools: str | Iterable[str] | bool | None = None,
+    tools: ToolRef | None = None,
     max_turns: int | None = None,
     time_budget: float | None = None,
     cost_budget: float | None = None,
@@ -123,7 +123,7 @@ def run(
     asked. CANCEL ends the run there as closing it does, and BREAK raises `LoopBreak`."""
     options = dict(options or {})
     refuse_form(response_format, read=False)
-    feed, offered = Feed(parts), _offered(branch, tools)
+    feed, offered = Feed(parts), branch._action_manager.offered(tools)
     model = branch.chat_model if chat_model is None else named(chat_model, made=True)
     if offered and max_turns is not None and getattr(model, "is_cli", False):
         raise ValueError(
@@ -175,27 +175,6 @@ def run(
                 raise broken
 
     return given(feed, work, close=feed.close)
-
-
-def _offered(branch: Branch, tools: Any) -> list[Tool]:
-    """The tools named, or all the Branch has for True."""
-    if not tools:
-        return []
-    manager = branch._action_manager
-    if tools is True:
-        return list(manager.registry.values())
-    found: dict[str, Tool] = {}
-    for name in [tools] if isinstance(tools, str) else tools:
-        if not isinstance(name, str):
-            raise TypeError(
-                f"run takes the names of tools the Branch has, not {name!r}: register it first"
-            )
-        tool = manager.registry.get(name) or manager._resolve_plugin_tool(name)
-        if tool is None:
-            has = ", ".join(manager.registry) or "none"
-            raise ValueError(f"the Branch has no tool {name!r}; it has: {has}")
-        found[name] = tool
-    return list(found.values())
 
 
 class _Acting:

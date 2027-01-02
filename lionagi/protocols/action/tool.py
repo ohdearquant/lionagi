@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any, Literal, Self, TypeAlias
 
 from pydantic import BaseModel, Field, PrivateAttr, model_validator
@@ -51,6 +51,7 @@ class Tool(Element):
     request_options: type | None = Field(
         default=None,
         description="Optional Pydantic model for validating the function's input",
+        exclude=True,
     )
 
     _spec: type[BaseModel] | None = PrivateAttr(default=None)
@@ -116,5 +117,5 @@ FuncTool: TypeAlias = Tool | Callable[..., Any]
 FuncToolRef: TypeAlias = FuncTool | str
 """FuncTool or function name string."""
 
-ToolRef: TypeAlias = FuncToolRef | list[FuncToolRef] | bool
+ToolRef: TypeAlias = FuncToolRef | Iterable[FuncToolRef] | bool
 """One or more tool references, or a bool (True=all, False=none)."""

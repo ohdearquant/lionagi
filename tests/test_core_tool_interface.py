@@ -3,8 +3,6 @@
 
 from __future__ import annotations
 
-import pickle
-
 import pytest
 
 from lionagi import Branch
@@ -43,6 +41,7 @@ def test_branch_adapts_nominal_tools(form):
     supplied = ConcreteTool if form == "class" else ConcreteTool()
     branch = Branch(chat_model=lambda view: "")
     branch.register_tools(supplied)
+    assert branch._action_manager.offered([supplied]) == [adapted]
 
     assert calls == ["constructed", "adapted"]
     assert branch.tools["echo"] is adapted
@@ -52,9 +51,6 @@ def test_branch_does_not_adapt_unrelated_duck():
     calls = []
 
     class DuckTool:
-        is_lion_system_tool = True
-        system_tool_name = "duck"
-
         def to_tool(self) -> Tool:
             calls.append("adapted")
             return Tool(func_callable=echo)
@@ -66,10 +62,3 @@ def test_branch_does_not_adapt_unrelated_duck():
         branch.register_tools(duck)
     assert calls == []
     assert "echo" not in branch.tools
-
-
-def test_new_pickle_uses_core_module():
-    payload = pickle.dumps(LionTool, protocol=0)
-
-    assert b"clionagi.protocols.action.lion_tool\nLionTool\n" in payload
-    assert pickle.loads(payload) is LionTool

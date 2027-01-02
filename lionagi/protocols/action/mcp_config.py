@@ -46,7 +46,7 @@ class MCPSecurityConfig:
 
     @classmethod
     def trusted(cls) -> MCPSecurityConfig:
-        """The named, observable transport-trust decision (ADR-0011 delta row 3).
+        """The named, observable transport-trust decision (ADR-0159 D4).
 
         Allows command and URL transports. A caller must reach for this
         deliberately -- omitting a policy at MCP load time no longer implies
