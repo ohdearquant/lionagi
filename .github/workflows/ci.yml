@@ -178,6 +178,16 @@ jobs:
         print("both archives read: one package, no command, wheels match member for member")
         PY
 
+    - name: Build, install and start the command line and the MCP server
+      run: |
+        uv build --package lionagi-cli --out-dir "$RUNNER_TEMP/apps"
+        uv build --package lionagi-mcp --out-dir "$RUNNER_TEMP/apps"
+        uv venv "$RUNNER_TEMP/apps-venv"
+        uv pip install --python "$RUNNER_TEMP/apps-venv/bin/python" "$RUNNER_TEMP"/dist/lionagi-*.whl "$RUNNER_TEMP"/apps/*.whl
+        cd "$RUNNER_TEMP"
+        apps-venv/bin/lion --version
+        apps-venv/bin/lionagi-mcp --version
+
   docs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
