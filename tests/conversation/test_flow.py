@@ -606,15 +606,16 @@ async def test_a_program_of_its_own_is_one_run_however_often_it_asks(registered)
     assert len(store.flows) == 1
 
 
-async def test_an_operation_may_have_any_name():
+@pytest.mark.parametrize("name", ["look up/..all", "分析"])
+async def test_an_operation_may_have_any_name(name):
     session, store = a_session()
 
     async def look() -> str:
         return "found"
 
-    session.register_operation("look up/..all", look)
-    assert await session.run_operation("look up/..all") == "found"
-    assert (await store.result(store.opened[0]))["profile"] == "operation.look_up__.all"
+    session.register_operation(name, look)
+    assert await session.run_operation(name) == "found"
+    assert (await store.result(store.opened[0]))["profile"] == f"operation.{name}"
 
 
 # --- on disk ---------------------------------------------------------------------------------------
