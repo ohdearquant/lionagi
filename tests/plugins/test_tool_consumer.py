@@ -74,7 +74,7 @@ def test_a_tool_of_two_plugins_is_an_error_until_one_is_turned_off(write_plugin)
     for name in ("one", "two"):
         trust(write(write_plugin, name, result=name))
     tools = _tools()
-    with pytest.raises(PluginToolCollisionError, match=r"'greet'.*\(one, two\)"):
+    with pytest.raises(PluginToolCollisionError, match=r"'greet'.*'one' in .*'two' in "):
         tools.match_tool(CALL)
     turn_off("two")
     assert tools.match_tool(CALL).func_tool.func_callable() == "one"

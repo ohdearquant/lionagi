@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import shutil
+import sys
 from pathlib import Path
 
 import pytest
@@ -85,6 +86,7 @@ def test_what_another_program_writes_holds_though_the_file_looks_the_same(
         "[plugins.p]\nenabled = 0",
         "[plugins.p]\nenabeld = false",
         "[plugins]\np = false",
+        "[plugins.p.q]\nenabled = false",
         "plugins = false",
     ],
 )
@@ -92,8 +94,19 @@ def test_a_plugin_that_was_meant_to_be_off_does_not_stay_on(write_plugin, said):
     trust(write(write_plugin))
     path = user_settings_path()
     path.write_text(f"{said}\n{path.read_text()}")
-    with pytest.raises(SettingsError, match=r"\[plugins\.p\].*true or false"):
+    with pytest.raises(SettingsError, match=r"\[plugins\..*true or false"):
         PluginRegistry.tool("greet")
+
+
+def test_a_name_with_a_dot_is_turned_off_in_quotes(write_plugin):
+    trust(write(write_plugin, "a.b"))
+    path = user_settings_path()
+    trusted = path.read_text()
+    path.write_text(f"[plugins.a.b]\nenabled = false\n{trusted}")
+    with pytest.raises(SettingsError, match=r"\[plugins\.a\].*in quotes"):
+        PluginRegistry.tool("greet")
+    path.write_text(f'[plugins."a.b"]\nenabled = false\n{trusted}')
+    assert _states() == [("a.b", PluginState.DISABLED)]
 
 
 def test_many_questions_read_the_plugins_once(write_plugin, monkeypatch):
@@ -144,12 +157,38 @@ def t():
     assert PluginRegistry.tool("greet")() == "mine"
 
 
+@pytest.mark.parametrize(
+    "folders",
+    [
+        ("work/repo/.lionagi/plugins/a", "work/repo/.lionagi/plugins/z"),
+        ("work/repo/.lionagi/plugins/p", "work/.lionagi/plugins/p"),
+        (".lionagi/plugins/a", ".lionagi/plugins/z"),
+    ],
+    ids=["in one project", "one above the other", "both the user's"],
+)
+def test_of_other_copies_none_is_used(write_plugin, plugin_home, monkeypatch, folders):
+    bundle = trust(write(write_plugin))
+    copies = [shutil.copytree(bundle, plugin_home / folder) for folder in folders]
+    shutil.rmtree(bundle)
+    monkeypatch.chdir(plugin_home / "work/repo") if "work" in folders[0] else None
+    with pytest.raises(PluginToolCollisionError, match="they are copies") as e:
+        PluginRegistry.tool("greet")
+    assert all(f"'p' in {copy}" in str(e.value) for copy in copies)
+
+    shutil.rmtree(copies[0])
+    PluginRegistry.reset()
+    assert PluginRegistry.tool("greet")() == 1
+
+
 def test_a_tool_of_two_plugins_is_an_error_and_their_others_are_not(write_plugin):
     for name in ("one", "two"):
         tools = (("greet", "tools/t.py:t"), (name, "tools/t.py:t"))
         body = {"tools/t.py": f"def t(): return {name!r}\n"}
         trust(write_plugin(name, manifest(name, tools=tools), files=body))
-    with pytest.raises(PluginToolCollisionError, match=r"'greet'.*\(one, two\)"):
+    with pytest.raises(
+        PluginToolCollisionError,
+        match=r"'one' in .*'two' in .*\[plugins\.one\] or \[plugins\.two\]",
+    ):
         PluginRegistry.tool("greet")
     assert [PluginRegistry.tool(name)() for name in ("one", "two")] == ["one", "two"]
 
@@ -181,6 +220,15 @@ def read():
     turn_off("another")  # the settings are read again, and the file is not run again
     assert PluginRegistry.tool("read")() == ["a word"]
     assert log.read_text() == "x"
+
+
+def test_each_file_is_a_module_of_its_own(write_plugin):
+    """Python looks for the module of a class by its name, as for a dataclass or for pickle."""
+    for name, file in (("a", "b__c.py"), ("a__b", "c.py")):
+        tools = ((name, f"{file}:t"),)
+        trust(write_plugin(name, manifest(name, tools=tools), files={file: "def t(): ...\n"}))
+    for function in [PluginRegistry.tool(name) for name in ("a", "a__b")]:
+        assert sys.modules[function.__module__].t is function
 
 
 def test_a_change_that_is_trusted_again_is_what_runs(write_plugin):

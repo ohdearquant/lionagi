@@ -10,7 +10,7 @@ from collections.abc import Iterator
 from datetime import date, datetime, time
 from typing import Any
 
-__all__ = ("toml_text",)
+__all__ = ("toml_key", "toml_text")
 
 _BARE_KEY = re.compile(r"[A-Za-z0-9_-]+")
 
@@ -20,7 +20,7 @@ def _quoted(text: str) -> str:
     return json.dumps(text, ensure_ascii=False).replace("\x7f", "\\u007f")
 
 
-def _key(path: tuple[str, ...]) -> str:
+def toml_key(path: tuple[str, ...]) -> str:
     return ".".join(part if _BARE_KEY.fullmatch(part) else _quoted(part) for part in path)
 
 
@@ -32,7 +32,9 @@ def _inline(value: Any, path: tuple[str, ...]) -> str:
             return _quoted(value)
         case int():
             if not -(2**63) <= value < 2**63:
-                raise ValueError(f"{_key(path)}: {value} is beyond the 64 bits of a TOML integer")
+                raise ValueError(
+                    f"{toml_key(path)}: {value} is beyond the 64 bits of a TOML integer"
+                )
             return repr(value)
         case float():
             return repr(value)
@@ -42,15 +44,15 @@ def _inline(value: Any, path: tuple[str, ...]) -> str:
             return f"[{', '.join(_inline(item, path) for item in value)}]"
         case dict():
             _check_keys(value, path)
-            rows = [f"{_key((k,))} = {_inline(item, (*path, k))}" for k, item in value.items()]
+            rows = [f"{toml_key((k,))} = {_inline(item, (*path, k))}" for k, item in value.items()]
             return f"{{ {', '.join(rows)} }}" if rows else "{}"
-    raise ValueError(f"{_key(path)}: TOML has no form for {type(value).__name__}")
+    raise ValueError(f"{toml_key(path)}: TOML has no form for {type(value).__name__}")
 
 
 def _check_keys(table: dict[Any, Any], path: tuple[str, ...]) -> None:
     for key in table:
         if not isinstance(key, str):
-            raise ValueError(f"{_key(path) or 'the file'}: the key {key!r} is not text")
+            raise ValueError(f"{toml_key(path) or 'the file'}: the key {key!r} is not text")
 
 
 def _table_lines(table: dict[str, Any], path: tuple[str, ...]) -> Iterator[str]:
@@ -64,10 +66,10 @@ def _table_lines(table: dict[str, Any], path: tuple[str, ...]) -> Iterator[str]:
         elif isinstance(value, list) and value and all(isinstance(v, dict) for v in value):
             inner.extend((here, item, "[[{}]]") for item in value)
         else:
-            yield f"{_key((key,))} = {_inline(value, here)}"
+            yield f"{toml_key((key,))} = {_inline(value, here)}"
     for here, value, header in inner:
         yield ""
-        yield header.format(_key(here))
+        yield header.format(toml_key(here))
         yield from _table_lines(value, here)
 
 

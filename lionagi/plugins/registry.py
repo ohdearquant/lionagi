@@ -17,8 +17,9 @@ from lionagi.ln.types import Enum
 from lionagi.settings import SettingsError, user_settings_path
 from lionagi.version import __version__
 
+from ._toml import toml_key
 from ._user_settings import read_user_settings, user_settings_bytes
-from .discovery import DiscoveredPlugin, discover_plugins
+from .discovery import DiscoveredPlugin, _users_plugins, discover_plugins
 from .manifest import PluginManifest, parse_tool_target
 from .trust import TrustState, compute_trust_hashes, trust_state
 
@@ -74,37 +75,39 @@ class PluginToolCollisionError(RuntimeError):
         super().__init__(message)
 
 
-def _table(settings: dict[str, Any], name: str) -> dict[str, Any]:
-    table = settings.get(name)
-    return table if isinstance(table, dict) else {}
-
-
-def _is_on(settings: dict[str, Any], name: str) -> bool:
-    """What is written there and not understood was meant to turn the plugin off, so it is an error."""
+def _turned_off(settings: dict[str, Any]) -> set[str]:
+    """What is written there and not understood was meant to turn a plugin off, so it is an error, whichever it names:
+    `[plugins.a.b]` is a table in that of a plugin `a`, and a plugin `a.b` would stay on."""
     plugins = settings.get("plugins", {})
-    table = plugins.get(name, {}) if isinstance(plugins, dict) else None
-    if isinstance(table, dict) and table.keys() <= {"enabled"}:
-        on = table.get("enabled", True)
-        if isinstance(on, bool):
-            return on
-    raise SettingsError(
-        f"[plugins.{name}] in the settings file {user_settings_path(check=False)} takes `enabled`, which is "
-        "true or false, and nothing else"
-    )
+    off = set()
+    for name, table in plugins.items() if isinstance(plugins, dict) else [("<name>", plugins)]:
+        on = table.get("enabled", True) if isinstance(table, dict) else None
+        if not isinstance(on, bool) or table.keys() - {"enabled"}:
+            raise SettingsError(
+                f"{_table_of(name)} in the settings file {user_settings_path(check=False)} takes `enabled`, which "
+                "is true or false, and nothing else. A name with a dot is written in quotes"
+            )
+        if not on:
+            off.add(name)
+    return off
 
 
-def _record(found: DiscoveredPlugin, settings: dict[str, Any]) -> PluginRecord:
+def _table_of(name: str) -> str:
+    return f"[{toml_key(('plugins', name))}]"
+
+
+def _record(found: DiscoveredPlugin, trusted: dict[str, Any], off: set[str]) -> PluginRecord:
     manifest, error, files = found.manifest, found.error, {}
     if manifest is None:
         state = PluginState.INVALID
     elif not manifest.is_compatible(__version__):
         state = PluginState.INCOMPATIBLE
         error = f"requires lionagi {manifest.lionagi!r}, installed {__version__!r}"
-    elif not _is_on(settings, manifest.name):
+    elif manifest.name in off:
         state = PluginState.DISABLED
     else:
         hashes = compute_trust_hashes(found)
-        trust = trust_state(hashes, _table(settings, "trusted_plugins").get(manifest.name))
+        trust = trust_state(hashes, trusted.get(manifest.name))
         if trust is TrustState.TRUSTED:
             state, files = PluginState.ACTIVE, hashes["targets"]
         else:
@@ -126,11 +129,17 @@ def _scan() -> list[PluginRecord]:
     found = discover_plugins()
     # where there is no plugin the settings say nothing, and a file that cannot be read is no error
     settings = read_user_settings() if any(d.manifest for d in found) else {}
-    records = [_record(d, settings) for d in found]
-    # One name is trusted with one content, so two that are on are copies. The last is used, as the user's own is:
-    # what the file of a tool reads beside it is in no hash, and a project could have put another there.
-    active = {record.name: record for record in records if record.state is PluginState.ACTIVE}
-    return [r for r in records if r.state is not PluginState.ACTIVE or active[r.name] is r]
+    trusted, off = settings.get("trusted_plugins"), _turned_off(settings)
+    records = [_record(d, trusted if isinstance(trusted, dict) else {}, off) for d in found]
+    # One name is trusted with one content, so two that are on are copies. The user's own is used: what the file of a
+    # tool reads beside it is in no hash, and a project could have put another there. Of others `tool` uses none.
+    own, active = _users_plugins(), PluginState.ACTIVE
+    users = {r.name for r in records if r.state is active and r.bundle_dir.parent == own}
+    return [
+        r
+        for r in records
+        if r.state is not active or r.name not in users or r.bundle_dir.parent == own
+    ]
 
 
 def _module(record: PluginRecord, path: str) -> ModuleType:
@@ -140,13 +149,13 @@ def _module(record: PluginRecord, path: str) -> ModuleType:
     source = file.read_bytes()
     if hashlib.sha256(source).hexdigest() != record.files[path]:
         raise PermissionError(f"{path} changed since the plugin was trusted")
-    module = ModuleType(f"_lionagi_plugin_{record.name}__{path.replace('/', '_')}")
+    module = ModuleType(f"_lionagi_plugin_{file}")
     module.__file__ = str(file)
     sys.modules[module.__name__] = module
     try:
         exec(compile(source, str(file), "exec"), module.__dict__)  # noqa: S102 - the user trusted it
     except BaseException:
-        del sys.modules[module.__name__]
+        sys.modules.pop(module.__name__, None)
         raise
     return module
 
@@ -196,11 +205,14 @@ class PluginRegistry:
         if not declared:
             return None
         if len(declared) > 1:
-            names = ", ".join(record.name for record, _ in declared)
+            which = ", ".join(f"{record.name!r} in {record.bundle_dir}" for record, _ in declared)
+            tables = dict.fromkeys(_table_of(record.name) for record, _ in declared)
+            if len(tables) > 1:
+                todo = f"turn one off with enabled = false under {' or '.join(tables)} in the user settings"
+            else:
+                todo = f"they are copies, so remove one, or put the one that is meant into {_users_plugins()}"
             raise PluginToolCollisionError(
-                name,
-                f"tool {name!r} is declared by several plugins that are on ({names}): turn one off with "
-                "enabled = false under [plugins.<name>] in the user settings",
+                name, f"tool {name!r} is declared by several plugins that are on ({which}): {todo}"
             )
         ((record, target),) = declared
         path, attribute = parse_tool_target(target)

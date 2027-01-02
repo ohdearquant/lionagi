@@ -62,7 +62,8 @@ write to its directory with everything the program may do.
 - **The plugins are read once**, when a tool is first looked for, and again after the user's settings changed or `PluginRegistry.reset()` was called. So what the user turns off
   or no longer trusts is gone at the next call. A change in the directory of a plugin, or of the working directory, is seen after `reset()` or in a new process.
 - **A file runs when a tool of it is first asked for**, and once for all its tools, which share what it holds. It is read once: the bytes whose hash is compared are the bytes
-  that run. A file that changed since the plugins were read is refused. One that was loaded goes on as it was.
+  that run. A file that changed since the plugins were read is refused. One that was loaded goes on as it was. A change of the manifest, or of another file, stops neither
+  before the plugins are read again.
 - **A file is a module by itself.** It can import what is installed, and no other file of its plugin.
 - **A file that fails** is a `PluginActivationError` that names the plugin, the manifest and the error. It is run again when the tool is asked for again, as Python does with an
   import.
@@ -77,21 +78,23 @@ write to its directory with everything the program may do.
 
 - **Two plugins that are on with a tool of one name**: a call of it is a `PluginToolCollisionError` that names them both. A model says only the name, and the order of directories
   is nothing the user chose. Their other tools are used.
-- **Two plugins of one name**: the one with the content that was trusted is used. So a plugin in a project does not stop the user's own. Of two with the same content the user's
-  own is used, because of what D2 does not do.
+- **Two plugins of one name**: the one with the content that was trusted is used. So a plugin in a project does not stop the user's own.
+- **Two copies, both with that content**: the one in the user's own directory is used, because of what D2 does not do. Where neither is there, or both are, a call of a tool of
+  theirs is a `PluginToolCollisionError` that names both directories. What is beside the tool's file may differ, and nothing says which is meant.
 
 - **Violated when**: the order in which plugins are found decides which of two functions runs.
 - **Test**: `tests/plugins/test_registry.py`.
 
 ### D5: a plugin is turned off in the user's settings
 
-`enabled = false` under `[plugins.<name>]` turns it off for every program of the user, and its directory stays as it is. To remove a plugin is to delete its directory. Its trust
-stays recorded, and is for that content wherever it comes back.
+`enabled = false` under `[plugins."<name>"]` turns it off for every program of the user, and its directory stays as it is. The quotes can be left out where the name has only
+letters, digits, `-` and `_`. To remove a plugin is to delete its directory. Its trust stays recorded, and is for that content wherever it comes back.
 
-The table takes `enabled`, which is `true` or `false`, and nothing else. `enabled = "false"`, a misspelled name and `p = false` are a `SettingsError`: who wrote them meant to
-turn the plugin off, and it stayed on without a word.
+Each table under `plugins` takes `enabled`, which is `true` or `false`, and nothing else. `enabled = "false"`, a misspelled `enabled`, `p = false`, and `[plugins.a.b]` for a plugin
+`a.b`, which TOML reads as a table of a plugin `a`, are a `SettingsError`: who wrote them meant to turn a plugin off, and it stayed on without a word. The error ends each
+operation that asks for a tool of any plugin, until the file is corrected. A table for a name that no plugin has here is no error, since that plugin may be in another project.
 
-- **Violated when**: a tool of a plugin that is turned off runs, or a plugin stays on beside something in its table that is not understood.
+- **Violated when**: a tool of a plugin that is turned off runs, or a plugin stays on beside something under `plugins` that is not understood.
 - **Test**: `tests/plugins/test_registry.py`.
 
 ## Alternatives considered

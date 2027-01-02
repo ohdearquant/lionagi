@@ -93,18 +93,20 @@ def _scan_one(bundle_dir: Path) -> DiscoveredPlugin:
     )
 
 
+def _users_plugins() -> Path:
+    return user_settings_path(check=False).parent / "plugins"
+
+
 def _plugin_dirs() -> list[Path]:
     """``.lionagi/plugins`` of the working directory and of each one above it, and at the end that of the user. Each
     once, by whatever name it is reached."""
     cwd = Path.cwd()
-    places = [parent / ".lionagi" for parent in (cwd, *cwd.parents)]
-    places.append(user_settings_path(check=False).parent)
+    places = [parent / ".lionagi/plugins" for parent in (cwd, *cwd.parents)]
     found: dict[Path, Path] = {}
-    for plugins in (place / "plugins" for place in places):
+    for plugins in (*places, _users_plugins()):
         if plugins.is_dir():
-            found.pop(
-                plugins.resolve(), None
-            )  # so that the user's comes last where it is above, too
+            # the user's is the last, by the name it has as the user's, where it is one of the others too
+            found.pop(plugins.resolve(), None)
             found[plugins.resolve()] = plugins
     return list(found.values())
 
