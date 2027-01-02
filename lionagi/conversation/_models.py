@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any, TypeAlias
 
@@ -15,6 +16,32 @@ if TYPE_CHECKING:
 __all__ = ("Models", "named")
 
 
+_MAKING = threading.Lock()  # clones may run on different threads, and each asks for the one model
+
+
+class _Later:
+    """A model given as data, or the one the settings name where `data` is None. It is made when it is first asked
+    for, once for a Branch and the clones of it, so that they share its `concurrency_limit`."""
+
+    __slots__ = ("_model", "data")
+
+    def __init__(self, data: Mapping[str, Any] | None) -> None:
+        self.data, self._model = data, None
+
+    def made(self, role: str) -> iModel:
+        from .model import iModel
+
+        with _MAKING:
+            if self._model is None:
+                if self.data is not None and set(self.data) == {"backend"}:
+                    raise ValueError(
+                        f"this Branch was saved with {self.data['backend']} as its {role} model, a backend, "
+                        f"which is not saved with it: give it as {role}_model"
+                    )
+                self._model = iModel() if self.data is None else iModel.from_dict(self.data)
+            return self._model
+
+
 class Models:
     """`chat` answers. `parse` repairs a structured answer, and is the chat model unless one was given. A
     program may keep others beside them under names of its own.
@@ -26,7 +53,9 @@ class Models:
     __slots__ = ("_held",)
 
     def __init__(self, chat: Model | None = None, parse: Model | None = None) -> None:
-        self._held: dict[str, Any] = {"chat": named(chat), "parse": named(parse)}
+        self._held: dict[str, Any] = {}
+        self.register_imodel("chat", chat)
+        self.register_imodel("parse", parse)
 
     @property
     def chat(self) -> iModel | Backend:
@@ -37,23 +66,20 @@ class Models:
         return self._made("chat" if self._held["parse"] is None else "parse")
 
     def register_imodel(self, name: str, model: Model | None) -> None:
-        self._held[name] = named(model)
+        held = named(model)
+        if isinstance(held, Mapping) or (held is None and name == "chat"):
+            held = _Later(held)
+        self._held[name] = held
 
     def copy(self) -> Models:
-        """The models of a clone. A command-line agent is copied, so the clone's calls count against a limit
-        of their own, and any other model is shared. One model in two roles stays one."""
-        made, copies = Models(), {}
-        for role, model in self._held.items():
-            if getattr(model, "is_cli", False) is True:
-                if id(model) not in copies:
-                    copies[id(model)] = model.copy()
-                model = copies[id(model)]
-            made._held[role] = model
+        """The models of a clone, which are the same ones."""
+        made = Models.__new__(Models)
+        made._held = self._held.copy()
         return made
 
     def described(self) -> dict[str, dict[str, Any]]:
         """What a Branch writes of them: the chat model, and the parse model when it is another one."""
-        chat, parse = self._held["chat"] or self.chat, self._held["parse"]
+        chat, parse = self._held["chat"], self._held["parse"]
         written = {"chat_model": _description(chat)}
         if parse is not None and parse is not chat:
             written["parse_model"] = _description(parse)
@@ -61,16 +87,7 @@ class Models:
 
     def _made(self, role: str) -> Any:
         held = self._held[role]
-        if held is None or isinstance(held, Mapping):
-            from .model import iModel
-
-            if held is not None and set(held) == {"backend"}:
-                raise ValueError(
-                    f"this Branch was saved with {held['backend']} as its {role} model, a backend, which is "
-                    f"not saved with it: give it as {role}_model"
-                )
-            held = self._held[role] = iModel() if held is None else iModel.from_dict(held)
-        return held
+        return held.made(role) if isinstance(held, _Later) else held
 
 
 def named(value: Any, *, made: bool = False) -> Any:
@@ -96,8 +113,10 @@ def named(value: Any, *, made: bool = False) -> Any:
 
 
 def _description(model: Any) -> dict[str, Any]:
-    if isinstance(model, Mapping):
-        return dict(model)
+    if isinstance(model, _Later):
+        if model._model is None and model.data is not None:
+            return dict(model.data)
+        model = model.made("chat")
     if hasattr(model, "backend"):
         return model.to_dict()
     kind = model if hasattr(model, "__qualname__") else type(model)

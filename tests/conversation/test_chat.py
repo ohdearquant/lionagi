@@ -478,8 +478,9 @@ def test_the_parse_model_is_the_chat_model_unless_one_is_given():
 
 def test_the_settings_model_is_made_once_and_only_when_it_is_used():
     b = Branch()
-    assert b._models._held == {"chat": None, "parse": None}
-    assert b.chat_model is b.chat_model
+    other = b.clone()
+    assert b._models._held["chat"]._model is None and b._models._held["parse"] is None
+    assert b.chat_model is b.chat_model is other.chat_model
     assert b.parse_model is b.chat_model
 
 
