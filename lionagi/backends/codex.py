@@ -21,7 +21,7 @@ no tool and can run no command, search or spawn, and the prompt of a one-line qu
 4,795 input tokens to 191.
 
 What a release gives its model by another route would show in no event. So before the first prompt on a
-release the CLI is started as a call starts it, with one tool of a turn's server and its provider's
+release the CLI is started as a call of `Codex` starts it, with one tool of a turn's server and its provider's
 address set to a server of the backend's own (`_stand_in`), and the request it sends there is read: the
 release is refused when that offers any tool but the one and the CLI's three resource functions (ADR-0157
 D11). No model is asked and nothing is spent. What the check found is kept a day for every process of this
@@ -226,6 +226,16 @@ class CodexError(RuntimeError):
     pass
 
 
+@dataclass(frozen=True)
+class _Program:
+    """The CLI as it was last checked, and what each call takes from that."""
+
+    file: str  # the CLI's file, links followed: the one that answered, and the one a call starts
+    catalog: str  # the catalogue a call hands it
+    seen: tuple = ()  # what the answers stand for (`Codex._program`)
+    until: float = 0.0  # until when they hold, by `time.time`
+
+
 @dataclass
 class Codex:
     model: str | None = None  # None: the CLI's default
@@ -243,14 +253,7 @@ class Codex:
     calls: list[dict] = field(
         default_factory=list
     )  # per call: usage, timing, model, events of note
-    _chat_catalog: str | None = field(
-        default=None, repr=False
-    )  # the catalogue each call hands the CLI
-    # the CLI's file as last asked, links followed, what the answers stand for (`_catalog`), and until
-    # when, by `time.time`
-    _file: str | None = field(default=None, repr=False)
-    _seen: tuple | None = field(default=None, repr=False)
-    _until: float = field(default=0.0, repr=False)
+    _checked: _Program | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         _retries(self.retries)
@@ -265,9 +268,9 @@ class Codex:
                     f"mkdir -p {self.home} && ln -s ~/.codex/auth.json {self.home}/auth.json"
                 )
 
-    def argv(self, scratch: Path, served: list[str] | None = None) -> list[str]:
+    def argv(self, file: str, scratch: Path, served: list[str] | None = None) -> list[str]:
         return [
-            self._file or self.cli,
+            file,
             "exec",
             "--json",
             "--ephemeral",
@@ -327,7 +330,7 @@ class Codex:
         t0 = time.monotonic()
         error: str | None = None
         try:
-            catalog = await self._catalog()
+            program = await self._program()
         except (
             CodexError
         ) as e:  # no attempt went out; the call still lands its envelope (lion1 ADR-0009/C5)
@@ -344,13 +347,14 @@ class Codex:
         try:
             (scratch / "AGENTS.md").write_text(SCRATCH_AGENTS_MD)
             (scratch / "instructions.md").write_text(INSTRUCTIONS)
-            (scratch / "models.json").write_text(catalog)
+            (scratch / "models.json").write_text(program.catalog)
+            argv = self.argv(program.file, scratch)
             for attempt in range(self.retries + 1):
-                error = await self._others(self.argv(scratch), scratch)
+                error = await self._others(argv, scratch)
                 if error is not None:
                     break
                 sent += 1
-                text, totals, failure, seen, raw, _ = await self._attempt(prompt, scratch)
+                text, totals, failure, seen, raw, _ = await self._attempt(prompt, scratch, argv)
                 answered += 1
                 usage, lost = _share(totals, None)
                 usage_total.update(usage)
@@ -422,12 +426,13 @@ class Codex:
             env["CODEX_HOME"] = self.home
         return env
 
-    async def _catalog(self) -> str:
-        """The catalogue a call hands the CLI: every entry of the CLI's own rebuilt from `KEPT` and
-        `CHAT`. Asked of the CLI, after its release, which is then checked with it (`_accepted`). All of
-        it is kept for a day while the CLI's file is the one that answered: a file put in its place, as
-        an upgrade under a live backend puts one, is asked again, and the file asked is the one every
-        call starts (calls that start together before all have answered each ask). A CLI that is refused,
+    async def _program(self) -> _Program:
+        """The CLI's file and the catalogue a call hands it: every entry of the CLI's own rebuilt from
+        `KEPT` and `CHAT`. Asked of the CLI, after its release, which is then checked with it
+        (`_accepted`). All of it is kept for a day while the CLI's file is the one that answered: a file
+        put in its place, as an upgrade under a live backend puts one, is asked again (calls that start
+        together before one has its answer each ask). A call starts the file it got here in every attempt,
+        so a file whose check has not passed is started by no call under way. A CLI that is refused,
         or prints no release or no catalogue, or exits non-zero whatever it printed, fails the call, and
         so does a `model` its catalogue does not list. Either way no prompt has gone out."""
         try:
@@ -435,15 +440,15 @@ class Codex:
         except ClaudeCodeError as e:
             raise CodexError(str(e)) from None
         seen = (file, stamp, self.model, self.effort, self._env())
-        if self._chat_catalog is None or seen != self._seen or time.time() >= self._until:
-            self._chat_catalog, self._file = None, file
-            code, out, err = await self._ask("--version")
+        held = self._checked
+        if held is None or seen != held.seen or time.time() >= held.until:
+            code, out, err = await self._ask(file, "--version")
             release = re.search(r"\d+\.\d+\.\d+[^\s]*", out) if code == 0 else None
             if release is None:
                 raise CodexError(
                     f"a CLI that printed no release ({_clipped(out + err)!r}) is not started: {file}"
                 )
-            code, out, err = await self._ask("debug", "models")
+            code, out, err = await self._ask(file, "debug", "models")
             try:
                 if code != 0:
                     raise ValueError("the command failed")
@@ -465,24 +470,29 @@ class Codex:
                     f"({', '.join(sorted(slugs)) or 'no model'})"
                 )
             catalog = json.dumps({"models": entries})
-            self._until = await self._accepted(release.group(), stamp, catalog)
-            self._chat_catalog, self._seen = catalog, seen
-        return self._chat_catalog
+            until = await self._accepted(file, stamp, release.group(), catalog)
+            self._checked = held = _Program(file, catalog, seen, until)
+        return held
 
-    async def _accepted(self, release: str, stamp: tuple[int, ...], catalog: str) -> float:
+    async def _accepted(
+        self, file: str, stamp: tuple[int, ...], release: str, catalog: str
+    ) -> float:
         """Until when the CLI may be started, by `time.time`: what a check of it leaves (`_kept.once`). A
         release that is refused or could not be checked is an error."""
         depends = {
-            "program": [self._file, *stamp],
+            "program": [file, *stamp],
             "release": release,
             "lionagi": __version__,
-            "args": self.argv(Path()),
+            "args": self.argv(file, Path()),
             "catalog": catalog,
             "env": {k: v for k, v in self._env().items() if k == "HOME" or k not in _ENV_KEPT},
         }
         try:
             until, refused = await _kept.once(
-                "codex", depends, lambda folder: self._offers(release, catalog), wait=2 * _CHECK_S
+                "codex",
+                depends,
+                lambda folder: self._offers(file, release, catalog),
+                wait=2 * _CHECK_S,
             )
         except (_kept.NotKeptError, OSError, ToolServerError) as e:
             raise CodexError(f"codex-cli {release} could not be checked: {e}") from None
@@ -490,9 +500,9 @@ class Codex:
             raise CodexError(refused)
         return until
 
-    async def _offers(self, release: str, catalog: str) -> str | None:
+    async def _offers(self, file: str, release: str, catalog: str) -> str | None:
         """Why a release is refused, or None: whether the request the CLI sends its model offers the turn's
-        tool and nothing else. It is started as an attempt is, with a server that offers one tool, but for
+        tool and nothing else. It is started as an attempt of `Codex` is, with a server that offers one tool, but for
         the address of its provider, which is a `StandIn`. That address ends as the provider's own does:
         the CLI goes by the end when it tells whether it talks to its own provider. A request in any
         other form than plain JSON is not read, so the CLI is told not to compress it.
@@ -510,11 +520,12 @@ class Codex:
                 address = json.dumps(f"{asked.url}/backend-api/codex")
                 told = ["-c", f"openai_base_url={address}"]
                 told += ["-c", "features.enable_request_compression=false"]
-                argv = self.argv(scratch, [*_served(server), *told])
-                if (error := await self._others(argv, scratch, server=server)) is not None:
-                    raise CodexError(error)
+                argv = self.argv(file, scratch, [*_served(server), *told])
                 # no proxy is handed the login, which goes to the stand-in unencrypted
                 env = {**self._env(), "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"}
+                error = await self._others(argv, scratch, server=server, env=env)
+                if error is not None:
+                    raise CodexError(error)
                 proc = await _child.start(*argv, stdin=True, cwd=scratch, env=env)
                 try:
                     out, err = await proc.communicate(f"Reply with OK. {word}\n".encode(), _CHECK_S)
@@ -546,18 +557,20 @@ class Codex:
         scratch: Path,
         cwd: Path | None = None,
         server: ToolServer | None = None,
+        env: dict[str, str] | None = None,
     ) -> str | None:
         """Why the turn `argv` starts may not go out: the CLI's own list of its servers names one beside
         the turn's `server`, does not hold that one as it was handed over, or cannot be read. None when
         the turn's server is the only one, or there is none and the turn was handed none.
 
-        The CLI lists them in the turn's directory under the turn's settings. Its list command has no
+        The CLI lists them in the turn's directory under the turn's settings and environment (`env`, or
+        every attempt's). Its list command has no
         `--ignore-user-config`, so it is asked from a home of its own that holds the login and no
         configuration, as `exec` with that flag reads the real one; the login stays, since a managed
         configuration is fetched with it. It passes over `--disable`, so each feature goes by its
         configuration key. The list prints each server's environment as it stands, secrets with it,
         so nothing of it but the servers' names is ever repeated."""
-        cwd, env = cwd or scratch, self._env()
+        cwd, env = cwd or scratch, dict(env or self._env())
         home = Path(tempfile.mkdtemp(prefix="home-", dir=scratch))
         login = cwd / _codex_home(env) / "auth.json"
         if login.exists():
@@ -570,7 +583,7 @@ class Codex:
             elif flag == "--disable":
                 settings += ["-c", f"features.{value}=false"]
         try:
-            code, out, err = await self._ask(*_LIST, settings=settings, cwd=cwd, env=env)
+            code, out, err = await self._ask(argv[0], *_LIST, settings=settings, cwd=cwd, env=env)
             if code != 0:
                 raise ValueError(f"exit {code}: {_clipped(err.strip())}")
             on = {}
@@ -607,6 +620,7 @@ class Codex:
 
     async def _ask(
         self,
+        file: str,
         *args: str,
         settings: list[str] | None = None,
         cwd: Path | None = None,
@@ -616,7 +630,7 @@ class Codex:
         code and what it printed. An error names `args` alone."""
         try:
             proc = await _child.start(
-                self._file or self.cli,
+                file,
                 *(settings or ()),
                 *args,
                 cwd=cwd,
@@ -633,7 +647,7 @@ class Codex:
         return proc.returncode, out.decode(errors="replace"), err.decode(errors="replace")
 
     async def _attempt(
-        self, prompt: bytes, scratch: Path, argv: list[str] | None = None, cwd: Path | None = None
+        self, prompt: bytes, scratch: Path, argv: list[str], cwd: Path | None = None
     ) -> tuple[str | None, dict, str, list[str], dict, str | None]:
         """One `codex exec` in `scratch`, or in `cwd` with its files in `scratch`: (text or None,
         usage, why None, notes, the raw stream and stderr when the child answered, the thread the
@@ -641,9 +655,7 @@ class Codex:
         last = scratch / "last.txt"
         last.unlink(missing_ok=True)
         try:
-            proc = await _child.start(
-                *(argv or self.argv(scratch)), stdin=True, cwd=cwd or scratch, env=self._env()
-            )
+            proc = await _child.start(*argv, stdin=True, cwd=cwd or scratch, env=self._env())
         except OSError as e:  # nothing went out
             return None, {}, f"{_UNSTARTED}: {e}", [], {}, None
         try:
@@ -794,7 +806,7 @@ class CodexSession(Codex):
         t0 = time.monotonic()
         error: str | None = None
         try:
-            catalog = await self._catalog()
+            program = await self._program()
         except (
             CodexError
         ) as e:  # no attempt went out; the call still lands its envelope (lion1 ADR-0009/C5)
@@ -859,7 +871,7 @@ class CodexSession(Codex):
         try:
             cwd = self._cwd()
             (scratch / "instructions.md").write_text(system or INSTRUCTIONS)
-            (scratch / "models.json").write_text(catalog)
+            (scratch / "models.json").write_text(program.catalog)
             for attempt in range(self.retries + 1):
                 if attempt and step.base is not None:
                     whole = body + tail
@@ -875,6 +887,7 @@ class CodexSession(Codex):
                         error = f"the turn's tool server could not open: {type(e).__name__}: {e}"
                         break
                 argv = self._thread_argv(
+                    program.file,
                     scratch,
                     step.base.id if step.base is not None else None,
                     _served(server) if server is not None else None,
@@ -1041,12 +1054,12 @@ class CodexSession(Codex):
         return Path(self._where)
 
     def _thread_argv(
-        self, scratch: Path, thread: str | None, served: list[str] | None = None
+        self, file: str, scratch: Path, thread: str | None, served: list[str] | None = None
     ) -> list[str]:
         """A persisted `exec`, or its `resume` of `thread`. The resume form takes no `--sandbox` and no
         `-C`: the sandbox goes by its config key in both forms, the directory by the child's own."""
         return [
-            self._file or self.cli,
+            file,
             "exec",
             *(("resume", thread) if thread is not None else ()),
             "--json",
@@ -1179,7 +1192,7 @@ def _share(totals: dict, prev: dict | None) -> tuple[dict, bool]:
 
 def _offered(node: object, group: str = "") -> Iterator[str]:
     """The name of every tool defined anywhere in a request, one in a group after the group's, and the type
-    of one with no name. A tool's own schema is not looked into. The group `functions` is where the CLI puts
+    of one with no name. A group that names no tool counts by its own name. A tool's own schema is not looked into. The group `functions` is where the CLI puts
     the tools that stand alone in its other form of a request, so its name is left out."""
     if isinstance(node, list):
         for item in node:
@@ -1194,7 +1207,7 @@ def _offered(node: object, group: str = "") -> Iterator[str]:
                     yield f"{group}{tool}"
                     continue
                 said = f"{group}{tool.get('name') or tool.get('type')}"
-                if isinstance(tool.get("tools"), list):
+                if tool.get("tools") and isinstance(tool["tools"], list):
                     inner = "" if said == "functions" else f"{said}."
                     yield from _offered({"tools": tool["tools"]}, inner)
                 else:

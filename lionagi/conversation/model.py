@@ -262,11 +262,10 @@ class iModel:  # noqa: N801
         """Keeps for the next run what a run's backend learned: how the provider counts, and what the
         agent's program is."""
         self._input_scale = max(self._input_scale, getattr(backend, "_input_scale", 1.0))
-        if hasattr(backend, "_chat_catalog"):
+        if hasattr(backend, "_checked"):
             # what the Codex backend read of its program, and until when it holds
             base: Any = self._base
-            base._chat_catalog, base._until = backend._chat_catalog, backend._until
-            base._file, base._seen = backend._file, backend._seen
+            base._checked = backend._checked
 
     async def __aenter__(self) -> iModel:
         return self

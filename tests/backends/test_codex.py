@@ -14,7 +14,7 @@ import pytest
 
 from lionagi.backends import claude_code
 from lionagi.backends import codex as codex_mod
-from lionagi.backends.codex import CHAT, DISABLED, INSTRUCTIONS, KEPT, Codex, CodexError
+from lionagi.backends.codex import CHAT, DISABLED, INSTRUCTIONS, KEPT, Codex, CodexError, _Program
 from lionagi.ln import _child
 from lionagi.runtime import Actor, Message, Profile, RunRequest
 
@@ -206,12 +206,12 @@ def _seeded(**kwargs) -> Codex:
     async def none(*args) -> None:
         return None
 
-    async def catalog() -> str:
-        return '{"models": []}'
+    async def program() -> _Program:
+        return _Program(backend.cli, '{"models": []}')
 
     backend = Codex(**kwargs)
     backend._others = none
-    backend._catalog = catalog
+    backend._program = program
     return backend
 
 
@@ -816,7 +816,9 @@ def test_cancelling_an_attempt_stops_the_child_and_its_children(tmp_path: Path, 
     backend = Codex(model="m", cli=str(cli), timeout=30)
 
     async def main():
-        task = asyncio.create_task(backend._attempt(b"hi", tmp_path))
+        task = asyncio.create_task(
+            backend._attempt(b"hi", tmp_path, backend.argv(backend.cli, tmp_path))
+        )
         while not (procs and (tmp_path / "grandchild").exists()):
             await asyncio.sleep(0.01)
         task.cancel()

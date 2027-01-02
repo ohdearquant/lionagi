@@ -144,11 +144,17 @@ are still in every request.
 On release 0.156.1 every flag was set, and the model still had a tool that runs code and six for sub-agents. It started one, and no event showed it. So the backend hands
 the program a catalogue of models made by itself, with the tools taken out, and looks at what a release offers before it uses it.
 
-**The check of a release.** Before its first prompt on a release the backend starts the program as it will be used, with one tool of a turn's server, and with the address
+**The check of a release.** Before its first prompt on a release the backend starts the program as it starts a single call, with one tool of a turn's server, and with the address
 of its provider set to a server of the backend's own on this machine. That server reads the request and answers with an error, so no model is asked and nothing is spent.
 The release is refused unless every request can be read, one offers that tool, and none offers another but the three functions named below. A program that sends no request
 there was not checked, and is not used. The result holds for a day, for every process of the user, and for the same program, release, version of lionagi, catalogue, model,
 arguments and environment. The program sends its login with the request, as it does to its provider. The server reads past it and keeps nothing, and no proxy is between them.
+
+A single call is `codex exec --ephemeral`. The calls of a session are `codex exec` and `codex exec resume` without that flag, and they go by the same result. They carry the
+same settings, and a check in their form would leave a file of its own among the user's sessions. So the check does not find a release that offers more only to a call that
+keeps its file, or to one that goes on from a file.
+
+A call starts the file that was checked for it in every attempt. Where an upgrade puts another file in place meanwhile, the next call has that one checked.
 
 Any program on this machine can post to that server while the check runs. So the prompt of the check holds a random word, which the program is given on its standard input. Only
 a request that holds the word shows that the program asked and that it offers the turn's tool. A request without it counts only against the release.

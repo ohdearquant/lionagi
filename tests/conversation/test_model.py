@@ -413,10 +413,9 @@ def test_three_calls_of_an_agent_go_at_once_unless_the_model_says_otherwise():
 def test_what_a_run_read_of_the_agents_program_is_kept(tmp_path):
     made = iModel(provider="codex", cli=str(tmp_path / "agent"))
     ran = made.backend()
-    ran._file, ran._seen, ran._until = "/a/file", (1, 2), 3.0
+    ran._checked = program = object()
     made.learned(ran)
-    now = made.backend()
-    assert (now._file, now._seen, now._until) == ("/a/file", (1, 2), 3.0)
+    assert made.backend()._checked is program
 
 
 # written and read back

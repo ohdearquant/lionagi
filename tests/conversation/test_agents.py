@@ -4,7 +4,7 @@ it and an edit of a message is what the next call reads."""
 import pytest
 
 from lionagi.backends import claude_code
-from lionagi.backends.codex import Codex
+from lionagi.backends.codex import Codex, _Program
 from lionagi.conversation import Branch, iModel
 
 __all__ = ()
@@ -40,18 +40,18 @@ def claude(monkeypatch, releases_pass):
 def codex(monkeypatch):
     sent = []
 
-    async def catalog(self):
-        return '{"models": []}'
+    async def program(self):
+        return _Program(self.cli, '{"models": []}')
 
     async def none(self, *args):
         return None
 
-    async def ran(self, prompt, scratch):
+    async def ran(self, prompt, scratch, argv):
         sent.append({"prompt": prompt.decode(), "model": self.model})
         usage = {"input_tokens": 9, "cached_input_tokens": 0, "output_tokens": 4}
         return f"{TOLD} {len(sent)}", usage, None, [], usage, None
 
-    monkeypatch.setattr(Codex, "_catalog", catalog)
+    monkeypatch.setattr(Codex, "_program", program)
     monkeypatch.setattr(Codex, "_others", none)
     monkeypatch.setattr(Codex, "_attempt", ran)
     return sent

@@ -46,6 +46,8 @@ for flag, given in zip(argv, argv[1:]):
         config[key] = tomllib.loads('v = ' + value)['v']
 servers = sorted({key.split('.')[1] for key in config if key.startswith('mcp_servers.')})
 if argv[-3:] == ['mcp', 'list', '--json']:
+    with (here / 'listed').open('a') as f:
+        f.write(json.dumps(dict(os.environ)) + '\\n')
     more = json.loads((here / 'more').read_text()) if (here / 'more').exists() else []
     listed = [{'name': s, 'enabled': True, 'transport': {
         what: config[f'mcp_servers.{s}.{what}'] for what in ('command', 'args', 'env')}} for s in servers]
@@ -137,6 +139,9 @@ def test_an_unknown_release_is_checked_once_on_this_machine_and_then_started(tmp
     assert check["config"]["model_reasoning_effort"] == "low"
     # the login goes to the check unencrypted, so no proxy may have it
     assert check["env"] == {**call["env"], "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"}
+    # the list of its servers, asked with the login too, is asked under the same variables
+    listed = [json.loads(line) for line in (at / "listed").read_text().splitlines()]
+    assert [env.get("NO_PROXY") for env in listed] == ["127.0.0.1", None]
     server = Path(check["config"]["mcp_servers.lionagi.env"]["LIONAGI_TOOLS_SOCKET"])
     assert not Path(check["cwd"]).exists() and not server.parent.exists()
     (kept,) = (home / "checks").glob("*.json")
@@ -171,6 +176,7 @@ def test_a_release_that_offers_the_turns_tool_and_no_other_is_started(tmp_path, 
         ([{"tools": [GROUP, "shell"]}], "did not: shell$"),
         ([{"tools": [GROUP], "extra": {"tools": {"name": "exec"}}}], "did not: exec$"),
         ([{"tools": [GROUP, {**GROUP, "name": "web"}]}], r"did not: web\.release_check$"),
+        ([{"tools": [GROUP, {**GROUP, "name": "web", "tools": []}]}], "did not: web$"),
         ([{"tools": [GROUP, {**FUNCTIONS, "tools": [{"name": "exec"}]}]}], "did not: exec$"),
         ([{"tools": [GROUP], "input": [{"tools": [{"name": "exec"}]}]}], "did not: exec$"),
         ([{"tools": [MINE]}], "did not: release_check$"),
@@ -284,3 +290,26 @@ def test_a_backend_kept_open_asks_again_when_the_day_is_over(tmp_path, monkeypat
     monkeypatch.setattr(codex_mod.time, "time", lambda: later)
     asyncio.run(backend(VIEW))
     assert _checks(at) == 2
+
+
+@pytest.mark.parametrize("kind", [Codex, CodexSession])
+def test_a_call_under_way_goes_to_the_file_that_was_checked_for_it(tmp_path, kind):
+    """An upgrade puts another file in place while a call is made, and a second call has that file refused."""
+    old, new, link = tmp_path / "old", tmp_path / "new", tmp_path / "codex"
+    link.symlink_to(_program(old))
+    upgrade = _program(new, {"tools": [GROUP, {"name": "exec"}]}, release="codex-cli 1.0.1")
+    backend = kind(cli=str(link))
+    lists = backend._others
+
+    async def upgraded(argv, scratch, *args, **given):
+        if Path(argv[0]).parent == old and not given and os.readlink(link) != upgrade:
+            link.unlink()
+            link.symlink_to(upgrade)
+            with pytest.raises(CodexError, match="1.0.1 is not started"):
+                await backend(VIEW)
+        return await lists(argv, scratch, *args, **given)
+
+    backend._others = upgraded
+    assert asyncio.run(backend(VIEW)) == "ok"
+    assert [s["address"] is None for s in _starts(old)] == [False, True]
+    assert [s["address"] is None for s in _starts(new)] == [False]
