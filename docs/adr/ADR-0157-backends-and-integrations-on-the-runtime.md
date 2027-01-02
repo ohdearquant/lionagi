@@ -165,7 +165,8 @@ command-line agent works in that workspace and nowhere else. It is handed the tu
 For a server at an address:
 
 - The address is https, or http on this machine. A redirect is refused, because it would carry the credential to an address nobody named.
-- The credential is a header. It is in no error, record or printed form of the client.
+- The credential is a header. It is in no error, record or printed form of the client. The application gives it together with the address, and the client does not know whom
+  it was issued for. So an address that came from elsewhere than the application's own configuration is checked by the application before it is given.
 - A call is sent once. When the connection fails after the server may have it, the call fails and says that it may have run.
 - When the server no longer knows the session, that call and every later one fail. The client opens no other session under a run.
 - A call that is given up on is cancelled at the server, which may not stop it.
