@@ -117,6 +117,28 @@ def test_an_entry_whose_kind_is_not_told_takes_no_other_with_it(plugin_home, mon
     assert found == [("a", None), ("odd", None), ("z", None)]
 
 
+def test_what_was_listed_before_the_listing_broke_is_read(plugin_home, monkeypatch):
+    for name in ("a", "b"):
+        _plugin(plugin_home / ".lionagi", name)
+    scandir = os.scandir
+
+    @contextmanager
+    def breaks(path):
+        with scandir(path) as entries:
+            listed = list(entries)
+
+        def each():
+            yield from listed
+            raise OSError(5, "Input/output error")
+
+        yield each()
+
+    monkeypatch.setattr(os, "scandir", breaks)
+    a, b, *broken = discover_plugins()
+    assert [(p.dir_name, p.error) for p in (a, b)] == [("a", None), ("b", None)]
+    assert broken and all("Input/output error" in p.error for p in broken)
+
+
 @pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="it may read all")
 @pytest.mark.parametrize(
     ("closed", "mode", "named"),

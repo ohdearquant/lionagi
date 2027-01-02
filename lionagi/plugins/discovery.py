@@ -131,11 +131,12 @@ def discover_plugins() -> list[DiscoveredPlugin]:
     found: dict[str, Path] = {}
     closed: dict[str, DiscoveredPlugin] = {}
     for plugins in (*places, users):
+        names: list[str] = []  # those told before an error are looked at too
         try:
             with os.scandir(plugins) as entries:
-                names = sorted(e.name for e in entries if not _is_file(e))
+                names.extend(e.name for e in entries if not _is_file(e))
         except (FileNotFoundError, NotADirectoryError):
-            continue
+            pass
         except OSError as exc:
             closed[os.path.realpath(plugins)] = DiscoveredPlugin(
                 dir_name=str(plugins),
@@ -143,8 +144,7 @@ def discover_plugins() -> list[DiscoveredPlugin]:
                 manifest_path=plugins / "plugin.toml",
                 error=f"cannot read the plugins in {plugins}: {exc}",
             )
-            continue
-        for name in names:
+        for name in sorted(names):
             bundle = plugins / name
             if _may_be_a_plugin(bundle):
                 at = os.path.realpath(bundle)
