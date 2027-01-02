@@ -8,7 +8,7 @@ import pytest
 from pydantic import BaseModel
 
 from lionagi.runtime import Actor, Context, Kind, Profile, RunRequest
-from lionagi.runtime.actor import DEFAULT_HANDLERS, Reply, Stopped
+from lionagi.runtime.actor import DEFAULT_HANDLERS, Exhausted, Reply, Stopped
 from lionagi.runtime.chat import END, chat, line
 from lionagi.runtime.record import Record
 from tests.runtime.stores import store as fresh_store
@@ -127,6 +127,69 @@ def test_a_conversation_ended_before_its_first_message_starts_no_run(opening):
     said: list = []
     run = asyncio.run(chat(actor, profile, scripted(), asks(opening), say=said.append))
     assert run is None and actor.runs == {} and said == []
+
+
+def _in_turn(*messages: str | None):
+    it = iter(messages)
+
+    async def ask() -> str | None:
+        await asyncio.sleep(0.002)  # another run has its turn meanwhile
+        return next(it)
+
+    return ask
+
+
+async def test_conversations_at_once_on_one_actor_each_say_their_own_record():
+    actor, profile = talker()
+    said: dict[str, list] = {"ann": [], "bob": []}
+    runs = await asyncio.gather(
+        *(
+            chat(
+                actor,
+                profile,
+                scripted(f"{who} 1", f"{who} 2"),
+                _in_turn(f"{who} asks", f"{who} asks more", None),
+                say=said[who].append,
+                origin=who,
+                notice=f"{who} was here before",
+            )
+            for who in said
+        )
+    )
+    for who, run in zip(said, runs, strict=True):
+        assert said[who] == list(run.record)
+        assert [e.content for e in run.record if e.kind is not Kind.SYSTEM] == [
+            f"{who} asks",
+            f"{who} was here before",
+            f"{who} 1",
+            f"{who} asks more",
+            f"{who} 2",
+        ]
+
+
+async def test_a_conversation_beside_another_run_of_its_actor_says_none_of_it():
+    actor, profile = talker()
+    said: list = []
+    job = asyncio.create_task(
+        actor.run(
+            profile, RunRequest(inputs=("a job",)), scripted(*["Hm."] * 2, 'OUT{answer: "done"}')
+        )
+    )
+    run = await chat(
+        actor, profile, scripted("A", "B"), _in_turn("hi", "more", None), say=said.append
+    )
+    await job
+    assert said == list(run.record)
+
+
+@pytest.mark.parametrize(("given", "turns"), [(None, 1), (2, 2)])
+def test_the_turns_of_a_conversation_are_the_callers_then_the_profiles(given, turns):
+    actor = Actor("c", store=fresh_store())
+    profile = Profile(name="c", system="Reply.", defaults={"max_turns": 1})
+    ask = asks("one", "two", "three", "four")
+    named = {} if given is None else {"max_turns": given}
+    run = asyncio.run(chat(actor, profile, scripted(*"abcd"), ask, say=lambda e: None, **named))
+    assert isinstance(run.outcome, Exhausted) and run.turn == turns
 
 
 def test_a_given_first_message_is_not_asked_for():
@@ -423,4 +486,4 @@ def test_the_printed_line_names_seq_name_turn_and_origin_and_cuts_a_notice():
     assert line(first) == f"[  0 {first.name:>6} t0] hi"
     assert line(inbound) == f"[  1 {inbound.name:>6} t1] console: more"
     assert line(reply) == f"[  2 {reply.name:>6} t1] Line one\n" + " " * 18 + "line two"
-    assert line(notice) == f"[  3 {notice.name:>6} t1] " + "n" * 600
+    assert line(notice) == f"[  3 {notice.name:>6} t1] " + "n" * 600 + "… (100 more characters)"

@@ -27,7 +27,8 @@ operations it depends on gave is in the `context` of its instruction, for each t
 `depends_on` left out chains the operation after the one added before it. `depends_on=[]` says it depends on
 nothing, which is what lets several start together. An id the builder does not know raises an error.
 
-Five operations run at a time, or as many as `max_concurrent` says. `None` is no limit.
+Five operations run at a time, or as many as `max_concurrent` says. `None` is no limit. Their calls also wait for the
+`concurrency_limit` of their model, which is 3 for a [command-line agent](imodel.md#command-line-agents) unless you set it.
 
 What you add after a flow is over runs in the next one. An operation runs once: the next flow gives its result to the new
 operations and does not call it again. An operation that is under way in one flow is refused by another.
