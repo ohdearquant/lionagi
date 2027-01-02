@@ -45,6 +45,10 @@ OUT{spec: [alias, ...], other: literal}          finish with the output
 - **Each construct owns its span.** The text is read once from the start, and whichever construct opens first holds all up to its end. So `OUT{answer: "<lact a>x()</lact>"}`
   is a string, and a tag that stands whole inside a value is part of the value. In the prose a tag in backticks on one line, or in a fence of
   three, is quoted, and is none.
+- **A tag that is cut before its `>` takes nothing of what comes next.** It ends where the next tag, `OUT{}` or the end of the text begins. A closing tag closes all the
+  same. An opening tag is none and is named, and a field it gives counts as written.
+- **A text is read in a time that grows with its length**, also when it repeats one slip up to the model's length limit. An `OUT{` that is never closed and has escaped
+  quotes in it is the one shape that is known to take longer.
 - **A quoted string means the string.** In a dict literal a field that takes text gets it as written, and only a field that cannot take text reads it as a literal.
   A field typed `Any` does not say which, and there a text that is a literal is read as one.
 - **A pointer stands where a value stands**, never as a key or as a member of a set.
@@ -167,3 +171,16 @@ Of two aliases for the title the second won. An edit that the output was to wait
 
 Each costs a turn now, and in a run that has no turn left the answer does not fit, where it was one with a part missing. A key that is no field's is still the business of
 [ADR-0163](ADR-0163-one-spec-and-operable-and-the-operations-on-the-runtime.md) D9, and a value that names no field and is not in the list is a note of the model's own.
+
+## Amendment 3 (2027-01-02): a tag that is cut, and a slip that is repeated
+
+Both come from failures that were measured on `main` at 591d63c1, and both are in C1 now. What takes their place is the project's own choice.
+
+- **A tag without its `>` ran on to the next `>` in the text.** In `<lact a>f(x=1)</lact`, then `<lact b>g(x=2)</lact>`, the call `b` was dropped without a word. In
+  `<lvar x`, then `OUT{report: {title: "A"}}`, then a `>` in the prose, the output was taken for part of the tag. A value under
+  `<lvar report.body b` with no `>` after it was lost, and the output taken without it.
+- **The reading looked again from each tag for what it had not found from the one before.** Two thousand `OUT{` that nothing closes took 2.1 seconds, and twice as many four
+  times as long. One closing tag that is cut before two thousand spaces took 2.5 seconds, and before four thousand eight times as long. The event loop stands still for that
+  time, and a model that loops writes far more.
+
+A call whose closing tag is cut is made now where it was named as a tag without its end.

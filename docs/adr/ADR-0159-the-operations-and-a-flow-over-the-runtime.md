@@ -345,4 +345,5 @@ This comes from a failure that was measured on `main` at 8958ae62. The choice is
 
 - **The cancellation of a tool was taken for one of its caller** (D4). `operate` returned a `CancelledError` object among its `action_responses`. `act` returned such
   objects, also for the calls beside it that it then cancelled, and one call after the other it ended the program's own task. Only `run` gave the result that D4 asks
-  for. The task of the caller says which of the two was cancelled.
+  for. The task of the caller says which of the two was cancelled. A caller that caught a cancellation of its own before and did not call `uncancel()` still counts as
+  cancelled, and there the tool's cancellation is raised.
