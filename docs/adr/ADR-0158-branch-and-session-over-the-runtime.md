@@ -272,7 +272,7 @@ Anthropic names in `anthropic-beta`.
 1.x wrote every header into a saved model with its value, and left out those whose names read like a credential's when it read the model back. A name does not
 tell it, so 2.0 keeps the names of all of them and no value.
 
-A value is taken out of an error whole, and so are the word after a scheme, as in `Bearer <word>`, and each value it names, as in `token=<value>; scope=read`. Any
-other part of one is not, as it is of a key: it is often an ordinary word. One that is encoded twice, or split, is not found.
+A value is taken out of an error whole, and so are the word after a scheme, as in `Bearer <word>; scope=read`, its first part, as in `<word>; v=1`, its last word,
+and each value it names, as in `token=<value>`. Any other part of one is not, as it is of a key: it is often an ordinary word. One that is encoded twice, or split, is not found.
 
 What is given up: a saved model that had headers is not made again without the program's help, also where no value of them was a secret.

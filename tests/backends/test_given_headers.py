@@ -145,6 +145,12 @@ def test_no_error_shows_a_value_a_server_repeats(monkeypatch, backend, name, sta
         f"session={WORD}",
         f'Digest username="blue", response="{WORD}", nc=1',
         f"Signed by=blue,signature={WORD}, at=1",
+        f"Bearer {WORD}; scope=read",
+        f"Bearer {WORD}, scope=read",
+        f"Bearer {WORD} scope=read",
+        f'Token "{WORD}"; v=1',
+        f"{WORD}; v=1",
+        f"Basic blue, Bearer {WORD}, v=1",
     ],
 )
 def test_no_error_shows_a_credential_that_is_one_part_of_a_value(monkeypatch, value):
@@ -153,9 +159,15 @@ def test_no_error_shows_a_credential_that_is_one_part_of_a_value(monkeypatch, va
     )
     with pytest.raises(BackendError, match="refused") as refused:
         ask(make("openrouter", credentials=None, headers={"X-Gateway-Auth": value}, retries=0))
-    assert "[header]" in str(refused.value)
-    for echo in echoes(WORD):
-        assert echo not in str(refused.value)
+    assert str(refused.value) == f"HTTP 401: refused {', '.join(['[header]'] * 4)}"
+
+
+def test_a_value_in_quotes_is_one_with_the_spaces_in_it(monkeypatch):
+    given = {"credentials": None, "headers": {"X-Gateway-Auth": 'token="made up"; scope=read'}}
+    given["headers"]["X-Other"] = 'Digest user="blue", word="made up by hand"'
+    assert refusal(monkeypatch, "refused made up by hand, blue", **given) == (
+        "HTTP 401: refused [header], blue"
+    )
 
 
 def refusal(monkeypatch, text, status=401, **settings):

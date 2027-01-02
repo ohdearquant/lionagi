@@ -8,7 +8,8 @@ import string
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 
 _NAME = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")  # a header's name (RFC 9110)
-_NAMED = re.compile(r'=\s*"?([^\s";,]+)')  # the value in `token=<value>; scope=read`
+# the value in `token=<value>; scope=read`, in quotes or not
+_NAMED = re.compile(r'=\s*(?:"([^"]+)"|"?([^\s";,]+))')
 # one character as a URL may write it, and as a JSON text may: by its code, or the character itself
 _ESCAPED = (re.compile(r"%([0-9A-Fa-f]{2})()"), re.compile(r"\\(?:u00([0-9A-Fa-f]{2})|([\"'\\/]))"))
 _SMALL = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)  # one letter for each
@@ -49,10 +50,22 @@ def merged(under: Mapping[str, str], over: Mapping[str, str]) -> dict[str, str]:
 
 def secrets(values: Iterable[str]) -> set[str]:
     """What of these values may be a credential: each of eight characters or more, which is the least a key
-    has, the same without its scheme (the word of `Bearer <word>`), and each value it names
-    (`token=<value>; scope=read`). A shorter one may be a number or a word of the provider's own."""
-    parts = {part for v in values for part in (v, v.rpartition(" ")[2], *_NAMED.findall(v))}
-    return {part for part in parts if len(part) >= 8}
+    has, and what may be one in it (`_held`). A shorter one may be a number or a word of the provider's
+    own."""
+    return {part for value in values for part in (value, *_held(value)) if len(part) >= 8}
+
+
+def _held(value: str) -> Iterator[str]:
+    """The last word of a header's value, its first part, the word after each scheme (`Bearer <word>`,
+    with `; scope=read` after it or nothing), and each value it names (`token=<value>`)."""
+    yield value.rpartition(" ")[2]
+    parts = re.split("[;,]", value)
+    yield parts[0].strip()
+    for part in parts:
+        for word in part.split()[1:2]:
+            yield word.strip('"')
+    for quoted, plain in _NAMED.findall(value):
+        yield quoted or plain
 
 
 def small(text: str) -> str:
