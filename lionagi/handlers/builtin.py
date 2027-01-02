@@ -7,7 +7,7 @@ default set and no wildcard, so a tool the model may use is one the application 
 from __future__ import annotations
 
 import os
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 
 from lionagi.runtime.actor import Actor
 
@@ -24,7 +24,11 @@ _NAMES = (*BUILTIN, "bash")  # every name `builtin` takes
 
 
 def builtin(
-    actor: Actor | ToolHost, tree: Tree | str | os.PathLike[str], *, enable: Iterable[str]
+    actor: Actor | ToolHost,
+    tree: Tree | str | os.PathLike[str],
+    *,
+    enable: Iterable[str],
+    env: Mapping[str, str] | None = None,
 ) -> frozenset[str]:
     """Register on `actor`, which may be a Branch, the tools named in `enable`, over `tree`, and return
     their names. A Branch's operations take them as `tools=`.
@@ -37,7 +41,9 @@ def builtin(
     this one registered re-points them at its `tree`.
 
     `bash` runs as this process's user and is not confined to the tree: name it only on a host that
-    confines it. `BUILTIN` does not hold it.
+    confines it. `BUILTIN` does not hold it. `env` is the whole environment of its lines. Without it
+    they have this process's `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR`, `TZ` and locale, and
+    no other variable. Given without `bash` it is refused with ValueError.
     """
     if isinstance(enable, str):
         raise TypeError(f"enable takes a list of tool names, not the string {enable!r}")
@@ -48,6 +54,8 @@ def builtin(
             f"no built-in tool is named {', '.join(map(repr, unknown))}; "
             f"the tools are {', '.join(_NAMES)}"
         )
+    if env is not None and "bash" not in names:
+        raise ValueError("env is the environment of bash, which is not enabled")
     if not names:
         return frozenset()
     code = _as_tree(tree)
@@ -57,5 +65,5 @@ def builtin(
         )
     made = _handlers(code)
     if "bash" in names:
-        made["bash"] = bash_handler(code.root)
+        made["bash"] = bash_handler(code.root, env=env)
     return register(actor, [made[name] for name in names])

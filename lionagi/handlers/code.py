@@ -111,7 +111,8 @@ class Write(BaseModel):
 
 
 class Tree(Protocol):
-    """Where the code is. `write` makes a file that is not there, and its directories. `search` returns `file:line:text` lines, empty for no match, and raises on
+    """Where the code is. `write` replaces a file, or makes one that is not there, with its
+    directories. `search` returns `file:line:text` lines, empty for no match, and raises on
     a bad pattern; `list_dir` returns names, sorted, with `/` after a directory."""
 
     async def read(self, path: str) -> str: ...
@@ -480,14 +481,16 @@ def _handlers(code: Tree) -> dict[str, Handler]:
         return await code.list_dir(req.path)
 
     async def read_lines(req: ReadLines, ctx: Context) -> str:
+        if req.end is not None and req.end < req.start:
+            raise ValueError(
+                f"the span ends at line {req.end}, before its start at line {req.start}"
+            )
         text = await code.read(req.path)
         body, start, end, total = await asyncio.to_thread(numbered, text, req.start, req.end)
         if total == 0:  # numbered's (1, 0, 0) names no line; say what the file is instead
             return f"{req.path} is empty"
         if start > total:
             return f"{req.path} has {total} lines; there is no line {start}"
-        if start > end:
-            raise ValueError(f"the span ends at line {req.end}, before its start at line {start}")
         if len(body) > SHOWN:
             at = body.rfind("\n", 0, SHOWN)
             if at < 0:  # its first line alone is over the bound

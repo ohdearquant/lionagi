@@ -6,6 +6,8 @@
   directories too, and a file it makes has the mode the umask leaves.
 - `edit` takes `replace_all`, as the editor tool of 1.x did. Without it a text that occurs more than once
   is still refused.
+- `builtin` takes `env`, the whole environment of the lines of `bash`. They had ten variables of the process and
+  a program could give them no other.
 
 ### Fixed
 

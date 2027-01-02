@@ -259,3 +259,24 @@ def test_a_scripted_run_calls_bash(tmp_path, store):
     r = {e.alias: e.content for e in run.record if e.kind is Kind.RESULT}
     assert r["b"].ok and r["b"].value["stdout"] == "hi\n" and r["b"].value["rc"] == 0
     assert (tmp_path / "f.txt").read_text() == "hi\n"
+
+
+def test_env_is_the_whole_environment_of_a_line(tmp_path, store, monkeypatch):
+    monkeypatch.setenv("MADE_UP_SETTING", "here")
+    given = {"PATH": os.environ["PATH"], "CI": "1"}
+    line = Bash(command='echo "$MADE_UP_SETTING,$CI,$HOME"')
+    actor = Actor("s", store=store)
+    builtin(actor, tmp_path, enable=["bash"], env=given)
+    given["CI"] = "2"  # the program's own dictionary is its own
+    assert asyncio.run(actor.handlers["bash"].fn(line, None))["stdout"] == ",1,\n"
+    builtin(actor, tmp_path, enable=["bash"])
+    home = os.environ["HOME"]
+    assert asyncio.run(actor.handlers["bash"].fn(line, None))["stdout"] == f",,{home}\n"
+
+
+def test_env_without_bash_is_refused_and_registers_nothing(tmp_path, store):
+    actor = Actor("s", store=store)
+    before = set(actor.handlers)
+    with pytest.raises(ValueError, match="env is the environment of bash"):
+        builtin(actor, tmp_path, enable=["read"], env={"CI": "1"})
+    assert set(actor.handlers) == before

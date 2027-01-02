@@ -580,8 +580,9 @@ def test_read_lines_past_the_end_says_there_is_no_such_line(tmp_path, store):
     assert r["r"].ok and r["r"].value == "six.py has 6 lines; there is no line 99"
 
 
-def test_read_lines_whose_end_is_before_its_start_is_an_error(tmp_path, store):
-    (tmp_path / "six.py").write_text("".join(f"{n}\n" for n in range(6)))
+@pytest.mark.parametrize("lines", [0, 2, 6])
+def test_read_lines_whose_end_is_before_its_start_is_an_error(tmp_path, store, lines):
+    (tmp_path / "six.py").write_text("x\n" * lines)
     r = results(store, tmp_path, '<lact r>read_lines(path="six.py", start=5, end=3)</lact>', "done")
     assert r["r"].ok is False and "ends at line 3, before its start at line 5" in r["r"].error
 
