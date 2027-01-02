@@ -90,8 +90,7 @@ When an `after` hook raises, the result stands.
 
 <!-- the model answers: ["Hello."] -->
 ```python
-from lionagi import Session
-from lionagi._errors import RequestRefusedError
+from lionagi import RequestRefusedError, Session
 
 session = Session()
 

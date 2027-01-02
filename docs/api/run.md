@@ -78,8 +78,7 @@ takes is refused by the provider. A run that ends without an answer raises, and 
 
 <!-- the model answers: [{"call": "look", "arguments": {}}, {"call": "look", "arguments": {}}] -->
 ```python
-from lionagi import Branch
-from lionagi._errors import ExecutionError
+from lionagi import Branch, ExecutionError
 
 
 def look() -> str:

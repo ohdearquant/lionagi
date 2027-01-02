@@ -53,7 +53,7 @@ entry leaves with the last user of its class.
 declares every field again, because the example a model is shown is read off the
 annotations of the class itself.
 
-## `session/`
+## `conversation/`
 
 **`session.py`** — Whatever runs a flow does so through
 `Session.flow` or `Session.flow_stream`.
@@ -61,7 +61,7 @@ annotations of the class itself.
 lazily-created shared `InMemoryStore` on first access; the only way to give a
 `Session` its own store is the `memory=` constructor parameter.
 
-**`lionagi/conversation/session.py`** (ADR-0161) — `_shared` is the pair of lists
+For the hooks (ADR-0161) `_shared` is the pair of lists
 behind `befores` and `afters`. Each Branch and each clone holds the same pair,
 and its actor asks them ahead of its own at every call, so a hook added later
 holds at once. `joined` in `conversation/_chat.py` ties an actor to them and to
