@@ -673,25 +673,23 @@ def _dotted(node: ast.AST) -> str | None:
     return ".".join([node.id, *reversed(parts)])
 
 
+# a string literal, to the end of the text when nothing closes it. The quotes inside a triple-quoted one are its own
+_STRING = "|".join(
+    rf"{q * 3}(?:[^{q}\\]++|\\.|{q}(?!{q * 2}))*+(?:{q * 3}|\\?\Z)|{q}(?:[^{q}\\]++|\\.)*+(?:{q}|\\?\Z)"
+    for q in "\"'"
+)
+_LITERAL = re.compile(_STRING, re.DOTALL)
+
+
 def _outside(text: str, start: int = 0):
     """Every (index, character) of `text` from `start` on that is not inside a string literal, quotes included: what a
-    scanner may read as syntax. A string's commas, braces and colons are its own; a triple-quoted
-    string is one literal, the quotes inside it included."""
-    quote, i = None, start
-    while i < len(text):
-        ch = text[i]
-        if quote:
-            if ch == "\\":
-                i += 1
-            elif text.startswith(quote, i):
-                i += len(quote) - 1
-                quote = None
-        elif ch in "\"'":
-            quote = ch * 3 if text.startswith(ch * 3, i) else ch
-            i += len(quote) - 1
+    scanner may read as syntax. A string's commas, braces and colons are its own."""
+    while start < len(text):
+        if text[start] in "\"'":
+            start = _LITERAL.match(text, start).end()
         else:
-            yield i, ch
-        i += 1
+            yield start, text[start]
+            start += 1
 
 
 def _split_top(text: str, sep: str = ",") -> list[str]:
@@ -772,7 +770,9 @@ def parse_out(body: str) -> Out:
 
 # an opener, also one cut before its `>` by the next construct or the end of the text
 _OPEN = re.compile(rf"<(lvar|lact)(?:\s{_HEAD}*+)?(?:>|(?={_NEXT}|\Z))|\bOUT\s*\{{")
-_CUT = re.compile(rf"<(lvar|lact)\s+((?:(?!\n){_HEAD})+)")  # what such a one says: its first line
+_FIRST = re.compile(
+    r"<(lvar|lact)\s+([^\s<>]+)"
+)  # its first word, which names the field if it is for one
 # where one may begin in a text that is still coming: an opener, or an end that more may make one
 _BEGINS = re.compile(
     r"<(?:\Z|l(?:\Z|v(?:\Z|a(?:\Z|r(?:\Z|\s)))|a(?:\Z|c(?:\Z|t(?:\Z|\s)))))"
@@ -782,6 +782,8 @@ _BEGINS = re.compile(
 
 _CODE_SPAN = re.compile(r"```.*?```|`[^`\n]*`", re.DOTALL)
 _STOPS = re.compile(r"[\"'=`<]")  # what `_closer` reads; a heredoc argument starts at its `=`
+# the next brace that is in no string
+_BRACE = re.compile(rf"(?:[^\"'{{}}]++|{_STRING})*+([{{}}])", re.DOTALL)
 
 
 def _closer(
@@ -959,22 +961,20 @@ def _constructs(text: str):
             )
             i = closer.end()
             continue
-        braces, end = [m.end() - 1], None
+        braces, end = [m.end() - 1], m.end()
         if braces[0] not in unclosed:
-            for j, ch in _outside(text, m.end()):
-                if ch == "{":
-                    braces.append(j)
-                elif ch == "}":
+            while braces and (brace := _BRACE.match(text, end)):
+                end = brace.end()
+                if brace.group(1) == "{":
+                    braces.append(end - 1)
+                else:
                     braces.pop()
-                    if not braces:
-                        end = j
-                        break
-        if end is None:  # never closed: prose
+        if braces:  # never closed: prose
             unclosed.update(braces)
             i = m.end()
             continue
-        yield "out", text[m.end() : end], (m.start(), end + 1)
-        i = end + 1
+        yield "out", text[m.end() : end - 1], (m.start(), end)
+        i = end
 
 
 def spans(text: str) -> list[tuple[int, int]]:
@@ -1021,8 +1021,9 @@ def _parse_constructs(text: str, repairs: list[str]) -> Program:
     for what, m, (start, _) in _constructs(text):
         if what == "problem":
             problems.append(m)
-            # one without its closing tag, or cut before its `>`
-            if opener := _OPEN_TAG.match(text, start) or _CUT.match(text, start):
+            if opener := _FIRST.match(
+                text, start
+            ):  # a tag that was left out, whatever is wrong with it
                 with contextlib.suppress(LNDLError):
                     _, spec, fld = _header(opener.group(2), opener.group(1))
                     declared += [(spec, fld)] if fld else []

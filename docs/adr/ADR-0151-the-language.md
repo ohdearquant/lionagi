@@ -46,9 +46,11 @@ OUT{spec: [alias, ...], other: literal}          finish with the output
   is a string, and a tag that stands whole inside a value is part of the value. In the prose a tag in backticks on one line, or in a fence of
   three, is quoted, and is none.
 - **A tag that is cut before its `>` takes nothing of what comes next.** It ends where the next tag, `OUT{}` or the end of the text begins. A closing tag closes all the
-  same. An opening tag is none and is named, and a field it gives counts as written.
+  same. An opening tag is none and is named.
+- **A field counts as written when a tag names it**, also a tag that is left out because it is cut, has no end or has a header that cannot be read.
+  It is the first word of the header.
 - **A text is read in a time that grows with its length**, also when it repeats one slip up to the model's length limit. An `OUT{` that is never closed and has escaped
-  quotes in it is the one shape that is known to take longer.
+  quotes in it is the one shape that is known to take longer: half a second for four thousand of them, and four times as long for twice as many.
 - **A quoted string means the string.** In a dict literal a field that takes text gets it as written, and only a field that cannot take text reads it as a literal.
   A field typed `Any` does not say which, and there a text that is a literal is read as one.
 - **A pointer stands where a value stands**, never as a key or as a member of a set.
@@ -184,3 +186,19 @@ Both come from failures that were measured on `main` at 591d63c1, and both are i
   time, and a model that loops writes far more.
 
 A call whose closing tag is cut is made now where it was named as a tag without its end.
+
+## Amendment 4 (2027-01-02): a field that a faulty tag names counts as written
+
+This comes from a failure that was measured on `main` at b6f640f2, and is in C1 now. What takes its place is the project's own choice.
+
+Amendment 3 had a field count as written when its tag is cut, and only when the rest of the line was a header that can be read. With a value on the same line it was not one. Run on a
+class with a required `title` and a `body` that has a default, with the title in a good tag and `OUT{report: [t]}` after it, each of these was taken as the answer after one request,
+and the `body` was lost:
+
+- `<lvar report.body b The whole text.</lvar>`, with the `>` left out, and the same without the closing tag
+- `<lvar report.body b long>The whole text.</lvar>`, with a word too many
+- `<lvar report.body 2b>The whole text.</lvar>`, with an alias that is none
+
+The tag was named in a notice, and no message came after it to carry the notice. Each costs a turn now.
+
+The time of an `OUT{` with escaped quotes that nothing closes still grows with the square of their number. It is nine times shorter than it was, and its number is in C1.
