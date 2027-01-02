@@ -50,7 +50,8 @@ class SettingsLocationError(ConfigurationError):
 
 
 class LionagiHomeNotAbsoluteError(LionagiHomeRelativeError, SettingsLocationError):
-    """``LIONAGI_HOME`` is a relative path, so the settings file would follow the working directory.
+    """``LIONAGI_HOME``, or the home directory where that is not set, is a relative path, so the
+    settings file would follow the working directory.
 
     A relative value resolves against the directory of whichever process reads it, and from a
     project checkout that makes a file inside the project the user-level settings layer, the
@@ -60,18 +61,19 @@ class LionagiHomeNotAbsoluteError(LionagiHomeRelativeError, SettingsLocationErro
     catches a relative home whichever state refused it.
     """
 
-    def __init__(self, value: str) -> None:
-        self.value = value
-        self.home = Path(value).expanduser()
+    def __init__(self, value: str | None) -> None:
+        self.value = value or str(Path.home())
+        self.home = Path(value).expanduser() if value else Path.home() / ".lionagi"
         self.what = "the user settings file"
         self.path = self.home / "settings.yaml"
         self.home_path = Path.home() / ".lionagi" / "settings.yaml"
         ConfigurationError.__init__(
             self,
-            f"LIONAGI_HOME is set to {value!r}, a relative path, so the user settings file "
-            f"{self.path} would be read from whichever directory a process starts in. lionagi "
-            "refuses rather than take trusted settings from the working directory. Set "
-            "LIONAGI_HOME to an absolute path, or unset it.",
+            f"{'LIONAGI_HOME' if value else 'the home directory (HOME)'} is set to {self.value!r}, a "
+            f"relative path, so the user settings file {self.path} would be read from whichever "
+            "directory a process starts in. lionagi refuses rather than take trusted settings from "
+            f"the working directory. Set {'LIONAGI_HOME' if value else 'HOME or LIONAGI_HOME'} to an "
+            "absolute path.",
         )
 
 
@@ -85,17 +87,17 @@ def user_settings_path(*, check: bool = True) -> Path:
 
     Raises:
         LionagiHomeNotAbsoluteError: ``check`` is true and ``LIONAGI_HOME`` is a relative path
-            after a leading ``~`` is expanded.
+            after a leading ``~`` is expanded, or it is not set and the home directory is one.
         SettingsLocationError: ``check`` is true, ``LIONAGI_HOME`` is set, its ``settings.yaml``
             does not exist and ``~/.lionagi/settings.yaml`` does.
     """
     home_path = Path.home() / ".lionagi" / "settings.yaml"
     configured = os.environ.get("LIONAGI_HOME")
-    if not configured:
-        return home_path
-    path = Path(configured).expanduser() / "settings.yaml"
+    path = Path(configured).expanduser() / "settings.yaml" if configured else home_path
     if check and not path.is_absolute():
         raise LionagiHomeNotAbsoluteError(configured)
+    if not configured:
+        return path
     if (
         check
         and not os.path.lexists(path)
