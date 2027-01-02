@@ -6,7 +6,7 @@ import pytest
 
 from lionagi import Branch
 from lionagi.conversation._messages import _instruction_of
-from lionagi.protocols.messages import ActionRequest, ActionResponse
+from lionagi.conversation.message import ActionRequest, ActionResponse
 
 
 def _said(branch, text):

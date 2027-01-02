@@ -11,7 +11,8 @@ from typing import Any, Literal, NoReturn, TypeVar
 from uuid import UUID
 
 from lionagi._errors import NotFoundError
-from lionagi.protocols.messages import (
+
+from .message import (
     ActionRequest,
     ActionResponse,
     AssistantResponse,

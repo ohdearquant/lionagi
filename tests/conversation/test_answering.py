@@ -9,9 +9,9 @@ from pydantic import BaseModel, SecretStr
 
 from lionagi._errors import ExecutionError
 from lionagi.conversation import Branch
+from lionagi.conversation.message import ActionResponse, AssistantResponse
 from lionagi.conversation.model import iModel
 from lionagi.operations.types import ExtractionError, SchemaRejectedError, UnparsedResponse
-from lionagi.protocols.messages import ActionResponse, AssistantResponse
 from tests.wire import answer_with
 
 from ._programs import IMAGE, New, command, held, out, settle

@@ -8,9 +8,9 @@ from typing import TYPE_CHECKING, Literal
 from pydantic import BaseModel
 
 from lionagi._errors import ConfigurationError
+from lionagi.conversation.element import EventStatus
+from lionagi.conversation.message import ActionRequest, ActionResponse
 from lionagi.ln import AlcallParams
-from lionagi.protocols.generic.event import EventStatus
-from lionagi.protocols.messages import ActionRequest, ActionResponse
 from lionagi.runtime.runstore import StoreError
 from lionagi.settings import SettingsError
 

@@ -35,7 +35,7 @@ def test_the_names_of_lionagi_are_in_order_and_those_of_ln_are_listed():
         ("lionagi", "Graph"),
         ("lionagi", "Edge"),
         ("lionagi", "Node"),
-        ("lionagi.protocols", "graph"),
+        ("lionagi", "protocols"),
         ("lionagi.operations", "OperationGraphBuilder"),
         ("lionagi.operations", "flow_stream"),
         ("lionagi.operations.flow", "flow"),

@@ -28,12 +28,6 @@ from itertools import takewhile
 from typing import TYPE_CHECKING, Any
 
 from lionagi._errors import ExecutionError, InputTokenCapError, RequestRefusedError
-from lionagi.protocols.messages import (
-    AssistantResponse,
-    AssistantResponseContent,
-    Instruction,
-    MessageRole,
-)
 from lionagi.runtime.actor import (
     Actor,
     JobError,
@@ -53,6 +47,12 @@ from . import _turns
 from ._compile import Compiled, compile_chat
 from ._slots import Slots
 from ._turns import Notices
+from .message import (
+    AssistantResponse,
+    AssistantResponseContent,
+    Instruction,
+    MessageRole,
+)
 from .model import iModel
 
 if TYPE_CHECKING:

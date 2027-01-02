@@ -19,8 +19,13 @@ from pydantic import BaseModel, JsonValue, PrivateAttr, field_serializer
 
 from lionagi.ln import is_coro_func, json_dumps, json_loads
 from lionagi.ln._utils import quick_factory
-from lionagi.protocols.generic import ID, Element
-from lionagi.protocols.messages import (
+
+from ._messages import Messages, _instruction_of, _system_of
+from ._models import Models, named
+from ._saved import cloned, made, stored
+from ._slots import Slots
+from .element import ID, Element
+from .message import (
     AssistantResponse,
     Instruction,
     MessageRole,
@@ -29,21 +34,11 @@ from lionagi.protocols.messages import (
     System,
 )
 
-from ._messages import Messages, _instruction_of, _system_of
-from ._models import Models, named
-from ._saved import cloned, made, stored
-from ._slots import Slots
-
 if TYPE_CHECKING:
     from pandas import DataFrame
 
     from lionagi.ln import AlcallParams
     from lionagi.operations.fields import ActionResponseModel
-    from lionagi.protocols.action.lion_tool import LionTool
-    from lionagi.protocols.action.tool import FuncTool, Tool, ToolRef
-    from lionagi.protocols.context_providers import ContextProviderRegistry, ProviderReport
-    from lionagi.protocols.memory import MemoryStore
-    from lionagi.protocols.messages import ActionRequest
     from lionagi.runtime.actor import Actor, AfterFn, Backend, BeforeFn, Handler
     from lionagi.runtime.bus import Event
     from lionagi.runtime.parts import AnswerPart
@@ -55,7 +50,11 @@ if TYPE_CHECKING:
     from ._operation import LoopControl, LoopDirective
     from ._tools import Tools
     from ._turns import Turn
+    from .context_providers import ContextProviderRegistry, ProviderReport
+    from .memory import MemoryStore
+    from .message import ActionRequest
     from .model import iModel
+    from .tool import FuncTool, LionTool, Tool, ToolRef
 
 __all__ = ("Branch", "run_store")
 
@@ -313,7 +312,7 @@ class Branch(Element):
     @property
     def memory(self) -> MemoryStore:
         if self._memory is None:
-            from lionagi.protocols.memory import InMemoryStore
+            from .memory import InMemoryStore
 
             self._memory = InMemoryStore()
         return self._memory
@@ -322,7 +321,7 @@ class Branch(Element):
     def providers(self) -> ContextProviderRegistry:
         """What is asked for a text when an operation is about to ask its model, which reads it before the instruction."""
         if self._context_providers is None:
-            from lionagi.protocols.context_providers import ContextProviderRegistry
+            from .context_providers import ContextProviderRegistry
 
             self._context_providers = ContextProviderRegistry()
         return self._context_providers
@@ -374,7 +373,7 @@ class Branch(Element):
         """The messages as a table: all of them, or those of `progression`."""
         import pandas as pd
 
-        from lionagi.protocols.messages.base import MESSAGE_FIELDS
+        from .message import MESSAGE_FIELDS
 
         order = self._messages.progression if progression is None else progression
         held = [self._messages.get(uid).to_dict() for uid in order if uid in self._messages]

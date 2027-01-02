@@ -42,7 +42,7 @@ Each is a `Message`, which has the id, the time and the metadata of an `Element`
 - A program can have a class of its own under `Message`, with a `_role`. Its content may be anything, and is shown by its `rendered`, or else by its text.
 
 - **Violated when**: a message has another role than its class, or a role that was given is dropped without an error.
-- **Tests**: `tests/protocols/messages/test_message.py`, `tests/protocols/messages/test_system.py`, `tests/protocols/messages/test_assistant_response.py`.
+- **Tests**: `tests/conversation/test_message.py`, `tests/conversation/test_system.py`, `tests/conversation/test_assistant_response.py`.
 
 ### D2: the content has fields, and a name it does not have is an error
 
@@ -62,7 +62,7 @@ The content of the five classes is given as an object of its class, as a dict, o
 - A field that is set directly is not checked, as in ADR-0001 D1.
 
 - **Violated when**: a name or a form that is given is dropped without an error, or an update or a clone loses a field.
-- **Tests**: `tests/protocols/messages/test_message.py`, `tests/protocols/messages/test_instruction.py`, `tests/protocols/messages/test_action_messages.py`.
+- **Tests**: `tests/conversation/test_message.py`, `tests/conversation/test_instruction.py`, `tests/conversation/test_action_messages.py`.
 
 ### D3: a call and its result name each other
 
@@ -72,7 +72,7 @@ result. Nothing is inferred from the order of the messages. A result that was ma
 The clone of a Branch has new messages, and their ids point to each other, as those of the first do.
 
 - **Violated when**: a call that ran has a result that does not name it, or the calls of a cloned Branch name the messages of the first.
-- **Tests**: `tests/protocols/messages/test_action_messages.py`, `tests/conversation/test_saved.py`.
+- **Tests**: `tests/conversation/test_action_messages.py`, `tests/conversation/test_saved.py`.
 
 ### D4: a message is shown in one way, and an unread one is shown nowhere
 
@@ -95,8 +95,8 @@ without a role.
 
 - **Violated when**: a value the program gave is missing from what is shown, without a word, a content has a second way to be shown, a message that cannot be rendered is left out without an error, or a message of the user or the assistant is in the
   Branch's view and not in the request.
-- **Tests**: `tests/protocols/messages/test_instruction.py`, `tests/protocols/messages/test_action_messages.py`, `tests/protocols/messages/test_image_urls.py`,
-  `tests/protocols/messages/test_response_format_fence.py`, `tests/conversation/test_compile.py`.
+- **Tests**: `tests/conversation/test_instruction.py`, `tests/conversation/test_action_messages.py`, `tests/conversation/test_image_urls.py`,
+  `tests/conversation/test_response_format_fence.py`, `tests/conversation/test_compile.py`.
 
 ## Alternatives considered
 

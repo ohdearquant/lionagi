@@ -11,13 +11,13 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from lionagi.protocols import flow_requests
+from lionagi.operations import node as flow_requests
 
 pytestmark = pytest.mark.unit
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = Path(__file__).parent / "fixtures" / "flow_requests"
-CORE_MODULE = "lionagi.protocols.flow_requests"
+CORE_MODULE = "lionagi.operations.node"
 
 
 @pytest.fixture(scope="module")

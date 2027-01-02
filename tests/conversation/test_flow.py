@@ -10,8 +10,7 @@ import pytest
 
 from lionagi.conversation import Branch, Session
 from lionagi.ln.concurrency import CancelScope
-from lionagi.operations.node import Operation
-from lionagi.protocols.flow_requests import SpawnRequest
+from lionagi.operations.node import Operation, SpawnRequest
 from lionagi.runtime.runstore import SqliteStore, StoreError
 
 from ._programs import Gate, Kept, echo, settle

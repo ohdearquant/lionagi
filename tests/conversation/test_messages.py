@@ -5,7 +5,7 @@ import pytest
 
 from lionagi._errors import NotFoundError
 from lionagi.conversation._messages import Messages
-from lionagi.protocols.messages import (
+from lionagi.conversation.message import (
     ActionRequest,
     ActionResponse,
     AssistantResponse,

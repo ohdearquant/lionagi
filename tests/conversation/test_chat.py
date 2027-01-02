@@ -13,8 +13,8 @@ from pydantic import ValidationError
 
 from lionagi._errors import ExecutionError
 from lionagi.conversation.branch import Branch
+from lionagi.conversation.message import ActionRequest, ActionResponse
 from lionagi.conversation.model import iModel
-from lionagi.protocols.messages import ActionRequest, ActionResponse
 from lionagi.runtime.actor import Reply
 from lionagi.runtime.runstore import InMemoryRunStore, SqliteStore, StoreError
 from lionagi.testing import ErrorResponse, scripted_imodel

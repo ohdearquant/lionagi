@@ -17,7 +17,8 @@ from lionagi.backends.mcp_client import (
     handlers,
     registered_name,
 )
-from lionagi.protocols.action.mcp_config import (
+
+from ._mcp_config import (
     MCPSecurityConfig,
     _filled,
     _pass_env_names,
@@ -28,7 +29,7 @@ from lionagi.protocols.action.mcp_config import (
     read_mcp_config,
     validate_mcp_tool_admission,
 )
-from lionagi.protocols.action.tool import Tool
+from .tool import Tool
 
 __all__ = ("MCPTools", "load_mcp_tools")
 

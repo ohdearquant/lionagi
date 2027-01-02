@@ -12,9 +12,9 @@ from uuid import UUID
 import pytest
 from pydantic import BaseModel, field_serializer
 
+from lionagi.conversation.element import Element
 from lionagi.ln import _json_dump
 from lionagi.ln.types import DataClass, Params, Unset
-from lionagi.protocols.generic.element import Element
 
 
 class Color(Enum):

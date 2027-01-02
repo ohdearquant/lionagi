@@ -13,10 +13,9 @@ from pydantic import BaseModel
 from lionagi._errors import InputTokenCapError, RequestRefusedError
 from lionagi.conversation import Branch, LoopDirective, Session, iModel
 from lionagi.conversation._messages import Messages
-from lionagi.operations.node import Operation
-from lionagi.protocols.action.tool import ActionGovernanceDeniedError, Tool
-from lionagi.protocols.flow_requests import EscalationRequest, SpawnRequest
-from lionagi.protocols.messages import ActionRequest
+from lionagi.conversation.message import ActionRequest
+from lionagi.conversation.tool import ActionGovernanceDeniedError, Tool
+from lionagi.operations.node import EscalationRequest, Operation, SpawnRequest
 from lionagi.runtime import Handler, Result
 from lionagi.runtime.record import Kind
 from lionagi.runtime.spec import spec_name

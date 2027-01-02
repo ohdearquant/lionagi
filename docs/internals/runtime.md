@@ -16,7 +16,7 @@ tells two versions apart by the second they were written in. Modules are kept by
 anew is run anew. `parse_tool_target` splits a target both where it is hashed and where it is run: two ways to split it
 could hash one file and run another.
 
-## lionagi/protocols/action/mcp_config.py
+## lionagi/conversation/_mcp_config.py
 
 `MCPSecurityConfig` says which servers are started or reached, and with what environment. `validate_mcp_tool_admission`
 says which of their tools are taken. It is pure: it reads the name, the schema and the description of the tool, and no

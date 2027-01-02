@@ -132,7 +132,7 @@ options, and Python refuses what they do not declare.
 - **Violated when**: an operation has two implementations, a number given is lowered, or a word that an operation does not declare is
   dropped without an error.
 - **Tests**: `tests/conversation/test_operations.py`, `tests/conversation/test_rounds.py`, `tests/test_imports.py`,
-  `tests/operations/test_options_of_the_requests.py`, `tests/operations/test_parsing.py`, `tests/protocols/messages/test_response_format_fence.py`.
+  `tests/operations/test_options_of_the_requests.py`, `tests/operations/test_parsing.py`, `tests/conversation/test_response_format_fence.py`.
 
 ### D8: what was measured
 

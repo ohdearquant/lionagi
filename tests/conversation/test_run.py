@@ -20,14 +20,14 @@ from lionagi.conversation import (
 )
 from lionagi.conversation._messages import _instruction_of, _system_of
 from lionagi.conversation._operation import Feed, operation
-from lionagi.operations.run import _Acting
-from lionagi.protocols.action.tool import Tool
-from lionagi.protocols.messages import (
+from lionagi.conversation.message import (
     ActionRequest,
     ActionResponse,
     AssistantResponse,
     Instruction,
 )
+from lionagi.conversation.tool import Tool
+from lionagi.operations.run import _Acting
 from lionagi.runtime.actor import Actor, JobError, Reply
 from lionagi.runtime.record import Kind
 from lionagi.runtime.runstore import StoreError

@@ -14,11 +14,11 @@ from typing import TYPE_CHECKING, Any, ClassVar, Literal
 from pydantic import BaseModel, Field, create_model, field_validator
 from pydantic_core import to_jsonable_python
 
+from lionagi.conversation._compile import _react_context
 from lionagi.conversation._models import named
+from lionagi.conversation.message import Instruction
 from lionagi.libs.schema.minimal_yaml import minimal_yaml
 from lionagi.libs.validate.common_field_validators import validate_model_to_type
-from lionagi.protocols.messages._context import _react_context
-from lionagi.protocols.messages.instruction import Instruction
 
 from ._forms import MayReason
 from ._guards import refuse_form
@@ -30,7 +30,7 @@ if TYPE_CHECKING:
 
     from lionagi.conversation import Branch
     from lionagi.conversation._models import Model
-    from lionagi.protocols.messages import Instruction
+    from lionagi.conversation.message import Instruction
 
 __all__ = ("Analysis", "ReAct", "ReActAnalysis", "ReActStream")
 

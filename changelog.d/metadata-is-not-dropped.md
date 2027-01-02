@@ -6,7 +6,7 @@
 
 ### Removed
 
-- `to_uuid` of `lionagi.ln`, for which 1.x warned. `lionagi.protocols.ids` has `to_uuid` and `canonical_id`.
+- `to_uuid` of `lionagi.ln`, for which 1.x warned. `ID.get_id` of `lionagi.conversation.element` takes an id or its text.
 - The argument `use_model_dump` of `lionagi.ln.to_dict`, another name of `prioritize_model_dump`.
   Given, it is a `TypeError` that names the other.
 

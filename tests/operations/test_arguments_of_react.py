@@ -9,8 +9,8 @@ from copy import copy
 import pytest
 
 from lionagi import Branch
+from lionagi.conversation.message import Instruction
 from lionagi.operations import react
-from lionagi.protocols.messages import Instruction
 from lionagi.testing import TestBranch
 
 ROUND = '{"analysis": "a", "extension_needed": false}'

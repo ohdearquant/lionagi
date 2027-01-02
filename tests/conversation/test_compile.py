@@ -10,7 +10,7 @@ from lionagi._errors import EmptyOutgoingContentError
 from lionagi.conversation._compile import compile_chat
 from lionagi.conversation._messages import _instruction_of
 from lionagi.conversation.branch import Branch
-from lionagi.protocols.messages import (
+from lionagi.conversation.message import (
     ActionRequest,
     ActionResponse,
     AssistantResponse,

@@ -14,10 +14,9 @@ import pytest
 from pydantic import BaseModel
 
 from lionagi import Branch, Operation, Session
+from lionagi.conversation import element
+from lionagi.conversation.element import Element, EventStatus, Execution
 from lionagi.operations.node import BranchOperations
-from lionagi.protocols.generic import element
-from lionagi.protocols.generic.element import Element
-from lionagi.protocols.generic.event import EventStatus, Execution
 
 
 class OpParams(BaseModel):

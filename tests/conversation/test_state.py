@@ -11,11 +11,10 @@ from lionagi.conversation import LoopDirective
 from lionagi.conversation._budget import TokenBudget, context_window
 from lionagi.conversation._messages import _instruction_of
 from lionagi.conversation.branch import Branch
+from lionagi.conversation.memory import InMemoryStore
+from lionagi.conversation.message import AssistantResponse
 from lionagi.conversation.model import iModel
-from lionagi.protocols.action.lion_tool import LionTool
-from lionagi.protocols.action.tool import Tool
-from lionagi.protocols.memory import InMemoryStore
-from lionagi.protocols.messages import AssistantResponse
+from lionagi.conversation.tool import LionTool, Tool
 from lionagi.runtime.record import IMAGE_TOKENS
 
 from ._programs import IMAGE, New

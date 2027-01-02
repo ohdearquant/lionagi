@@ -31,10 +31,10 @@ if TYPE_CHECKING:
 
     from lionagi.conversation import Branch
     from lionagi.conversation._models import Model
+    from lionagi.conversation.element import ID
+    from lionagi.conversation.message import Instruction, SenderRecipient
+    from lionagi.conversation.tool import ToolRef
     from lionagi.ln import AlcallParams
-    from lionagi.protocols.action.tool import ToolRef
-    from lionagi.protocols.generic import ID
-    from lionagi.protocols.messages import Instruction, SenderRecipient
 
     from .types import HandleValidation
 

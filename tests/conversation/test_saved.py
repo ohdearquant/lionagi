@@ -17,9 +17,9 @@ from lionagi.backends.openrouter import ChatCompletions
 from lionagi.config import settings
 from lionagi.conversation._messages import _instruction_of
 from lionagi.conversation.branch import Branch
+from lionagi.conversation.element import Element
+from lionagi.conversation.message import ActionRequest, ActionResponse, System
 from lionagi.conversation.model import iModel
-from lionagi.protocols.generic import Element
-from lionagi.protocols.messages import ActionRequest, ActionResponse, System
 
 from ._programs import New, held
 

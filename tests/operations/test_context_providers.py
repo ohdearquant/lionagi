@@ -9,8 +9,8 @@ import logging
 import pytest
 
 from lionagi import Branch, Builder, Session
-from lionagi.protocols.context_providers import ContextProviderRegistry, ProviderReport
-from lionagi.protocols.memory import InMemoryStore, MemoryItem, MemoryQuery
+from lionagi.conversation.context_providers import ContextProviderRegistry, ProviderReport
+from lionagi.conversation.memory import InMemoryStore, MemoryItem, MemoryQuery
 
 
 class Says:

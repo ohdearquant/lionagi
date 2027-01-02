@@ -9,7 +9,7 @@ from pydantic import BaseModel
 
 from lionagi._errors import ExecutionError
 from lionagi.conversation import Branch
-from lionagi.protocols.messages import ActionRequest, ActionResponse
+from lionagi.conversation.message import ActionRequest, ActionResponse
 from lionagi.runtime.actor import Handler, Reply
 from lionagi.runtime.record import Kind
 from lionagi.runtime.runstore import InMemoryRunStore

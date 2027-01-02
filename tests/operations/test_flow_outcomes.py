@@ -14,8 +14,8 @@ from typing import NamedTuple
 import pytest
 
 from lionagi import Branch, Operation, Session
-from lionagi.protocols.flow_requests import SpawnRequest
-from lionagi.protocols.generic.event import EventStatus
+from lionagi.conversation.element import EventStatus
+from lionagi.operations.node import SpawnRequest
 
 WAYS = {
     "one at a time": {"parallel": False},

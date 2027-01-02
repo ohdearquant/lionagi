@@ -14,8 +14,8 @@ from pydantic import AfterValidator, BaseModel, Field
 from lionagi.conversation import Branch, Session
 from lionagi.conversation._chat import Admission, working
 from lionagi.conversation._tools import RevalidationDeniedError
-from lionagi.protocols.action.tool import ActionGovernanceDeniedError, Tool
-from lionagi.protocols.messages import ActionRequest
+from lionagi.conversation.message import ActionRequest
+from lionagi.conversation.tool import ActionGovernanceDeniedError, Tool
 from lionagi.runtime.actor import Handler
 from lionagi.runtime.record import Kind
 from lionagi.runtime.runstore import StoreError

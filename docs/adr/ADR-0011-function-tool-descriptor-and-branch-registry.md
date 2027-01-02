@@ -38,7 +38,7 @@ gives one.
 - A `Tool` can be on several Branches, as it is after `clone`. A change of its schema is then a change for all of them, and is told from the next run on.
 
 - **Violated when**: a function or a class is in the saved form of a tool, or a tool is made from saved data.
-- **Tests**: `tests/protocols/action/test_tool.py`, `tests/protocols/action/test_action_manager.py`, `tests/test_core_tool_interface.py`, `tests/conversation/test_tools.py`.
+- **Tests**: `tests/conversation/test_tool.py`, `tests/conversation/test_action_manager.py`, `tests/test_core_tool_interface.py`, `tests/conversation/test_tools.py`.
 
 ### D2: one model of the arguments is told to the model and checks its calls
 
@@ -63,7 +63,7 @@ made once. The schema is written from it, and the actor checks each call against
 
 - **Violated when**: a call that fits the schema written from a function is refused for its arguments, other than by a validator of the function's own types; a parameter that
   can be left out is told as required without `strict=True`; or a call is checked twice.
-- **Tests**: `tests/libs/schema/test_function_to_schema.py`, `tests/protocols/action/test_optional_parameters.py`, and `test_a_tool_has_one_model_and_each_call_one_check` in
+- **Tests**: `tests/libs/schema/test_function_to_schema.py`, `tests/conversation/test_optional_parameters.py`, and `test_a_tool_has_one_model_and_each_call_one_check` in
   `tests/conversation/test_tools.py`.
 
 ### D3: a Branch has its tools by name, and a name means one tool
@@ -79,7 +79,7 @@ Each Branch has its own registry, in the order the tools were registered. A clon
 - **A call that was matched with its tool runs that tool**, whatever is registered under the name by then.
 
 - **Violated when**: an operation offers or runs another function than the one it was given, or takes a form of `tools=` that another operation refuses.
-- **Tests**: `tests/protocols/action/test_action_manager.py`, `tests/protocols/action/test_registration_lifetime.py`, `tests/conversation/test_tools.py`,
+- **Tests**: `tests/conversation/test_action_manager.py`, `tests/conversation/test_registration_lifetime.py`, `tests/conversation/test_tools.py`,
   `tests/conversation/test_run.py`.
 
 ## Alternatives considered

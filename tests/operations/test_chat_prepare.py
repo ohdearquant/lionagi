@@ -5,14 +5,14 @@
 
 from pydantic import BaseModel
 
-from lionagi.protocols.messages.instruction import InstructionContent
+from lionagi.conversation.message import InstructionContent
 
 PICTURE, OTHER = (f"data:image/png;base64,{d}" for d in ("iVBORw0KGgo=", "iVBORw0KGgoAAAA="))
 
 
 async def _sent(held: dict, **call) -> tuple[InstructionContent, list | str]:
     """What a chat given an `Instruction` sends for it: its content, and its message in the request."""
-    from lionagi.protocols.messages import Instruction
+    from lionagi.conversation.message import Instruction
     from lionagi.testing import TestBranch
 
     branch = TestBranch.from_responses([{"type": "text", "content": "ok"}])

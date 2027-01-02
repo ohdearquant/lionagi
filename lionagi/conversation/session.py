@@ -21,27 +21,24 @@ from lionagi._errors import NotFoundError
 from lionagi.ln import is_coro_func
 from lionagi.ln._utils import quick_factory
 from lionagi.ln.concurrency import Lock
-from lionagi.protocols.generic import ID
-from lionagi.protocols.generic.element import Element
-from lionagi.protocols.messages import RoledMessage, SenderRecipient, System
 
 from ._saved import made, stored
 from .branch import Branch, run_store
+from .element import ID, Element
+from .message import RoledMessage, SenderRecipient, System
 
 if TYPE_CHECKING:
     from pandas import DataFrame
 
-    from lionagi.operations.node import FlowEvent, Operation
-    from lionagi.protocols.action.lion_tool import LionTool
-    from lionagi.protocols.action.tool import FuncTool
-    from lionagi.protocols.flow_requests import SpawnRequest
-    from lionagi.protocols.memory import MemoryStore
+    from lionagi.operations.node import FlowEvent, Operation, SpawnRequest
     from lionagi.runtime.actor import AfterFn, BeforeFn
     from lionagi.runtime.actor import Handler as ToolHandler
     from lionagi.runtime.bus import Bus, Event, Handler
     from lionagi.runtime.runstore import RunStore
 
     from ._chat import BeforeModelFn
+    from .memory import MemoryStore
+    from .tool import FuncTool, LionTool
 
 __all__ = ("Session",)
 
@@ -139,7 +136,7 @@ class Session(Element):
     def memory(self) -> MemoryStore:
         """What the Branches that came with no memory of their own remember together."""
         if self._memory is None:
-            from lionagi.protocols.memory import InMemoryStore
+            from .memory import InMemoryStore
 
             self._memory = InMemoryStore()
         return self._memory
@@ -447,7 +444,7 @@ class Session(Element):
         """`concat_messages` as a table."""
         import pandas as pd
 
-        from lionagi.protocols.messages.base import MESSAGE_FIELDS
+        from .message import MESSAGE_FIELDS
 
         held = [m.to_dict() for m in self.concat_messages(branches)]
         frame = pd.DataFrame(held)

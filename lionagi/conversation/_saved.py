@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any, TypeVar
 
 from pydantic import ValidationError
 
-from lionagi.protocols.generic import ID, Element
+from .element import ID, Element
 
 if TYPE_CHECKING:
     from .branch import Branch

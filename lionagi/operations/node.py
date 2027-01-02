@@ -1,4 +1,5 @@
-"""An operation of a flow: what is called, what it waits for, and what became of it (ADR-0164 D2)."""
+"""An operation of a flow: what is called, what it waits for, what became of it (ADR-0164 D2), and what it returns
+to add work to the flow or to escalate."""
 
 from __future__ import annotations
 
@@ -9,10 +10,9 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_serializer
 
-from lionagi.protocols.generic.element import Element
-from lionagi.protocols.generic.event import EventStatus, Execution
+from lionagi.conversation.element import Element, EventStatus, Execution
 
-__all__ = ("BranchOperations", "FlowEvent", "Operation")
+__all__ = ("BranchOperations", "EscalationRequest", "FlowEvent", "Operation", "SpawnRequest")
 
 BranchOperations = Literal[
     "chat",
@@ -101,3 +101,58 @@ class Operation(Element):
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> NoReturn:
         raise NotImplementedError("Cannot recreate an operation once it's done.")
+
+
+_SpawnOperation = Literal["operate", "chat", "communicate", "ReAct"]
+
+
+class _EmissionModel(BaseModel):
+    """Private base for all emission contracts; extra='forbid'."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class EscalationRequest(_EmissionModel):
+    """Hand off to a human or higher authority, or ask for help while continuing."""
+
+    reason: str = Field(
+        description="Why escalation is needed — the blocker, uncertainty, or decision beyond your authority."
+    )
+    context: dict = Field(
+        default_factory=dict,
+        description="Structured context the recipient needs to decide (relevant state, options).",
+    )
+    urgency: Literal["fyi", "blocked"] = Field(
+        default="blocked",
+        description=(
+            "'fyi': soft — you are continuing, this is informational (a help signal). "
+            "'blocked': hard — you cannot proceed until this is resolved (the default)."
+        ),
+    )
+    from_role: str | None = Field(default=None, description="The role raising the escalation.")
+
+
+class SpawnRequest(_EmissionModel):
+    """Request to add a new operation to the running workflow."""
+
+    instruction: str = Field(
+        description="The new unit of work, stated as a concrete, self-contained objective."
+    )
+    assignee: str | None = Field(
+        default=None,
+        description="Role to execute it (researcher, implementer, critic, ...). "
+        "Omit to reuse the emitter's own role/branch.",
+    )
+    operation: _SpawnOperation = Field(
+        default="operate",
+        description="lionagi operation to run: operate | chat | communicate | ReAct. Default operate.",
+    )
+    independent: bool = Field(
+        default=False,
+        description="If true the new op starts immediately with no dependency on you. "
+        "If false (default) it runs after you and inherits your output as context.",
+    )
+    reason: str | None = Field(
+        default=None,
+        description="Why this work is needed now and why it fell outside the original plan.",
+    )

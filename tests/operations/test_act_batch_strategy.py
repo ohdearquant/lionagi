@@ -9,7 +9,7 @@ import asyncio
 import pytest
 
 from lionagi import Branch, Session
-from lionagi.protocols.messages import ActionRequest, ActionResponse
+from lionagi.conversation.message import ActionRequest, ActionResponse
 
 # the first call of a tool reads the plugins of the home folder and the working one
 pytestmark = pytest.mark.usefixtures("plugin_home")

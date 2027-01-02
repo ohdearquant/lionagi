@@ -12,8 +12,8 @@ import uuid
 
 import pytest
 
+from lionagi.conversation.element import Element
 from lionagi.ln import json_dumps
-from lionagi.protocols.generic.element import Element
 
 
 class Color(enum.Enum):

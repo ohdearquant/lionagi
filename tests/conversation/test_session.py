@@ -10,9 +10,9 @@ import pytest
 from lionagi._errors import NotFoundError
 from lionagi.conversation._messages import _instruction_of
 from lionagi.conversation.branch import Branch
+from lionagi.conversation.memory import InMemoryStore
+from lionagi.conversation.message import RoledMessage
 from lionagi.conversation.session import Session
-from lionagi.protocols.memory import InMemoryStore
-from lionagi.protocols.messages import RoledMessage
 
 from ._programs import New, user
 

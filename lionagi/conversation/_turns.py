@@ -9,14 +9,15 @@ import time
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Literal
 
-from lionagi.protocols.messages import (
+from lionagi.runtime.record import row_json
+
+from .message import (
     ActionRequest,
     ActionResponse,
     ActionResponseContent,
     AssistantResponse,
     Instruction,
 )
-from lionagi.runtime.record import row_json
 
 if TYPE_CHECKING:
     from ._chat import Admission

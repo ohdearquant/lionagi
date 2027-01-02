@@ -10,16 +10,18 @@ from importlib import import_module
 import pytest
 
 import lionagi
+from lionagi.conversation.message import (
+    ActionRequestContent,
+    ActionResponseContent,
+    AssistantResponseContent,
+    InstructionContent,
+    MessageContent,
+    SystemContent,
+)
 from lionagi.libs.schema.function_to_schema import FunctionSchema
 from lionagi.ln.types import DataClass
 from lionagi.operations import fields
 from lionagi.operations.react import Analysis, ReActAnalysis
-from lionagi.protocols.messages.action_request import ActionRequestContent
-from lionagi.protocols.messages.action_response import ActionResponseContent
-from lionagi.protocols.messages.assistant_response import AssistantResponseContent
-from lionagi.protocols.messages.instruction import InstructionContent
-from lionagi.protocols.messages.message import MessageContent
-from lionagi.protocols.messages.system import SystemContent
 
 DATACLASSES = [
     DataClass(),

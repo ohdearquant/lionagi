@@ -4,7 +4,7 @@ from __future__ import annotations
 
 
 def test_message_fields_and_roles_read_from_their_enums():
-    from lionagi.protocols.messages.base import (
+    from lionagi.conversation.message import (
         MESSAGE_FIELDS,
         MessageRole,
         validate_sender_recipient,
