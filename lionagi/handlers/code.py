@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import difflib
 import os
 import re
 import secrets
@@ -43,8 +42,6 @@ __all__ = (
     "Tree",
     "Write",
     "numbered",
-    "reend",
-    "replace_once",
 )
 
 SHOWN = 256 * 1024  # characters a read, a span or a search hands back at most
@@ -130,9 +127,10 @@ class LocalTree:
     whenever the link was made. A file is then opened from the root down, one directory at a time, and
     a link met there was put in after the check: it is an error and never followed. `search` names its
     path to another program, which opens it again, so for a search, and for every call on Windows, the
-    directory is trusted not to be changed under it by anything but these tools. With a command tool registered on the same root, the tree is a
-    convention for the file tools, not a boundary. An error names a file by the path the caller gave,
-    never by where the directory sits on the host.
+    directory is trusted not to be changed under it by anything but these tools. The folders above the
+    root are trusted the same way, in every call: the root is opened by its path. With a command tool
+    registered on the same root, the tree is a convention for the file tools, not a boundary. An error
+    names a file by the path the caller gave, never by where the directory sits on the host.
 
     `search` runs `rg` where it is installed, which skips what the tree's own `.gitignore` and
     `.ignore` files name and reads no ignore file above the tree or the user's global one, else
@@ -413,101 +411,32 @@ def numbered(text: str, start: int = 1, end: int | None = None) -> tuple[str, in
     return body, start, end, total
 
 
-def reend(before: str, after: str, above: str = "") -> str:
-    """`after`, matched and edited with `\\n` endings, with each line's ending as `before` had it.
-
-    An unchanged line keeps its own ending, a changed line the ending of the line it replaced, and
-    a new line the ending of the line before it. A new first line takes `above`, the ending of the
-    line over the text, or with none given the text's first ending. A file with mixed endings stays
-    mixed. Lines are paired by a diff, whose time can grow with the square of their number and which
-    may pair a line with an equal one that ends otherwise: an edit passes only the lines it touches.
-    """
-    old = _physical(before)
-    bodies = [_unended(line) for line in old]
-    ends = [line[len(body) :] for line, body in zip(old, bodies, strict=True)]
-    new = after.split("\n")
-    final = new[-1] == ""  # the text ends with a newline
-    if final:
-        new.pop()
-    default = above or (ends[0] if ends and ends[0] else "\n")
-    out: list[str] = []
-    last = default
-    matcher = difflib.SequenceMatcher(None, bodies, new, autojunk=False)
-    for op, i1, i2, j1, j2 in matcher.get_opcodes():
-        if op == "equal":
-            for k in range(i1, i2):
-                last = ends[k] or last
-                out.append(bodies[k] + (ends[k] or last))
-        elif op == "replace":
-            for n, k in enumerate(range(j1, j2)):
-                last = ends[i1 + min(n, i2 - i1 - 1)] or last
-                out.append(new[k] + last)
-        elif op == "insert":
-            for k in range(j1, j2):
-                out.append(new[k] + last)
-    if (
-        not final
-    ):  # its last line has no ending, so it drops the one given it, never a CR of its own
-        out[-1] = new[-1]
-    return "".join(out)
-
-
-def replace_once(text: str, old: str, new: str) -> str:
-    """`text` with its one occurrence of `old` replaced; ValueError names the count otherwise.
-    Occurrences are counted where they overlap too: `}\\n}` starts twice in `}\\n}\\n}`."""
-    starts = []
-    at = text.find(old)
-    while at >= 0:
-        starts.append(at)
-        at = text.find(old, at + 1)
-    if len(starts) != 1:
-        raise ValueError(
-            f"`old` occurs {len(starts)} times; it must occur exactly once (widen it with a line around"
-            ", or set replace_all to replace each)"
-        )
-    return text[: starts[0]] + new + text[starts[0] + len(old) :]
-
-
-def _edited(before: str, old: str, new: str) -> str:
-    """`before` with its one occurrence of `old`, matched as `read_lines` shows the file, replaced.
-    Only the lines the occurrence touches are given endings anew; every other line is kept as is."""
-    flat = before.replace("\r\n", "\n")
-    after = replace_once(flat, old, new)
-    if flat == before:
-        return after
-    at = flat.index(old)
-    first, stop = flat.count("\n", 0, at), flat.count("\n", 0, at + len(old))
-    end = at + len(new)  # where the replacement ends, in `after`
-    # Whole lines replaced by whole lines, or by nothing, leave the line under them as it was.
-    # Anything else changes the line the occurrence ends in, so that line is rewritten too.
-    if not (old.endswith("\n") and (end == 0 or after[end - 1] == "\n")):
-        stop += 1  # the occurrence ends inside this line, or the replacement joins it
-    lines = _physical(before)
-    head, touched, tail = lines[:first], lines[first:stop], lines[stop:]
-    start = flat.rfind("\n", 0, at) + 1  # where the touched lines start, in `flat` and in `after`
-    rest = sum(len(_unended(line)) + line.endswith("\n") for line in tail)
-    above = head[-1][len(_unended(head[-1])) :] if head else ""
-    middle = reend("".join(touched), after[start : len(after) - rest], above)
-    return "".join([*head, middle, *tail])
-
-
-def _edited_everywhere(before: str, old: str, new: str) -> tuple[str, int]:
-    """`before` with each `old` replaced, from the first on, and how many there were. `old` is matched as
-    `read_lines` shows the file. A new line ends as the text it is part of did, or as the line it is in."""
+def _replaced(before: str, old: str, new: str, every: bool) -> tuple[str, int]:
+    """`before` with `old` replaced, and how many were. `old` is matched as `read_lines` shows the file, and
+    nothing else changes. A new line ends as the line the text begins on, and on the last line, which
+    may have no ending, as the one above. ValueError when `old` does not occur once, or with `every` at all."""
 
     def put(found: re.Match[str]) -> str:
         end = before.find("\n", found.start())
-        if end < 0:  # on the last line, which has no ending: as the line above it
+        if end < 0:
             end = before.rfind("\n")
         return new.replace("\n", "\r\n") if end > 0 and before[end - 1] == "\r" else new
 
     pattern = re.escape(old).replace("\\\n", "\r?\n")
+    if old.startswith("\n"):  # a CRLF is one place, and not a second one at its LF
+        pattern = "(?:\r\n|(?<!\r)\n)" + pattern.removeprefix("\r?\n")
     if old.endswith("\r"):  # a CR that is text, not half of a line's ending
         pattern += "(?!\n)"
-    after, count = re.subn(pattern, put, before)
+    # counted where they overlap too: three closing braces hold two of `}\n}`
+    count = sum(1 for _ in re.finditer(f"(?={pattern})", before))
     if not count:
         raise ValueError("`old` occurs 0 times")
-    return after, count
+    if count > 1 and not every:
+        raise ValueError(
+            f"`old` occurs {count} times; it must occur exactly once (widen it with a line around"
+            ", or set replace_all to replace each)"
+        )
+    return re.subn(pattern, put, before)
 
 
 def _shown(text: str, what: str) -> str:
@@ -571,13 +500,9 @@ def _handlers(code: Tree) -> dict[str, Handler]:
             raise ValueError("`old` and `new` are the same text; the edit would change nothing")
         async with edits:
             before = await code.read(req.path)
-            where = ""
-            if req.replace_all:
-                after, count = await asyncio.to_thread(_edited_everywhere, before, req.old, new)
-                where = f" in {count} place{'s' * (count > 1)}"
-            else:
-                after = await asyncio.to_thread(_edited, before, req.old, new)
+            after, count = await asyncio.to_thread(_replaced, before, req.old, new, req.replace_all)
             await code.write(req.path, after)
+        where = f" in {count} place{'s' * (count > 1)}" if req.replace_all else ""
         lines = f"{before.count(chr(10))} -> {after.count(chr(10))} lines"
         return f"edited {req.path}{where}: {lines}"
 

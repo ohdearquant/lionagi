@@ -15,7 +15,7 @@ import pytest
 from pydantic import BaseModel
 
 from lionagi.handlers import BUILTIN, LocalTree, builtin
-from lionagi.handlers.code import Edit, numbered, reend, replace_once
+from lionagi.handlers.code import Edit, numbered
 from lionagi.runtime import Actor, InMemoryRunStore, Kind, Message, Profile, RunRequest
 from lionagi.runtime.actor import DEFAULT_HANDLERS, Handler
 
@@ -78,17 +78,17 @@ def test_every_tool_is_named_for_its_spec_and_only_edit_and_write_write(tmp_path
     }
 
 
-def test_numbered_and_replace_once_are_exact():
+def test_numbered_and_a_replacement_are_exact():
     body, start, end, total = numbered("a\nb\nc\nd\n", 2, 9)
     assert (body, start, end, total) == ("2: b\n3: c\n4: d", 2, 4, 4)
-    assert replace_once("x = 1\ny = 1\n", "y = 1", "y = 2") == "x = 1\ny = 2\n"
+    assert c._replaced("x = 1\ny = 1\n", "y = 1", "y = 2", False) == ("x = 1\ny = 2\n", 1)
     with pytest.raises(ValueError, match="occurs 2 times"):
-        replace_once("x = 1\ny = 1\n", "= 1", "= 2")
+        c._replaced("x = 1\ny = 1\n", "= 1", "= 2", False)
     with pytest.raises(ValueError, match="occurs 0 times"):
-        replace_once("x = 1\n", "z", "")
+        c._replaced("x = 1\n", "z", "", False)
     # `}\n}` starts at two places in three closing braces: counted apart, they would read as one
     with pytest.raises(ValueError, match="occurs 2 times"):
-        replace_once("}\n}\n}", "}\n}", "X")
+        c._replaced("}\n}\n}", "}\n}", "X", False)
 
 
 def test_read_lines_search_and_edit_over_a_tree(tmp_path, store, engine):
@@ -213,8 +213,6 @@ def test_an_edit_keeps_each_line_of_a_mixed_endings_file(tmp_path, store):
     )
     assert r["e"].ok, r["e"].error
     assert (tmp_path / "mixed.txt").read_bytes() == b"a = 1\r\nb = 1\nc = 2\r\nc2 = 3\r\nd = 1"
-    assert reend("x\r\ny\n", "x\ny\nz\n") == "x\r\ny\nz\n"
-    assert reend("x\r\n", "w\nx\n") == "w\r\nx\r\n"
 
 
 def test_an_edit_leaves_a_bare_carriage_return_where_it_was(tmp_path, store):
@@ -284,121 +282,50 @@ def test_an_edit_reads_each_crlf_of_the_replacement_as_a_line_end(tmp_path, file
     assert (tmp_path / "f.txt").read_bytes() == want
 
 
-def test_an_edit_of_a_small_corpus_matches_the_read_and_changes_no_other_line(tmp_path):
-    # every string of length 0..6 over a, CR and LF holding a CRLF: the file as read_lines shows it is
-    # what an edit matches, an edit of it to itself is refused and leaves the bytes, and in a file whose LFs all
-    # follow a CR an edit of one line leaves every other line byte-identical (with mixed endings the
-    # diff may pair an untouched line with an equal line ending otherwise, so those take only the
-    # first). The replacement is spelled with CRLF line ends, and with LF ones where no row ends in a
-    # CR of its own: an LF after a CR in the replacement is a CRLF, a line end, and the CR is not kept.
-    edit, f = _edit(tmp_path), tmp_path / "f.txt"
-
-    async def corpus() -> int:
-        edits = 0
-        strings = itertools.chain.from_iterable(
-            itertools.product("a\r\n", repeat=n) for n in range(7)
-        )
-        for chars in strings:
-            text = "".join(chars)
-            if "\r\n" not in text:
-                continue
-            shown = [row.partition(": ")[2] for row in numbered(text)[0].split("\n")]
-            tail = "\n" if text.endswith("\n") else ""
-            read = "\n".join(shown) + tail
-            f.write_bytes(text.encode())
-            spelled = Edit(path="f.txt", old=read, new=text)  # as the file spells it
-            if text.replace("\r\n", "\n") == read.replace("\r\n", "\n"):  # one text, as matched
-                with pytest.raises(ValueError, match="same text"):
-                    await edit(spelled, None)
-            else:
-                await edit(spelled, None)
-            assert f.read_bytes().decode() == text, repr(text)
-            edits += 1
-            if text.count("\n") != text.count("\r\n"):
-                continue
-            lines = text.split("\n")
-            for i in range(len(shown)):
-                want = [*lines[:i], "Z\r" if i < len(lines) - 1 else "Z", *lines[i + 1 :]]
-                for end in ("\r\n", "\n"):
-                    new = end.join([*shown[:i], "Z", *shown[i + 1 :]]) + (end if tail else "")
-                    if end == "\n" and "\r\n" in new:
-                        continue
-                    f.write_bytes(text.encode())
-                    await edit(Edit(path="f.txt", old=read, new=new), None)
-                    assert f.read_bytes().decode().split("\n") == want, (repr(text), i, end)
-                    edits += 1
-        return edits
-
-    # every string once, then each line of the 161 CRLF-only ones with a CRLF replacement and, in 254
-    # of those lines, with an LF one
-    assert asyncio.run(corpus()) == 484 + 306 + 254
-
-
-def test_an_edit_leaves_every_line_it_does_not_touch_as_it_was_in_a_mixed_file():
-    # every file of 1..4 lines over two texts and both endings, its last line ended or not, and every
-    # edit of a span that occurs once in it: a whole-file diff paired an untouched line with an equal
-    # one that ends otherwise and rewrote its ending
-    edits = 0
+def test_an_edit_changes_its_span_and_nothing_else():
+    # every file of up to three lines over two texts and both endings, its last line ended or not, and every
+    # span of it that occurs once as read_lines shows the file
     rows = [body + end for body in "ab" for end in ("\n", "\r\n")]
-    for n in range(1, 5):
-        for lines in itertools.product(rows, repeat=n):
-            for before in ("".join(lines), "".join(lines).rstrip("\r\n")):
-                flat = before.replace("\r\n", "\n")
-                kept = before.split("\n")
-                for i, j in itertools.combinations(range(len(flat) + 1), 2):
-                    if flat.find(flat[i:j]) != i or flat.find(flat[i:j], i + 1) >= 0:
-                        continue
-                    first, last = flat.count("\n", 0, i), flat.count("\n", 0, j)
-                    for new in ("", "a", "b\na", "c\n"):
-                        got = c._edited(before, flat[i:j], new)
-                        assert got.replace("\r\n", "\n") == flat[:i] + new + flat[j:]
-                        now = got.split("\n")
-                        # the line the span ends in is touched, unless the span ends with the line
-                        # before it and the replacement leaves it a line of its own
-                        own = flat[j - 1] == "\n" and (flat[:i] + new)[-1:] in ("", "\n")
-                        under = kept[last if own else last + 1 :]
-                        assert now[:first] == kept[:first], (before, flat[i:j], new)
-                        assert now[len(now) - len(under) :] == under, (before, flat[i:j], new)
-                        edits += 1
-    assert edits > 10_000
+    files = [
+        text
+        for n in range(1, 4)
+        for lines in itertools.product(rows, repeat=n)
+        for text in ("".join(lines), "".join(lines).rstrip("\r\n"))
+    ]
+    for before in files:
+        flat = before.replace("\r\n", "\n")
+        # where each character of `flat` stands in the file: a CRLF is one, at its CR
+        at = [k for k, ch in enumerate(before) if ch != "\n" or before[k - 1 : k] != "\r"]
+        at.append(len(before))
+        for i, j in itertools.combinations(range(len(flat) + 1), 2):
+            if flat.find(flat[i:j]) != i or flat.find(flat[i:j], i + 1) >= 0:
+                continue
+            left, right = before[: at[i]], before[at[j] :]
+            for new in ("", "c", "c\nd\n"):
+                after, _ = c._replaced(before, flat[i:j], new, False)
+                put = after[len(left) : len(after) - len(right)]
+                assert after == left + put + right, (before, flat[i:j], new)
+                assert put.replace("\r\n", "\n") == new, (before, flat[i:j], new)
+                assert put.count("\r") in (0, new.count("\n")), (before, flat[i:j], new)
 
 
-def test_a_new_line_under_an_untouched_one_takes_that_lines_ending():
-    assert c._edited("x\r\ny\n", "y", "w\ny") == "x\r\nw\r\ny\n"
+@pytest.mark.parametrize("every", [False, True])
+@pytest.mark.parametrize(
+    ("before", "old", "new", "after"),
+    [
+        ("a\r\nb\r\n", "a\r\nb", "c\nd", "c\r\nd\r\n"),  # written as the file spells it
+        ("a\r\nb", "\nb", "\nc", "a\r\nc"),  # a CRLF is one place
+        ("x\r\r\ny", "x\r\ny", "z", "z"),  # a CR that is text, before a line's ending
+        ("b\r\na\n", "b\n", "c\n", "c\r\na\n"),  # the line under it stays
+        ("l\u2028r\r\nt = 1\r\n", "t = 1", "t = 2", "l\u2028r\r\nt = 2\r\n"),
+    ],
+)
+def test_a_replacement_ends_its_lines_as_the_file_does(before, old, new, after, every):
+    assert c._replaced(before, old, new, every) == (after, 1)
 
 
-def test_a_replaced_whole_line_leaves_the_ending_of_the_line_under_it():
-    assert c._edited("b\r\na\r\na\n", "b\na\n", "") == "a\n"
-    assert c._edited("b\r\na\n", "b\n", "a\n") == "a\r\na\n"
-    # a replacement that joins the line under it changes both: one line, ended as the first it replaced
-    assert c._edited("b\r\na\n", "b\n", "c") == "ca\r\n"
-
-
-def test_an_edit_diffs_only_the_lines_it_touches(tmp_path, monkeypatch):
-    # a diff of the whole file took time in the square of its lines: 4 s for 8000 equal ones
-    seen = []
-
-    class Counted(c.difflib.SequenceMatcher):
-        def __init__(self, junk, a, b, autojunk):
-            seen.append((len(a), len(b)))
-            super().__init__(junk, a, b, autojunk=autojunk)
-
-    monkeypatch.setattr(c.difflib, "SequenceMatcher", Counted)
-    (tmp_path / "f.txt").write_bytes(b"x\r\n" * 500 + b"here\r\n" + b"x\r\n" * 500)
-    asyncio.run(_edit(tmp_path)(Edit(path="f.txt", old="here", new="one\ntwo"), None))
-    assert seen == [(1, 2)]
-    want = b"x\r\n" * 500 + b"one\r\ntwo\r\n" + b"x\r\n" * 500
-    assert (tmp_path / "f.txt").read_bytes() == want
-
-
-def test_an_edit_keeps_the_ending_of_a_line_holding_a_unicode_separator():
-    # numbering at U+2028 (str.splitlines) while the edit matched at LF read the line before the
-    # edited one as two, and gave it back the LF of the edit side
-    before = "left\u2028right\r\ntarget = 1\r\n"
-    assert numbered(before)[3] == 2 and numbered(before)[0] == "1: left\u2028right\n2: target = 1"
-    after = replace_once(before.replace("\r\n", "\n"), "target = 1", "target = 2")
-    assert reend(before, after) == "left\u2028right\r\ntarget = 2\r\n"
-    assert reend("a\x85b\r\nc\n", "a\x85b\nC\n") == "a\x85b\r\nC\n"  # NEL likewise
+def test_a_line_ends_at_a_line_feed_alone():
+    assert numbered("left\u2028right\r\nx\x85y\n")[0] == "1: left\u2028right\n2: x\x85y"
 
 
 def _outside(tmp_path: Path) -> tuple[Path, Path, Path]:
