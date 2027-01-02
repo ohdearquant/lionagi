@@ -35,7 +35,8 @@ Running the peer is the handler's part, as a task of its own. Under which profil
 
 ### C2: a handler that returns the handle is settled by the peer's end
 
-The command's value is then the output of the peer's run, as plain data. A peer that ends without an output, or by an error, fails the command, and the text says which. So nobody
+The command's value is then the output of the peer's run that took the work, as plain data. When that run ends without an output, or by an error, the command fails, and the text
+says which. So nobody
 waits for a run that is over. An answer that comes before the handler has returned is kept until it does.
 
 A peer's run that ends before its first turn has taken nothing. What was asked is still in the inbox, and the command waits for the next run of the peer.
@@ -54,8 +55,11 @@ ended without one sends nothing, since nobody waits to hear of it. A reply is no
 ## What this does not do
 
 - **A handler that asks and returns something else** has no answer while its run goes on. The ask stays open until the run ends, and an answer in that time is read by nobody.
-- **Nothing is shared with the peer.** It has its own bounds and costs, and a run of it goes on when the one that asked has ended.
-- **Both are in one process.** An inbox is a list in memory. A reply to an actor that never runs again stays there, and is gone with the actor.
+- **No budget is shared with the peer.** It has its own bounds and costs, and a run of it goes on when the one that asked has ended.
+- **Both are in one process, and nothing separates their code.** The model of the peer reads what was asked, who asked and the handle. A handler of the peer is a function of the
+  same program and can reach the run that asked, as it can reach any other object.
+- **An inbox is a list in memory.** An item in it keeps the run that asked in memory too, until a run of the peer has taken it and ended. A reply to an actor that never runs
+  again stays there, and is gone with the actor.
 - **No live model has been run through this.** The tests have scripted ones.
 
 ## Alternatives considered
