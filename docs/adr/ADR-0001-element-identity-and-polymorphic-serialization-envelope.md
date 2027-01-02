@@ -1,461 +1,132 @@
 # ADR-0001: Element identity and polymorphic serialization envelope
 
-- **Status**: Accepted, amended 2026-10-19 and 2026-10-25 (see Amendments 1 and 2), and by
-  [ADR-0166](ADR-0166-what-class-a-saved-element-may-become.md): a class loads itself or a subclass of it
+- **Status**: Accepted
 - **Kind**: Retrospective
+- **Implementation-status**: implemented
 - **Area**: core-data-model
 - **Date**: 2026-07-09
-- **Relations**: none
-
-## Amendment 1 (2026-10-19) — a dotted discriminator is imported only under an allowed prefix
-
-D3 and its exact semantics below record that `get_class` imports the module named by any dotted
-discriminator, that `Element.from_dict` retries a failed lookup with a direct import, and that the
-code keeps no allow-list. A payload could therefore make a reader import any module on its path.
-Recovery now uses the allow-list that `lionagi.ln.load_type_from_string` already applies: `lionagi.`
-plus every prefix added with `lionagi.ln.register_type_prefix()`.
-
-Since [ADR-0164](ADR-0164-a-flow-without-a-graph-class.md) there is no `LION_CLASS_REGISTRY`: step 1 and the
-registry halves of steps 4 and 5 below are past, and the other steps stand.
-
-Decision: `get_class` resolves in this order.
-
-1. Past: an exact `LION_CLASS_REGISTRY` hit.
-2. A dotted name whose module is already imported: the attribute is read from that module's own
-   namespace, without calling a module-level `__getattr__`, and returned when it is a class.
-3. A dotted name under an allowed prefix, imported through `load_type_from_string`.
-4. A dotted name under an allowed prefix that step 3 could not import, such as a lionagi class whose
-   module has moved: the short name is looked up in `_BUILTIN_MODULES` and then by registry suffix,
-   and only a class defined under an allowed prefix that the name itself starts with is returned. A
-   dotted name outside every allowed prefix raises `ValueError` instead.
-5. A bare short name: `_BUILTIN_MODULES`, accepting only a class defined under `lionagi.`, then a
-   registry key ending in that name.
-
-`Element.from_dict` no longer retries with a direct import, and it dispatches only to an `Element`
-subclass; any other resolved type raises `ValueError`. A string `item_type` given to `Pile` is
-resolved by the same `get_class`, and a bare name there is refused.
-
-Consequence: a payload that names a third-party class which is not registered, not in an
-already-imported module and not under a registered prefix now raises `ValueError`, and the message
-names `register_type_prefix()`. A process that reads such payloads imports the defining module
-first or registers its package prefix. This takes part of the cost the closed-registry alternative
-describes: a third-party class is readable once its package is admitted, and unreadable before.
-
-Limits: a module that is already imported counts as admitted, so the allow-list bounds which modules
-deserialization imports, while dispatch to a loaded class is bounded only by the `Element` subclass
-check. Importing a module also imports its parent packages, so a prefix that names a subpackage
-(`pkg.sub.`) lets deserialization import the packages above it (`pkg`) as well. The allow-list
-bounds the module a name points at, not what that module's own code imports: importing an
-allowed module runs its top-level code, and the imports that code makes are not restricted.
-Delta 1's registration half, third-party models round-tripping without being admitted first,
-stays open.
-
-## Amendment 2 (2026-10-25) — the new prefixes of moved packages join the default allow-list
-
-Classes whose modules move from `lionagi` into `lionhub` (ADR-0136) are serialized under their new
-module path. The default allow-list of Amendment 1 is therefore `lionagi.`, the new prefix of every
-row in `lionagi._moved.MOVED`, plus every prefix added with `register_type_prefix()`. A row whose new
-package sits inside another row's adds no prefix of its own, so the list today adds
-`lionhub.orchestration.`. Without these prefixes, a payload written after a move names a path that a
-process which has not yet imported the class's module refuses to load.
-
-A payload written before a move names the old `lionagi` path. That path still imports until 2.0,
-because the old module name returns the same module object as the new one (ADR-0136), so step 3
-loads the class. The metadata check that rejects a `lion_class` naming another class reads such an
-old path as the class's path at its new module, so `model_validate` accepts metadata written before
-the move. The check returns the metadata naming the new path, so an element nested inside another
-is saved under the new path as well.
-
-Step 5 is unchanged: a bare short name matches only a class defined under `lionagi.` in
-`_BUILTIN_MODULES`, or a registered class.
-
-Limits: the added prefixes come from the table, so they make no new import-time code reachable.
-The finder serves every module under a row's new prefix by its old name under `lionagi.`, which
-Amendment 1 already admits, and importing a module by its old name imports it by its new name, with
-the new name's parent packages, the top-level `lionhub` package included. A module added under a
-moved prefix is therefore admitted the way a new `lionagi` module is. A class path in the top-level
-`lionhub` package, a `lionhub` package outside the table, and a name that only shares letters with
-a prefix, such as `lionhubx.`, stay refused, and admitting any of them is a new decision.
-`tests/test_moved_modules.py` checks that every added prefix is a row's new prefix, that every row's
-new prefix falls under an added one, and that each of those names is refused. A separate `lionhub`
-distribution reopens this decision.
+- **Relations**: amended by [ADR-0166](ADR-0166-what-class-a-saved-element-may-become.md), which says what class a saved object may become, and by
+  [ADR-0164](ADR-0164-a-flow-without-a-graph-class.md) D4, by which `Node` and the registry of classes left. The text of 2026 is
+  [this file before 2027-01-01](https://github.com/ohdearquant/lionagi/blob/f26bf2fe3730ce93e1187a0bd536e43fe99a1bb0/docs/adr/ADR-0001-element-identity-and-polymorphic-serialization-envelope.md)
 
 ## Context
 
-LionAGI needs persisted and externally addressable model objects to retain identity across
-collections, graph relationships, messages, logs, and serialization boundaries. Five concrete
-problems shape the shipped model.
+A message, a `Branch` and a `Session` are saved and loaded, and other objects refer to them. That raises two questions which a plain Pydantic model does not answer.
 
-**P1 — Addressable objects need stable identity independent of their current values.** A node can
-change content or metadata while references held by a Pile, Graph, log, or operation still need to
-identify the same object. Value equality would make identity depend on mutable fields; object
-identity would be lost at a serialization boundary.
+- **Which object is it?** A message keeps its place in a Branch while its content or its metadata changes, and after it was saved and loaded. Neither its values nor its place
+  in memory can say that it is the same one.
+- **Which class was it?** A Branch saves a list of messages of several classes. The reader has a dictionary and the class `Message`, and must make an `Instruction` of one and an
+  `ActionResponse` of another.
 
-**P2 — A serialized base type must recover the concrete model.** Callers frequently hold
-`Element`, `Node`, or heterogeneous Pile references while the payload contains an Instruction,
-Graph, Event, or extension subclass. Reconstructing only the statically requested base class would
-either reject subtype fields or discard subtype behavior.
-
-**P3 — Several persisted shapes and naming generations must remain readable.** Normal model dumps
-use `metadata`; database adapters use `node_metadata`. Current writers store a fully qualified
-class name, while older built-in payloads may contain a short name such as `Instruction`. The
-reader therefore cannot be a single direct registry lookup.
-
-**P4 — The envelope has a trust and extension boundary.** `Node` subclasses register
-automatically, other `Element` subclasses do not, and a fully qualified discriminator may cause a
-Python module import. That behavior makes third-party recovery possible, but it also means
-deserialization is not a passive data-only operation.
-
-**P5 — Graph nodes need a stable content shape without making every value object a node.** `Node`
-adds arbitrary content and a nullable embedding to the Element envelope. Configuration and query
-objects do not become addressable merely because they are Pydantic models, and can remain plain
-models.
-
-The current implementation is defined by `lionagi/protocols/generic/element.py`,
-`lionagi/_class_registry.py`, and `lionagi/protocols/graph/node.py`.
-
-| Concern | Decision |
-|---|---|
-| Object identity and base fields | D1: Addressable framework models inherit the frozen UUID and creation timestamp plus mutable metadata from `Element`. |
-| Serialized envelope | D2: Writers place a fully qualified `lion_class` discriminator in metadata and support Python, JSON, and database dictionary shapes. |
-| Concrete-class recovery | D3: Readers resolve registry entries, importable dotted paths, and a fixed legacy built-in short-name set in that order. Amendment 1 replaces the order and imports a dotted path only under an allowed prefix. |
-| Node payload | D4: `Node` adds serializable arbitrary content and a nullable float-list embedding while retaining the Element envelope. |
-
-This ADR deliberately does **not** decide:
-
-- node lifecycle policy such as versioning, soft deletion, or content hashing; those features are
-  activated by per-class node configuration and are not required by the identity envelope;
-- adapter-specific database schemas; adapters consume database-mode dictionaries but own their
-  table and transport contracts;
-- vector indexing or retrieval behavior; `Node.embedding` is a stored compatibility field, not a
-  declaration that every Node is searchable by vector; or
-- a future trusted plugin-registration policy; the current asymmetric registry/import behavior is
-  recorded here, while its replacement remains an explicit delta.
+`Element` (`lionagi/protocols/generic/element.py`) is the base class that answers both. Settings, a request and other values that are compared by what they hold are no `Element`s.
 
 ## Decision
 
-### D1 — Element supplies identity, creation time, and metadata
-
-`Element` is the common identity envelope for addressable or persisted LionAGI models. It is a
-Pydantic model and the nominal `Observable` used by generic collections.
-
-**The contract** (`lionagi/protocols/generic/element.py`):
+### D1: an Element has an id, the time it was made, and metadata
 
 ```python
-class Element(BaseModel, Observable):
-    model_config = ConfigDict(
-        arbitrary_types_allowed=True,
-        use_enum_values=True,
-        populate_by_name=True,
-        extra="forbid",
-    )
-
-    id: UUID = Field(default_factory=uuid4, frozen=True)
-    created_at: float = Field(
-        default_factory=lambda: now_utc().timestamp(),
-        frozen=True,
-    )
-    metadata: dict = Field(default_factory=dict)
+class Element(BaseModel):
+    id: UUID  # a new uuid4, frozen
+    created_at: float  # seconds since 1970, frozen
+    metadata: dict
 
     @property
-    def created_datetime(self) -> datetime: ...
+    def created_datetime(self) -> datetime: ...  # in UTC
 
     @classmethod
     def class_name(cls, full: bool = False) -> str: ...
 ```
 
-**Exact semantics**:
+- **Equality and hash go by the id alone**, whatever the classes and the other fields are. A copy made with `model_copy` has the id of the first, so the two are equal.
+- An Element is true in a condition, also one that stands for an empty collection, unless its class says otherwise.
+- `id` takes a UUID or its text. `created_at` takes a number, a `datetime`, or a text with an ISO date or a number. `None` is the present. An ISO text without a zone is in UTC. A
+  `datetime` object without one is in the local zone, as Python reads it.
+- `metadata` takes a mapping, or what has the form of one: an object with fields, such as a Pydantic model, or the JSON text of an object. `None` is an empty one. Any other value is
+  an error. Before, a number or a text was dropped and the Element had empty metadata, and a list became a dictionary with its places as keys.
+- A field the class does not have is an error. What a program wants to add to an object of lionagi's goes into `metadata`.
+- These checks are made when the object is made. `metadata` can be set to another value later, and that one is not checked. A `created_at` that is not finite is refused when it is
+  written as JSON.
 
-- With no input, `id` is a UUID4, `created_at` is the current UTC timestamp expressed as a float,
-  and `metadata` is a new empty dictionary.
-- `id` accepts a UUID or a string accepted by `UUID(str(value))`. Invalid values fail Pydantic
-  validation. The field cannot be assigned after construction because it is frozen.
-- `created_at=None` produces a new current timestamp. A float is retained; a `datetime` uses its
-  `.timestamp()`; a string is first parsed as ISO text after replacing a space with `T`, and a
-  timezone-naive parsed string is treated as UTC. If ISO parsing fails, a numeric string is
-  converted with `float`; failure of both string conversions becomes
-  `ValueError("Invalid datetime string: ...")`. Other numeric-like inputs use `float(value)`;
-  failures become `ValueError("Invalid created_at: ...")`. The field is frozen after construction.
-- `created_datetime` always projects the stored float as a timezone-aware UTC `datetime`.
-- Falsey metadata becomes `{}`. A non-dictionary input is passed through the recursive `to_dict`
-  utility; failure to obtain a dictionary raises `ValueError("Invalid metadata.")`.
-- If input metadata already contains `lion_class`, it must equal the concrete validating class's
-  fully qualified name. A mismatch raises `ValueError("Metadata class mismatch.")`.
-- Unknown top-level model fields are rejected (`extra="forbid"`); arbitrary values remain allowed
-  inside declared fields such as `metadata` and Node content.
-- Equality between two Elements compares only UUIDs. Comparing to a non-Element returns
-  `NotImplemented`. Hashing uses the UUID, and every Element is truthy even when a subclass also
-  represents an empty collection. Collection subclasses may deliberately override truthiness.
+- **Violated when**: two Elements with one id are not equal, the id of a loaded object is another than that of the saved one, or a value given as metadata is dropped without an error.
+- **Tests**: `tests/protocols/generic/test_element.py`.
 
-The negation matters: without one identity field, Pile keys and Graph endpoints would each need
-their own identity convention, and equality of mutable objects would be unsuitable for references.
-
-### D2 — Serialization carries a concrete-class discriminator in metadata
-
-Element has three dictionary modes and one JSON form. The discriminator is not a separate top-level
-field; it is injected into the serialized metadata copy.
-
-**The contract** (`lionagi/protocols/generic/element.py`):
-
-```python
-def to_dict(
-    self,
-    mode: Literal["python", "json", "db"] = "python",
-    db_meta_key: str | None = None,
-    **kw,
-) -> dict: ...
-
-def to_json(self, decode: bool = True, **kw) -> str: ...
-
-@classmethod
-def from_dict(cls, data: dict) -> Element: ...
-
-@classmethod
-def from_json(cls, json_str: str) -> Element: ...
-```
-
-The canonical Python shape is:
+### D2: what is saved names its class, in the metadata
 
 ```python
 {
     "id": "00000000-0000-0000-0000-000000000001",
     "created_at": 1.0,
-    "metadata": {
-        "source": "example",
-        "lion_class": "lionagi.protocols.generic.element.Element",
-    },
+    "metadata": {"source": "example", "lion_class": "lionagi.protocols.generic.element.Element"},
 }
 ```
 
-Database mode changes only the metadata key by default:
+| call | gives |
+|---|---|
+| `to_dict()` | Python values, as `model_dump` gives them, with the id as text |
+| `to_dict(mode="json")` | what a JSON reader gives back of `to_json()` |
+| `to_dict(mode="db")` | the same, with `metadata` under the key `node_metadata`, or under `db_meta_key` |
+| `to_json()` | the text, or with `decode=False` its bytes |
 
-```python
-{
-    "id": "00000000-0000-0000-0000-000000000001",
-    "created_at": 1.0,
-    "node_metadata": {
-        "source": "example",
-        "lion_class": "lionagi.protocols.generic.element.Element",
-    },
-}
-```
+- `lion_class` is the full name of the class, with its module. Two programs can each have a class `Job`, and the short name would not tell them apart.
+- It is written into the dictionary and not into the object. `from_dict` takes it out again. An object made by `model_validate`, or by its class, keeps it where the caller's metadata has
+  it, and refuses it where it names another class.
+- A field that holds `Undefined` or `Unset` is not written.
+- The name sits in `metadata` and not in a field of its own, since 1.x saved it so, and what 1.x saved is read.
+- Further arguments go to `model_dump`. Where `include` or `exclude` leaves the metadata out, the class is not named, and `from_dict` makes the class it is called on.
+- `to_json` and both JSON forms refuse a number that is not finite. JSON has none, and `null` in its place could not be told from a real `null` by any reader.
 
-**Exact semantics**:
+`from_dict` and `from_json` read each of these forms, and change nothing in the dictionary they are given.
 
-- Python mode uses Pydantic `model_dump(**kw)`, adds the concrete fully qualified class name to the
-  dumped metadata, and removes sentinel-valued fields. It does not intentionally add
-  `lion_class` to the live object's metadata.
-- JSON mode serializes through `orjson` and parses the bytes back to JSON-compatible Python values;
-  UUIDs therefore appear as strings.
-- Database mode follows JSON mode, removes `metadata`, and installs it under `db_meta_key` or the
-  default `node_metadata`.
-- Any mode other than `python`, `json`, or `db` raises `ValueError("Unsupported mode: ...")`.
-- `to_json(decode=True)` returns text. `decode=False` returns the underlying JSON bytes even though
-  the public annotation says `str`; callers in `to_dict` rely on those bytes.
-- `from_json` parses with `orjson` and delegates all recovery behavior to `from_dict`.
-- `from_dict` shallow-copies the top-level dictionary and separately copies the chosen metadata
-  dictionary before removing `lion_class`; the caller's input dictionaries are not mutated.
-- When both metadata keys are present, `node_metadata` is selected first. The recovered in-memory
-  metadata does not retain `lion_class`; the discriminator is regenerated on the next write.
-- If no concrete subclass delegation occurs, reconstruction ends with `cls.model_validate(data)`.
+- `node_metadata` is read before `metadata`. Where data has both and neither is `None`, the second is not read.
+- Data written with a `db_meta_key` of the program's own is read after the program has put that value back under `metadata`. Until then the key is an error, as any field the class does
+  not have is.
+- Saved metadata that is no mapping is an error.
 
-The discriminator is fully qualified because short class names are ambiguous across extension
-modules. Keeping it inside metadata preserves the stable three-field base envelope and lets older
-database shapes move metadata as one unit.
+- **Violated when**: an object of a class at the top of a module is saved in one of the four forms and comes back from `Element.from_dict` or `from_json` with another class, id, time or
+  metadata, or with a field changed that JSON can hold.
+- **Tests**: `tests/protocols/generic/test_element.py`, `tests/conversation/test_saved.py`.
 
-### D3 — Class recovery is registry-first, import-capable, and legacy-aware
+### D3: the saved name is looked up, and a module is imported for it only when that is allowed
 
-The resolver is deliberately compatibility-oriented rather than a uniform extension registry.
+Importing a module runs its code. So a name that stands in data must not be enough to import one. `lionagi._class_registry.get_class` looks for the name in this order:
 
-Amendment 1 at the top of this record supersedes this section's resolution order, the direct
-import retry in `Element.from_dict` and the statement that the code keeps no allow-list. The text
-below records the resolver as it was before the amendment.
+1. A dotted name in the module it gives, when that is imported already. The module's own names are read, and a `__getattr__` of the module is not called, since it can import others.
+2. A dotted name under an allowed prefix: the module is imported. The prefixes are `lionagi.` and those a program added with `lionagi.ln.register_type_prefix("mypkg.")`.
+3. A bare name, or one that begins with `lionagi.`, by its last part in a list of lionagi's own classes, which says where each is now. Early data has bare names such as `"Instruction"`, and
+   1.x saved a Branch under a module that 2.0 does not have.
 
-**The contract** (`lionagi/_class_registry.py`):
+Any other name is a `ValueError`, which says how to allow a package.
 
-```python
-LION_CLASS_REGISTRY: dict[str, type] = {}
+- **The class found is taken only if it is the one `from_dict` was called on, or one under it** (ADR-0166 D2). `Element.from_dict` takes every `Element`.
+- It is then made by its own `from_dict`, so a class that has one is loaded as it says.
+- **What the prefix does not stop**: it says which modules are imported, and not which classes are used. Every class in a module that is imported already can be named. With the prefix
+  `pkg.sub.` Python imports `pkg` too. What an allowed module imports itself is not looked at. Data that is not trusted is read with the class that the program wants, and not with `Element`.
+- **What it costs**: a program that loads objects of a class of its own imports the class's module first, or allows its package. A class made inside a function is not found by its name,
+  and its own `from_dict` still loads it.
 
-def get_class(class_name: str) -> type: ...
-```
+- **Violated when**: a module outside the allowed prefixes is imported for a name in saved data.
+- **Tests**: `tests/protocols/generic/test_element_lion_class_loading.py`.
 
-Before Amendment 1, resolution proceeded in this order:
-
-1. Return an exact `LION_CLASS_REGISTRY[class_name]` hit.
-2. If the string contains `.`, split it at the last dot and attempt to import that module attribute;
-   return it only when it is a class.
-3. Import each module in the fixed `_BUILTIN_MODULES` tuple and look for an attribute matching the
-   short name.
-4. Re-scan registry keys for an exact short-name or `.<short-name>` suffix match, because importing
-   built-ins may have registered Node subclasses.
-5. Raise `ValueError("Unable to find class ...")`.
-
-`Element.from_dict` removes the discriminator, asks `get_class`, restores the remaining metadata,
-and delegates to the resolved type's `from_dict` whenever the resolved type differs from the class
-currently reconstructing or supplies a different implementation. Resolver/import errors are
-caught for a final direct dotted import attempt; an unresolved or malformed discriminator then
-propagates an import, attribute, type, or value error rather than silently constructing the wrong
-base type.
-
-`Node` provides the only automatic registration hook:
-
-```python
-class Node(Element, Relational, AsyncAdaptable, Adaptable):
-    @classmethod
-    def __pydantic_init_subclass__(cls, **kwargs: Any) -> None:
-        super().__pydantic_init_subclass__(**kwargs)
-        LION_CLASS_REGISTRY[cls.class_name(full=True)] = cls
-```
-
-**Exact semantics**:
-
-- The Node base itself is not inserted by its own subclass hook; each concrete Node subclass is.
-- Registration is ordinary dictionary assignment. A second class with the same fully qualified
-  key silently replaces the first; last writer wins.
-- Non-Node Element subclasses do not auto-register. Built-in classes remain recoverable through
-  module attribute lookup; importable third-party classes remain recoverable through dotted paths.
-- A short-name suffix collision is resolved by registry insertion order, not by an explicit
-  ambiguity error.
-- Dotted-path recovery executes Python import machinery. Payloads must therefore come from a trust
-  context permitted to name importable classes; the code did not maintain an allow-list before
-  Amendment 1.
-
-This shape grew from two compatibility needs: qualified names for extensions and continued reads
-of older built-in short names. It buys recovery breadth at the cost of an asymmetric registration
-and trust model, which is retained as a delta rather than described as ideal.
-
-### D4 — Node adds content and a compatibility embedding field
-
-> **[ADR-0164](ADR-0164-a-flow-without-a-graph-class.md) D4 proposes**, for the 2.0 line, that `Node` leaves and that no
-> class is registered: loading imports the module that the saved name gives.
-
-`Node` is the graph-addressable specialization of Element.
-
-**The contract** (`lionagi/protocols/graph/node.py`):
-
-```python
-class Node(Element, Relational, AsyncAdaptable, Adaptable):
-    node_config: ClassVar[Any] = None
-
-    content: Any = None
-    embedding: list[float] | None = None
-```
-
-The resulting constructor fields are `id`, `created_at`, `metadata`, `content=None`, and
-`embedding=None`.
-
-**Exact semantics**:
-
-- `content` accepts any Python value. On serialization, an Element becomes its `to_dict()` shape, a
-  Pydantic model becomes `model_dump()`, a LionAGI `DataClass` uses its configured `to_dict`, and
-  any other value passes through unchanged.
-- On input, a dictionary whose `metadata` contains `lion_class` is reconstructed with
-  `Element.from_dict`; other dictionaries remain ordinary content.
-- `embedding=None` remains null. A list is converted element-by-element with `float`; invalid list
-  contents raise `ValueError("Invalid embedding list.")`.
-- A string must decode as a JSON list and every member must convert to float; malformed JSON or a
-  non-list JSON value raises `ValueError("Invalid embedding string.")`. Other input types raise an
-  invalid-embedding-type error. An empty list is valid.
-- Sync and async adapters force `to_dict(mode="db")` on writes and `from_dict` on reads. JSON and
-  TOML adapters are registered at module import; the optional PostgreSQL adapter is checked and
-  registered lazily on first PostgreSQL adaptation, with missing extras degrading to no adapter.
-  The PostgreSQL availability check is one-shot per process: the checked marker is installed even
-  when dependencies are missing or registration raises, so later calls do not retry after the
-  environment changes.
-
-The embedding field remains on the broad Node base because it is part of the persisted shape. Its
-presence is not a vector-capability interface, and removing it safely requires an inventory and
-migration rather than a local field deletion.
-
-## Consequences
-
-UUID references, heterogeneous collections, graph relationships, and persisted model payloads can
-share one base envelope. Most concrete model types recover their own schema and behavior through
-the discriminator, and legacy built-in short names remain readable.
-
-Contributors extending the model must understand three non-obvious costs:
-
-- subclass construction can violate the envelope if a custom `__init__` does not forward inherited
-  fields; `Edge` currently demonstrates this failure and is captured in the delta table;
-- the resolver's ability to import a dotted path is also a code-loading trust boundary; and
-- automatic registration is a Node behavior, not an Element behavior, with silent overwrite and
-  ambiguous short-suffix recovery.
-
-Reversing D1 would invalidate UUID-keyed stores and graph endpoints. Reversing D2 or D3 requires a
-persisted-data migration and a compatibility reader. Moving `Node.embedding` behind a capability is
-less structurally invasive but still requires a persisted-shape migration.
-
-The inherited timestamp and metadata appear on descendants that may not independently need them.
-This is accepted for addressable framework models, while configuration and query value objects stay
-outside the inheritance tree.
-
-## Current-vs-ideal delta
-
-| # | Delta | Size | Issue |
-|---|---|---|---|
-| 1 | Add an explicit polymorphic-model registration and trusted-deserialization policy; acceptance requires qualified third-party model names to round-trip without `Node` inheritance, built-in short names to remain readable, and dotted-path imports to follow the documented trust policy. | M | (filled at issue-open time) |
-| 2 | Separate `Node`'s stable content contract from optional vector capability; acceptance requires an inventory and migration plan for persisted embeddings before any base-field deprecation, plus an opt-in capability for new vector operations. | M | (filled at issue-open time) |
-| 3 | Make `Edge` reconstruction preserve the inherited Element envelope; acceptance requires `Edge.from_dict(edge.to_dict())` to retain its UUID, creation timestamp, metadata values, and properties without nesting inherited fields under `properties`, with regression coverage for direct and polymorphic reconstruction. | S | #1920 |
+D4, the `content` and the `embedding` of `Node`, left with the class. [ADR-0164](ADR-0164-a-flow-without-a-graph-class.md) D4 says what a program does in its place.
 
 ## Alternatives considered
 
-### No shared model envelope
+- **No common base.** Each class would have the id, time and metadata it needs. The id and the way back from saved data would be written once more for messages, for a Branch and for a
+  program's own classes.
+- **Equality by value.** Two messages with the same text would be one, and a message whose metadata changed would no longer be found.
+- **A field `type` beside the others.** It is easier to see. It is another shape than what 1.x saved.
+- **Every class registered before it can be loaded.** No import would ever be made for a name. A program would have to write the list, for classes of lionagi's too, and a class in a
+  module that is imported runs no code by being found.
+- **Every Pydantic model an Element.** Settings and requests would get an id and a time, and two equal ones would no longer be equal.
 
-Each model family could define its own identifier, timestamp, metadata, and serializer. That would
-let small value objects carry only what they need, but Pile, Graph, adapters, and polymorphic
-collections would need parallel identity and reconstruction rules. The repeated reference boundary
-is concrete and already shared, so duplicated envelopes lost to the common Element contract.
+## Amendment 3 (2027-01-01): what holds for 2.0
 
-### Value equality or Python object identity
+This comes from the maintainer's request of 2027-01-01 to remove the constraints this project had set for itself. What takes their place is the project's own choice. This text
+replaces the record of 2026-07-09 and its two amendments.
 
-Value equality would change identity when mutable content changes and can merge distinct records
-with equal fields. Python object identity cannot survive JSON or database storage. UUID equality is
-stable across both mutation and process boundaries, so both alternatives lost.
-
-### A top-level `type` field
-
-A dedicated top-level discriminator would make the type marker visually prominent. It would also
-change the stable base record shape and require database adapters to map another reserved column.
-Keeping `lion_class` inside metadata lets `metadata`/`node_metadata` move as one payload and remains
-compatible with already persisted data.
-
-### Short class names only
-
-Short names are compact and matched early built-in data, but they cannot distinguish two extension
-modules defining the same class name. Fully qualified names are written now; fixed built-in search
-remains only as a compatibility reader.
-
-### A closed registry with no dotted imports
-
-A closed registry would make the deserialization trust boundary explicit and would detect unknown
-extension classes before import. It would also make current importable third-party discriminators
-unreadable unless every class was registered before the payload arrived. The shipped code chose
-compatibility and extension recovery; a trusted registration policy is deferred as delta 1 rather
-than retroactively asserted.
-
-### Automatic registration for every Element subclass
-
-Moving the subclass hook to Element would make extension behavior uniform. It also changes global
-registration and collision behavior for every value in the hierarchy and does not by itself solve
-trusted import or legacy short-name ambiguity. The current Node-only hook is recorded as-is pending
-the explicit policy decision.
-
-### Make every Pydantic model an Element
-
-Uniform inheritance would simplify a few generic annotations, but it would assign UUIDs,
-timestamps, and mutable metadata to configuration and query values that are compared and moved by
-value. The boundary remains addressable or persisted framework objects, not all structured data.
-
-### Remove `Node.embedding` immediately
-
-An opt-in vector capability would narrow the base node contract. Immediate removal loses the
-persisted compatibility field and provides no migration for stored embeddings. The capability
-split remains a delta until the stored-data inventory and migration are defined.
-
-## Notes
-
-The Edge reconstruction delta was verified from `lionagi/protocols/graph/edge.py`: the custom
-constructor forwards only `head`, `tail`, and a newly assembled `properties` dictionary to
-`Element`, so inherited envelope keys arriving through `**kwargs` become nested properties while a
-new Element UUID and timestamp are generated. ADR-0004 records the separate Graph-level
-reconstruction failures without changing ownership of the base Edge serialization decision.
+- **Changed in D1**: metadata that is no mapping is an error. The record said so already, and the code dropped the value.
+- **Changed in D2**: data that has `node_metadata` as `None` beside a filled `metadata` is read with the second. It was read with empty metadata.
+- **Amendment 1 is D3**, without its two steps through the registry. Delta 1, a way for a program to have its own classes loaded, is answered by the prefixes and by ADR-0166.
+- **Left with what they were about**: D4, delta 2 and the alternative on `Node.embedding`, with `Node`; the alternative of registering every subclass, with the registry; Amendment 2, the
+  prefixes of packages that moved to `lionhub`, which is in the 1.x line alone.
+- **Left without another place**: delta 3, how an `Edge` is read back, and the note on it. ADR-0004 cites them, and they are in the text of 2026.

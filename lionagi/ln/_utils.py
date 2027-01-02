@@ -8,11 +8,9 @@ import copy as _copy
 import importlib
 import importlib.util
 import inspect
-import warnings
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from typing import Any, TypeVar
-from uuid import UUID
 
 T = TypeVar("T")
 
@@ -27,7 +25,6 @@ __all__ = (
     "now_utc",
     "quick_factory",
     "register_type_prefix",
-    "to_uuid",
 )
 
 
@@ -150,35 +147,6 @@ def load_type_from_string(type_str: str) -> type:
 
     except (ValueError, ImportError, AttributeError) as e:
         raise ValueError(f"Failed to load type '{type_str}': {e}") from e
-
-
-# Type extraction
-
-
-# UUID / datetime coercion
-
-
-def to_uuid(value: Any) -> UUID:
-    warnings.warn(
-        "lionagi.ln.to_uuid is deprecated. For raw UUID/string values, use "
-        "lionagi.protocols.ids.to_uuid instead; for generic objects (an "
-        "Observable-like object with an .id attribute), use "
-        "lionagi.protocols.ids.canonical_id instead. The two are not "
-        "equivalent replacements.",
-        DeprecationWarning,
-        stacklevel=2,
-    )
-    if isinstance(value, UUID):
-        return value
-    if isinstance(value, str):
-        return UUID(value)
-    if hasattr(value, "id"):
-        v = value.id
-        if isinstance(v, UUID):
-            return v
-        if isinstance(v, str):
-            return UUID(v)
-    raise ValueError("Cannot get ID from item.")
 
 
 def coerce_created_at(v: Any) -> datetime:

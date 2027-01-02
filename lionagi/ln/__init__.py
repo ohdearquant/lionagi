@@ -61,7 +61,6 @@ _LAZY_MAP: dict[str, tuple[str, str | None]] = {
     "load_type_from_string": ("_utils", "load_type_from_string"),
     "now_utc": ("_utils", "now_utc"),
     "register_type_prefix": ("_utils", "register_type_prefix"),
-    "to_uuid": ("_utils", "to_uuid"),
     # .concurrency
     "create_task_group": ("concurrency", "create_task_group"),
     "is_coro_func": ("concurrency", "is_coro_func"),
@@ -102,7 +101,6 @@ __all__ = (
     "load_type_from_string",
     "now_utc",
     "register_type_prefix",
-    "to_uuid",
     "create_task_group",
     "is_coro_func",
     "move_on_after",

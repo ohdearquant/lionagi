@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """What class saved data may become: a module is imported for a name only under an allowed prefix, and `from_dict`
-gives the class it is called on or one under it (ADR-0001 Amendment 1, ADR-0166)."""
+gives the class it is called on or one under it (ADR-0001 D3, ADR-0166)."""
 
 import sys
 from types import ModuleType
