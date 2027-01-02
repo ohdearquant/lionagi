@@ -27,12 +27,13 @@ others, or none of them can be held to anything. This record is about that unit.
 
 The name of a Spec is its `__spec_name__`, or else the name of the class in snake_case. The guidance is made from the class: its name, the first line of its docstring, and each
 field with type, default, description and limits. A model that a field holds is told the same way, once, however deep it lies, since by its name alone its fields would be a
-guess. A dataclass, a TypedDict, a named tuple and an alias of a type are told as their JSON schema, and by their name if they have none. Any other type is told by its name.
+guess. A dataclass, a TypedDict, a named tuple and an alias of a type are told as their JSON schema, and by their name if they have none. An `Enum` and a `Literal`
+are told by their values, a union by its members, and any other type by its name.
 
 The arguments of a command are validated by the same class. What it finds wrong is the text the model reads next.
 
 A Spec's validators run before the privilege is looked at (C4). So they look at the arguments and at nothing else: whether a path exists or a service answers is the handler's
-question. Built again from its own fields a request stays the same, since it is built more than once on its way ([ADR-0152](ADR-0152-command-handling-the-bus-and-hooks.md)).
+question. Built again from its own fields a request stays the same, since it is built again when a hook replaces it ([ADR-0152](ADR-0152-command-handling-the-bus-and-hooks.md)).
 
 - **Violated when**: the model is told of a field that the class does not have, or arguments are held to anything but the class.
 - **Tests**: `tests/runtime/test_spec.py`.
@@ -64,11 +65,14 @@ a hook sees no command that the profile could not run. The result's reason is `p
 - **Violated when**: a handler runs under a profile without one of its privileges, or a hook is asked before this is known.
 - **Tests**: `tests/runtime/test_actor_execution.py`.
 
-### C5: the model is told of the profile's commands and of no others
+### C5: the system message tells the model of the profile's commands and of no others
 
 The system message is the prose of the role with that of the conversation, how to write commands in the profile's language, the profile's commands, and the outputs when the
 request names any. The prose is the program's own and can say anything. The rest is made from the profile's Specs and the request. Under `plain` the message is the prose alone. A
-command the model was not told of is refused all the same when it is asked for.
+command the model was not told of is refused all the same when it is asked for. Under `plain` a reply is not read for commands, so there is none to refuse.
+
+Some notices of a later turn are not made from the profile. A model that keeps writing no command is shown `list_dir` as an example, and the notices about entries that are folded
+or out of view name `context.show`, whether the profile has them or not.
 
 This holds for commands that the runtime runs. A backend with tools of its own could act beside it, and [ADR-0157](ADR-0157-backends-and-integrations-on-the-runtime.md) has
 what is done about that.
@@ -81,7 +85,7 @@ what is done about that.
 - **A schema of its own beside the class**, with an adapter for each provider. The class has all of it, and two descriptions come apart.
 - **Refuse at the call and tell the model of everything.** A call that is refused costs a turn. A name that was not told costs nothing.
 - **Privileges on the profile alone.** It could then hold what its actor was never given.
-- **Levels of privilege, or a language for policies.** Two sets and whether one holds the other answer all that the runtime asks. A policy is the program's, in a hook.
+- **Levels of privilege, or a language for policies.** Sets of names, and whether one holds another, answer all that the runtime asks. A policy is the program's, in a hook.
 
 ## Amendment 1 (2027-01-01): the record holds what is true of 2.0 and no more
 
@@ -89,6 +93,9 @@ This comes from the maintainer's request of 2027-01-01 to remove the constraints
 
 - **A profile may have any name.** It had to be ASCII letters, digits, `_`, `.` and `-`, because lion1 kept profiles as files. 2.0 keeps none. The rule had a cost: an operation that a
   program registered as `分析` was in the store as `operation.__`, and so was every other name of two such characters.
-- **D1 to D3, S1 to S4 and the assumptions have left as sections.** D1 is in C2 and C3, D2 in C5, D3 in C4 and S4 in C1. The others repeated the claims, and the assumptions were about
-  what a benchmark of lion1 had shown.
+- **D1 to D3, S1 to S4 and the assumptions have left as sections.** D1 is in C2 and C3, D2 in C5, D3 in C4, S3 in the definition of a privilege and S4 in C1. A1 was
+  about what a benchmark of lion1 had shown.
+- **Four of them have no other place.** S1: a new command is one class and one function, and Pydantic is the one dependency of the runtime. The first is what `register` does, and the
+  second is no longer so, since the runtime uses `lionagi.ln`. S2: all that a model may say can be read from its prompt. A2: a model seldom asks for a command it was not told of.
+  A3: privileges are few and named by a person. Nothing in the code rests on these three, and none was measured.
 - **The lines about notes have left**, because the runtime keeps none (ADR-0147 D3).
