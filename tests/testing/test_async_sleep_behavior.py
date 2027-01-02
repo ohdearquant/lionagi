@@ -46,7 +46,6 @@ def test_a_call_cancelled_in_its_delay_took_its_answer_from_the_script():
         async with asyncio.timeout(5):
             while not TestBranch.calls(branch):  # the script has given the call its answer
                 await asyncio.sleep(0.001)
-        await asyncio.sleep(0.01)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task

@@ -465,8 +465,8 @@ def test_jina_builds_its_request_and_parses_its_hits(wire):
         and hits[0].published == "2024-05-01"
     )
     assert (
-        hits[1].snippet == "c" * w.SNIPPET_CHARS
-    )  # page text stands in for a missing description, cut
+        hits[1].snippet == "c" * w.SNIPPET_CHARS + " [cut]"
+    )  # page text stands in for a missing description
     assert hits[1].published == "2024-06-01"  # `date` where `publishedTime` is absent
 
 
