@@ -196,7 +196,10 @@ def test_only_the_upload_reads_the_credential(workflow):
         for step in job["steps"]
         if secret.search(str(step))
     }
-    assert readers == {("deploy", "Publish package to PyPI"): {"PYPI_API_KEY"}}
+    assert readers == {
+        ("deploy", f"Publish {package} to PyPI"): {"PYPI_API_KEY"}
+        for package in ("lionagi", "lionagi-cli", "lionagi-mcp")
+    }
 
 
 @pytest.mark.parametrize("job", ["test", "deploy"])

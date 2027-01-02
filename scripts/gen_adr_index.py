@@ -12,13 +12,18 @@ from pathlib import Path
 
 ADR_DIR = Path(__file__).resolve().parent.parent / "docs" / "adr"
 
-_TITLE = re.compile(r"^# ADR-(\d{4}): (.+)$", re.M)
-_FIELD = re.compile(r"^(\w+): (.+)$", re.M)
+_HEAD = re.compile(r"---\n((?:\w+: .+\n)+)---\n\n# ADR-(\d{4}): (.+)\n")
 
 
-def fields(text: str) -> dict[str, str]:
-    """The front matter of a record."""
-    return dict(_FIELD.findall(text.partition("\n---\n")[0])) if text.startswith("---\n") else {}
+def read(path: Path) -> tuple[dict[str, str], str, str]:
+    """The front matter of a record, its number and its title."""
+    head = _HEAD.match(path.read_text(encoding="utf-8"))
+    if head is None:
+        raise ValueError(
+            f"{path}: a record begins with its front matter, an empty line and its title"
+        )
+    front, number, title = head.groups()
+    return dict(line.split(": ", 1) for line in front.splitlines()), number, title
 
 
 def render(adr_dir: Path = ADR_DIR) -> str:
@@ -33,9 +38,7 @@ def render(adr_dir: Path = ADR_DIR) -> str:
             "|---|---|---|---|",
         ]
         for path in sorted(topic.glob("ADR-*.md")):
-            text = path.read_text(encoding="utf-8")
-            number, title = _TITLE.search(text).groups()
-            head = fields(text)
+            head, number, title = read(path)
             link = f"[ADR-{number}]({topic.name}/{path.name})"
             lines.append(
                 f"| {link} | {title} | {head['status']} | {head.get('implementation', '-')} |"

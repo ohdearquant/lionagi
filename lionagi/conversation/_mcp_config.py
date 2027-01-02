@@ -31,8 +31,8 @@ class MCPSecurityConfig:
     A tool that runs any command a model writes is refused, and its server with it, unless `command_tools` has
     the name it is registered as, `mcp__<server>__<tool>`.
 
-    A host in `url_allowlist` is reached over https, and over plain http on this machine alone. To allow plain http
-    to another, write it out, as in `"http://gpu-box"`."""
+    A server is reached over https, and over plain http on this machine alone. To allow plain http to another, write
+    it out in `url_allowlist`, as in `"http://gpu-box"`. With the list, no host is reached that is not in it."""
 
     allow_commands: bool = False
     command_allowlist: frozenset[str] | None = None
@@ -334,16 +334,18 @@ def _validate_url(url: str, config: MCPSecurityConfig, shown: str) -> None:
             "an MCP URL has no user and no password in it: a credential goes in 'headers'"
         )
     listed = config.url_allowlist
-    if listed is None or f"{parsed.scheme}://{host}" in listed:
-        return
-    if host in listed:
-        if parsed.scheme == "http" and host not in ("localhost", "127.0.0.1", "::1"):
-            raise ValueError(
-                f"MCP URL host {host!r} is in the allowlist for https: '{shown}'. To allow plain http, where a "
-                f"credential can be read on the way, add 'http://{host}' to url_allowlist"
-            )
-    else:
-        raise ValueError(f"MCP URL host not in allowlist: '{shown}'. Allowed: {sorted(listed)}")
+    if listed is not None:
+        if f"{parsed.scheme}://{host}" in listed:
+            return
+        if host not in listed:
+            raise ValueError(f"MCP URL host not in allowlist: '{shown}'. Allowed: {sorted(listed)}")
+    if parsed.scheme == "http" and host not in ("localhost", "127.0.0.1", "::1"):
+        # a host that a variable was filled with is not told
+        told = host if listed is not None or host in shown.lower() else "<host>"
+        raise ValueError(
+            f"MCP URL '{shown}' is plain http to another machine, where a credential can be read on the way. "
+            f"To allow it, add 'http://{told}' to url_allowlist"
+        )
 
 
 def read_mcp_config(path: str | Path, server_names: list[str] | None = None) -> dict[str, Any]:

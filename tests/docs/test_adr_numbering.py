@@ -28,11 +28,26 @@ def test_the_index_lists_every_record_as_it_is():
     assert index == gen_adr_index.render(), "run scripts/gen_adr_index.py"
     for path in DEFAULT_ADR_DIR.rglob("ADR-*.md"):
         assert f"({path.relative_to(DEFAULT_ADR_DIR).as_posix()})" in index
-        head = gen_adr_index.fields(path.read_text(encoding="utf-8"))
+        head, _, _ = gen_adr_index.read(path)
         assert head["adr"] == path.name[:8]
         assert head["area"] == path.parent.name.partition("-")[2], path.name
         assert head["status"] in {"proposed", "accepted", "superseded", "deprecated"}, path.name
         assert head["kind"] in {"retrospective", "aspirational"}, path.name
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "# ADR-0004: No front matter\n",
+        "---\nstatus: accepted\n\n# ADR-0004: It does not end\n",
+        "---\nstatus: accepted\n---\n\nText\n\n# ADR-0004: The title is late\n",
+    ],
+)
+def test_the_index_refuses_a_record_it_cannot_read(tmp_path: Path, text: str):
+    (tmp_path / "001-run").mkdir()
+    (tmp_path / "001-run/ADR-0004-a-run.md").write_text(text)
+    with pytest.raises(ValueError, match="ADR-0004-a-run.md: a record begins with"):
+        gen_adr_index.render(tmp_path)
 
 
 def test_a_number_taken_in_another_folder_is_a_duplicate(tmp_path: Path):
