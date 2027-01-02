@@ -50,7 +50,8 @@ OUT{spec: [alias, ...], other: literal}          finish with the output
 - **A field counts as written when a tag names it**, also a tag that is left out because it is cut, has no end or has a header that cannot be read.
   It is the first word of the header.
 - **A text is read in a time that grows with its length**, also when it repeats one slip up to the model's length limit. An `OUT{` that is never closed and has escaped
-  quotes in it is the one shape that is known to take longer: half a second for four thousand of them, and four times as long for twice as many.
+  quotes in it is the one shape that is known to take longer: four times as long for twice as many of them. Four thousand took half a second on the
+  one machine this was measured on.
 - **A quoted string means the string.** In a dict literal a field that takes text gets it as written, and only a field that cannot take text reads it as a literal.
   A field typed `Any` does not say which, and there a text that is a literal is read as one.
 - **A pointer stands where a value stands**, never as a key or as a member of a set.

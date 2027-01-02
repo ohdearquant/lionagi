@@ -55,8 +55,8 @@ The commands of a turn run side by side, and the turn waits for them together. W
 running then is cancelled. Without a time budget the turn waits as long as the command takes.
 
 `Bus.emit` keeps the event in a log, calls each subscriber, and makes a task of any coroutine one returns. What a subscriber raises is kept in `errors` and
-reaches nobody else. The first time a subscriber raises it is logged as a warning too. The log and `errors` keep the last 10,000 by default. `drain` waits for
-the tasks. A subscriber that blocks holds up the one who emits.
+reaches nobody else. The first time a subscriber raises it is logged as a warning too. The log and `errors` keep the last 10,000 by default. A bus
+made with `keep=0` keeps neither, and logs every failure. `drain` waits for the tasks. A subscriber that blocks holds up the one who emits.
 
 A subscriber names one kind of event, all kinds that begin the same way (`command.`), or every kind (`*`). The kinds are `run.started`, `run.completed`,
 `run.failed`, `turn.started`, `turn.retry`, `command.requested`, `command.settled`, `inbox.queued` and `inbox.answered`, and any that a handler emits.

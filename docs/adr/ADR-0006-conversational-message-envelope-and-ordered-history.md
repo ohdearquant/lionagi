@@ -82,7 +82,8 @@ The clone of a Branch has new messages, and their ids point to each other, as th
 - **An instruction** is shown as YAML, with the parts that say something in this order: guidance, instruction, context, tools, the schema of the answer and an example of it.
   `plain_content` stands in place of all of these. **What is empty inside a part is shown**: that a list of errors is empty, or that a field is `None`, is a thing the program said,
   and often the answer to what is asked. A part says nothing, and is left out, when it is empty itself, and the context also when each of its entries is.
-- **A call** is its function and its arguments. **A result** is those, with the output, also an empty one, and the error of a call that failed.
+- **A call** is its function and its arguments. **A result** is those, with the output, also an empty one, and the error of a call that failed. A call that failed and gave
+  no output shows its error alone.
 - **A system message** is its text, with `System Time: ...` before it when it has a time. `True` is the present, in UTC and to the minute.
 - **An image** is a web address, a `data:` address, or base64 text, which is sent as the PNG, GIF, WebP or else JPEG it is. A `data:` address is of one of these four types. A web
   address is `http` or `https` and its host is public. lionagi does not fetch it. Who does may stand in a network where a private address leads somewhere, so such an address is
