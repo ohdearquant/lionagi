@@ -19,10 +19,10 @@ of their own.
 
 ### D1: backends and tools are built on the runtime, and the runtime knows none of them
 
-`lionagi.backends` and `lionagi.handlers` import the runtime and `lionagi.ln`. Neither imports the other, `lionagi.conversation` or `lionagi.operations`, and the
-runtime imports neither. `import lionagi` loads no backend.
+`lionagi.backends` and `lionagi.handlers` import the runtime and `lionagi.ln`. Neither imports `lionagi.conversation` or `lionagi.operations`, and the runtime imports
+neither. `import lionagi` loads no backend. That backends and handlers do not import each other either is the project's own choice, and no test looks at it.
 
-- **Violated when**: one of these imports goes the other way.
+- **Violated when**: the runtime imports a backend or a handler, one of these imports the conversation or the operations, or `import lionagi` loads a backend.
 - **Tests**: `tests/test_imports.py`.
 
 ### D2: what a backend does
@@ -54,6 +54,9 @@ read, for arguments that are no JSON object, and for a command called by its dot
 
 A backend that was given no tools sends no schema. What a model writes as a native call all the same is read under
 [ADR-0151](ADR-0151-the-language.md) C4.
+
+The requests to Anthropic, Gemini and the Responses endpoint follow the providers' documentation and were not sent to a live provider. Gemini's does not say whether the
+schema of a tool may hold `$ref`, which a parameter that is a model of its own brings.
 
 - **Violated when**: a provider of the catalog refuses `native_tools=True`, a backend offers a tool that is in none of its specs, or a native call and its LNDL leave
   different entries.
@@ -129,6 +132,8 @@ opened, once it cannot go on from them or is let go. It looks only for ids it ma
 **The account's email address** is in every request, and no flag leaves it out. With `CLAUDE_CODE_OAUTH_TOKEN` and no `CLAUDE_CONFIG_DIR` the program runs in an empty
 directory of the backend's own, where it knows no address. The check looks for one there, and before each later call the backend looks whether an account was written
 into the directory. A token that is given and empty is refused there, and so are `keep_sessions` and a `session_id` of the caller's, whose files could not stay.
+The look does not see what the call that writes an account sends itself, nor what a call sends that was already past it. The working directory and the operating system
+are still in every request.
 
 - **Violated when**: a prompt of the caller's goes to a release that offered a tool of its own in the check, or the system prompt is on a command line.
 - **Tests**: `tests/backends/test_release_check.py`, `tests/backends/test_claude_code.py`, `tests/backends/test_claude_code_session_files.py`,
@@ -143,7 +148,8 @@ the tools left on are the control, where they do. `unmeasured=True` lets a chat 
 alone, which today is one.
 
 `--ignore-user-config` leaves out the user's file and not the machine's, a managed or a project's, and each can name MCP servers. So before each attempt the program is
-asked for its servers, and the attempt is made only when the turn's is there and no other is on.
+asked for its servers, and the attempt is made only when the turn's is there and no other is on. The program is started after it has answered, so a configuration that
+changes between the two is not seen.
 
 With any server named, the program also offers three functions that read a server's resources, and no flag removes them. They reach the servers of the turn alone, which
 have none.
