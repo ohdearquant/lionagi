@@ -363,11 +363,14 @@ def _unwrapped(value: Any, form: type[BaseModel]) -> Any:
     if not isinstance(key, str) or words(key) not in (words(spec_name(form)), root and "root"):
         return value
     if root:
-        try:
-            form.model_validate(value)
-        except ValidationError:
-            return _unwrapped(inner, form)
-        return value
+        inner = _unwrapped(inner, form)
+        for one in (inner, value):  # of a mapping the key may be one of its own: {"root": 1}
+            try:
+                form.model_validate(one)
+            except ValidationError:
+                continue
+            return one
+        return inner
     own = {*form.model_fields, *(str(one[0]) for one in field_keys(form).values())}
     return value if words(key) in map(words, own) else inner
 

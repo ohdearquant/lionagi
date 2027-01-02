@@ -133,6 +133,10 @@ class Counts(RootModel[dict[str, int]]):
     pass
 
 
+class Options(RootModel[dict[str, typing.Any]]):
+    pass
+
+
 DRAFT, FINAL = {"name": "draft", "credits": 1}, {"name": "final", "credits": 2}
 
 
@@ -185,6 +189,16 @@ def test_the_one_that_fits_is_taken_and_so_is_one_that_is_said_twice():
         (Counts({"x": 1}), ['{"x": 1}', '{"counts": {"x": 1}}', "OUT{counts: {x: 1}}"]),
         (Counts({"root": 1}), ['{"root": 1}', "OUT{counts: {root: 1}}"]),
         (Counts({"counts": 1}), ['{"counts": 1}']),
+        (Options({"options": 1}), ['{"options": 1}', '{"Options": {"options": 1}}']),
+        (
+            Options({"x": {"y": 1}}),
+            [
+                '{"x": {"y": 1}}',
+                '{"options": {"x": {"y": 1}}}',
+                '{"Options": {"x": {"y": 1}}}',
+                '{"root": {"x": {"y": 1}}}',
+            ],
+        ),
     ],
     ids=repr,
 )
