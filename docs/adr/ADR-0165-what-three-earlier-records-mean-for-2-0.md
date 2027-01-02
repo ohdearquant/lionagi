@@ -8,8 +8,7 @@
 - **Relations**: says what 2.0 has in the place of D6 and D7 of ADR-0119, of
   [ADR-0120](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0120-interception-observation-and-durable-delivery-planes.md) and of
   [ADR-0121](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0121-authoritative-action-execution-and-native-agent-harness.md), which are on
-  `release/1.x`; the text of 2026 is
-  [there](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0165-what-three-earlier-records-mean-for-2-0.md) too
+  `release/1.x`
 
 ## Context
 
@@ -73,4 +72,5 @@ choice.
 - **D5 has left.** It listed which issues to close, and they are closed.
 - **Two duties have left.** The record asked that a new registration for the whole process, and a new way to call a tool, each be explained in a record. Nobody
   had asked for that and nothing held it. What is registered where is said in D1, and that a call goes through the actor is D4.
-- The account of each part of ADR-0120 and ADR-0121, and of what 1.x keeps of them, has left. It is in the text on `release/1.x`.
+- The account of each part of ADR-0120 and ADR-0121, and of what 1.x keeps of them, has left. It is in the
+  [history of this file](https://github.com/ohdearquant/lionagi/commits/main/docs/adr/ADR-0165-what-three-earlier-records-mean-for-2-0.md).
