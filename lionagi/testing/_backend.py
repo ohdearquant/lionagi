@@ -82,7 +82,6 @@ class ScriptPlayer:
             call = RecordedCall(
                 index=len(self.calls),
                 payload=payload,
-                headers={},
                 response_type=entry.type,
                 response=None,
                 matched_by=matched_by,
@@ -187,4 +186,4 @@ def _texts(entry: ResponseEntry) -> list[str]:
     """The pieces a reply is scripted to come in. Any but a `StreamResponse` comes whole."""
     if not isinstance(entry, StreamResponse):
         return []
-    return [c.content or "" for c in entry.chunks if c.type == "text"]
+    return [chunk.content for chunk in entry.chunks]
