@@ -423,6 +423,18 @@ def test_a_model_saved_with_headers_is_made_with_those_given_again():
     assert iModel.from_dict(sole).backend().headers is None
 
 
+@pytest.mark.parametrize("name", ["headers", "extra_headers"])
+def test_headers_1x_saved_among_the_options_are_asked_for_too(name):
+    kwargs = SAVED["models"]["openai"]["endpoint"]["config"]["kwargs"]
+    saved = _changed(
+        kwargs={**kwargs, name: {"X-A": "a.made.up.key"}}, default_headers={"X-B": "a.made.up.key"}
+    )
+    with pytest.raises(ValueError, match="give headers= with X-A, X-B$"):
+        iModel.from_dict(saved)
+    made = iModel.from_dict(saved, headers={"X-A": "new", "X-B": "new"})
+    assert made.backend().headers == {"X-A": "new", "X-B": "new"}
+
+
 def test_a_branch_whose_model_had_headers_is_loaded_and_given_a_model():
     branch = Branch(chat_model=iModel(model="openai/m", headers={"X-A": "a.made.up.word"}))
     data = json.loads(json.dumps(branch.to_dict()))

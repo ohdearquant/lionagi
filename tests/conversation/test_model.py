@@ -382,9 +382,24 @@ def test_headers_go_with_the_requests_of_a_model_and_a_call_adds_its_own(name):
     of_a_call = made.backend({"extra_headers": {"x-trace": "2"}}).headers
     assert of_a_call == {"X-Team": "blue", "x-trace": "2"}
     assert made.backend({name: None}).headers is None
+    assert made.backend({name: {}}).headers == made.options["headers"]
     assert made.backend().headers == made.copy().backend().headers == made.options["headers"]
     both = iModel(model="openai/m", default_headers={"a": "1", "b": "1"}, extra_headers={"B": "2"})
     assert both.backend().headers == {"a": "1", "B": "2"}
+
+
+@pytest.mark.parametrize(
+    "name, other, value",
+    [("headers", "extra_headers", {"X-Trace": "2"}), ("max_tokens", "max_completion_tokens", 5)],
+)
+def test_a_none_under_another_name_takes_nothing_from_what_was_given(name, other, value):
+    for options in (
+        {name: value, other: None},
+        {other: None, name: value},
+        {other: value, name: None},
+    ):
+        assert getattr(iModel(model="openai/m", **options).backend(), name) == value
+        assert getattr(iModel(model="openai/m").backend(options), name) == value
 
 
 def test_a_description_holds_the_names_of_the_headers_and_is_refused_without_their_values():

@@ -110,6 +110,7 @@ _ALIASES = {
     "max_retries": "retries",
     "stop_sequences": "stop",
 }
+_HEADERS = ("headers", "extra_headers", "default_headers")
 
 
 @dataclass(frozen=True)
@@ -248,7 +249,8 @@ class iModel:  # noqa: N801
                 model=self.model, cli=self.options.get("cli"), timeout=_COMMAND_LINE_TIMEOUT
             )
         asked = _given_options(options or {})
-        if asked.get("headers") and self.options.get("headers"):  # a call's beside the model's
+        # a call's beside the model's: an empty table adds none, and None takes the model's back
+        if asked.get("headers") is not None and self.options.get("headers"):
             asked["headers"] = merged(self.options["headers"], asked["headers"])
         made = replace(_configured(self._base, {**self.options, **asked}), calls=[])
         if actor is not None and self.is_cli:
@@ -318,7 +320,7 @@ class iModel:  # noqa: N801
         known = _from_1x(data) if isinstance(data.get("endpoint"), Mapping) else dict(data)
         options = dict(known.pop("options", None) or {})
         had = options.pop("headers", None)
-        others = {"api_key", "default_headers", "extra_headers"}
+        others = {"api_key", *_HEADERS}
         wrong = {*known} - _DESCRIBED | {*options} & (_DESCRIBED | _LOCAL | others)
         if wrong:
             raise ValueError(f"not an iModel's description: it holds {', '.join(sorted(wrong))}")
@@ -491,6 +493,8 @@ def _given_options(options: Mapping[str, Any]) -> dict[str, Any]:
         if name == "cache_control" and isinstance(value, bool):
             raise TypeError("cache_control kept replies in lionagi 1.x, and lionagi 2 keeps none")
         name = _ALIASES.get(name, name)
+        if value is None and given.get(name) is not None:
+            continue  # given by another of its names
         if name == "headers" and value is not None:
             if not isinstance(value, Mapping):
                 raise TypeError(
@@ -601,12 +605,14 @@ def _from_1x(data: Mapping[str, Any]) -> dict[str, Any]:
         "openai_compatible": bool(config.get("openai_compatible")),
         "concurrency_limit": limits.get("concurrency_limit"),
     }
-    headers = config.get("default_headers") or {}
+    # 1.x kept these where the program gave them, with the values of some
+    tables = [config.get("default_headers"), *(options.pop(n, None) for n in _HEADERS)]
+    headers = {name for table in tables for name in table or ()} - {"anthropic-version"}
     options |= {
         "timeout": config.get("timeout"),
         # 1.x writes its 3 of every model, and it is no agent's to have
         "retries": None if config.get("max_retries") == 3 else config.get("max_retries"),
-        "headers": sorted(k for k in headers if k.lower() != "anthropic-version") or None,
+        "headers": sorted(headers) or None,
         **{
             name: config.get(name) or None for name in ("params", "client_kwargs", "context_window")
         },

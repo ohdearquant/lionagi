@@ -112,7 +112,7 @@ branch = Branch(chat_model=model)
 ```
 
 One chat adds its own with `branch.chat(..., headers={"X-Trace": "42"})`. They go beside the model's, and in place of one of
-the same name.
+the same name. With `headers=None` that chat sends none of the model's.
 
 A header the request has already is refused: `Content-Type`, `Host`, `anthropic-version`, and the one the key goes in. That
 one is `Authorization`, or `x-api-key` for Anthropic and `x-goog-api-key` for Gemini. Give a key as `api_key=`. A server that
