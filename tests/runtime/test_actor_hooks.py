@@ -332,9 +332,7 @@ def test_a_replacement_of_another_class_or_one_its_spec_refuses_is_the_hooks_ref
         if la.alias == "a3":
             req.text = "changed in place"  # its own copy: nothing reaches the handler
             return None
-        return (
-            5  # neither a verdict nor a replacement: refused, as an answer it does not know (S10)
-        )
+        return 5  # neither a verdict nor a replacement
 
     out = run(
         actor,
@@ -343,10 +341,8 @@ def test_a_replacement_of_another_class_or_one_its_spec_refuses_is_the_hooks_ref
         '<lact a3>echo(text="three")</lact><lact a4>echo(text="four")</lact>',
     )
     r = results(out)
-    assert (
-        r["a1"].reason == "refused"
-        and r["a1"].error == "refused: swap returned Boom, neither a dict nor Echo"
-    )
+    assert r["a1"].reason == "refused"
+    assert r["a1"].error == "refused: swap returned Boom, neither None, a text, a dict nor Echo"
     assert r["a2"].reason == "refused"
     assert r["a2"].error == "refused: swap failed, ValidationError"
     (failed,) = out.record.get("a2").meta["hook_failures"]

@@ -162,7 +162,7 @@ Serves C4. Dispatch assembles and validates `out` before its before hooks. The r
 set, is their last hook, after the actor's, so it judges the rewritten output. Hooks registered on
 the actor see `out` like any other command; an after hook's replacement on `out` is refused and
 listed under `hooks failed`, so the caller receives the value `accept` approved (an after hook is
-handed a copy, so a change it makes in place reaches nobody, ADR-0152/S8).
+handed a copy, so a change it makes in place reaches nobody, ADR-0152/C5).
 
 - **Landing evidence**: `tests/runtime/test_actor.py`:
   `test_accept_gate_refuses_then_lets_a_later_turn_through` reads `refused:` in the next
@@ -206,7 +206,7 @@ refuse, and the caller receives the value it judged.
   command ends the run at the next check, so a model that wants a last `OUT{}` asks for more while
   there is room. A command that never returns is cancelled at a deadline beside the turn's wait,
   what `time_budget` leaves; unless the turn's `OUT{}` was accepted, the next check ends the run
-  `Exhausted(time)` (ADR-0152/S6), on the last turn too; a refusal cap keeps `Refused`.
+  `Exhausted(time)` (ADR-0152/C2), on the last turn too; a refusal cap keeps `Refused`.
   `test_a_command_that_never_returns_is_cancelled_at_the_deadline_and_the_run_ends_by_time` and
   `test_a_deadline_on_the_last_turn_ends_the_run_by_time_not_by_turns` pin it.
 - **S4**: D1-D3 landed with their tests: bound resolution and every check (C1, C2), extension
@@ -246,7 +246,7 @@ refuse, and the caller receives the value it judged.
 - **S8**: Amended 2026-12-28. `accept` approves with None or True. A text refuses and is the reason;
   any other answer, `False` and a model among them, refuses with a reason that names its class. Before,
   an answer it did not know approved the output, and an `Output` it returned replaced what it judged
-  without being held to the run's outputs (D4). ADR-0152/S10 is the same rule for a before hook
+  without being held to the run's outputs (D4). ADR-0152/C4 is the same rule for a before hook
   (`test_accept_approves_with_none_or_true_and_any_other_answer_refuses`).
 - **S9**: Amended 2026-12-29. A run's row keeps the cost that is known: the sum of what its calls
   handed back, and None when that sum is zero and a call gave none. Zero is kept only when every call
