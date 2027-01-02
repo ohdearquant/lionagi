@@ -33,6 +33,8 @@ ask its model.
 ### D2: all are asked at the same time, and one that fails keeps nobody out
 
 - **At the same time.** The first request waits as long as the slowest one takes. Four of 100 ms held it up by 408 ms one after another, and hold it up by 104 ms now.
+- **Each in a task of its own.** A context variable that one sets is seen neither by the others nor by the tools and hooks of the call. What they are to know is put on an object
+  that both hold.
 - **One that raises**, or gives something that is no text, is logged with its error, and its name is in the report. The model is asked with what the others gave. So is one whose
   own work was cancelled.
 - **No time limit and no second try.** One that never returns holds the call up until the call is cancelled, which cancels each of them. A provider that may hang takes an
