@@ -29,10 +29,14 @@ _DSML_NOISE = re.compile(r"</?｜DSML｜[^>]*>")
 _MARKED = re.compile(r"</?(?:｜|\Z)")
 
 
+# a whole native call, whatever its name, but for a tag in the place of the name. One that is not closed ends with the
+# block of calls or with the text
 _DSML_INVOKE = re.compile(
-    r"""<｜DSML｜\s*invoke\s+name\s*=\s*["']([A-Za-z_][\w.]*)["']\s*>(.*?)</｜DSML｜\s*invoke\s*>""",
+    r"""<｜DSML｜\s*invoke\b(?!\s+name\s*=\s*["']?l(?:act|var)\s)([^>]*)>"""
+    r"""(.*?)(?:(</｜DSML｜\s*invoke\s*>)|(?=</｜DSML｜\s*\w*calls\b)|\Z)""",
     re.DOTALL,
 )
+_DSML_NAME = re.compile(r"""\s+name\s*=\s*(["']?)([^"']+?)\1\s*""")
 _DSML_PARAM = re.compile(
     r"""<｜DSML｜\s*parameter\s+name\s*=\s*["']([^"']+)["'](?:\s+string\s*=\s*["'](true|false)["'])?\s*>"""
     r"""(.*?)</｜DSML｜\s*parameter\s*>""",
@@ -62,8 +66,16 @@ def _finite(text: str) -> float:
 
 
 def _dsml_call(m: re.Match, seen: dict[str, int]) -> str:
-    """A whole native tool call, `invoke name="run"` with `parameter` children, as one <lact>."""
-    name, body = m.group(1), m.group(2)
+    """A whole native tool call, `invoke name="run"` with `parameter` children, as one <lact>. One that is not closed, or
+    with text that is no parameter, is refused: some of its arguments may be in what was not read."""
+    head, body, closed = m.groups()
+    named = _DSML_NAME.fullmatch(head)
+    name = named.group(2) if named else head.strip()
+    whole = closed and not _DSML_PARAM.sub("", body).strip()
+    return f"<lact {_alias(m.group(0), seen)}>{_call(name, _parameters(body) if whole else None, body.strip())}</lact>"
+
+
+def _parameters(body: str) -> str:
     args = []
     for pm in _DSML_PARAM.finditer(body):
         key, kind, raw = pm.group(1), pm.group(2), pm.group(3)
@@ -86,7 +98,7 @@ def _dsml_call(m: re.Match, seen: dict[str, int]) -> str:
             args.append(f"{_name(key)}={raw!r}")
         else:
             args.append(f"{_name(key)}={raw.strip()}")
-    return f"<lact {_alias(m.group(0), seen)}>{name}({', '.join(args)})</lact>"
+    return ", ".join(args)
 
 
 def normalize(text: str) -> str:
@@ -103,12 +115,18 @@ def normalize(text: str) -> str:
     # text between such constructs, which is where a wrapped tag stands. A construct that stands
     # inside a whole native call is that call's argument text, not a construct of its own: the call
     # owns it and converts it as data.
-    calls = [m.span() for m in _DSML_INVOKE.finditer(text)]
+    call = _DSML_INVOKE.search(text)
     seen: dict[str, int] = {}
     out, i = [], 0
     for what, _, (start, end) in _constructs(text):
-        if what == "problem" or start < i or any(s <= start and end <= e for s, e in calls):
+        if what == "problem" or start < i:
             continue
+        while call and call.end() <= start:
+            call = _DSML_INVOKE.search(text, call.end())
+        if call and call.start() < start:
+            continue
+        if call and call.start() < end:
+            call = _DSML_INVOKE.search(text, end)
         out.append(_normalize_gap(text[i:start], seen))
         out.append(text[start:end])
         i = end
@@ -168,21 +186,10 @@ def tool_calls_text(calls: list[dict]) -> str:
         if ">" in name or _CUT.match(name):
             parts.append("<" + name + ("" if str(raw).strip() in ("", "{}") else str(raw)))
             continue
-        try:
-            args = json.loads(raw) if isinstance(raw, str) else dict(raw)
-        except (
-            ValueError,
-            TypeError,
-            RecursionError,
-        ):  # nested past the parser's depth: kept as text
-            args = {"value": raw}
-        if not isinstance(args, dict):
-            args = {"value": args}
+        args, raw = _arguments(raw)
         alias = _alias(json.dumps(call, sort_keys=True), seen)
-        written = _written(args)
-        if not _made_up(name, {}):
-            name, written = _UNOFFERED, f"name={name!r}, arguments={raw!r}"
-        parts.append(f"<lact {alias}>{name}({written})</lact>")
+        written = None if args is None else _written(args)
+        parts.append(f"<lact {alias}>{_call(name, written, raw)}</lact>")
     return "\n".join(parts)
 
 
@@ -199,6 +206,32 @@ _UNOFFERED = "unoffered_tool"
 # command it named and the text it gave: no backend offers a tool of this name either, so the runtime
 # refuses it as unknown and the named command never sees arguments it did not ask for
 _UNREAD = "unread_arguments"
+
+
+def _call(name: str, written: str | None, raw: str) -> str:
+    """The call of a model that was offered no tools, by the name it gave. `written` is None for arguments that cannot
+    be read, and `raw` is their text."""
+    if not _made_up(name, {}):
+        return _refusal(_UNOFFERED, name, raw)
+    return _refusal(_UNREAD, name, raw) if written is None else f"{name}({written})"
+
+
+def _refusal(command: str, name: str, raw: str) -> str:
+    return f"{command}(name={name!r}, arguments={raw!r})"
+
+
+def _arguments(raw: Any) -> tuple[dict[str, Any] | None, str]:
+    """A call's arguments and their text. They are None when the text is no JSON object or holds a number with no
+    literal. A call to a command with no fields often comes with no text at all."""
+    try:
+        if not isinstance(raw, str):
+            # already parsed by the transport: read again as the text it was, so a value with no
+            # literal (NaN, an infinity) is refused here as it is in the text
+            raw = "" if raw is None else json.dumps(raw)
+        args = json.loads(raw.strip() or "{}", parse_constant=_refused, parse_float=_finite)
+    except (ValueError, TypeError, RecursionError):
+        args = None
+    return (args if isinstance(args, dict) else None), raw
 
 
 def _written(args: dict[str, Any]) -> str:
@@ -246,24 +279,15 @@ def native_calls_text(content: str, calls: list[dict], names: dict[str, str]) ->
         fn = call.get("function") or {}
         offered = str(fn.get("name") or "")
         name = names.get(offered)
-        raw = fn.get("arguments")
-        try:
-            if not isinstance(raw, str):
-                # already parsed by the transport: read again as the text it was, so a value with no
-                # literal (NaN, an infinity) is refused here as it is in the text
-                raw = "" if raw is None else json.dumps(raw)
-            # a call to a command with no fields often comes with no arguments at all
-            args = json.loads(raw.strip() or "{}", parse_constant=_refused, parse_float=_finite)
-        except (ValueError, TypeError, RecursionError):
-            args = None
-        if name is None and isinstance(args, dict) and _made_up(offered, names):
-            name, written = offered, _written(args)
+        args, raw = _arguments(fn.get("arguments"))
+        if name is None and args is not None and _made_up(offered, names):
+            command = f"{offered}({_written(args)})"
         elif name is None:
-            name, written = _UNOFFERED, f"name={offered!r}, arguments={raw!r}"
-        elif not isinstance(args, dict):
-            name, written = _UNREAD, f"name={name!r}, arguments={raw!r}"
+            command = _refusal(_UNOFFERED, offered, raw)
+        elif args is None:
+            command = _refusal(_UNREAD, name, raw)
         else:
-            written = _written(args)
+            command = f"{name}({_written(args)})"
         ident = call.get("id")
         if (
             isinstance(ident, str)
@@ -278,5 +302,5 @@ def native_calls_text(content: str, calls: list[dict], names: dict[str, str]) ->
             while alias in used:
                 alias = _alias(key, seen)
         used.add(alias)
-        parts.append(f"<lact {alias}>{name}({written})</lact>")
+        parts.append(f"<lact {alias}>{command}</lact>")
     return "\n".join(parts)

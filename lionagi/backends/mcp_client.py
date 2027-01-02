@@ -232,6 +232,8 @@ class MCPConnection(ABC):
             raise MCPError(self._without(f"server {self.name!r} answered {tool!r} with no result"))
         content = _content(answer.get("content"))
         if answer.get("isError"):
+            if not content and "structuredContent" in answer:
+                content = json.dumps(answer["structuredContent"])
             raise MCPToolError(self._without(content))
         if "structuredContent" in answer and (self.structured or not content):
             return answer["structuredContent"]

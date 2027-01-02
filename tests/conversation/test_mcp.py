@@ -608,6 +608,13 @@ async def test_what_a_failed_tool_says_is_shown_without_what_the_server_was_give
     await server.close()
 
 
+async def test_a_failed_tool_that_says_why_in_structured_content_alone_is_heard():
+    server, _ = a_server(isError=True, structuredContent={"why": "no: a.made.up.key"})
+    with pytest.raises(MCPToolError, match=r'^{"why": "no: \[hidden\]"}$'):
+        await server.call("count", {})
+    await server.close()
+
+
 async def test_structured_content_is_given_when_there_is_no_text():
     both = {"content": [{"type": "text", "text": "three"}], "structuredContent": {"n": 3}}
     for answer, value in ((both, "three"), ({"structuredContent": {"n": 3}}, {"n": 3})):
