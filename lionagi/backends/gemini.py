@@ -17,6 +17,7 @@ from typing import ClassVar
 from lionagi.runtime.actor import Message
 from lionagi.runtime.record import Image
 
+from ._call import _n
 from ._transport import _extra, _Stream
 from .anthropic import _EMPTY
 from .credentials import CredentialProvider, Environment
@@ -202,10 +203,7 @@ def _completion(data: object) -> dict | None:
     out: dict = {k: data[g] for k, g in kept.items() if data.get(g) is not None}
     usage = data.get("usageMetadata")
     if usage is not None:
-        counts = _counts(usage)
-        if counts is None:
-            return None
-        out["usage"] = counts
+        out["usage"] = _counts(usage)
     if data.get("error"):
         out["error"] = data["error"]
         return out
@@ -247,20 +245,13 @@ def _completion(data: object) -> dict | None:
     return out
 
 
-def _counts(usage: object) -> dict | None:
-    """Google's counts as a chat completion's, or None where one is not a count. Google reports the
+def _counts(usage: object) -> dict:
+    """Google's counts as a chat completion's, with None for one that is not a count. Google reports the
     answer and its thoughts apart, and both are output. Its total is "prompt + tool-use prompt +
     thoughts + response candidates", so the tool-use prompt is counted beside the prompt, not in it.
     A count of zero is left out, so an answer with no tokens beside its thoughts is what the total
     holds past the two prompts."""
-    if not isinstance(usage, dict):
-        return None
-    prompt, cached, tools, answer, thoughts, total = (usage.get(name) for name in _COUNTS)
-    if any(
-        n is not None and (type(n) is not int or n < 0)
-        for n in (prompt, cached, tools, answer, thoughts, total)
-    ):
-        return None
+    prompt, cached, tools, answer, thoughts, total = (_n(usage, name) for name in _COUNTS)
     if answer is not None:
         written = answer + (thoughts or 0)
     elif prompt is not None and total is not None and total >= prompt + (tools or 0):

@@ -1005,7 +1005,6 @@ def test_a_cancellation_in_a_backoff_counts_the_request_sent_and_bills_nothing(m
 def test_a_200_in_another_shape_is_a_failed_attempt_on_the_envelope_not_an_exception(monkeypatch):
     monkeypatch.setattr(_call, "asyncio", _NoSleep)
     shapes = (
-        {"content": [{"type": "text", "text": "x"}], "usage": [1], "stop_reason": "end_turn"},
         {"content": "x", "usage": {}, "stop_reason": "end_turn"},
         {"content": [{"type": "text", "text": "x"}, 3], "usage": {}, "stop_reason": "end_turn"},
         {"content": [{"type": "text", "text": "x"}], "usage": {}, "stop_reason": ["end_turn"]},
@@ -1232,8 +1231,8 @@ def test_any_other_error_past_the_preflight_lands_a_failed_envelope_naming_only_
         "id": "m",
         "model": "claude-haiku-5-5",
         "content": [],
-        "stop_reason": "end_turn",
-        "usage": [1],
+        "stop_reason": ["end_turn"],
+        "usage": {},
     }
     monkeypatch.setattr(mod, "_post", _answers(odd))
     backend = Anthropic(model="claude-haiku-5-5")

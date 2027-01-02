@@ -33,7 +33,7 @@ from lionagi.runtime.actor import Message
 from lionagi.runtime.record import Image
 
 from . import _transport
-from ._call import BackendError, HTTPBackend, Said, _told_of
+from ._call import BackendError, HTTPBackend, Said, _n, _table, _told_of
 from ._transport import _extra, _retry_after, _Stream
 from .credentials import CredentialProvider, Environment, Key
 
@@ -175,6 +175,9 @@ class ChatCompletions(HTTPBackend):
         stream = None if say is None else _Chunks(say)
         return await _post(payload, key, self.timeout, self.url, self.routing, stream=stream)
 
+    def _spend(self, data: dict) -> dict:
+        return _figures(data.get("usage"))
+
     def _said(self, data: dict) -> Said:
         choice = (data.get("choices") or [{}])[0]
         message = choice.get("message") or {}
@@ -186,11 +189,11 @@ class ChatCompletions(HTTPBackend):
             why = _told_of(error) if error else message.get("finish_message")
             fault = f"finish_reason={finish}" + (f", {why}" if why else "")
         return Said(
-            text=message.get("content") or "",
+            text=_text(message.get("content")),
             calls=message.get("tool_calls") or [],
             finish=finish,
             native_finish=choice.get("native_finish_reason"),
-            prompt=(data.get("usage") or {}).get("prompt_tokens"),
+            prompt=_n(data.get("usage"), "prompt_tokens"),
             kept={k: v for k, v in data.items() if k != "choices"},
             message=message,
             finished=finish == "stop",
@@ -236,10 +239,14 @@ class _Chunks(_Stream):
             told = {k: v for k, v in choice.items() if k not in ("delta", "message")}
             self._choice |= {k: v for k, v in told.items() if v is not None}
             delta = choice.get("delta") or {}
-            said += delta.get("content") or ""
+            said += _text(delta.get("content"))
             for k, v in delta.items():
                 if k == "tool_calls":
                     self._call(v or [])
+                elif k == "content" and isinstance(v, list):
+                    self._texts.setdefault(k, []).append(_text(v))
+                    if rest := [part for part in v if part.get("type") != "text"]:
+                        self._message[_REASONS] = [*(self._message.get(_REASONS) or []), *rest]
                 elif isinstance(v, str) and k != "role":
                     self._texts.setdefault(k, []).append(v)
                 elif isinstance(v, list):  # the details of a reasoning come a few at a time
@@ -418,34 +425,43 @@ async def _post(
 
 
 _COUNTS = ("prompt_tokens", "completion_tokens")
+_REASONS = "reasoning_details"  # where a message holds what the model thought, as a list
+
+
+def _figures(usage: object) -> dict:
+    """The usage as the provider wrote it, but for the figures read here: one that is no count, or no cost,
+    is None. The answer is the turn whatever its bill looks like, and a figure not understood is unknown."""
+    read = dict(_table(usage))
+    for name in read.keys() & {*_COUNTS, "cached_tokens", "reasoning_tokens"}:
+        read[name] = _n(read, name)
+    for name in read.keys() & {"prompt_tokens_details", "completion_tokens_details"}:
+        read[name] = _figures(read[name])
+    if "cost" in read:
+        cost = read["cost"]
+        if isinstance(cost, dict):  # Perplexity gives the parts of it, and their sum
+            cost = cost.get("total_cost")
+        # at most 1e300, so the sum of a call's attempts is a number too
+        priced = type(cost) in (int, float) and 0 <= cost <= 1e300
+        read["cost"] = cost if priced else None
+    return read
+
+
+def _text(content: object) -> str:
+    """The text of a message: a text, or the parts of one, of which those of another type are not it, such
+    as what a reasoning model of Mistral's thought. Raises TypeError for any other."""
+    if content is None or isinstance(content, str):
+        return content or ""
+    if not isinstance(content, list) or not all(isinstance(part, dict) for part in content):
+        raise TypeError("the content is neither a text nor a list of parts")
+    return "".join(part["text"] for part in content if part.get("type") == "text")
 
 
 def _readable(data: object) -> bool:
     """Whether the body is an answer in the shape `__call__` reads: the first choice a table whose message
-    is a table, its content text, its tool calls a list; usage, when present, a table of counts and a
-    cost. Stricter than the reader on purpose: a count is an integer, so a body writing 12.0 or a usage
-    of 0 is refused though `__call__` could read it. A 200 in another shape is a failed attempt whose
-    bill is unknown, not an exception."""
+    is a table, its content a text or parts (`_text`), its tool calls a list. A 200 in another shape is a
+    failed attempt whose bill is unknown, not an exception."""
     if not isinstance(data, dict):
         return False
-    usage = data.get("usage")
-    if usage is not None:
-        if not isinstance(usage, dict):
-            return False
-        details = [usage.get("prompt_tokens_details"), usage.get("completion_tokens_details")]
-        if any(d is not None and not isinstance(d, dict) for d in details):
-            return False
-        counts = [usage.get(k) for k in _COUNTS] + [
-            (details[0] or {}).get("cached_tokens"),
-            (details[1] or {}).get("reasoning_tokens"),
-        ]
-        if any(n is not None and (type(n) is not int or n < 0) for n in counts):
-            return False
-        cost = usage.get("cost")
-        # at most 1e300, so a sum of a call's attempts stays a float: an integer of 400 digits passed
-        # `< inf`, and the sum raised in the failure path too, which then landed no envelope
-        if cost is not None and (type(cost) not in (int, float) or not 0 <= cost <= 1e300):
-            return False
     if data.get("error"):
         return True
     choices = data.get("choices")
@@ -463,7 +479,9 @@ def _readable(data: object) -> bool:
         return True
     if not isinstance(message, dict):
         return False
-    if message.get("content") is not None and not isinstance(message["content"], str):
+    try:
+        _text(message.get("content"))
+    except (KeyError, TypeError):
         return False
     calls = message.get("tool_calls")
     if calls is None:

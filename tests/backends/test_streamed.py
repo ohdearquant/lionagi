@@ -469,6 +469,94 @@ def test_a_list_that_comes_in_pieces_is_kept_whole(monkeypatch):
     assert model.calls[-1]["message"]["reasoning_details"] == details
 
 
+def billed(body, write):
+    """*body* with its bill, and each that a stream gives on the way, as *write* gives it."""
+    if isinstance(body, list):
+        return [billed(part, write) for part in body]
+    if not isinstance(body, dict):
+        return body
+    return {
+        k: write(v) if v and k in ("usage", "usageMetadata") else billed(v, write)
+        for k, v in body.items()
+    }
+
+
+def each(figure):
+    """Writes a bill with *figure* in the place of every number."""
+
+    def write(bill):
+        return {k: write(v) if isinstance(v, dict) else figure for k, v in bill.items()}
+
+    return write
+
+
+@pytest.mark.parametrize(
+    "write",
+    [lambda bill: 7, lambda bill: [1], lambda bill: {k: "many" for k in bill}]
+    + [each(figure) for figure in ("12", -1, True, 10**400, [], {})],
+    ids=["a number", "a list", "texts", "digits", "negative", "true", "vast", "lists", "tables"],
+)
+@pytest.mark.parametrize("way", ["whole", "streamed"])
+def test_an_answer_is_the_turn_whatever_its_bill_looks_like(served, write, way):
+    backend, serve, sent = served
+    body = backend.answer(TEXT, 40)
+    if way == "whole":
+        serve(httpx.Response(200, content=json.dumps(billed(body, write)).encode()))
+    else:
+        serve(stream(written(billed(events(backend, body), write))))
+    model = backend.make(retries=1)
+    answer = ask(model, **({"on_part": lambda part: None} if way == "streamed" else {}))
+    assert answer == TEXT and len(sent) == 1
+    assert answer.prompt_tokens is None and answer.cost is None
+    (call,) = model.calls
+    assert call["usage_complete"] is False and call["cost_complete"] is False
+    assert call["total_cost_usd"] is None and call["usage"]["output_tokens"] is None
+
+
+@pytest.mark.parametrize("way", ["whole", "streamed"])
+def test_a_cost_given_in_parts_is_their_sum(monkeypatch, way):
+    (backend,) = (b for b in BACKENDS if b.name == "perplexity")
+    monkeypatch.setenv(backend.env, backend.key)
+    body = backend.answer(TEXT, 40)
+    parts = {"input_tokens_cost": 0.0001, "output_tokens_cost": 0.0004, "request_cost": 0.005}
+    body["usage"]["cost"] = {**parts, "total_cost": 0.0055}
+    reply = httpx.Response(200, json=body)
+    answer_with(
+        monkeypatch,
+        lambda _: reply if way == "whole" else stream(written(events(backend, body))),
+    )
+    model = backend.make(retries=0)
+    answer = ask(model, **({"on_part": lambda part: None} if way == "streamed" else {}))
+    assert answer == TEXT and answer.cost == 0.0055 and answer.prompt_tokens == 40
+    assert model.calls[-1]["cost_complete"] is True
+
+
+def test_the_text_of_a_content_in_parts_is_the_answer(monkeypatch):
+    """As Mistral's reasoning models write it: a list while they think, and in a stream a plain text then."""
+    (backend,) = (b for b in BACKENDS if b.name == "groq")
+    monkeypatch.setenv(backend.env, backend.key)
+
+    def thinks(text):
+        return {"type": "thinking", "thinking": [{"type": "text", "text": text}]}
+
+    body = backend.answer("", 40)
+    body["choices"][0]["message"]["content"] = [thinks("I think"), {"type": "text", "text": TEXT}]
+    deltas = [[thinks("I ")], [thinks("think"), {"type": "text", "text": TEXT[:9]}], TEXT[9:]]
+    chunks = [{"choices": [{"index": 0, "delta": {"content": delta}}]} for delta in deltas]
+    end = {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}
+    replies = iter([httpx.Response(200, json=body), stream(written([*chunks, end]))])
+    answer_with(monkeypatch, lambda _: next(replies))
+    parts = []
+    assert ask(backend.make(retries=0)) == TEXT
+    assert ask(backend.make(retries=0), on_part=parts.append) == TEXT == joined(parts)
+
+    # an answer that is thoughts alone is blank, and they are kept with the call
+    answer_with(monkeypatch, lambda _: stream(written([*chunks[:1], end])))
+    model = backend.make(retries=0)
+    assert ask(model, on_part=parts.append) == ""
+    assert model.calls[-1]["message"]["reasoning_details"] == [thinks("I ")]
+
+
 KEY = "sk-ant-api03-made.up.key.0123456789"
 BITS = st.sampled_from(
     [

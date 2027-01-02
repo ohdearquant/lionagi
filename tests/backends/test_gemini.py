@@ -283,10 +283,6 @@ def test_a_call_nobody_offered_is_read_as_the_turn_and_after_the_text_beside_it(
         {"candidates": [{"content": {"parts": ["text"]}}]},
         _answer({"text": 7}),
         _answer({"functionCall": "put"}),
-        _answer({"text": "x"}, usage=7),
-        _answer({"text": "x"}, usage={"promptTokenCount": "12"}),
-        _answer({"text": "x"}, usage={"thoughtsTokenCount": -1}),
-        _answer({"text": "x"}, usage={"totalTokenCount": True}),
     ],
 )
 def test_an_answer_in_no_shape_read_here_is_a_failed_attempt(served, body):
