@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import os
 import shutil
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -91,6 +92,29 @@ def test_a_plugin_that_goes_away_while_they_are_read_takes_no_other_with_it(
     monkeypatch.setattr(Path, "stat", and_gone)
     found = {p.dir_name: p.error for p in discover_plugins()}
     assert (found["a"], found["z"]) == (None, None) and found["gone"]
+
+
+def test_an_entry_whose_kind_is_not_told_takes_no_other_with_it(plugin_home, monkeypatch):
+    """Some file systems do not list it, and asked for it the entry may be gone or closed."""
+    for name in ("a", "odd", "z"):
+        _plugin(plugin_home / ".lionagi", name)
+    scandir = os.scandir
+
+    class Untold:
+        def __init__(self, name):
+            self.name = name
+
+        def is_file(self, **given):
+            raise PermissionError(f"Permission denied: {self.name}")
+
+    @contextmanager
+    def untold(path):
+        with scandir(path) as entries:
+            yield [*(Untold("odd") if e.name == "odd" else e for e in entries), Untold("gone")]
+
+    monkeypatch.setattr(os, "scandir", untold)
+    found = [(p.dir_name, p.error) for p in discover_plugins()]
+    assert found == [("a", None), ("odd", None), ("z", None)]
 
 
 @pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="it may read all")

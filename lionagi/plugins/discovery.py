@@ -100,6 +100,15 @@ def _users_plugins() -> Path:
     return user_settings_path(check=False).parent / "plugins"
 
 
+def _is_file(entry: os.DirEntry) -> bool:
+    """Whether it is a file by what the directory says of it, where its path may not be open to the process. One
+    whose kind is not told is looked into as a plugin is."""
+    try:
+        return entry.is_file(follow_symlinks=False)
+    except OSError:
+        return False
+
+
 def _may_be_a_plugin(directory: Path) -> bool:
     """Whether it has a manifest, or may have one: what cannot be looked into is told of as it is read."""
     try:
@@ -124,8 +133,7 @@ def discover_plugins() -> list[DiscoveredPlugin]:
     for plugins in (*places, users):
         try:
             with os.scandir(plugins) as entries:
-                # a file is told from a directory here, where its path may not be open to the process
-                files = {e.name: e.is_file(follow_symlinks=False) for e in entries}
+                names = sorted(e.name for e in entries if not _is_file(e))
         except (FileNotFoundError, NotADirectoryError):
             continue
         except OSError as exc:
@@ -136,7 +144,8 @@ def discover_plugins() -> list[DiscoveredPlugin]:
                 error=f"cannot read the plugins in {plugins}: {exc}",
             )
             continue
-        for bundle in sorted(plugins / name for name, is_file in files.items() if not is_file):
+        for name in names:
+            bundle = plugins / name
             if _may_be_a_plugin(bundle):
                 at = os.path.realpath(bundle)
                 # the user's are the last, by the name they have as the user's, where they are a project's too
