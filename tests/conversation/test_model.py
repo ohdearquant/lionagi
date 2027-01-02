@@ -185,8 +185,9 @@ def test_a_provider_the_catalog_does_not_hold_needs_to_be_said_to_be_compatible(
 def test_an_address_that_cannot_be_used_is_refused_when_the_model_is_named():
     with pytest.raises(ValueError, match="url is an https address, or http to a loopback"):
         iModel(provider="openai", base_url="http://gateway.example/v1", model="m")
-    with pytest.raises(ValueError, match="no query and no fragment"):
-        iModel(provider="openai", base_url="https://gateway.example/v1?k=v", model="m")
+    for ending in ("?k=v", "#there", "?", "#"):
+        with pytest.raises(ValueError, match="no query and no fragment"):
+            iModel(provider="openai", base_url=f"https://gateway.example/v1{ending}", model="m")
 
 
 # keys

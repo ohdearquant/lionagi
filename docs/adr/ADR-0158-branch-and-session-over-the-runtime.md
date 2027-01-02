@@ -135,6 +135,7 @@ backend. Left out, the model is the one the settings name.
   is sent the provider's requests, and the key given, or else the provider's own when its variable is set. OpenRouter's key goes to no other address. A provider the
   catalog does not hold needs `openai_compatible=True`, and is asked in the OpenAI chat protocol. An address read from stored data is sent no key unless the caller
   gives one. A backend that is built directly with another `url` has no such default: it is given `credentials`, or None for a server that takes no key.
+  Its `url` is the whole address of a request and may have a query. Gemini's is where the models are, whose names follow it, so it has none.
 - **`ANTHROPIC_ACCOUNTS`** spreads the calls of 1.x over accounts with budgets, and 2.0 has no such thing. While it is set, a model of Anthropic without an
   `api_key` is refused. It would spend on an account the program did not choose.
 - **Options**, of the model or of one chat, are the backend's settings where it has one of that name, and otherwise fields of the request. A name the backend

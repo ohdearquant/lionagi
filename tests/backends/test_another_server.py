@@ -73,6 +73,24 @@ def test_the_providers_own_key_goes_there_only_when_it_is_given(monkeypatch, bac
         ask(model)
 
 
+@pytest.mark.parametrize("name", MADE)
+def test_a_query_of_the_address_is_sent_and_refused_where_the_models_name_follows(
+    monkeypatch, backend, name
+):
+    there, sent = f"{THERE}?api-version=1", []
+    if name == "gemini":
+        with pytest.raises(ValueError, match="url has no query and no fragment"):
+            make(name, url=there, credentials=None)
+        return
+
+    def answer(request):
+        sent.append(str(request.url))
+        return httpx.Response(200, json=backend.answer("fine", 40))
+
+    answer_with(monkeypatch, answer)
+    assert ask(make(name, url=there, credentials=None)) == "fine" and sent == [there]
+
+
 @pytest.mark.parametrize("name", ["anthropic"])
 def test_the_prices_of_anthropic_are_not_another_servers(monkeypatch, backend, name):
     body = backend.answer("fine", 40)

@@ -551,8 +551,7 @@ def _for_endpoint(provider: str, endpoint: str) -> str:
 
 def _at(base_url: str | None, path: str) -> str:
     """The address of the endpoint *path* at a server, which may be given with it."""
-    parts = urllib.parse.urlsplit(str(base_url))
-    if parts.query or parts.fragment:
+    if "?" in str(base_url) or "#" in str(base_url):  # an empty one too
         raise ValueError("base_url is an address with no query and no fragment")
     url = str(base_url).rstrip("/")
     return url if url.endswith(path) else f"{url}{path}"

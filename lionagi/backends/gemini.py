@@ -65,6 +65,8 @@ class Gemini(ChatCompletions):
 
     def _check_protocol(self) -> None:
         _refuse_set(self, ("provider", "routing", "limit_field"))
+        if "?" in self.url or "#" in self.url:
+            raise ValueError("the model's name follows url, so url has no query and no fragment")
 
     def _check_extra(self, extra: object) -> None:
         _extra(extra, ("contents", "systemInstruction"))
