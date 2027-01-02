@@ -28,8 +28,26 @@ def test_the_index_lists_every_record_as_it_is():
     assert index == gen_adr_index.render(), "run scripts/gen_adr_index.py"
     for path in DEFAULT_ADR_DIR.rglob("ADR-*.md"):
         assert f"({path.relative_to(DEFAULT_ADR_DIR).as_posix()})" in index
-        area = f"\n- **Area**: {path.parent.name.partition('-')[2]}\n"
-        assert area in path.read_text(encoding="utf-8"), path.name
+        head, _, _ = gen_adr_index.read(path)
+        assert head["adr"] == path.name[:8]
+        assert head["area"] == path.parent.name.partition("-")[2], path.name
+        assert head["status"] in {"proposed", "accepted", "superseded", "deprecated"}, path.name
+        assert head["kind"] in {"retrospective", "aspirational"}, path.name
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "# ADR-0004: No front matter\n",
+        "---\nstatus: accepted\n\n# ADR-0004: It does not end\n",
+        "---\nstatus: accepted\n---\n\nText\n\n# ADR-0004: The title is late\n",
+    ],
+)
+def test_the_index_refuses_a_record_it_cannot_read(tmp_path: Path, text: str):
+    (tmp_path / "001-run").mkdir()
+    (tmp_path / "001-run/ADR-0004-a-run.md").write_text(text)
+    with pytest.raises(ValueError, match="ADR-0004-a-run.md: a record begins with"):
+        gen_adr_index.render(tmp_path)
 
 
 def test_a_number_taken_in_another_folder_is_a_duplicate(tmp_path: Path):
@@ -72,6 +90,20 @@ def test_title_must_be_the_first_line(tmp_path: Path):
     errors = check_dir(tmp_path)
     assert len(errors) == 1
     assert "first line is not a" in errors[0]
+
+
+def test_the_title_comes_after_the_front_matter(tmp_path: Path):
+    front = "---\nadr: ADR-0004\nstatus: accepted\n---\n"
+    record = tmp_path / "ADR-0004-with-front-matter.md"
+    record.write_text(front + "\n# ADR-0004: Some decision\n")
+    assert check_dir(tmp_path) == []
+    for text in (
+        front + "\nNot a title\n\n# ADR-0004: Title arrives late\n",
+        "---\nadr: ADR-0004\n\n# ADR-0004: The front matter does not end\n",
+    ):
+        record.write_text(text)
+        (error,) = check_dir(tmp_path)
+        assert "first line is not a" in error
 
 
 def test_heading_inside_a_code_fence_does_not_count(tmp_path: Path):

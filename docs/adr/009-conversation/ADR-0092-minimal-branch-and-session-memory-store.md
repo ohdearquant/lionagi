@@ -1,20 +1,24 @@
+---
+adr: ADR-0092
+status: accepted
+kind: retrospective
+implementation: implemented
+area: conversation
+date: 2026-07-09
+---
+
 # ADR-0092: The memory of a Branch and of a Session
 
-- **Status**: Accepted
-- **Kind**: Retrospective
-- **Implementation-status**: implemented
-- **Area**: conversation
-- **Date**: 2026-07-09
-- **Relations**: texts that a model is shown before its turn come from a context provider, in [ADR-0008](ADR-0008-pre-turn-context-provider-execution-and-attribution.md). The
-  store of the runs is another thing, in [ADR-0147](../001-architecture/ADR-0147-lionagi-2-on-the-lion1-kernel.md) D2. The text of 2026 is [this file before
-  2027-01-01](https://github.com/ohdearquant/lionagi/blob/e6b6d6e0e61b461954276df052ea0badc7b4b68a/docs/adr/ADR-0092-minimal-branch-and-session-memory-store.md)
+**Relations**: texts that a model is shown before its turn come from a context provider, in [ADR-0008](ADR-0008-pre-turn-context-provider-execution-and-attribution.md). The
+store of the runs is another thing, in [ADR-0147](../001-architecture/ADR-0147-lionagi-2-on-the-lion1-kernel.md) D2. The text of 2026 is [this file before
+2027-01-01](https://github.com/ohdearquant/lionagi/blob/e6b6d6e0e61b461954276df052ea0badc7b4b68a/docs/adr/ADR-0092-minimal-branch-and-session-memory-store.md)
 
 ## Context
 
 A program may want to remember more than the messages of a conversation: what it learned of a user, a result that another Branch will need. Where that is kept, and how it is
 searched, differs from one program to another. What a program can share is the place where it is found, which is `branch.memory`, and the few calls it answers.
 
-## Decision
+## Decisions
 
 ### D1: a memory is anything with three async methods
 

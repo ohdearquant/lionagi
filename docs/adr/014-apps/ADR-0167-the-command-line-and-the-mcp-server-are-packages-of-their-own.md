@@ -1,12 +1,16 @@
+---
+adr: ADR-0167
+status: proposed
+kind: retrospective
+implementation: implemented
+area: apps
+date: 2027-01-02
+---
+
 # ADR-0167: The command line and the MCP server are packages of their own, over one module of the library
 
-- **Status**: Proposed
-- **Kind**: Retrospective
-- **Implementation-status**: implemented
-- **Area**: apps
-- **Date**: 2027-01-02
-- **Relations**: changes D5 of [ADR-0147](../001-architecture/ADR-0147-lionagi-2-on-the-lion1-kernel.md); builds on
-  [ADR-0156](../005-run/ADR-0156-the-chat-loop-the-restore-and-the-flow-driver.md)
+**Relations**: changes D5 of [ADR-0147](../001-architecture/ADR-0147-lionagi-2-on-the-lion1-kernel.md); builds on
+[ADR-0156](../005-run/ADR-0156-the-chat-loop-the-restore-and-the-flow-driver.md)
 
 ## Context
 
@@ -14,7 +18,7 @@
 `apps/mcp`, that are installed as `lionagi[cli, mcp]`, and left open where the part that both need goes. That part is the project's own choice, and so are
 the commands and the tools below.
 
-## Decision
+## Decisions
 
 ### D1: two packages, released with the library and with its version
 

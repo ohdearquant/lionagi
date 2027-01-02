@@ -1,13 +1,17 @@
+---
+adr: ADR-0150
+status: accepted
+kind: retrospective
+implementation: implemented
+area: run
+date: 2026-09-23
+---
+
 # ADR-0150: The bounds
 
-- **Status**: Accepted
-- **Kind**: Retrospective
-- **Implementation-status**: implemented
-- **Area**: run
-- **Date**: 2026-09-23
-- **Relations**: taken over from lion1 by [ADR-0147](../001-architecture/ADR-0147-lionagi-2-on-the-lion1-kernel.md); depends on [ADR-0148](../004-actor/ADR-0148-the-actor-and-its-privileges.md) and
-  [ADR-0149](ADR-0149-the-run.md); the full text of 2026 is on
-  [`release/1.x`](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0150-the-bounds.md)
+**Relations**: taken over from lion1 by [ADR-0147](../001-architecture/ADR-0147-lionagi-2-on-the-lion1-kernel.md); depends on [ADR-0148](../004-actor/ADR-0148-the-actor-and-its-privileges.md) and
+[ADR-0149](ADR-0149-the-run.md); the full text of 2026 is on
+[`release/1.x`](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0150-the-bounds.md)
 
 ## Context
 
@@ -16,7 +20,7 @@ what was spent. One that the model can raise with nobody's say is none.
 
 A **bound** is a limit a run is held to. What the caller hands to a run is its `RunRequest`, and the hat its model wears is the `Profile` (ADR-0148).
 
-## Decision
+## Claims
 
 ### C1: every bound is a field of the request, and is settled when the run begins
 

@@ -1,14 +1,18 @@
+---
+adr: ADR-0159
+status: accepted
+kind: retrospective
+implementation: implemented
+area: operations
+date: 2026-12-25
+---
+
 # ADR-0159: The operations and a flow over the runtime
 
-- **Status**: Accepted
-- **Kind**: Retrospective
-- **Implementation-status**: implemented
-- **Area**: operations
-- **Date**: 2026-12-25
-- **Relations**: under [ADR-0147](../001-architecture/ADR-0147-lionagi-2-on-the-lion1-kernel.md); builds on [ADR-0149](../005-run/ADR-0149-the-run.md),
-  [ADR-0152](../006-command/ADR-0152-command-handling-the-bus-and-hooks.md), [ADR-0156](../005-run/ADR-0156-the-chat-loop-the-restore-and-the-flow-driver.md) and
-  [ADR-0158](../009-conversation/ADR-0158-branch-and-session-over-the-runtime.md). How an operation asks its model is
-  [ADR-0163](ADR-0163-one-spec-and-operable-and-the-operations-on-the-runtime.md), how a flow runs is [ADR-0164](../012-flow/ADR-0164-a-flow-without-a-graph-class.md)
+**Relations**: under [ADR-0147](../001-architecture/ADR-0147-lionagi-2-on-the-lion1-kernel.md); builds on [ADR-0149](../005-run/ADR-0149-the-run.md),
+[ADR-0152](../006-command/ADR-0152-command-handling-the-bus-and-hooks.md), [ADR-0156](../005-run/ADR-0156-the-chat-loop-the-restore-and-the-flow-driver.md) and
+[ADR-0158](../009-conversation/ADR-0158-branch-and-session-over-the-runtime.md). How an operation asks its model is
+[ADR-0163](ADR-0163-one-spec-and-operable-and-the-operations-on-the-runtime.md), how a flow runs is [ADR-0164](../012-flow/ADR-0164-a-flow-without-a-graph-class.md)
 
 ## Context
 
@@ -16,7 +20,7 @@ A Branch has operations: `chat`, `communicate`, `operate`, `parse`, `ReAct`, `ru
 it asks a model, reads the answer, runs a tool and asks again. The runtime has runs that a model drives. This record says how the first stand on the second,
 what a program hears of them, and what a model may call in them.
 
-## Decision
+## Decisions
 
 ### D1: the operations are a layer over the Branch
 

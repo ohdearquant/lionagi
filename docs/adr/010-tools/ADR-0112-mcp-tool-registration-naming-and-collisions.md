@@ -1,14 +1,18 @@
+---
+adr: ADR-0112
+status: accepted
+kind: retrospective
+implementation: implemented
+area: tools
+date: 2026-08-08
+---
+
 # ADR-0112: MCP tool registration naming and collision behavior
 
-- **Status**: Accepted
-- **Kind**: Retrospective
-- **Implementation-status**: implemented
-- **Area**: tools
-- **Date**: 2026-08-08
-- **Relations**: extends [ADR-0011](ADR-0011-function-tool-descriptor-and-branch-registry.md) D3, by which a name means one tool. How a server is started, reached and closed is
-  in [ADR-0159](../011-operations/ADR-0159-the-operations-and-a-flow-over-the-runtime.md) D4 and [ADR-0157](../008-backends/ADR-0157-backends-and-integrations-on-the-runtime.md) D12, and which of its tools are
-  refused for running commands in ADR-0159 D11. The text of 2026 is [this file before
-  2027-01-01](https://github.com/ohdearquant/lionagi/blob/e6b6d6e0e61b461954276df052ea0badc7b4b68a/docs/adr/ADR-0112-mcp-tool-registration-naming-and-collisions.md)
+**Relations**: extends [ADR-0011](ADR-0011-function-tool-descriptor-and-branch-registry.md) D3, by which a name means one tool. How a server is started, reached and closed is
+in [ADR-0159](../011-operations/ADR-0159-the-operations-and-a-flow-over-the-runtime.md) D4 and [ADR-0157](../008-backends/ADR-0157-backends-and-integrations-on-the-runtime.md) D12, and which of its tools are
+refused for running commands in ADR-0159 D11. The text of 2026 is [this file before
+2027-01-01](https://github.com/ohdearquant/lionagi/blob/e6b6d6e0e61b461954276df052ea0badc7b4b68a/docs/adr/ADR-0112-mcp-tool-registration-naming-and-collisions.md)
 
 ## Context
 
@@ -21,7 +25,7 @@ An MCP server names its tools for itself. The protocol asks that a name be uniqu
 - **MCP and the providers take different names.** MCP has letters, digits, `_`, `-` and `.`, and up to 128 characters, with `admin.tools.list` as an example. OpenAI takes no `.`
   and 64 characters. On an actor the model writes a call as a Python name, which has no `-` either.
 
-## Decision
+## Decisions
 
 ### D1: a server's tool is named `mcp__<server>__<tool>`, always
 

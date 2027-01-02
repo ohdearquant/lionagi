@@ -1,14 +1,18 @@
+---
+adr: ADR-0161
+status: accepted
+kind: aspirational
+implementation: implemented
+area: command
+date: 2026-12-27
+---
+
 # ADR-0161: Hooks and events of a Session
 
-- **Status**: Accepted
-- **Kind**: Aspirational
-- **Implementation-status**: implemented
-- **Area**: command
-- **Date**: 2026-12-27
-- **Relations**: extends [ADR-0148](../004-actor/ADR-0148-the-actor-and-its-privileges.md) and [ADR-0152](ADR-0152-command-handling-the-bus-and-hooks.md); in 2.0 takes the place of the
-  in-process parts of ADR-0047, ADR-0086 and ADR-0120, which are on
-  [`release/1.x`](https://github.com/ohdearquant/lionagi/tree/release/1.x/docs/adr); the full text of 2026 is at
-  [an earlier commit](https://github.com/ohdearquant/lionagi/blob/e10b520cdb499b45532533d758483df9e545da0a/docs/adr/ADR-0161-hooks-and-events-of-a-session.md)
+**Relations**: extends [ADR-0148](../004-actor/ADR-0148-the-actor-and-its-privileges.md) and [ADR-0152](ADR-0152-command-handling-the-bus-and-hooks.md); in 2.0 takes the place of the
+in-process parts of ADR-0047, ADR-0086 and ADR-0120, which are on
+[`release/1.x`](https://github.com/ohdearquant/lionagi/tree/release/1.x/docs/adr); the full text of 2026 is at
+[an earlier commit](https://github.com/ohdearquant/lionagi/blob/e10b520cdb499b45532533d758483df9e545da0a/docs/adr/ADR-0161-hooks-and-events-of-a-session.md)
 
 ## Context
 
@@ -24,7 +28,7 @@ classes and a hook bus. A call passed two gates, the end of a run had three name
 | hear the conversation | `on_turn` (D3) |
 | add work to a flow that is running | what an operation returns (D4) |
 
-## Decision
+## Decisions
 
 ### D1: a Session and a Branch take the hooks of an actor
 

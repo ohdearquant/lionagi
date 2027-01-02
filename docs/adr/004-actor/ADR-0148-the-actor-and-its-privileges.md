@@ -1,12 +1,16 @@
+---
+adr: ADR-0148
+status: accepted
+kind: retrospective
+implementation: implemented
+area: actor
+date: 2026-09-23
+---
+
 # ADR-0148: The actor and its privileges
 
-- **Status**: Accepted
-- **Kind**: Retrospective
-- **Implementation-status**: implemented
-- **Area**: actor
-- **Date**: 2026-09-23
-- **Relations**: taken over from lion1 by [ADR-0147](../001-architecture/ADR-0147-lionagi-2-on-the-lion1-kernel.md); the full text of 2026 is on
-  [`release/1.x`](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0148-the-actor-and-its-privileges.md)
+**Relations**: taken over from lion1 by [ADR-0147](../001-architecture/ADR-0147-lionagi-2-on-the-lion1-kernel.md); the full text of 2026 is on
+[`release/1.x`](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0148-the-actor-and-its-privileges.md)
 
 ## Context
 
@@ -21,7 +25,7 @@ others, or none of them can be held to anything. This record is about that unit.
 - **privilege**: a name that a handler asks for and an actor or a profile holds. It means nothing beyond that.
 - **profile**: the hat an actor wears for one run: some of its Specs, some of its privileges, the prose of the role, the language, and defaults for the bounds.
 
-## Decision
+## Claims
 
 ### C1: the Spec's class is what the model is told and what its arguments are held to
 

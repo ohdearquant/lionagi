@@ -1,13 +1,17 @@
+---
+adr: ADR-0155
+status: accepted
+kind: retrospective
+implementation: implemented
+area: language
+date: 2026-09-23
+---
+
 # ADR-0155: The program
 
-- **Status**: Accepted
-- **Kind**: Retrospective
-- **Implementation-status**: implemented
-- **Area**: language
-- **Date**: 2026-09-23
-- **Relations**: taken over from lion1 by [ADR-0147](../001-architecture/ADR-0147-lionagi-2-on-the-lion1-kernel.md); extends [ADR-0151](ADR-0151-the-language.md),
-  [ADR-0152](../006-command/ADR-0152-command-handling-the-bus-and-hooks.md) and [ADR-0154](../007-record/ADR-0154-the-record-the-view-and-the-notes.md); the full text of 2026 is on
-  [`release/1.x`](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0155-the-program.md)
+**Relations**: taken over from lion1 by [ADR-0147](../001-architecture/ADR-0147-lionagi-2-on-the-lion1-kernel.md); extends [ADR-0151](ADR-0151-the-language.md),
+[ADR-0152](../006-command/ADR-0152-command-handling-the-bus-and-hooks.md) and [ADR-0154](../007-record/ADR-0154-the-record-the-view-and-the-notes.md); the full text of 2026 is on
+[`release/1.x`](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0155-the-program.md)
 
 ## Context
 
@@ -23,7 +27,7 @@ OUT{similar_books: (b for b in *chosen if b.similarity > 0.8)}
 
 This is the second of the two languages a model can act in. The first, three tags in its text, is [ADR-0151](ADR-0151-the-language.md).
 
-## Decision
+## Claims
 
 ### C1: a program is read and checked whole, and then it runs
 
@@ -83,6 +87,8 @@ the program too. If the output is refused, the model is asked again and the line
 
 - **Violated when**: a line runs after a `return` that was reached, or in a branch that was not taken.
 - **Test**: `test_if_elif_else_runs_only_the_taken_branch_and_a_return_ends_the_program`.
+
+## Decisions
 
 ### D1: a program runs through the same dispatcher as the tags
 

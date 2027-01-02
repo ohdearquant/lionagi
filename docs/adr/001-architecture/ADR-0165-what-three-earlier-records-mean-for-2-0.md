@@ -1,14 +1,18 @@
+---
+adr: ADR-0165
+status: accepted
+kind: retrospective
+implementation: implemented
+area: architecture
+date: 2026-12-31
+---
+
 # ADR-0165: What the declaration, dispatch and action records mean for 2.0
 
-- **Status**: Accepted
-- **Kind**: Retrospective
-- **Implementation-status**: implemented
-- **Area**: architecture
-- **Date**: 2026-12-31
-- **Relations**: says what 2.0 has in the place of D6 and D7 of ADR-0119, of
-  [ADR-0120](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0120-interception-observation-and-durable-delivery-planes.md) and of
-  [ADR-0121](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0121-authoritative-action-execution-and-native-agent-harness.md), which are on
-  `release/1.x`
+**Relations**: says what 2.0 has in the place of D6 and D7 of ADR-0119, of
+[ADR-0120](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0120-interception-observation-and-durable-delivery-planes.md) and of
+[ADR-0121](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0121-authoritative-action-execution-and-native-agent-harness.md), which are on
+`release/1.x`
 
 ## Context
 
@@ -16,7 +20,7 @@ Three records of August 2026 planned a rebuild of 1.x: registries as values with
 and events, and one place through which every tool call goes. 2.0 was then built on another runtime. This record says where each of these needs is met in 2.0,
 and which are not met because nothing asks for them.
 
-## Decision
+## Decisions
 
 ### D1: what is registered is kept on the object it is for
 

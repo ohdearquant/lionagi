@@ -1,14 +1,18 @@
+---
+adr: ADR-0011
+status: accepted
+kind: retrospective
+implementation: implemented
+area: tools
+date: 2026-07-09
+---
+
 # ADR-0011: Function tool descriptor and Branch registry
 
-- **Status**: Accepted
-- **Kind**: Retrospective
-- **Implementation-status**: implemented
-- **Area**: tools
-- **Date**: 2026-07-09
-- **Relations**: how a call is made, and what a model may call, is in [ADR-0159](../011-operations/ADR-0159-the-operations-and-a-flow-over-the-runtime.md) D4. The handler a function becomes is in
-  [ADR-0157](../008-backends/ADR-0157-backends-and-integrations-on-the-runtime.md) D13. The names of the tools of an MCP server are in [ADR-0112](ADR-0112-mcp-tool-registration-naming-and-collisions.md), and those
-  of a plugin in ADR-0088 D3. The text of 2026 is [this file before
-  2027-01-01](https://github.com/ohdearquant/lionagi/blob/e6b6d6e0e61b461954276df052ea0badc7b4b68a/docs/adr/ADR-0011-function-tool-descriptor-and-branch-registry.md)
+**Relations**: how a call is made, and what a model may call, is in [ADR-0159](../011-operations/ADR-0159-the-operations-and-a-flow-over-the-runtime.md) D4. The handler a function becomes is in
+[ADR-0157](../008-backends/ADR-0157-backends-and-integrations-on-the-runtime.md) D13. The names of the tools of an MCP server are in [ADR-0112](ADR-0112-mcp-tool-registration-naming-and-collisions.md), and those
+of a plugin in ADR-0088 D3. The text of 2026 is [this file before
+2027-01-01](https://github.com/ohdearquant/lionagi/blob/e6b6d6e0e61b461954276df052ea0badc7b4b68a/docs/adr/ADR-0011-function-tool-descriptor-and-branch-registry.md)
 
 ## Context
 
@@ -21,7 +25,7 @@ Three things can go wrong there.
 - **A name leads to another function.** A call has only a name. Two functions of one name on a Branch, or a function asked for that is not the one of that name, and the program
   runs what it did not mean.
 
-## Decision
+## Decisions
 
 ### D1: a tool is a function with its description, and is not read back
 

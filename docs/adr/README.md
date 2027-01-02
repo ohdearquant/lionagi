@@ -13,8 +13,8 @@ A gap between a retrospective truth and an aspirational target is an issue, neve
 document.
 
 Kind describes what the document is and never changes as code lands. How much of a decided
-target has actually shipped is recorded in the separate, mutable `Implementation-status`
-header field (see `TEMPLATE.md`), updated as implementation progresses without a formal
+target has actually shipped is recorded in the separate, mutable `implementation`
+field of its front matter (see `TEMPLATE.md`), updated as implementation progresses without a formal
 amendment.
 
 ## Where a decision comes from
@@ -33,20 +33,20 @@ known.
 
 ## Status lifecycle
 
-An ADR is authored `Proposed`. The flip to `Accepted` has an owner and a trigger: **the PR
+An ADR is authored `proposed`. The flip to `accepted` has an owner and a trigger: **the PR
 that merges the ADR's first dependent implementation also flips its status**, and whoever
 merges that PR owns the flip. When an implementation has already merged while the record
-still reads `Proposed`, the correction is an immediate docs follow-up, not a debt to
+still reads `proposed`, the correction is an immediate docs follow-up, not a debt to
 accumulate. Decisions inside one ADR are separable: where only some decision clauses have
-shipped or one clause is blocked on an external dependency, the status line says so
-per-clause and `Implementation-status` names what landed and what remains.
+shipped or one clause is blocked on an external dependency, a `**Status**:` line under the title
+says so per-clause and names what landed and what remains.
 
 ## Layout
 
 A record is `NNN-<topic>/ADR-NNNN-<slug>.md`. A topic is a part of the library, and its number only
-orders the folders. A topic can hold several records, and the `Area` of a record is the name of its
-folder. [INDEX.md](INDEX.md) lists them all; `scripts/gen_adr_index.py` writes it from the head of each
-record, and a test fails when it is stale.
+orders the folders. A topic can hold several records, and the `area` of a record is the name of its
+folder. [INDEX.md](INDEX.md) lists them all; `scripts/gen_adr_index.py` writes it from the front matter of
+each record, and a test fails when it is stale.
 
 ## Numbering
 

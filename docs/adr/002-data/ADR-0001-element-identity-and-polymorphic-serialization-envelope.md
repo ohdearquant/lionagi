@@ -1,13 +1,17 @@
+---
+adr: ADR-0001
+status: accepted
+kind: retrospective
+implementation: implemented
+area: data
+date: 2026-07-09
+---
+
 # ADR-0001: Element identity and polymorphic serialization envelope
 
-- **Status**: Accepted
-- **Kind**: Retrospective
-- **Implementation-status**: implemented
-- **Area**: data
-- **Date**: 2026-07-09
-- **Relations**: amended by [ADR-0166](ADR-0166-what-class-a-saved-element-may-become.md), which says what class a saved object may become, and by
-  [ADR-0164](../012-flow/ADR-0164-a-flow-without-a-graph-class.md) D4, by which `Node` and the registry of classes left. The text of 2026 is
-  [this file before 2027-01-01](https://github.com/ohdearquant/lionagi/blob/f26bf2fe3730ce93e1187a0bd536e43fe99a1bb0/docs/adr/ADR-0001-element-identity-and-polymorphic-serialization-envelope.md)
+**Relations**: amended by [ADR-0166](ADR-0166-what-class-a-saved-element-may-become.md), which says what class a saved object may become, and by
+[ADR-0164](../012-flow/ADR-0164-a-flow-without-a-graph-class.md) D4, by which `Node` and the registry of classes left. The text of 2026 is
+[this file before 2027-01-01](https://github.com/ohdearquant/lionagi/blob/f26bf2fe3730ce93e1187a0bd536e43fe99a1bb0/docs/adr/ADR-0001-element-identity-and-polymorphic-serialization-envelope.md)
 
 ## Context
 
@@ -20,7 +24,7 @@ A message, a `Branch` and a `Session` are saved and loaded, and other objects re
 
 `Element` (`lionagi/conversation/element.py`) is the base class that answers both. Settings, a request and other values that are compared by what they hold are no `Element`s.
 
-## Decision
+## Decisions
 
 ### D1: an Element has an id, the time it was made, and metadata
 

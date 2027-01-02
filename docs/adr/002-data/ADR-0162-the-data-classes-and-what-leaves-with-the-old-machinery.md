@@ -1,14 +1,18 @@
+---
+adr: ADR-0162
+status: accepted
+kind: retrospective
+implementation: implemented
+area: data
+date: 2026-12-27
+---
+
 # ADR-0162: The data classes that stay, and the old machinery that leaves
 
-- **Status**: Accepted
-- **Kind**: Retrospective
-- **Implementation-status**: implemented
-- **Area**: data
-- **Date**: 2026-12-27
-- **Relations**: under [ADR-0158](../009-conversation/ADR-0158-branch-and-session-over-the-runtime.md); beside [ADR-0161](../006-command/ADR-0161-hooks-and-events-of-a-session.md), which has the hooks.
-  The classes of a graph are [ADR-0164](../012-flow/ADR-0164-a-flow-without-a-graph-class.md)'s, `Spec` and `Operable` are
-  [ADR-0163](../011-operations/ADR-0163-one-spec-and-operable-and-the-operations-on-the-runtime.md)'s. The text of 2026, with the forms that were weighed and the order of the work, is
-  [this file before 2027-01-01](https://github.com/ohdearquant/lionagi/blob/0f1dcbe55c5a236e33c79cc7f013171fc956aacd/docs/adr/ADR-0162-the-data-classes-and-what-leaves-with-the-old-machinery.md)
+**Relations**: under [ADR-0158](../009-conversation/ADR-0158-branch-and-session-over-the-runtime.md); beside [ADR-0161](../006-command/ADR-0161-hooks-and-events-of-a-session.md), which has the hooks.
+The classes of a graph are [ADR-0164](../012-flow/ADR-0164-a-flow-without-a-graph-class.md)'s, `Spec` and `Operable` are
+[ADR-0163](../011-operations/ADR-0163-one-spec-and-operable-and-the-operations-on-the-runtime.md)'s. The text of 2026, with the forms that were weighed and the order of the work, is
+[this file before 2027-01-01](https://github.com/ohdearquant/lionagi/blob/0f1dcbe55c5a236e33c79cc7f013171fc956aacd/docs/adr/ADR-0162-the-data-classes-and-what-leaves-with-the-old-machinery.md)
 
 ## Context
 
@@ -18,7 +22,7 @@ logs. They also held collections of lionagi's own, and helpers that needed `anyi
 
 On 2026-12-27 the maintainer said that 2.0 should not need heavy data types of its own, and asked which of these packages it still needs. This record is the answer.
 
-## Decision
+## Decisions
 
 ### D1: the rule
 

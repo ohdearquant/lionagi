@@ -1,12 +1,16 @@
+---
+adr: ADR-0149
+status: accepted
+kind: retrospective
+implementation: implemented
+area: run
+date: 2026-09-23
+---
+
 # ADR-0149: The run
 
-- **Status**: Accepted
-- **Kind**: Retrospective
-- **Implementation-status**: implemented
-- **Area**: run
-- **Date**: 2026-09-23
-- **Relations**: taken over from lion1 by [ADR-0147](../001-architecture/ADR-0147-lionagi-2-on-the-lion1-kernel.md); depends on [ADR-0148](../004-actor/ADR-0148-the-actor-and-its-privileges.md); the full
-  text of 2026 is on [`release/1.x`](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0149-the-run.md)
+**Relations**: taken over from lion1 by [ADR-0147](../001-architecture/ADR-0147-lionagi-2-on-the-lion1-kernel.md); depends on [ADR-0148](../004-actor/ADR-0148-the-actor-and-its-privileges.md); the full
+text of 2026 is on [`release/1.x`](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0149-the-run.md)
 
 ## Context
 
@@ -23,7 +27,7 @@ begins and how the work ends. Left open, each is decided by accident: a turn tha
 - **retry**: a turn whose message, or whose output, was not accepted. The model is told why in the next one.
 - **conversation**: a run whose request has a `wait`, which is asked for the other side's next word.
 
-## Decision
+## Claims
 
 ### C1: what follows from a turn is this table
 

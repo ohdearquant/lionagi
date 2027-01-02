@@ -1,12 +1,16 @@
+---
+adr: ADR-0151
+status: accepted
+kind: retrospective
+implementation: implemented
+area: language
+date: 2026-09-23
+---
+
 # ADR-0151: The language
 
-- **Status**: Accepted
-- **Kind**: Retrospective
-- **Implementation-status**: implemented
-- **Area**: language
-- **Date**: 2026-09-23
-- **Relations**: taken over from lion1 by [ADR-0147](../001-architecture/ADR-0147-lionagi-2-on-the-lion1-kernel.md); depends on [ADR-0148](../004-actor/ADR-0148-the-actor-and-its-privileges.md) and
-  [ADR-0149](../005-run/ADR-0149-the-run.md); the full text of 2026 is on [`release/1.x`](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0151-the-language.md)
+**Relations**: taken over from lion1 by [ADR-0147](../001-architecture/ADR-0147-lionagi-2-on-the-lion1-kernel.md); depends on [ADR-0148](../004-actor/ADR-0148-the-actor-and-its-privileges.md) and
+[ADR-0149](../005-run/ADR-0149-the-run.md); the full text of 2026 is on [`release/1.x`](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0151-the-language.md)
 
 ## Context
 
@@ -25,7 +29,7 @@ What a message sets going once it is read is ADR-0149, and what a command goes t
 - **pointer**: `*alias`, which stands for that value or result and is looked up when the command runs.
 - **native call**: a provider's own structured tool call, in a field beside the text.
 
-## Decision
+## Claims
 
 ### C1: there are three constructs, and everything else is prose
 

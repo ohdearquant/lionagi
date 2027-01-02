@@ -1,13 +1,17 @@
+---
+adr: ADR-0163
+status: accepted
+kind: retrospective
+implementation: implemented
+area: operations
+date: 2026-12-30
+---
+
 # ADR-0163: One `Spec` and `Operable`, and the operations on the runtime
 
-- **Status**: Accepted
-- **Kind**: Retrospective
-- **Implementation-status**: implemented
-- **Area**: operations
-- **Date**: 2026-12-30
-- **Relations**: builds on [ADR-0148](../004-actor/ADR-0148-the-actor-and-its-privileges.md), [ADR-0149](../005-run/ADR-0149-the-run.md) and
-  [ADR-0158](../009-conversation/ADR-0158-branch-and-session-over-the-runtime.md); [ADR-0159](ADR-0159-the-operations-and-a-flow-over-the-runtime.md) says what each operation is for and
-  how a flow runs them
+**Relations**: builds on [ADR-0148](../004-actor/ADR-0148-the-actor-and-its-privileges.md), [ADR-0149](../005-run/ADR-0149-the-run.md) and
+[ADR-0158](../009-conversation/ADR-0158-branch-and-session-over-the-runtime.md); [ADR-0159](ADR-0159-the-operations-and-a-flow-over-the-runtime.md) says what each operation is for and
+how a flow runs them
 
 ## Context
 
@@ -16,7 +20,7 @@ output, tells the model what was wrong and asks again, all on one record. `opera
 so a model answered before it had seen a result. And there were two pairs of classes with the names `Spec` and `Operable`, one of which declared what a pydantic class
 declares.
 
-## Decision
+## Decisions
 
 ### D1: one pair, that of the runtime
 

@@ -1,12 +1,16 @@
+---
+adr: ADR-0156
+status: accepted
+kind: retrospective
+implementation: implemented
+area: run
+date: 2026-12-19
+---
+
 # ADR-0156: The chat loop, the restore and the flow driver
 
-- **Status**: Accepted (2026-12-19, #5809)
-- **Kind**: Retrospective
-- **Implementation-status**: implemented
-- **Area**: run
-- **Date**: 2026-12-19
-- **Relations**: taken over from lion1 by [ADR-0147](../001-architecture/ADR-0147-lionagi-2-on-the-lion1-kernel.md); depends on [ADR-0149](ADR-0149-the-run.md),
-  [ADR-0150](ADR-0150-the-bounds.md) and [ADR-0154](../007-record/ADR-0154-the-record-the-view-and-the-notes.md)
+**Relations**: taken over from lion1 by [ADR-0147](../001-architecture/ADR-0147-lionagi-2-on-the-lion1-kernel.md); depends on [ADR-0149](ADR-0149-the-run.md),
+[ADR-0150](ADR-0150-the-bounds.md) and [ADR-0154](../007-record/ADR-0154-the-record-the-view-and-the-notes.md)
 
 ## Context
 
@@ -14,7 +18,7 @@ Three parts of the runtime stand on top of a run: the loop that keeps one run op
 driver that runs a file of named steps. The command line and the MCP server
 of [ADR-0167](../014-apps/ADR-0167-the-command-line-and-the-mcp-server-are-packages-of-their-own.md) are built on these, and so can a program of your own be.
 
-## Decision
+## Decisions
 
 ### D1: a conversation is one run that waits
 

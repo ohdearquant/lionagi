@@ -1,13 +1,17 @@
+---
+adr: ADR-0050
+status: accepted
+kind: retrospective
+implementation: implemented
+area: architecture
+date: 2026-07-09
+---
+
 # ADR-0050: Foundational utility and typed adaptation strata
 
-- **Status**: Accepted
-- **Kind**: Retrospective
-- **Implementation-status**: implemented
-- **Area**: architecture
-- **Date**: 2026-07-09
-- **Relations**: [ADR-0119](ADR-0119-deterministic-declaration-and-configuration-substrate.md) has the sentinels and the parameter classes of `lionagi.ln`;
-  [ADR-0122](ADR-0122-feature-boundaries-and-optional-runtime-profiles.md) D9 says what every part may import;
-  [ADR-0162](../002-data/ADR-0162-the-data-classes-and-what-leaves-with-the-old-machinery.md) D6 says which helpers stay
+**Relations**: [ADR-0119](ADR-0119-deterministic-declaration-and-configuration-substrate.md) has the sentinels and the parameter classes of `lionagi.ln`;
+[ADR-0122](ADR-0122-feature-boundaries-and-optional-runtime-profiles.md) D9 says what every part may import;
+[ADR-0162](../002-data/ADR-0162-the-data-classes-and-what-leaves-with-the-old-machinery.md) D6 says which helpers stay
 
 ## Context
 
@@ -16,7 +20,7 @@ rules for the paths of a workspace. Those are on `release/1.x`, and so is
 [the record as it was](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0050-foundational-utility-and-typed-adaptation-strata.md),
 with D1 to D7. This is what holds for `main`.
 
-## Decision
+## Decisions
 
 ### D1: `lionagi.ln` is at the bottom, and `lionagi.libs` stands on it
 

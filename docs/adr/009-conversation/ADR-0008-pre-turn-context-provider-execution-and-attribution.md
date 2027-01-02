@@ -1,20 +1,24 @@
+---
+adr: ADR-0008
+status: accepted
+kind: retrospective
+implementation: implemented
+area: conversation
+date: 2026-07-09
+---
+
 # ADR-0008: What a program looks up for a model before it is asked
 
-- **Status**: Accepted
-- **Kind**: Retrospective
-- **Implementation-status**: implemented
-- **Area**: conversation
-- **Date**: 2026-07-09
-- **Relations**: a part of the request that [ADR-0158](ADR-0158-branch-and-session-over-the-runtime.md) D2 describes. What a program wants to know of a tool's result it is told
-  by a hook, in [ADR-0161](../006-command/ADR-0161-hooks-and-events-of-a-session.md). The text of 2026 is [this file before
-  2027-01-01](https://github.com/ohdearquant/lionagi/blob/e6b6d6e0e61b461954276df052ea0badc7b4b68a/docs/adr/ADR-0008-pre-turn-context-provider-execution-and-attribution.md)
+**Relations**: a part of the request that [ADR-0158](ADR-0158-branch-and-session-over-the-runtime.md) D2 describes. What a program wants to know of a tool's result it is told
+by a hook, in [ADR-0161](../006-command/ADR-0161-hooks-and-events-of-a-session.md). The text of 2026 is [this file before
+2027-01-01](https://github.com/ohdearquant/lionagi/blob/e6b6d6e0e61b461954276df052ea0badc7b4b68a/docs/adr/ADR-0008-pre-turn-context-provider-execution-and-attribution.md)
 
 ## Context
 
 Some of what a model should know is not in the conversation: a note, a page found by a search, the state of a machine. It is true for one question and may be another text for the
 next. Kept as a message, it would be sent again long after it stopped being true, and would stand there as the words of a person.
 
-## Decision
+## Decisions
 
 ### D1: a context provider is anything with one async method
 

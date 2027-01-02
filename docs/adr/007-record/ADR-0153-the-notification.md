@@ -1,13 +1,17 @@
+---
+adr: ADR-0153
+status: accepted
+kind: retrospective
+implementation: implemented
+area: record
+date: 2026-09-23
+---
+
 # ADR-0153: The notification
 
-- **Status**: Accepted
-- **Kind**: Retrospective
-- **Implementation-status**: implemented
-- **Area**: record
-- **Date**: 2026-09-23
-- **Relations**: taken over from lion1 by [ADR-0147](../001-architecture/ADR-0147-lionagi-2-on-the-lion1-kernel.md); depends on [ADR-0149](../005-run/ADR-0149-the-run.md),
-  [ADR-0150](../005-run/ADR-0150-the-bounds.md) and [ADR-0152](../006-command/ADR-0152-command-handling-the-bus-and-hooks.md); the full text of 2026 is on
-  [`release/1.x`](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0153-the-notification.md)
+**Relations**: taken over from lion1 by [ADR-0147](../001-architecture/ADR-0147-lionagi-2-on-the-lion1-kernel.md); depends on [ADR-0149](../005-run/ADR-0149-the-run.md),
+[ADR-0150](../005-run/ADR-0150-the-bounds.md) and [ADR-0152](../006-command/ADR-0152-command-handling-the-bus-and-hooks.md); the full text of 2026 is on
+[`release/1.x`](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0153-the-notification.md)
 
 ## Context
 
@@ -17,7 +21,7 @@ each turn, and how a program can add to it.
 
 A model that is told of no command gets no notification ([ADR-0158](../009-conversation/ADR-0158-branch-and-session-over-the-runtime.md) D2).
 
-## Decision
+## Claims
 
 ### C1: one notification a turn, and one entry when the run ends
 

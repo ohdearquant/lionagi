@@ -1,13 +1,17 @@
+---
+adr: ADR-0160
+status: accepted
+kind: retrospective
+implementation: implemented
+area: actor
+date: 2026-09-25
+---
+
 # ADR-0160: Delegation between actors
 
-- **Status**: Accepted
-- **Kind**: Retrospective
-- **Implementation-status**: implemented
-- **Area**: actor
-- **Date**: 2026-09-25
-- **Relations**: taken over from lion1 by [ADR-0147](../001-architecture/ADR-0147-lionagi-2-on-the-lion1-kernel.md); depends on [ADR-0148](ADR-0148-the-actor-and-its-privileges.md) and
-  [ADR-0149](../005-run/ADR-0149-the-run.md); the full text of 2026 is at
-  [an earlier commit](https://github.com/ohdearquant/lionagi/blob/e10b520cdb499b45532533d758483df9e545da0a/docs/adr/ADR-0160-delegation-between-actors.md)
+**Relations**: taken over from lion1 by [ADR-0147](../001-architecture/ADR-0147-lionagi-2-on-the-lion1-kernel.md); depends on [ADR-0148](ADR-0148-the-actor-and-its-privileges.md) and
+[ADR-0149](../005-run/ADR-0149-the-run.md); the full text of 2026 is at
+[an earlier commit](https://github.com/ohdearquant/lionagi/blob/e10b520cdb499b45532533d758483df9e545da0a/docs/adr/ADR-0160-delegation-between-actors.md)
 
 ## Context
 
@@ -21,7 +25,7 @@ comes.
 - **ask**: what the asking run keeps for a handle until the answer is read.
 - **reply**: an answer that no command waits for any more, in the inbox of the actor that asked.
 
-## Decision
+## Claims
 
 ### C1: `queue` puts the work in the peer's inbox and starts nothing
 

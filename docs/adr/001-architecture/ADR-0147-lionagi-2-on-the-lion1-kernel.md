@@ -1,16 +1,20 @@
+---
+adr: ADR-0147
+status: accepted
+kind: retrospective
+implementation: implemented
+area: architecture
+date: 2026-12-19
+---
+
 # ADR-0147: lionagi 2 is built on the lion1 kernel, with storage behind an interface
 
-- **Status**: Accepted
-- **Kind**: Retrospective
-- **Implementation-status**: implemented
-- **Area**: architecture
-- **Date**: 2026-12-19
-- **Relations**: supersedes [ADR-0125](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0125-bringing-the-lion1-runtime-into-lionagi.md) D1, D2 and
-  D6 (the Python floor); takes the place of
-  [ADR-0145](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0145-lionagi-2-0-0-compatibility.md) on this line;
-  [ADR-0157](../008-backends/ADR-0157-backends-and-integrations-on-the-runtime.md) has the backends and handlers,
-  [ADR-0158](../009-conversation/ADR-0158-branch-and-session-over-the-runtime.md) `Branch` and `Session`, and
-  [ADR-0159](../011-operations/ADR-0159-the-operations-and-a-flow-over-the-runtime.md) the operations
+**Relations**: supersedes [ADR-0125](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0125-bringing-the-lion1-runtime-into-lionagi.md) D1, D2 and
+D6 (the Python floor); takes the place of
+[ADR-0145](https://github.com/ohdearquant/lionagi/blob/release/1.x/docs/adr/ADR-0145-lionagi-2-0-0-compatibility.md) on this line;
+[ADR-0157](../008-backends/ADR-0157-backends-and-integrations-on-the-runtime.md) has the backends and handlers,
+[ADR-0158](../009-conversation/ADR-0158-branch-and-session-over-the-runtime.md) `Branch` and `Session`, and
+[ADR-0159](../011-operations/ADR-0159-the-operations-and-a-flow-over-the-runtime.md) the operations
 
 ## Context
 
@@ -21,7 +25,7 @@ earlier plan (ADR-0125) was to change lionagi piece by piece until it worked lik
 The people who use lionagi as a library build on `Branch`, `Session`, `operate` and `flow`. The hub schedules, serves and watches runs, which is the work
 of a host that lionagi runs on.
 
-## Decision
+## Decisions
 
 ### D1: the lion1 runtime is the core of lionagi 2
 
