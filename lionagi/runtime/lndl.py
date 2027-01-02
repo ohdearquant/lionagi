@@ -550,8 +550,9 @@ def _python(text: str, mode: str) -> Any:
         # a `\s` in a regex argument is the model's: SyntaxWarning from 3.12, DeprecationWarning before
         warnings.simplefilter("ignore", SyntaxWarning)
         warnings.simplefilter("ignore", DeprecationWarning)
+        names: list[str] = []
         try:
-            return ast.parse(text, mode=mode)
+            tree = ast.parse(text, mode=mode)
         except SyntaxError:
             lifted, names = _lift_names(text)
             if not names:
@@ -566,7 +567,7 @@ def _python(text: str, mode: str) -> Any:
             if kw.arg is None:
                 continue
             kw.arg = given.get(kw.arg, kw.arg)
-            if kw.arg in seen:  # as Python says of a name it reads itself
+            if kw.arg in seen:  # Python's compiler refuses it, and its parser alone does not
                 raise SyntaxError(
                     f"keyword argument repeated: {kw.arg}", (None, node.lineno, None, None)
                 )
@@ -763,7 +764,7 @@ def parse_out(body: str) -> Out:
     return Out(fields=fields)
 
 
-_OPEN = re.compile(r"<(lvar|lact)\s+[^>]+?\s*>|\bOUT\s*\{")
+_OPEN = re.compile(r"<(lvar|lact)(?:\s+[^>]+?)?\s*>|\bOUT\s*\{")
 # where one may begin in a text that is still coming: an opener, or an end that more may make one
 _BEGINS = re.compile(
     r"<(?:\Z|l(?:\Z|v(?:\Z|a(?:\Z|r(?:\Z|\s)))|a(?:\Z|c(?:\Z|t(?:\Z|\s)))))"
@@ -869,6 +870,7 @@ def _constructs(text: str):
     costs nothing; backticks inside a construct are that construct's (`_closer`), so they never pair
     with backticks in another. A heredoc is read only in a call's arguments, as the call is read."""
     i, m = 0, None
+    last = {kind: text.rfind(f"</{kind}") for kind in ("lvar", "lact")}
     while True:
         if m is None or m.start() < i:
             m = _OPEN.search(text, i)
@@ -881,6 +883,15 @@ def _constructs(text: str):
             continue
         if m.group(1):
             opener = _OPEN_TAG.match(text, m.start())
+            if opener is None:  # `<lact>`: with no closing tag after it, a word about the tag
+                kind, i = m.group(1), m.end()
+                if last[kind] >= i:
+                    yield (
+                        "problem",
+                        f"<{kind}> has no alias, so it was read as prose: write <{kind} a1>",
+                        (m.start(), i),
+                    )
+                continue
             kind, header = opener.group(1), opener.group(2)
             try:
                 _header(header, kind)
