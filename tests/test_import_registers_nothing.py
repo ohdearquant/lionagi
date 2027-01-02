@@ -4,6 +4,7 @@
 """Importing a module of lionagi registers nothing for the process (ADR-0165 D1)."""
 
 import json
+import logging
 import subprocess
 import sys
 
@@ -53,3 +54,11 @@ def test_importing_every_module_leaves_what_is_kept_for_the_process_as_it_was():
     assert modules > 100 and failed == []
     assert same
     assert not _run("control")[2]
+
+
+def test_the_level_of_the_logger_is_left_to_the_program():
+    program = "import logging, lionagi; print(logging.getLogger('lionagi').level)"
+    out = subprocess.run(
+        [sys.executable, "-c", program], capture_output=True, text=True, check=True
+    )
+    assert out.stdout.split() == [str(logging.NOTSET)]

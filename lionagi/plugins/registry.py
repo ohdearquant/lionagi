@@ -65,6 +65,9 @@ class PluginActivationError(RuntimeError):
         self.target = target
         super().__init__(message)
 
+    def __reduce__(self) -> tuple[Any, ...]:
+        return type(self), (self.plugin_name, self.target, str(self)), self.__dict__
+
 
 class PluginToolCollisionError(RuntimeError):
     """Several plugins that are on declare the tool that is asked for. A model calls a tool by its bare name, so
@@ -73,6 +76,9 @@ class PluginToolCollisionError(RuntimeError):
     def __init__(self, tool_name: str, message: str) -> None:
         self.tool_name = tool_name
         super().__init__(message)
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        return type(self), (self.tool_name, str(self)), self.__dict__
 
 
 def _turned_off(settings: dict[str, Any]) -> set[str]:

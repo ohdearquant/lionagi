@@ -27,7 +27,6 @@ if TYPE_CHECKING:
     from .protocols.messages import Message
 
 logger = logging.getLogger(__name__)
-logger.setLevel(logging.INFO)
 
 _LAZY_MAP: dict[str, tuple[str, str | None]] = {
     "Session": ("conversation.session", "Session"),
