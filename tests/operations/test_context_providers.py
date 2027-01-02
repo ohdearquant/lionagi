@@ -1,8 +1,9 @@
 # Copyright (c) 2023-2026, HaiyangLi <quantocean.li at gmail dot com>
 # SPDX-License-Identifier: Apache-2.0
 
-"""What a Branch's context providers give before a turn, and what they are told after it (ADR-0008)."""
+"""What a Branch's context providers give before a turn (ADR-0008)."""
 
+import asyncio
 import logging
 
 import pytest
@@ -12,32 +13,25 @@ from lionagi.protocols.context_providers import ContextProviderRegistry, Provide
 
 
 class Says:
-    def __init__(self, text=None, reason=None):
-        self.text, self.degradation_reason = text, reason
+    def __init__(self, text=None):
+        self.text = text
 
     async def provide(self, branch, instruction):
-        if isinstance(self.text, Exception):
+        if isinstance(self.text, BaseException):
             raise self.text
         return self.text
-
-
-class Writes(Says):
-    def __init__(self, gives=None):
-        super().__init__()
-        self.gives, self.told = gives, []
-
-    async def writeback(self, branch, action_responses):
-        self.told.append((branch, action_responses))
-        if isinstance(self.gives, Exception):
-            raise self.gives
-        return self.gives
 
 
 class Named(Says):
     name = "its own"
 
 
-def _registry(budget=2000, **given):
+class Plain:
+    def provide(self, branch, instruction):
+        return "no coroutine"
+
+
+def _registry(budget=None, **given):
     """Each provider under its name, given alone or with what it is registered with."""
     registry = ContextProviderRegistry(budget)
     for name, provider in given.items():
@@ -51,38 +45,60 @@ async def test_one_that_fails_or_says_nothing_does_not_keep_the_others_out(caplo
         first=Says("hello world"),
         silent=Says(),
         empty=Says(""),
+        blank=Says(" \n"),
         raises=Says(RuntimeError("boom")),
+        ended=Says(asyncio.CancelledError()),
         number=Says(3),
-        down=Says(reason="transport_failure"),
-        partly=Says("some of it", reason="refused"),
-        code=Says(reason=404),
+        plain=Plain(),
+        last=Says("some of it"),
     )
     with caplog.at_level(logging.WARNING):
         report = await registry.gather(None, None)
     assert report == ProviderReport(
         blocks=["hello world", "some of it"],
-        fired=[{"provider_name": "first", "tokens": 2}, {"provider_name": "partly", "tokens": 3}],
-        failed=["raises", "number"],
-        degraded=[
-            {"provider_name": "down", "reason": "transport_failure"},
-            {"provider_name": "partly", "reason": "refused"},
-        ],
+        fired=[{"provider_name": "first", "tokens": 2}, {"provider_name": "last", "tokens": 3}],
+        failed=["raises", "ended", "number", "plain"],
     )
-    assert "'raises' raised" in caplog.text and "boom" in caplog.text
-    assert "'down' degraded: transport_failure" in caplog.text
-    assert registry.stats == {
-        "recall_turns": 1,
-        "blocks_injected": 2,
-        "failed": 2,
-        "degraded_turns": 1,
-        "writeback_records": 0,
-        "writeback_failed": 0,
-    }
+    assert "'raises' raised" in caplog.text and "RuntimeError: boom" in caplog.text
+
+
+async def test_all_are_asked_at_the_same_time_and_shown_in_their_order():
+    both = asyncio.Barrier(2)
+
+    class Waits(Says):
+        async def provide(self, branch, instruction):
+            await both.wait()
+            await asyncio.sleep(0.01 if self.text == "one" else 0)
+            return self.text
+
+    asked = _registry(one=Waits("one"), two=Waits("two")).gather(None, None)
+    assert (await asyncio.wait_for(asked, 5)).blocks == ["one", "two"]
+
+
+async def test_a_call_that_is_cancelled_cancels_each_provider():
+    asked, ended = [], []
+
+    class Waits:
+        async def provide(self, branch, instruction):
+            asked.append(self)
+            try:
+                await asyncio.Event().wait()
+            finally:
+                ended.append(self)
+
+    task = asyncio.create_task(_registry(one=Waits(), two=Waits()).gather(None, None))
+    while len(asked) < 2:
+        await asyncio.sleep(0)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert len(ended) == 2
 
 
 @pytest.mark.parametrize(
     ("budget", "shown", "skipped"),
     [
+        (None, "low high equal", ""),
         (6, "low high equal", ""),
         (5, "high equal", "low"),
         (2, "high", "equal low"),
@@ -100,7 +116,14 @@ async def test_the_lowest_priority_is_left_out_first(budget, shown, skipped):
     report = await registry.gather(None, None)
     assert [one["provider_name"] for one in report.fired] == shown.split()
     assert report.skipped == skipped.split()
-    assert registry.stats["recall_turns"] == bool(shown)
+
+
+async def test_one_provider_registered_twice_is_shown_twice():
+    twice, registry = Says("hello world"), ContextProviderRegistry(5)
+    for provider in (twice, Says("between"), twice):
+        registry.register(provider)
+    report = await registry.gather(None, None)
+    assert report.blocks == ["hello world", "between", "hello world"]
 
 
 @pytest.mark.parametrize(("most", "skipped"), [(None, []), (2, []), (1, ["one"])])
@@ -109,15 +132,14 @@ async def test_a_provider_may_be_given_a_limit_of_its_own(most, skipped):
     assert (await registry.gather(None, None)).skipped == skipped
 
 
-async def test_what_the_tools_gave_is_told_to_each_that_writes(caplog):
-    branch, results = object(), [object()]
-    raises, other, writes = Writes(RuntimeError("no disk")), Writes({"written": 3}), Writes(3)
-    registry = _registry(reads=Says(), raises=raises, other=other, writes=writes)
-    await registry.gather_writeback(branch, results)
-    assert raises.told == other.told == writes.told == [(branch, results)]
-    assert "context provider 'raises' writeback raised; skipping" in caplog.text
-    assert "'other'" not in caplog.text
-    assert (registry.stats["writeback_records"], registry.stats["writeback_failed"]) == (3, 1)
+@pytest.mark.parametrize("tokens", [0, -1])
+def test_a_limit_that_lets_nothing_through_is_an_error(tokens):
+    registry = ContextProviderRegistry()
+    with pytest.raises(ValueError, match="budget is at least one token"):
+        registry.budget = tokens
+    with pytest.raises(ValueError, match="max_tokens is at least one token"):
+        registry.register(Says(), max_tokens=tokens)
+    assert registry.budget is None and not registry
 
 
 async def test_a_branch_makes_its_registry_when_it_is_asked_for_it():
@@ -132,3 +154,4 @@ async def test_a_branch_makes_its_registry_when_it_is_asked_for_it():
     registry.register(Says())
     assert registry and len(registry) == 3
     assert registry.names == ["its own", "given", "Says"]
+    assert not branch.clone().providers

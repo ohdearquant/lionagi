@@ -100,6 +100,33 @@ assert rounds[0].analysis == "Double it."
 assert rounds[-1].answer == "Six."
 ```
 
+## Look something up before the model is asked
+
+A context provider is asked once for each operation that asks the model, and for each round of a `ReAct`. The model reads
+what it returns right before your instruction, as material that was looked up, and no message keeps it:
+
+<!-- the model answers: ["At six."] -->
+```python
+from lionagi import Branch
+
+
+class Notes:
+    async def provide(self, branch, instruction):
+        return "The office closes at six."
+
+
+branch = Branch(chat_model="openai/gpt-4.1-mini")
+branch.providers.register(Notes(), name="notes")
+assert await branch.communicate("When does the office close?") == "At six."
+assert branch.last_context_report.blocks == ["The office closes at six."]
+assert len(branch.messages) == 2
+```
+
+`instruction.content.instruction` is what you asked. A provider that has nothing to say returns `None`. All are asked at
+the same time. One that raises is logged, and the model is asked without it. `branch.providers.budget = 4000` limits
+what they may say together, in tokens: those with the highest `priority=` of `register` are taken first, and the names of
+the others are in `branch.last_context_report.skipped`. A clone has no providers until you register them.
+
 ## Read an answer you already have
 
 `parse` turns a text into an object. The model is asked only when the text does not have the form as it is, and
@@ -172,6 +199,8 @@ has one before you use it: `Session(default_branch=again, store=SqliteStore("run
         - before
         - after
         - control
+        - providers
+        - last_context_report
         - clone
         - to_dict
         - from_dict
