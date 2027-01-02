@@ -26,7 +26,8 @@ conversation ends before the first message, no run starts and `chat` returns `No
 reaches the model in the first turn. A conversation has the turns the caller names, else those of its profile, else 200.
 
 `say` is handed each entry of the record once and in order, those of an earlier conversation included, as the run grows and once more when it ends, however it
-ends. An actor may have several conversations and other runs at once, and each `say` is handed the entries of its own.
+ends. An actor may have several conversations and other runs at once, and each `say` is handed the entries of its own. What another actor asks of this one
+belongs to none of them: it goes to the inbox of the actor, and the run that has the next turn takes it.
 
 - **Violated when**: an entry is said twice or not at all, one of another run is said, or the model ends the conversation.
 - **Tests**: `tests/runtime/test_chat.py`.

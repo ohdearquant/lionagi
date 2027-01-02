@@ -209,7 +209,7 @@ the tree it starts in, and comes only by its name.
 
 A function becomes a handler whose spec is read from its signature. A parameter with a default is optional. One that can only be given by position, `*args` and
 `**kwargs` are refused, because a call gives its arguments by name. The result is what the function returns, awaited where it can be, and the list of what it yields where
-it is a generator.
+it is a generator. A function and a generator that are not `async` run on the event loop, which waits for them.
 
 What a tool returns is data and reaches the model as the result of its command. Nothing keeps a page from asking the model to do something, so a program that turns on
 the web tools beside `bash`, `edit` or `write` gives text from the internet a reader that holds them. Such a program approves these commands in a `before` hook, or runs
