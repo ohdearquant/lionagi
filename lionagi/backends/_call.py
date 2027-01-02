@@ -37,6 +37,7 @@ from ._transport import (
     _passed,
     _past,
     _retries,
+    _retry_after,
     _wait,
     _why,
 )
@@ -371,7 +372,7 @@ class HTTPBackend:
                     )
                     error = without(_told_of(err), hidden)
                     if attempt < self.retries and _transient(f"HTTP {err.get('code')}", headers):
-                        await asyncio.sleep(2.0 * 2**attempt)
+                        await asyncio.sleep(_wait(attempt, _retry_after(headers)))
                         continue
                     failed(error, attempt + 1)
                     code = str(err.get("code"))  # a number, or its digits as a text
@@ -408,7 +409,7 @@ class HTTPBackend:
                     break
                 # an errored choice, or one broken off: the provider's fault, not the model's turn
                 if attempt < self.retries:
-                    await asyncio.sleep(2.0 * 2**attempt)
+                    await asyncio.sleep(_wait(attempt, _retry_after(headers)))
                     continue
                 came = "no whole" if text.strip() else "empty"
                 why = said.fault or f"finish_reason={said.finish}"

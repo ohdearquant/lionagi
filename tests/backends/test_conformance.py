@@ -735,6 +735,19 @@ def test_a_retry_after_is_honored_up_to_two_minutes(monkeypatch, backend, given,
     assert clock.waits == [waited]
 
 
+@pytest.mark.parametrize("code", [402, 429, 503])
+def test_a_retry_after_beside_an_error_in_the_body_is_honored(monkeypatch, backend, code):
+    _, clock = _serve(
+        monkeypatch,
+        backend,
+        Ok({"error": {"code": code, "message": "later"}}, headers={"Retry-After": "7"}),
+        Ok({"error": {"code": 503, "message": "busy"}}),
+        Ok(backend.answer("fine", 10)),
+    )
+    assert _call(backend.make(retries=2)) == "fine"
+    assert clock.waits == [7.0, 4.0]  # one answer's word is not taken for the next one's
+
+
 # the key
 
 
