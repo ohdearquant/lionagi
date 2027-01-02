@@ -1195,6 +1195,36 @@ def test_a_peer_whose_backend_raises_settles_the_ask_as_failed_instead_of_hangin
     assert run.asked == {}
 
 
+def test_a_peer_whose_run_cannot_be_closed_settles_the_ask_as_failed(monkeypatch):
+    kind = type(fresh_store())
+    asker, tasks = _pair("cl", scripted('OUT{answer: "42"}'))
+    close = kind.close
+
+    async def full(self, run):
+        if run.actor.name == "cl-peer":
+            raise OSError("disk full")
+        await close(self, run)
+
+    monkeypatch.setattr(kind, "close", full)
+
+    async def main():
+        asking = asker.run(
+            Profile("p"),
+            RunRequest(inputs=("go",), max_turns=2),
+            scripted('<lact q1>ask(question="x")</lact>', "done"),
+        )
+        run = await asyncio.wait_for(asking, 5)
+        with pytest.raises(OSError, match="disk full"):
+            await tasks[0]
+        return run
+
+    res = asyncio.run(main()).record.get("q1").content
+    assert not res.ok
+    assert (
+        res.error == "RuntimeError: cl-peer ended in error (OSError: disk full) without answering"
+    )
+
+
 @pytest.mark.parametrize(
     "bound, reason", [({"max_turns": 0}, "turns"), ({"time_budget": 0}, "time")]
 )

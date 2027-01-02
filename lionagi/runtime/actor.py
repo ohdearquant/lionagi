@@ -1541,7 +1541,9 @@ class Actor:
         _unasked(run)
         try:
             cancelled = await seen_through(self.store.close(run))
-        except BaseException as e:
+        except BaseException as e:  # it is over all the same, and whoever waits for it hears that
+            self.runs.pop(run.id, None)
+            self._deliver(run, error=e)
             self._failed(run, e)
             raise
         self.runs.pop(run.id, None)
