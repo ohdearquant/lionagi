@@ -1,119 +1,46 @@
-# ADR-NNNN: <decision title — a noun phrase naming the thing decided>
+# ADR-NNNN: <what is decided, as a noun phrase>
 
 - **Status**: Proposed | Accepted | Superseded by ADR-NNNN
-- **Kind**: Retrospective (records what IS) | Aspirational (records the target state)
-  — never both in one document; a delta between a retrospective truth and an
-  aspirational target is an ISSUE, not a section that blurs the two. Kind describes
-  what the document IS and never changes as code lands; implementation state lives
-  in the separate field below.
-- **Implementation-status**: not-started | partial (name what landed and what
-  remains, per decision clause) | implemented — optional for Retrospective records
-  (they describe shipped code by definition), required for Aspirational ones.
-  Orthogonal to both Status and Kind, and mutable: update it as code lands, without
-  a formal amendment.
-- **Area**: <exactly one of the 17 ratified areas: core-data-model,
-  messages-context, actions-tools, session-branch, operations, service-providers,
-  orchestration, agent-roles, hooks, utilities, persistence-state, cli-surface,
-  scheduling-control-plane, studio, governance, substrates, cli-orchestration>
+- **Kind**: Retrospective (what the code does today) | Aspirational (what is decided and not built)
+- **Implementation-status**: not-started | partial, with what landed and what is left | implemented
+- **Area**: one of the areas in `README.md`
 - **Date**: YYYY-MM-DD
-- **Relations**: supersedes v0-NNNN[, v0-NNNN…] | extends ADR-NNNN | none
-  — every v0 ADR referenced gets an explicit disposition in the corpus index:
-  carried-forward-as / merged-into / retired-because.
-
-## Depth contract (applies to every section — read before writing)
-
-An ADR is the record a maintainer reads two years from now to understand what the
-design thinking was. It must be usable AS a development document: someone extending
-or debugging this area should be able to work from the ADR, checking the source only
-to confirm. That imposes four obligations:
-
-1. **Every consideration is recorded.** If a question was weighed while deciding —
-   even one settled quickly — it appears here with its answer and reason. The
-   reasoning may not live only in a chat log, a workspace file, or someone's head.
-2. **Decisions are enumerated and separable.** An ADR that decides four coupled
-   things names them D1-D4 in a table up front and gives each its own section.
-   A reader must be able to cite "ADR-NNNN D3" and mean something exact.
-3. **Contracts are shown, not paraphrased.** Where the decision fixes a signature,
-   a data shape, a settings field, a state machine, a wire payload, or an ordering
-   guarantee, the ADR shows the real thing (actual Python signatures, Pydantic
-   model fields, table columns, JSON payload shapes, module trees) — extracted
-   from source for Retrospective ADRs, specified exactly for Aspirational ones.
-4. **Rejected paths are kept with their reasons.** "Alternatives considered" is a
-   required section with real content: what the alternative was, what it would have
-   bought, and the specific reason it lost. Deferred designs are retained in full,
-   marked DEFERRED — a deferred design that is not written down is a lost design.
-
-Target size falls out of the content, not a quota — but a load-bearing area ADR
-that satisfies the four obligations rarely fits under ~250 lines, and the corpus's
-richest records run 400-700. If a draft is under ~150 lines, it is almost certainly
-paraphrasing contracts instead of showing them, or dropping considerations.
+- **Relations**: the records this one extends, depends on or replaces, or none
 
 ## Context
 
-What forces exist. For retrospective ADRs: what the code actually does TODAY and
-why it evolved that way (honest, not aspirational). Name the problems this decision
-answers as P1, P2, … — each a concrete failure or need, with the code path or
-scenario where it bites. Close with the decision table:
-
-| Concern | Decision |
-|---------|----------|
-| <one row per named decision> | D1: <one-line statement> |
-| … | D2: … |
-
-And an explicit out-of-scope list: what this ADR deliberately does NOT decide,
-each item with the one-line reason (points at the owning ADR when one exists).
+What made a decision necessary, in a few sentences: what a program or a model could not do, what
+failed, what was measured. Then each word the record uses in a sense of its own, with its meaning.
 
 ## Decision
 
-One subsection per decision (### D1 — <name>), each carrying:
+### D1: <the decision in one sentence>
 
-- The decision in present tense.
-- **The contract**: real signatures / model fields / table shapes / payload
-  examples / module trees — whatever artifact the decision actually fixes.
-  Code anchors at module level (`path.py`; line numbers rot).
-- **Exact semantics**: the enumerated behavior cases (what happens on miss, on
-  restart, on conflict, on the empty input, on the error path). Bullet-per-case;
-  a case not listed is a case not decided.
-- **Why this way**: the considerations that led here, including the ones that
-  were settled fast. Where a comparison was made (two libraries, two orderings,
-  two storage layouts), show the comparison, not just the winner.
-- Budget/limit numbers where they exist (timeouts, retry counts, cache sizes,
-  pool caps) — with the reason the number is what it is.
+What holds, in the present tense, as exactly as a reader needs who works from it: the signature, the
+fields, the order, what happens on an empty or a wrong input. A number has its unit, its default and
+the reason for its size. What the decision does not cover, and what it costs, stand here too.
 
-Decisions that are part of the design but not shipped are still sections, marked
-**DEFERRED**, with the target design written in full.
+A decision that was asked for, that answers a failure or that follows a contract from outside says so
+(see "Where a decision comes from" in `README.md`).
 
-## Consequences
+- **Violated when**: what a reader would see if the code no longer did this.
+- **Tests**: the files or the test functions that would fail.
 
-What becomes easier, what becomes harder, what is deliberately given up — each as
-a concrete claim someone could dispute, not a platitude. Includes the maintenance
-consequences: what a contributor must now know, what new failure modes exist,
-what the cost of reversing each Dn would be.
+### D2: …
 
-## Current-vs-ideal delta
-
-ONLY for retrospective ADRs on organically-evolved areas: the gap between what is
-and what this ADR says it should be. Each delta row is phrased so it can be lifted
-verbatim into a GitHub issue (deliverable + acceptance).
-
-| # | Delta | Size | Issue |
-|---|-------|------|-------|
-| 1 | <what to change> | S/M/L | (filled at issue-open time) |
+A decision keeps its number for good, because other records and the code name it.
 
 ## Alternatives considered
 
-Required, one subsection per alternative that was genuinely weighed:
+- **<Alternative>**: what it would have given, and why it was not taken.
 
-- **<Alternative>** — what it is, what it would have bought, and the specific
-  reason it lost (with evidence: a measured cost, a violated invariant, a
-  concrete failure scenario). Name external references where they shaped the
-  call (a library's approach adopted or rejected, a pattern from another
-  system).
+## Amendments
 
-An empty or perfunctory section here means the decision was not actually
-examined — go back.
+A later change is written into the decision it changes. An amendment has its date, what it changed
+and why, and where a part that left has gone.
 
-## Notes
+---
 
-Optional: anything that aids future tracing and fits nowhere above (migration
-history, compatibility windows, naming rationale).
+A record is as long as its decisions need. It leaves out what the code says by itself, how the work
+was ordered and who checked it. A gap between the code and what it should do is an issue, and a
+record does not hold a list of them.
