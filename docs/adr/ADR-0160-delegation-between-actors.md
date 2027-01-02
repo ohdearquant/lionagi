@@ -2,180 +2,88 @@
 
 - **Status**: Accepted
 - **Kind**: Retrospective
-- **Implementation-status**: implemented; lion1 recorded it as operating (the round trip, a peer ending without answering, a peer whose backend raises, an answer landing early, the ask dropped once read and a request no run took are pinned by tests; no bench exercises the path)
+- **Implementation-status**: implemented
 - **Area**: orchestration
 - **Date**: 2026-09-25
-- **Relations**: migrated whole from lion1's record 0010 by [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md) Amendment 1 A7; depends on [ADR-0148](ADR-0148-the-actor-and-its-privileges.md), [ADR-0149](ADR-0149-the-run.md), [ADR-0152](ADR-0152-command-handling-the-bus-and-hooks.md), [ADR-0153](ADR-0153-the-notification.md)
-
-> **Scope here.** C4 is about the runtime, which holds no graph and no scheduler. lionagi's flow graph
-> is a layer above it that runs operations of Branches ([ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md)
-> D4, [ADR-0159](ADR-0159-the-operations-and-a-flow-over-the-runtime.md)), and it stays. The
-> long-running agent and its mail are lion1's, and lionagi has neither.
+- **Relations**: taken over from lion1 by [ADR-0147](ADR-0147-lionagi-2-on-the-lion1-kernel.md); depends on [ADR-0148](ADR-0148-the-actor-and-its-privileges.md) and
+  [ADR-0149](ADR-0149-the-run.md); the full text of 2026 is at
+  [an earlier commit](https://github.com/ohdearquant/lionagi/blob/e10b520cdb499b45532533d758483df9e545da0a/docs/adr/ADR-0160-delegation-between-actors.md)
 
 ## Context
 
-Work that one actor cannot settle from what it holds goes to another. Earlier designs put a graph, a
-team or a cast object between them, each with its own scheduler. Here a handler hands the work to a
-peer, the peer runs it as a run of its own, and the peer's output settles the command that asked,
-under the alias the model chose. This record fixes how the work moves, how the answer comes back,
-what the asker hears when it never does, and where the process ends.
+An actor ([ADR-0148](ADR-0148-the-actor-and-its-privileges.md)) can be asked for work that another one does better. The model should see this as one more command: it asks, and
+the answer is there under the alias it chose. This record says how the work gets to the other actor, how the answer comes back, and what the one that asked is told when none
+comes.
 
-The long-running agent's mail is the other layer, and the kernel below both owns who may ask whom.
-The actor holds the inbox ([ADR-0148](ADR-0148-the-actor-and-its-privileges.md)); the asking command settles by the
-turn's rule ([ADR-0149/C1](ADR-0149-the-run.md)) with nothing awaited inline
-([ADR-0152/C2](ADR-0152-command-handling-the-bus-and-hooks.md)); the notification names what arrived
-([ADR-0153/C2](ADR-0153-the-notification.md)). Source: `Actor.queue`, `Actor._take_inbox`, the
-handle branch of dispatch, `Actor._deliver` and the `_ACTORS` registry in `lionagi/runtime/actor.py`;
-lion1's `notebooks/03_two_actors.ipynb`.
+- **peer**: another actor of the same process, which a handler asks.
+- **inbox**: the list of what has been put before an actor and no run of it has taken yet.
+- **handle**: the id `queue` gives for one thing asked.
+- **ask**: what the asking run keeps for a handle until the answer is read.
+- **reply**: an answer that no command waits for any more, in the inbox of the actor that asked.
 
-## Definitions
+## Decision
 
-- **peer**: another actor in the same process, asked from inside a handler; it runs the item as a
-  run of its own.
-- **handle**: the id `queue` returns for one item; the key under which the asking command finds the
-  answer.
-- **inbound**: an item on an inbox: the handle, the content, the origin actor, its run and alias,
-  and whether it is a reply.
-- **ask**: the entry the asking run keeps per handle: the command's alias and a future for the
-  answer.
-- **answer**: the output the peer's run ended with, made plain, settling the asking command under
-  its alias.
-- **reply**: an inbound carrying an answer to a run that has ended, placed on the origin actor's
-  inbox.
-- **registry**: the module-level map from actor name to actor; how an answer finds its asker.
-- **mail**: a message from outside the process; the long-running agent takes a wake's mail as one
-  inbound from "the inbox".
+### C1: `queue` puts the work in the peer's inbox and starts nothing
 
-## Assumptions
+`peer.queue(content, context)` is called by a handler. It returns the handle at once. The next turn of any run of the peer takes the whole inbox, each item as an input that names
+who asked and the handle, and the notification lists them as `inbound`. An item also holds the run that asked, which is where its answer goes.
+A `plain` peer gets no notification, so its model reads what was asked and not by whom.
 
-| #  | statement                                                                 | source                                                                             | if false                                                   |
-| -- | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| A1 | Every actor an answer must reach lives in the same process.               | the registry is a module dict; nothing beyond that (assumption)                    | C2's answer path needs an address, not a name (S5)         |
-| A2 | Waiting for an answer is the same wait as waiting for a slow file read.   | the asking command is one dispatched task; the turn gathers it (ADR-0149/C1)       | the asking run needs its own wake rule                     |
-| A3 | The peer's whole output is what the asker wants, not the peer's record.   | `_deliver` hands over `run.output` made plain; the example's answer is one Finding | an answer needs a projection, chosen by the asker          |
+Running the peer is the handler's part, as a task of its own. Under which profile, with which request and on which model is for it to say, and `queue` knows none of these.
 
-## Claims
+- **Violated when**: `queue` waits for the peer or starts a run, or the input on the peer's record does not name who asked.
+- **Tests**: `tests/runtime/test_actor.py`.
 
-### C1: `queue` returns at once and lands as INPUT with provenance _(enforced: mechanical)_ ^c1
+### C2: a handler that returns the handle is settled by the peer's end
 
-- **Subject**: every call to `Actor.queue`.
-- **Violated when**: `queue` blocks on the peer or starts its run, or the INPUT carries no handle or
-  no origin.
+The command's value is then the output of the peer's run that took the work, as plain data. When that run ends without an output, or by an error, the command fails, and the text
+says which. It fails too when the store cannot close that run. So nobody waits for a run that is over. An answer that comes before the handler has returned is kept until it does.
 
-`peer.queue(content, context)` appends an inbound to the peer's inbox, records the ask on the asking
-run under a fresh handle, emits `inbox.queued` and returns the handle. The peer's next turn, or a
-run already going, takes its inbox before the notification: each item becomes one INPUT entry whose
-`meta` holds the handle, the origin actor and the reply flag, and moves to the run's consumed list.
+A peer's run that ends before it looks in the inbox has taken nothing: with `max_turns` at 0, with no time left, or by an error on the way to its first turn. What was asked is still
+in the inbox, and the command waits for the next run of the peer. A run that its `stop` ends at the first turn has looked, so the command fails.
 
-The notification lists it under `inbound:` as a request or an answer, with origin and handle.
-Running the peer is not `queue`'s business: the handler that asked starts the peer's run as its own
-task, or something outside the loop does.
+- **Violated when**: the alias stands for the handle, or a command waits on after the run that took its work has ended.
+- **Tests**: `tests/runtime/test_actor.py`, `tests/runtime/test_actor_edges.py`.
 
-### C2: A handler that returns its handle is settled by the answer, or by the peer's end _(enforced: mechanical)_ ^c2
+### C3: an answer that no command waits for is a reply
 
-- **Subject**: every command whose handler returns a `Handle` on the run's ask table.
-- **Violated when**: the alias resolves to the handle, a peer run ending without `Success` or by
-  raising leaves a taken request's ask open, or an answer landing before the handler returns is
-  lost.
+The asking run may have ended, or the command may have been cancelled. The output then goes to the inbox of the actor that asked, and its next turn has it as an input. A peer that
+ended without one sends nothing, since nobody waits to hear of it. A reply is not answered.
 
-The command's value is the peer run's output made plain, under the alias the model chose; the next
-turn starts when it is in, by the settle rule. A peer that ends `Exhausted`, `Stopped` or `Refused`
-settles the command failed as "<peer> ended <outcome> without answering". One whose backend raises
-settles it "ended in error (<error>) without answering" before the exception leaves the peer's run:
-the asker never waits on a dead run.
+- **Violated when**: an output is dropped because its command was cancelled or the asking run had ended, goes to another actor than the one that asked, or arrives twice. The first
+  limit below is outside this.
+- **Tests**: `tests/runtime/test_actor_edges.py`.
 
-The ask stays on the table until the command reads it, answer or failure, so an answer landing while
-the handler runs is found; then it is dropped. An ask still open when the asking run ends is
-cancelled.
+## What this does not do
 
-### C3: An answer to a run that has ended is a reply on the origin's inbox _(enforced: mechanical)_ ^c3
+- **A handler that asks and returns something else** has no answer while its run goes on. The ask stays open until the run ends, and an answer in that time is read by nobody.
+  The same holds for an answer that comes while the handler still works, when the handler is then cancelled or fails before it returns the handle.
+- **No budget is shared with the peer.** It has its own bounds and costs, and a run of it goes on when the one that asked has ended.
+- **Both are in one process, and nothing separates their code.** The model of the peer reads what was asked, who asked and the handle. A handler of the peer is a function of the
+  same program and can reach the run that asked, as it can reach any other object.
+- **An inbox is a list in memory.** An item holds the run that asked, and the peer's run that took the item holds it for as long as that run is kept. A reply to an actor that never runs
+  again stays there, and is gone with the actor.
+- **An item that no run asked**, because a program put it in the inbox itself, gets no answer and no event.
+- **Nothing here says who may ask whom**, keeps the chain of who asked whom, ends a peer with the one that asked, or holds a peer to what the one that asked may do. Nothing
+  reaches another process.
+- **No live model has been run through this.** The tests have scripted ones.
 
-- **Subject**: every delivery at a peer run's end.
-- **Violated when**: a `Success` whose asker has ended is dropped, a failed peer writes to an
-  origin's inbox, a reply is delivered twice, or two live runs of one actor share an id.
+## Alternatives considered
 
-At its end, `Success` or not, a run delivers once for every inbound it consumed that is not itself a
-reply. The origin is found by name, its run by id, and no two live runs of one actor share an id. A
-live run with the ask open takes the answer or the failure.
+- **A graph or a team object over the actors.** It would be a second scheduler beside the turns, and handlers that ask each other do the same. A flow over Branches is another
+  layer ([ADR-0159](ADR-0159-the-operations-and-a-flow-over-the-runtime.md)).
+- **Await the peer's run inside the handler.** It works, and is the simpler way when the answer is wanted at once. Neither record then says who asked whom, and an answer that is
+  late has nowhere to go.
+- **`queue` starts the peer.** It would need the peer's profile, request and model, which the handler has.
 
-An origin whose run has ended, or whose command already read its ask, gets a reply on its inbox from
-a peer that ended `Success`; its next run takes it as INPUT and delivers nothing back for it. A
-failed peer sends nothing to an origin that is not waiting. Every delivery emits `inbox.answered`.
+## Amendment 1 (2027-01-01): an answer goes to the run that asked, and the record holds what is true of 2.0
 
-### C4: No graph object; peers are one layer, mail is another _(enforced: process)_ ^c4
+This comes from the maintainer's request of 2027-01-01 to remove the constraints this project had set for itself. What takes their place is the project's own choice.
 
-A group of actors is a set of handlers that queue to each other; no scheduler stands above the
-actors, and delegation is one round trip on two records. Nothing in this record reaches another
-process.
-
-The long-running agent (lion1 ADR-0013) is the other layer. Mail arrives as one
-INPUT, the wake's input or one inbound from "the inbox" while a run continues; an answer goes out as
-a `send` command that requires the `comm.send` privilege; every send goes through `Agent.deliver`,
-which charges the thread's hop count before the transport. The gate is code review of anything that
-proposes a scheduler above the actors, or a second send path.
-
-## Decisions
-
-### D1: One in-process registry so an answer finds its asker ^d1
-
-Serves C2 and C3. `_ACTORS` maps names to actors; each actor keeps its live runs by id, and a new
-run draws its id again while a live run holds it. `_deliver` runs when a run ends by an outcome, and
-when an exception ends it, before the re-raise; it resolves the ask's future, or falls back to the
-origin's inbox.
-
-- **Landing evidence**: five tests in `tests/runtime/test_actor.py`: the answer settles the ask with the
-  peer's plain output; a peer ending `Exhausted` or whose backend raises settles it failed naming
-  why, and the read ask is dropped; an early answer still settles it;
-  `test_a_request_no_peer_run_took_waits_on_the_peers_inbox_for_its_next_run`.
-
-### D2: The handler starts the peer; the runtime does not ^d2
-
-Serves C1. `queue` carries content and provenance only; the peer's profile, request and backend are
-the asking handler's to choose, and it starts the peer's run as its own task. For mail, the
-long-running agent is the something outside the loop that runs the actor.
-
-- **Landing evidence**: lion1's `notebooks/03_two_actors.ipynb` (the escalation handler queues, starts the
-  researcher's run and returns the handle); the tests' `_pair` helper does the same, and the
-  round-trip test asserts the peer's INPUT names the asker.
-
-## Alternatives
-
-| approach                                    | rejected because                                                                                                       |
-| ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| A DAG, team or cast object                  | a second scheduler beside the turn loop; handlers already compose                                                      |
-| Awaiting the peer's run inside the handler  | the runtime could not tell an ask from a slow read: no `inbound:` line, no provenance on either record, no reply once the asker has ended |
-| The runtime starting the peer on `queue`    | `queue` would need the peer's profile, request and backend; the handler has them and decides them (D2)               |
-| An address per actor instead of a name      | an address names a principal across processes; that is the kernel's, with the lineage that comes with it (S5)         |
-| Copying the asker's bounds into the peer    | a copy conserves no shared budget; the peer's bounds are the handler's choice, and a shared cap is below the boundary |
-
-## Consequences
-
-- **S1**: Delegation costs the model one command and one turn; the answer is in view the turn after
-  it lands.
-- **S2**: The registry is per process, keyed by name: a second actor made with the same name takes
-  the name, and answers to the first go to it.
-- **S3**: No bench exercises this path; the tests and lion1's `notebooks/03_two_actors.ipynb` drive it with
-  scripted backends; nothing runs it against a live model.
-- **S4**: No budget is shared across peers, and a peer run started as its own task outlives an asker
-  that ends: cancellation at the asking run's end reaches the ask's future, never the peer's run.
-- **S5**: The boundary: who may ask whom, the lineage of an ask, ending a peer with the asker,
-  authority that narrows as it passes down, and delivery across processes are not decided here.
-  In-process peers are a test and bench convenience; the long-running agent's mail is the
-  process-side form (lion1 ADR-0013/C2).
-- **S6**: An answer whose origin actor is not in the registry is dropped with no event; a reply to
-  an actor that never runs again waits on its inbox for as long as something holds that actor. The
-  registry holds none: an actor nobody else holds leaves it.
-- **S7**: The ask stays on the table until read, so a handler that yields after starting the peer, and
-  lets the answer land before it returns its handle, is settled by that answer:
-  `test_an_answer_that_lands_before_the_handler_returns_its_handle_still_settles_the_ask`.
-- **S8**: The peer's end in C2 is the end of the run that took the request. A peer run that ends
-  before its first turn, at `max_turns` 0 or with its time budget already spent, never took it, and
-  the request stays on the peer's inbox with its ask open. The asking command waits, and its turn
-  with it, until the next run of that actor takes the request.
-  `test_a_request_no_peer_run_took_waits_on_the_peers_inbox_for_its_next_run` pins both bounds.
-- **S9**: A run's id is 32 hex digits drawn at random, and D1 draws again while a live run of the
-  same actor holds the draw, so two live runs never share one
-  (`test_two_live_runs_of_one_actor_never_share_an_id` in `tests/runtime/test_actor_edges.py`). The id of a
-  run that has ended is not kept from being drawn again. A late answer would then reach the new run
-  only if its handle, eight hex digits, also matched one of that run's open asks; otherwise it goes to
-  the actor's inbox as C3 says.
+- **The table of actors by name has left** (D1). An answer was looked up there by the name of the actor and the id of the run. So a second actor of the same name took the
+  answers of the first, whose command waited on. An item now holds the run itself. With the table went the check that no two runs of an actor have the same random id.
+- **Two answers that were dropped are replies now** (C3): one that came while the asking run was being closed, and one for a command that had been cancelled.
+- **A peer whose run the store could not close left the command waiting** (C2). The command now fails with that error.
+- **C4, D2, S1 to S9 and the assumptions have left as sections.** C4 is in the alternatives, D2 in C1, S3 to S6 are in what this does not do, S7 and S8 in C2.
+  S1 has no other place. S2 and S9 were about the table.
+- **The lines about mail and the long-running agent have left**, because lionagi has neither.
