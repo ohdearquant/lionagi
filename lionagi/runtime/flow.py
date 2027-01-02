@@ -32,7 +32,7 @@ _PART = re.compile(
     r"\{\{|\}\}|\{([^{}]*)\}|[{}]"
 )  # an escaped brace, a name in braces, a lone brace
 _PARTS = ("text", "output")
-_ITEMS = 64  # the most items any flow may allow a fanout (ADR-0156 Amendment 1)
+_ITEMS = 64  # the most items any flow may allow a fanout (ADR-0156 D5)
 
 Cast = Callable[[str], AbstractAsyncContextManager[tuple[Actor, Profile, Any]]]
 
@@ -234,7 +234,7 @@ def _listed(each: str, variables: dict[str, str], done: dict[str, tuple[Any, Any
 
 
 def _lists(step: Step, flow: Flow) -> Callable[[Any, Any], str | None] | None:
-    """The accept gate on `step`'s output, from the flow alone (ADR-0156 Amendment 2): each field a later
+    """The accept gate on `step`'s output, from the flow alone (ADR-0156 D5): each field a later
     `each` names holds a list of at most `flow.items`. None when no later step reads one."""
     parts = [s.each.split(".") for s in flow.steps if s.each is not None]
     fields = list(dict.fromkeys(p[2] for p in parts if len(p) == 3 and p[0] == step.name))
@@ -339,7 +339,7 @@ async def run_flow(
     `opened` told each id as its run opens, a fanout's items `flow.parallel` at once. The first step that
     ends other than in success stops the flow, and no later step opens. A step whose output a later `each`
     reads a field of is told when that field is no list, or one over `flow.items`, and may write it
-    again; past its run's `max_refusals` it ends refused, and the flow stops there (Amendment 2)."""
+    again; past its run's `max_refusals` it ends refused, and the flow stops there."""
     reads = read(flow, variables)
     # a whole UUID4, as a run's id is: the store keys the flow's row by it
     flow_id = uuid.uuid4().hex

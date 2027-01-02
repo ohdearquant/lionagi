@@ -14,12 +14,12 @@ from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
-from typing import Any, get_args
+from typing import Any
 
 from pydantic import BaseModel
 
-from .actor import Reason, Result
-from .record import Directive, Entry, Image, Kind, Op, parts_of
+from .actor import Result
+from .record import Directive, Entry, Image, Kind, parts_of
 
 __all__ = (
     "KINDS",
@@ -48,8 +48,6 @@ LAZY = 400
 _DEPTH = 100
 _TOO_DEEP = "<nested too deeply to write>"
 
-_OPS = get_args(Op)
-_REASONS = get_args(Reason)
 _KEEP = (
     "inbound",
     "origin",
@@ -148,16 +146,11 @@ def entry_of(row: dict) -> Entry | None:
     kind = Kind[row["kind"]]
     content: Any = row["content"]
     if kind is Kind.RESULT and isinstance(content, dict) and "spec" in content:
-        # a reason this runtime does not name (a hook's own, written before reasons were a closed set)
-        # reads back as none given; the error text keeps what it said
-        if content.get("reason") not in (None, *_REASONS):
-            content = {**content, "reason": None}
         content = Result(**content)
     elif row.get("parts") is True:
         content = tuple(
             p if isinstance(p, str) else Image(p["image"], p["detail"]) for p in content
         )
-    # `execution`: whether a result's handler was called; an older log has none, which says nothing
     kept = row.get("meta") or {}
     meta = {k: v for k, v in kept.items() if k in _KEEP}
 
@@ -165,24 +158,19 @@ def entry_of(row: dict) -> Entry | None:
         return Directive(
             op=d["op"],
             refs=tuple(d["refs"]),
-            text=d.get("text", ""),
-            at=int(d.get("at", 0)),
+            text=d["text"],
+            at=d["at"],
             seqs=tuple(d["seqs"]),
         )
 
-    def known(d: Any) -> bool:
-        """An op this runtime has not got (a row a later one wrote) is left out, as the fold would leave
-        it; a directive with no op is malformed, and `directive` raises on it."""
-        return "op" not in d or d["op"] in _OPS
-
     if isinstance(ids := kept.get("messages"), list | tuple):
         meta["messages"] = tuple(str(i) for i in ids)
-    if isinstance(d := kept.get("directive"), dict) and known(d):
+    if isinstance(d := kept.get("directive"), dict):
         meta["directive"] = directive(d)
     if isinstance(
         ds := kept.get("consumed"), list
     ):  # a program's consumed results ride a notification too
-        meta["consumed"] = tuple(directive(d) for d in ds if known(d))
+        meta["consumed"] = tuple(directive(d) for d in ds)
     if isinstance(bs := kept.get("bound"), list):  # the values a program bound and nothing read yet
         meta["bound"] = tuple((str(b[0]), int(b[1]), int(b[2]), str(b[3])) for b in bs)
     if isinstance(vs := kept.get("values"), list):  # and the values it computed: alias, seq, value,
@@ -203,18 +191,12 @@ def entry_of(row: dict) -> Entry | None:
     )
 
 
-def load_log(
-    path: Path,
-    torn: list[str] | None = None,
-    ran: dict | None = None,
-    usage: list[dict] | None = None,
-) -> tuple[Entry, ...]:
+def load_log(path: Path, torn: list[str] | None = None) -> tuple[Entry, ...]:
     """The entries a log holds, as a run's history: results back as Result, the inbound marks, each
     result's execution fact and the context directives kept, the seqs as they were (a log is written
-    in order, from 0); rows of other kinds are skipped, and with `ran` given the BOX row, where the
-    chat ran, is copied there, with `usage` given each USAGE row, what each call cost, is appended
-    there. A last line that is not JSON is a write that was cut: with `torn` given it is dropped and
-    described there, else it raises; a bad line with lines after it always raises."""
+    in order, from 0); rows of other kinds are skipped. A last line that is not JSON is a write that was
+    cut: with `torn` given it is dropped and described there, else it raises; a bad line with lines after
+    it always raises."""
     entries: list[Entry] = []
     # a row ends at a line feed: a row may carry U+2028 or NEL unescaped, where str.splitlines would
     # break it, and a write cut inside a multi-byte character is a torn last row, not an unreadable file
@@ -240,13 +222,7 @@ def load_log(
             raise ValueError(
                 f"{path}: {where} is not JSON ({why}): {raw.decode(errors='replace')[:80]!r}"
             ) from None
-        if ran is not None and r.get("kind") == "BOX":
-            ran.update(r)
-        if usage is not None and r.get("kind") == "USAGE":
-            usage.append(r)
-        entry = entry_of(
-            r
-        )  # the row back as its entry; the one reading a checkpoint's record uses too
+        entry = entry_of(r)
         if entry is not None:
             entries.append(entry)
     return tuple(entries)

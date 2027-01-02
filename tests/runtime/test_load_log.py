@@ -1,6 +1,5 @@
-"""A log read back as a run's history: one JSON row per line, rows of other kinds skipped or handed to
-whoever asked for them, a last line cut mid-write dropped and described when asked, and a bad line
-with lines after it always refused."""
+"""A log read back as a run's history: one JSON row per line, rows of other kinds skipped, a last
+line cut mid-write dropped and described when asked, and a bad line with lines after it always refused."""
 
 import json
 
@@ -20,19 +19,11 @@ def rows() -> list[bytes]:
     return [json.dumps(entry_row(e)).encode() for e in record]
 
 
-def test_the_box_and_usage_rows_go_to_who_asked_and_are_not_entries(tmp_path):
-    box = {"kind": "BOX", "id": "b1"}
+def test_a_row_of_another_kind_is_no_entry(tmp_path):
     usage = {"kind": "USAGE", "cost": 0.25}
     log = tmp_path / "log.jsonl"
-    log.write_bytes(
-        b"\n".join([*rows(), json.dumps(box).encode(), json.dumps(usage).encode(), b""])
-    )
-    ran: dict = {}
-    used: list = []
-    entries = load_log(log, ran=ran, usage=used)
-    assert [e.content for e in entries] == ["hi", "hello"]
-    assert ran == box and used == [usage]
-    assert [e.content for e in load_log(log)] == ["hi", "hello"]  # asked for neither: both skipped
+    log.write_bytes(b"\n".join([*rows(), json.dumps(usage).encode(), b""]))
+    assert [e.content for e in load_log(log)] == ["hi", "hello"]
 
 
 @pytest.mark.parametrize(
