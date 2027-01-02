@@ -133,6 +133,15 @@ async def _flow(project: Project, args: argparse.Namespace) -> int:
 async def _chat(project: Project, args: argparse.Namespace) -> int:
     resume = await _latest(project) if args.resume == "last" else args.resume
     shown = 0 if resume is None else len(await project.store.history(resume))
+    interrupted = False
+
+    async def ask() -> str | None:
+        nonlocal interrupted
+        try:
+            return _typed()
+        except KeyboardInterrupt:  # the conversation is closed as by any other end
+            interrupted = True
+            return None
 
     def say(entry: Entry) -> None:
         if entry.seq < shown:
@@ -142,19 +151,19 @@ async def _chat(project: Project, args: argparse.Namespace) -> int:
         else:
             _step(entry)
 
-    run = await project.chat(_ask, args.profile, model=args.model, say=say, resume=resume)
+    run = await project.chat(ask, args.profile, model=args.model, say=say, resume=resume)
     if run is not None:
         _note(f"run {run.id}; go on with: lion chat --resume {run.id}")
-    return 0
+    return 130 if interrupted else 0
 
 
-async def _ask() -> str | None:
+def _typed() -> str | None:
     """The next message. Nothing else runs while the person types, so the loop may wait with it, and Ctrl-C
     is theirs: the loop's own handler would only take it once the line is entered."""
     before = signal.signal(signal.SIGINT, signal.default_int_handler)
     try:
         return input("> ").strip() or None
-    except (EOFError, KeyboardInterrupt):
+    except EOFError:
         return None
     finally:
         signal.signal(signal.SIGINT, before)

@@ -62,6 +62,22 @@ def test_a_conversation_is_gone_on_with(lion, monkeypatch):
     assert "one" in lion("show", "--record")[1]
 
 
+def test_an_interrupt_at_the_prompt_closes_the_conversation_and_ends_with_130(lion, monkeypatch):
+    typed = iter(["one"])
+
+    def line(prompt):
+        for text in typed:
+            return text
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("builtins.input", line)
+    code, out, err = lion("chat", "-p", "plain")
+    assert code == 130 and "Hi." in out and "--resume" in err
+    (row,) = json.loads(lion("runs", "--json")[1])
+    assert row["outcome"] == "stopped"  # as when /quit ends it
+    assert lion("chat", "-p", "plain")[0] == 130  # before the first message, too
+
+
 def test_what_there_is_and_what_ran(lion):
     assert lion("show")[0] == 1
     out = lion("profiles")[1]

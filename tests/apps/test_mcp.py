@@ -111,11 +111,17 @@ async def test_what_cannot_be_done_is_said(tmp_path):
         assert failed["outcome"] not in (None, "success") and failed["error"]
         assert (await client.ask("resources/list"))["error"]["code"] == -32601
         assert (await client.ask("tools/call", name="gone"))["error"]["code"] == -32602
-        for line, code in ((b"{\n", -32700), (b"[]\n", -32600)):
-            client.came.pop(None, None)
-            answer = client.came.setdefault(None, asyncio.Future())
+        client.reader.feed_data(b'{"jsonrpc": "2.0", "id": "b", "result": {}}\n')  # not answered
+        for line, ident, code in (
+            (b"{\n", None, -32700),
+            (b"[]\n", None, -32600),
+            (b'{"jsonrpc": "2.0", "id": "a"}\n', "a", -32600),
+        ):
+            client.came.pop(ident, None)
+            answer = client.came.setdefault(ident, asyncio.Future())
             client.reader.feed_data(line)
             assert (await answer)["error"]["code"] == code
+        assert "b" not in client.came
 
 
 async def test_what_runs_is_closed_when_the_client_leaves(tmp_path):

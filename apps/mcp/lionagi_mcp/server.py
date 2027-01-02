@@ -126,6 +126,9 @@ class Server:
         method, ident = message.get("method"), message.get("id")
         params = message.get("params")
         params = params if isinstance(params, dict) else {}
+        if method is None and not message.keys() & {"result", "error"}:
+            ident = ident if isinstance(ident, str | int) else None
+            return self._write(_error(ident, -32600, "the message names no method"))
         if ident is None or method is None:  # a notification, or an answer nobody waits for
             given_up = params.get("requestId")
             if method == "notifications/cancelled" and isinstance(given_up, str | int):
