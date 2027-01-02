@@ -161,6 +161,10 @@
          <lastmod>2027-01-02</lastmod>
     </url>
     <url>
+         <loc>https://ohdearquant.github.io/lionagi/2.0/adr/ADR-0167-the-command-line-and-the-mcp-server-are-packages-of-their-own/</loc>
+         <lastmod>2027-01-02</lastmod>
+    </url>
+    <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/adr/TEMPLATE/</loc>
          <lastmod>2027-01-02</lastmod>
     </url>
@@ -169,11 +173,19 @@
          <lastmod>2027-01-02</lastmod>
     </url>
     <url>
+         <loc>https://ohdearquant.github.io/lionagi/2.0/api/cli/</loc>
+         <lastmod>2027-01-02</lastmod>
+    </url>
+    <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/api/flow/</loc>
          <lastmod>2027-01-02</lastmod>
     </url>
     <url>
          <loc>https://ohdearquant.github.io/lionagi/2.0/api/imodel/</loc>
+         <lastmod>2027-01-02</lastmod>
+    </url>
+    <url>
+         <loc>https://ohdearquant.github.io/lionagi/2.0/api/mcp/</loc>
          <lastmod>2027-01-02</lastmod>
     </url>
     <url>
