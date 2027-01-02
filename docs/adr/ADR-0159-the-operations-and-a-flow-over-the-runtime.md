@@ -20,8 +20,8 @@ what a program hears of them, and what a model may call in them.
 
 ### D1: the operations are a layer over the Branch
 
-Each operation but `chat` is a module of `lionagi.operations`, and the method of the Branch with its name calls it. It asks the models of the Branch or the one it is
-given, and calls the Branch's tools. The runtime, the backends and the handlers import neither the operations nor the conversation.
+`lionagi.operations` has the operations except `chat`, and a method of the Branch calls each. An operation asks the models of the Branch or the one it is given,
+and calls the Branch's tools. The runtime, the backends and the handlers import neither the operations nor the conversation.
 
 - **Violated when**: the runtime, a backend or a handler imports an operation or the conversation.
 - **Tests**: `tests/test_imports.py`.
@@ -36,12 +36,13 @@ async with actor.work(profile, request) as run:  # the row is written, the run i
 
 - The row is opened before the body and closed after it: `success` with the output, or `failed`, `timed_out` or `cancelled` with the error. Its profile reads
   `operation.<name>`.
-- The record holds what was asked, one RESULT for each tool call and the closing entry. No model takes a turn in this run, so a request that bounds turns, or
-  that goes on from an earlier run, is refused. An operation's own limits are the operation's.
-- Each model turn is a run of its own and a step of this one. What was sent, the reply, the usage and the cost are on the step, and the cost of the operation is
-  their sum.
-- An operation called inside another on the same Branch is part of its run and opens none. On another Branch it is a run of its own. One called inside a `chat`,
-  as a hook or a context provider may, is a step of the chat. It does not wait for the Branch, since the chat waits for it.
+- The record holds what was asked, one RESULT for each tool call and the closing entry. No model takes a turn in this run, so `work` takes
+  the `inputs`, the `trigger` and the `step` of a request and refuses every other field. An operation's own limits are the operation's.
+- What an operation asks a model is a step of it: a chat of one turn, or a run of several when the model calls tools or is asked again for an answer in a form.
+  What was sent, the replies, the usage and the cost are on the step. What the operation cost is the sum of its steps, and its own row does not say it.
+- An operation called inside another on the same Branch is part of its run and opens none, except `run`, which is a step of it as a chat is. On another Branch
+  it is a run of its own. One called inside a `chat`, as a hook or a context provider may, is a step of the chat. It does not wait for the Branch, since the
+  chat waits for it.
 - Calls on one Branch take turns. An operation holds the Branch from when it is let in until its messages are recorded.
 - One that gives items one at a time holds it until the last is given or the iterator is closed. A call the program makes on the Branch while it handles an item
   is part of the operation and runs at once, from whichever task. If it waited, neither would go on. Closing the iterator early cancels what is running, and the
@@ -69,23 +70,26 @@ Anthropic charges above the plain price of the input it covers.
 
 **The tools are on the Branch.** A function, a pydantic model, a `Handler` and a `Tool` can be one. The Branch keeps them by name and hands the actor the one to
 run with each call. So every call has the actor's order of steps (ADR-0152 C1): its arguments are validated, its privileges are checked, `before` and `after`
-are asked ([ADR-0161](ADR-0161-hooks-and-events-of-a-session.md) D1), and its result is on the run. A tool whose annotations do not resolve or have no JSON
-schema, and one that takes `*args` or `**kwargs`, is refused when it is registered, unless `Tool(request_options=...)` gives a pydantic model for its arguments.
+are asked ([ADR-0161](ADR-0161-hooks-and-events-of-a-session.md) D1), and its result is on the run. A tool whose annotations do not resolve or are
+nothing pydantic can check, and one that takes `*args`, `**kwargs` or a positional-only parameter, is refused when it is registered, unless
+`Tool(request_options=...)` gives a pydantic model for its arguments.
 A name the Branch does not hold is looked up among the plugins that are on.
 
-**What a call leaves.** The caller of `act` receives the object the tool returned, and the run holds a copy. The tool has its own copy of the arguments. What
-lies deeper than 100 levels in a value is written to the store as a marker, and arguments too deep to copy are refused. A request and a response are added to
-the Branch together as the call ends, so those of calls made at once stand in pairs. A refusal and a failure are results the model reads, and
-`suppress_errors=False` raises them.
+**What a call leaves.** The caller of `act` receives the object the tool returned, and the run holds a copy. The tool has its own copy of the arguments. A value
+that JSON does not take as it is, is written to the store 100 levels deep, with a marker for what lies below. Arguments too deep to copy are refused. A request
+and a response are added to the Branch together as the call ends, so those of calls made at once stand in pairs. `run` is the exception: it gives the program
+the request before it makes the call, so the responses of calls made at once follow their requests in the order they end. A refusal and a failure are results
+the model reads, and `suppress_errors=False` raises them.
 
-**What was offered.** An operation and a run fix the set of tools by name before the model is asked: those selected with `tools=`, or all the Branch has when
-none is selected. A call for any other name is refused before it is looked up, before any hook hears of it, and the model reads why. This holds for a function,
-a tool of a plugin and one of an MCP server, and for a call that arrives as text, as a native call or over the MCP connection of a command-line agent.
-`Branch.act` is a call of the program and is not bound by the set.
+**What was offered.** An operation and a run fix the set of tools by name before the model is asked: those selected with `tools=`. When `tools=` is left out,
+`operate(actions=True)` and `ReAct` offer all the Branch has, and `run` offers none. A call for any other name is refused before it is looked up, before any
+hook hears of it, and the model reads why. This holds for a function, a tool of a plugin and one of an MCP server, and for a call that arrives as text, as a
+native call or over the MCP connection of a command-line agent. `Branch.act` is a call of the program and is not bound by the set.
 
 **What a Branch may do.** `Branch(privileges=...)` names it for the tools that require a privilege. The operations, the runs and the clones of the Branch have
-the same, and it is not saved with the Branch. A Branch that names none has none. The reads of one turn, which a `Handler` with `effect="read"` declares, are
-made together, and a write waits for the calls before it. A function and a tool of an MCP server count as writes.
+the same, and it is not saved with the Branch. A Branch that names none has none. In `run`, the reads of one turn, which a `Handler` with
+`effect="read"` declares, are made together, and a write waits for the calls before it. A function and a tool of an MCP server count as writes. In the other
+operations it is the program that says whether calls are made together, with `action_strategy=` or `strategy=`, and `effect` changes nothing.
 
 **A call that was cut off has a result.** When a call that had begun is cancelled, by whoever reads the run or by `time_budget`, its request and a result are
 recorded, in `run`, `operate` and `ReAct`. The result is an error that says it may have done its work or a part of it, so a model does not ask for the same
@@ -127,15 +131,16 @@ all the Branch has, the model takes one turn after the other.
 - A call is made once the program asks for the message after its request. A program that closes the iterator at the request ends the run with that call not
   made. A command-line agent makes its calls inside its turn, so they come before the text of the turn.
 - **The first turn that says something and makes no call is the answer** (`RunRequest.answer`). A turn without text is none. Text that may have been meant as a
-  call is asked about once, and when the next turn is of that kind again, it is taken as the answer. One that the model's output limit cut off is not taken.
+  call is asked about once, and when the next turn is of that kind again, it is taken as the answer. Such a turn is not taken when
+  the model's output limit cut it off, since it may be the beginning of a call. An answer in plain text that was cut off is taken.
 - **A run that ends without an answer raises**, and `details["reason"]` of the error names why: `max_turns` turns, 100 when left out; three turns in a row that
   make no call and are no answer; `time_budget` seconds; `cost_budget`, as
   far as the model says what it cost; or a conversation over the model's `max_input_tokens`, 200,000 when it names none. That last count is an estimate, and a
-  conversation that is over it from the start is refused before the model is asked. The bounds are read between turns, and the model's `timeout` bounds a turn
-  under way.
-- `max_turns` with a command-line agent is a `ValueError`. Such an agent calls the tools as often as it likes inside one turn: with `max_turns=1` Codex was
-  measured to call two tools and answer, and the run said one turn. Neither program tells the server of its tools which calls came in one response of its model,
-  so the rounds cannot be counted there.
+  conversation that is over it from the start is refused before the model is asked. The bounds are read between turns. `time_budget` and `cost_budget` are also
+  read before each call, and `time_budget` ends the calls that are under way. A reply under way is bounded by the model's `timeout`.
+- `max_turns` with `tools=` and a command-line agent is a `ValueError`. Such an agent calls the tools as often as it likes inside one turn: with `max_turns=1`
+  Codex was measured to call two tools and answer, and the run said one turn. Neither program tells the server of its tools which calls came in one response of
+  its model, so the rounds cannot be counted there.
 - Closing the iterator ends the run as `stopped`. What was given stays recorded.
 - An order left with `Branch.control` is read before a message is given, a call is made or the model is asked. `CANCEL` ends the run as closing does, and
   `BREAK` raises `LoopBreak` with the reason. An order is read once. One found as a message is recorded leaves that message on the Branch and not with the
@@ -184,14 +189,14 @@ How a flow runs its operations is ADR-0164. On the record:
   its own row.
 - Each operation is a run (D2) and a step of the flow, in the order they began. One that never ran has no step and is in the result of the flow.
 - `Session(store=...)` names the store. One that is not given is private and in memory. A Branch that has no store and has not run shares the Session's from
-  when it joins, and so does a clone that the program makes. One that was given a store or has run keeps the store its runs are in, also when it leaves, and its
-  runs there name the flow.
-- What a clone of the flow says is in the store, written before `on_operation_ended` is called for it and before what depends on it begins. No `on_turn` hears
-  it.
+  when it joins. A clone that the program makes does not take the store of its Branch: the clone has a private one in memory until it joins a Session, which one
+  made by `Session.split` has done already. One that was given a store or has run keeps the store its runs are in, also when it leaves, and its runs there name
+  the flow.
+- What a clone of the flow says is in the store before what depends on it begins. No `on_turn` hears it.
 - **When the store does not take a write, the flow stops** with the `StoreError`: what is under way is cancelled and nothing else begins. Any other error of a
   store is the operation's. So a program that must not go on unrecorded gives the Session a store that lasts.
 - A flow is let in once on its Branch. A call from outside waits until it is over, and so does one of a program that reads `flow_stream`. A call that a hook of
-  the flow makes is a step of it.
+  the flow makes on the flow's Branch is a step of it.
 - `register_operation` and `operation` refuse a name that `Branch` has, with `update=True` too. An operation is looked up on the Branch first, so a function
   registered as `clone` never ran, and the error was about something else.
 - A flow has no deadline of its own. `asyncio.timeout` around it cancels it.
@@ -210,9 +215,10 @@ How a flow runs its operations is ADR-0164. On the record:
 ### D9: one distribution, and no command
 
 2.0 is one distribution, `lionagi`. It has no command line program: the hub, Studio and `li` are in 1.x (ADR-0147 D5). It requires what its modules import and
-nothing else. Its extras are `rich`, `pandas` and `xml`, and `all` is those three. It runs on asyncio alone.
+nothing else, apart from `pytest` and `IPython`: a program that uses the pytest plugin or asks `ReAct` for its rounds in a notebook has them already. Its extras
+are `rich`, `pandas` and `xml`, and `all` is those three. It runs on asyncio alone.
 
-- **Violated when**: a module imports what is not declared, or something is declared that no module imports.
+- **Violated when**: a module imports anything else that is not declared, or something is declared that no module imports.
 - **Tests**: `tests/test_dependencies.py`.
 
 ### D11: a tool of an MCP server that runs any command a model writes is refused, until the program names it
@@ -259,7 +265,7 @@ the servers used there, both refuse 111 and take 20, and 25 are refused by this 
 - **P5. A reader that leaves ends the request.** So does an order left with `Branch.control`, which is read at each part. The turn is not recorded, and the row
   of the call says that its cost is unknown. Parts wait for the reader in memory: a slow reader does not hold the provider back.
 - **P6. A backend says that it gives parts.** One with the attribute `parts = True` is called as `backend(messages, on_part=...)`, and still returns the whole
-  answer. The HTTP backends do. They ask their provider for a stream only then, and `extra` refuses a `stream` of the caller's. A function and a command-line
+  answer. The HTTP backends do. They ask their provider for a stream only then, and `extra` refuses a `stream` that is true. A function and a command-line
   agent give none. Reasoning is not given as parts. The key a request was sent with is taken out of a part as it is of an answer, also where it is cut across
   two.
 
@@ -292,11 +298,12 @@ the servers used there, both refuse 111 and take 20, and 25 are refused by this 
 This comes from the maintainer's request of 2027-01-01 to remove the constraints this project had set for itself. What takes their place is the project's own
 choice.
 
-- **D10 and the order of the work have left.** D10 said how the change was shown to be right. What it asked for is in the tests of each decision. A record does
-  not say when 2.0.0 is published.
+- **D10 and the order of the work have left.** D10 said how the change was shown to be right. What it asked for is in the tests of each decision, and the hosted
+  checks build the wheel and install it alone. A record does not say when 2.0.0 is published.
 - **D8 held the rows of what left.** They are in the guide, one copy.
 - **The facts of 1.x have left**, with what was compared while the operations moved.
-- **Amendments 1 to 19 are in the decisions**: 1 in D2, D4 and D6; 2 in D5; 3 in D7; 4 in D4; 6 in D4 and D5; 7 in D5 and D9; 9 in D2, D5 and D7; 10 in D8; 13
-  in D7; 14 and 15 in D5; 16 in D4; 17 in D11; 18 in D3; 19 in D12. 5 and 8 were rows of D8. 11 and 12 said that `lionagi.models`, the capability grant and the
-  adapters leave. They have left, and the guide names them. Their text, and that of the first record, is in the [history of this
+- **D9 no longer has the extra `graph`.** It was for `Graph`, which had left before this amendment.
+- **Amendments 1 to 19 are in the decisions**: 1 in D2, D4 and D6; 2 in D5; 3 in D7; 4 in D4; 6 in D4 and D5; 7 in D3, D5 and D9; 9 in D2, D5 and D7; 10 in D8;
+  13 in D7; 14 in D5; 15 in D3 and D5; 16 in D4 and D6; 17 in D11; 18 in D3; 19 in D12. 5 and 8 were rows of D8. 11 and 12 said that `lionagi.models`, the
+  capability grant and the adapters leave. They have left, and the guide names them. Their text, and that of the first record, is in the [history of this
   file](https://github.com/ohdearquant/lionagi/commits/main/docs/adr/ADR-0159-the-operations-and-a-flow-over-the-runtime.md).
