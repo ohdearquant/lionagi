@@ -2,14 +2,15 @@
 
 An in-process observer on one event loop. `emit` records the event, calls every matching handler,
 and schedules any coroutine a handler returns as a task the bus tracks. A handler that raises is
-recorded in `errors` and never breaks the emitter. `log` holds the last `keep` events and `errors` the
-last `keep` failures; a bus with `keep` 0 holds neither.
+recorded in `errors`, logged the first time, and never breaks the emitter. `log` holds the last `keep`
+events and `errors` the last `keep` failures; a bus with `keep` 0 holds neither, and logs each failure.
 """
 
 from __future__ import annotations
 
 import asyncio
 import inspect
+import logging
 import time
 from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
@@ -21,6 +22,8 @@ __all__ = (
     "Handler",
     "Bus",
 )
+
+_logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -36,9 +39,18 @@ Handler = Callable[[Event], "Awaitable[None] | None"]
 _HANDLING: ContextVar[tuple[Bus, ...]] = ContextVar("lionagi_bus_handling", default=())
 
 
+@dataclass(eq=False)
+class _Subscription:
+    """One registration of a handler; an equal one is another."""
+
+    pattern: str
+    handler: Handler
+    told: bool = False  # whether the log has a failure of it
+
+
 class Bus:
     def __init__(self, keep: int = 10_000):
-        self._subs: list[tuple[str, Handler]] = []
+        self._subs: list[_Subscription] = []
         self.log: list[Event] = []
         self.errors: list[tuple[Event, Handler, BaseException]] = []
         self.tasks: set[asyncio.Future] = set()
@@ -53,15 +65,12 @@ class Bus:
         )
 
     def subscribe(self, pattern: str, handler: Handler) -> Callable[[], None]:
-        pair = (pattern, handler)
-        self._subs.append(pair)
+        sub = _Subscription(pattern, handler)
+        self._subs.append(sub)
 
         def unsubscribe() -> None:
-            # by identity: an equal pair is another registration of the same handler, not this one
-            for i, p in enumerate(self._subs):
-                if p is pair:
-                    del self._subs[i]
-                    return
+            if sub in self._subs:
+                self._subs.remove(sub)
 
         return unsubscribe
 
@@ -81,29 +90,38 @@ class Bus:
         # a task copies the context it is made in, also one the handler makes and returns
         token = _HANDLING.set((*_HANDLING.get(), self))
         try:
-            for pattern, handler in list(self._subs):
-                if not self.matches(pattern, kind):
+            for sub in list(self._subs):
+                if not self.matches(sub.pattern, kind):
                     continue
                 try:
-                    result = handler(event)
+                    result = sub.handler(event)
                 except Exception as e:
-                    self._failed(event, handler, e)
+                    self._failed(event, sub, e)
                     continue
                 if inspect.isawaitable(result):
-                    self._schedule(event, handler, result)
+                    self._schedule(event, sub, result)
         finally:
             _HANDLING.reset(token)
         return event
 
-    def _failed(self, event: Event, handler: Handler, error: BaseException) -> None:
+    def _failed(self, event: Event, sub: _Subscription, error: BaseException) -> None:
+        # one line for a handler, and not one for each event it fails on
+        if not (sub.told and self.keep):
+            sub.told = True
+            _logger.warning(
+                "%r raised on %r; what it raises again is in `errors` alone",
+                sub.handler,
+                event.kind,
+                exc_info=error,
+            )
         # bounded like the log: a subscriber failing on every event of a resident agent would
         # otherwise grow this, and each exception keeps its traceback's frames alive
         if self.keep:
-            self.errors.append((event, handler, error))
+            self.errors.append((event, sub.handler, error))
             if len(self.errors) > self.keep:
                 del self.errors[: len(self.errors) - self.keep]
 
-    def _schedule(self, event: Event, handler: Handler, awaitable: Awaitable[None]) -> None:
+    def _schedule(self, event: Event, sub: _Subscription, awaitable: Awaitable[None]) -> None:
         # The awaitable itself is tracked, never a wrapper around it: cancelling a tracked task
         # cancels what the handler returned, and a coroutine cancelled before its first step is
         # closed, where a wrapper cancelled that early would never have awaited it.
@@ -112,13 +130,13 @@ class Bus:
         except (
             ValueError
         ) as e:  # a future bound to another loop: recorded, as a handler that raised
-            self._failed(event, handler, e)
+            self._failed(event, sub, e)
             return
 
         def done(task: asyncio.Future) -> None:
             self.tasks.discard(task)
             if not task.cancelled() and isinstance(e := task.exception(), Exception):
-                self._failed(event, handler, e)
+                self._failed(event, sub, e)
 
         self.tasks.add(task)
         task.add_done_callback(done)

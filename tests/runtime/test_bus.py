@@ -145,6 +145,31 @@ def test_a_raising_handler_is_recorded_and_never_stops_the_emitter_or_the_handle
     assert bus.log == [event]
 
 
+@pytest.mark.parametrize(("keep", "logged"), [(10, 2), (1, 2), (0, 6)])
+def test_a_handler_that_raises_is_logged_once_or_each_time_when_nothing_is_kept(
+    caplog, keep, logged
+):
+    async def main():
+        bus = Bus(keep=keep)
+
+        async def late(e):
+            raise HandlerFailure("late")
+
+        def at_once(e):
+            raise HandlerFailure("at once")
+
+        bus.subscribe("*", late)
+        bus.subscribe("*", at_once)
+        for _ in range(3):
+            bus.emit("command.settled")
+            await bus.drain()
+
+    asyncio.run(main())
+    assert len(caplog.records) == logged
+    assert "at_once" in caplog.messages[0] and "'command.settled'" in caplog.messages[0]
+    assert caplog.text.count("HandlerFailure: late") == logged / 2  # with its traceback
+
+
 def test_a_return_value_that_is_not_awaitable_is_ignored():
     bus = Bus()
     bus.subscribe("*", lambda e: 42)
