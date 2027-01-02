@@ -130,9 +130,10 @@ all the Branch has, the model takes one turn after the other.
   command-line agent over MCP.
 - A call is made once the program asks for the message after its request. A program that closes the iterator at the request ends the run with that call not
   made. A command-line agent makes its calls inside its turn, so they come before the text of the turn.
-- **The first turn that says something and makes no call is the answer** (`RunRequest.answer`). A turn without text is none. Text that may have been meant as a
-  call is asked about once, and when the next turn is of that kind again, it is taken as the answer. Such a turn is not taken when
-  the model's output limit cut it off, since it may be the beginning of a call. An answer in plain text that was cut off is taken.
+- **The first turn that says something and makes no call is the answer** (`RunRequest.answer`). A turn without text is none. Text that may have been
+  meant as a call, because it has a tag with the name of a command or a part that could not be read, is not taken at first. The model is
+  asked what it meant, and when its next turn makes no call either, the text of that one is the answer, whatever it holds. It is not
+  taken when it may have been meant as a call and the model's output limit cut it off, since it may be the beginning of one. An answer in plain text that was cut off is taken.
 - **A run that ends without an answer raises**, and `details["reason"]` of the error names why: `max_turns` turns, 100 when left out; three turns in a row that
   make no call and are no answer; `time_budget` seconds; `cost_budget`, as
   far as the model says what it cost; or a conversation over the model's `max_input_tokens`, 200,000 when it names none. That last count is an estimate, and a
