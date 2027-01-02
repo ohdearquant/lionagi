@@ -19,7 +19,7 @@ __all__ = ("BUILTIN", "builtin")
 
 # the tools over a tree. `builtin` also takes "bash", which is not confined to the tree (see
 # lionagi.handlers.shell) and so is left out here: `enable=BUILTIN` never turns a shell on
-BUILTIN = ("read", "list_dir", "read_lines", "search", "edit")
+BUILTIN = ("read", "list_dir", "read_lines", "search", "edit", "write")
 _NAMES = (*BUILTIN, "bash")  # every name `builtin` takes
 
 

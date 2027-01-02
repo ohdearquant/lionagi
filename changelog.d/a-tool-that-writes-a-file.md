@@ -1,0 +1,10 @@
+### Added
+
+- `write`, a tool of `lionagi.handlers.builtin` that makes a file, with the directories it needs, or
+  replaces one whole. `edit` only changes a file that is there, so a model could not make one. It is in
+  `BUILTIN`, and a program that lists its tools by name adds it to the list. `LocalTree.write` makes the
+  directories too, and a file it makes has the mode the umask leaves.
+
+### Fixed
+
+- `read_lines` with an `end` before its `start` is an error. It answered with a heading and no lines.

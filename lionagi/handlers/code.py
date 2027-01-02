@@ -1,7 +1,8 @@
 """The coding tools over a tree (lionagi ADR-0157 D13): a file whole or by line
-number, a directory's names, a search, and an edit that lands only where its text occurs once.
+number, a directory's names, a search, an edit that lands only where its text occurs once, and a
+file written whole.
 
-They work through a `Tree`. `LocalTree` is a directory on this machine, so an edit is a write there;
+They work through a `Tree`. `LocalTree` is a directory on this machine, so an edit or a write changes it;
 a tree held somewhere else implements the same four calls. Nothing is registered by importing this
 module: `builtin` registers the ones an application names.
 
@@ -17,9 +18,9 @@ import contextlib
 import difflib
 import os
 import re
+import secrets
 import shutil
 import stat
-import tempfile
 from pathlib import Path
 from typing import Protocol
 
@@ -39,6 +40,7 @@ __all__ = (
     "ReadLines",
     "Search",
     "Tree",
+    "Write",
     "numbered",
     "reend",
     "replace_once",
@@ -99,8 +101,16 @@ class Edit(BaseModel):
     )
 
 
+class Write(BaseModel):
+    """Write a file whole: a new one, with the directories it needs, or in place of one that is there,
+    whose text is then gone. To change a part of a file use edit."""
+
+    path: str = Field(description=_PATH)
+    text: str = Field(description="all the file will hold, written as given")
+
+
 class Tree(Protocol):
-    """Where the code is. `search` returns `file:line:text` lines, empty for no match, and raises on
+    """Where the code is. `write` makes a file that is not there, and its directories. `search` returns `file:line:text` lines, empty for no match, and raises on
     a bad pattern; `list_dir` returns names, sorted, with `/` after a directory."""
 
     async def read(self, path: str) -> str: ...
@@ -129,7 +139,8 @@ class LocalTree:
 
     A file is read and written as UTF-8 with its own line endings, so an edit changes its span and
     nothing else. A write goes to a temporary file beside the target, which then replaces it, so a
-    write that fails (text that cannot be encoded, a full disk, a kill) leaves the file as it was.
+    write that fails (text that cannot be encoded, a full disk, a kill) leaves the file as it was. A
+    file that was there keeps its mode, and a new one has the mode this process gives its files.
     Only a regular file is read: a FIFO, a socket or a device is refused before anything waits on it.
     A hard link inside the tree to a file outside it is read as the tree's own file, and an edit
     replaces it in the tree without touching the file's other name.
@@ -156,7 +167,7 @@ class LocalTree:
     async def write(self, path: str, text: str) -> None:
         target = self.inside(path)
         with _named(path):
-            await asyncio.to_thread(_write, target, text)
+            await asyncio.to_thread(_write, target, path, text)
 
     async def list_dir(self, path: str) -> list[str]:
         target = self.inside(path)
@@ -292,20 +303,27 @@ def _read(target: Path, path: str) -> str:
     return data.decode("utf-8")  # newline untranslated, as the file has it
 
 
-def _write(target: Path, text: str) -> None:
+def _write(target: Path, path: str, text: str) -> None:
     # text that cannot be encoded fails here, before any file is touched
     data = text.encode("utf-8")
     try:
-        mode = stat.S_IMODE(target.stat().st_mode)
+        found = target.stat().st_mode
     except FileNotFoundError:
-        mode = 0o644
-    fd, temp = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
+        found = None
+        target.parent.mkdir(parents=True, exist_ok=True)
+    if found is not None and not stat.S_ISREG(found):
+        raise ValueError(f"{path} is not a regular file; the tools write files")
+    mode = 0o666 if found is None else stat.S_IMODE(found)
+    temp = target.with_name(f".{target.name}.{secrets.token_hex(4)}.tmp")
+    # opened with the mode it will have, less the umask, so its text is never open to more readers
+    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode & 0o666)
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(data)
             f.flush()
             os.fsync(f.fileno())
-        os.chmod(temp, mode)
+        if found is not None:
+            os.chmod(temp, mode)
         os.replace(temp, target)
     except BaseException:
         with contextlib.suppress(FileNotFoundError):
@@ -429,8 +447,9 @@ def _as_tree(tree: Tree | str | os.PathLike[str]) -> Tree:
 
 
 def _handlers(code: Tree) -> dict[str, Handler]:
-    """Each tool over `code`, by name. `edit` writes and every other one only reads. An edit reads
-    the file, replaces its text and writes it back, so two edits made here run one after the other."""
+    """Each tool over `code`, by name. `edit` and `write` write and every other one only reads. An edit
+    reads the file, replaces its text and writes it back, so what is written here is written one call
+    after the other."""
     edits = asyncio.Lock()
 
     async def read(req: Read, ctx: Context) -> str:
@@ -446,6 +465,8 @@ def _handlers(code: Tree) -> dict[str, Handler]:
             return f"{req.path} is empty"
         if start > total:
             return f"{req.path} has {total} lines; there is no line {start}"
+        if start > end:
+            raise ValueError(f"the span ends at line {req.end}, before its start at line {start}")
         if len(body) > SHOWN:
             at = body.rfind("\n", 0, SHOWN)
             if at < 0:  # its first line alone is over the bound
@@ -477,11 +498,17 @@ def _handlers(code: Tree) -> dict[str, Handler]:
             await code.write(req.path, after)
         return f"edited {req.path}: {before.count(chr(10))} -> {after.count(chr(10))} lines"
 
+    async def write(req: Write, ctx: Context) -> str:
+        async with edits:
+            await code.write(req.path, req.text)
+        return f"wrote {req.path}: {len(_physical(req.text))} lines"
+
     made = (
         Handler(Read, read, effect="read"),
         Handler(ListDir, list_dir, effect="read"),
         Handler(ReadLines, read_lines, effect="read"),
         Handler(Search, search, effect="read"),
         Handler(Edit, edit, effect="write"),
+        Handler(Write, write, effect="write"),
     )
     return {h.name: h for h in made}

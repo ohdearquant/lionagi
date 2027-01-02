@@ -202,8 +202,8 @@ A function becomes a handler whose spec is read from its signature. A parameter 
 `**kwargs` are refused, because a call gives its arguments by name.
 
 What a tool returns is data and reaches the model as the result of its command. Nothing keeps a page from asking the model to do something, so a program that turns on
-the web tools beside `bash` or `edit` gives text from the internet a reader that holds them. Such a program approves these commands in a `before` hook, or runs `bash`
-where it is confined. `edit` writes from the program's own process, so confining `bash` does not bound it.
+the web tools beside `bash`, `edit` or `write` gives text from the internet a reader that holds them. Such a program approves these commands in a `before` hook, or runs
+`bash` where it is confined. `edit` and `write` write from the program's own process, so confining `bash` does not bound them.
 
 - **Violated when**: a tool is registered that was not named.
 - **Tests**: `tests/handlers/test_builtin.py`, `tests/handlers/test_function.py`, `tests/handlers/test_shell.py`.
@@ -243,3 +243,10 @@ Claude Code, which named none, has left D10.
 
 The script also told a model to use each tool and looked whether one took effect. The check does not do that. It reads what is offered, which needs no account's allowance
 and no list of the tools to try.
+
+## Amendment 17 (2027-01-02): a model can write a whole file
+
+The tools over a directory could change a file and not make one: `edit` replaces a text that is there. The editor tool of 1.x wrote whole files, and no record says why
+2.0 should not. A model that was to add a file had `bash` for it, which is not confined to the directory, or nothing. `write` makes a file with the directories it needs
+and, as in 1.x, replaces one that is there. It is on when a program names it, as D13 has it of every tool. Refusing a file that is there was weighed and left: a model that
+means to rewrite a file would have to give all of its old text to `edit`.

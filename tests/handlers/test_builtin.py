@@ -13,7 +13,7 @@ DEFAULTS = {h.name for h in DEFAULT_HANDLERS}
 
 
 def test_the_built_in_tools_are_these():
-    assert BUILTIN == ("read", "list_dir", "read_lines", "search", "edit")
+    assert BUILTIN == ("read", "list_dir", "read_lines", "search", "edit", "write")
 
 
 def test_enabling_every_tool_over_the_tree_turns_no_shell_on(tmp_path, store):

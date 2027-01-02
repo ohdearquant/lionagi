@@ -67,7 +67,7 @@ To look at each call before it is made, and to change or refuse it, use a [hook]
 ## Files
 
 `builtin` registers tools on the files of a directory and returns their names. The tools are `read`, `list_dir`,
-`read_lines`, `search` and `edit`, and only the ones you name are registered:
+`read_lines`, `search`, `edit` and `write`, and only the ones you name are registered:
 
 ```python
 import tempfile
@@ -83,7 +83,8 @@ with tempfile.TemporaryDirectory() as folder:
     assert set(branch.tools) == {"read", "list_dir"}
 ```
 
-A path outside the directory is refused. `bash` can be named too: it runs commands as your user and is not confined
+`edit` changes a part of a file that is there. `write` makes a file, with the directories it needs, or replaces one
+whole. A path outside the directory is refused. `bash` can be named too: it runs commands as your user and is not confined
 to the directory, so enable it only on a machine that confines it.
 
 ## The web

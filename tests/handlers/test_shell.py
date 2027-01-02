@@ -233,7 +233,7 @@ def test_bash_says_it_is_not_confined_and_writes(tmp_path):
 
 def test_bash_is_registered_only_when_named(tmp_path, store):
     actor = Actor("b", store=store)
-    others = ["read", "list_dir", "read_lines", "search", "edit"]
+    others = ["read", "list_dir", "read_lines", "search", "edit", "write"]
     builtin(actor, tmp_path, enable=others)
     assert "bash" not in actor.handlers
     actor = Actor("b", store=store)
