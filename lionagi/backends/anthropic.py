@@ -24,7 +24,7 @@ from lionagi.runtime.actor import Message
 from lionagi.runtime.record import Image
 
 from . import _transport
-from ._call import BackendError, HTTPBackend, Said
+from ._call import BackendError, HTTPBackend, Said, _n, _table
 from ._transport import _extra, _retry_after, _Stream
 from .credentials import CredentialProvider, Environment
 
@@ -59,7 +59,6 @@ _AS_STATUS = {
     "timeout_error": 504,
     "overloaded_error": 529,
 }
-_COUNT_MAX = 10**9  # tokens; a count past this is no attempt's, and reads as unknown
 
 PRICES_DATED = "2026-10-09"
 # dollars per million tokens: base input, 5m write, 1h write, cache read, output; keyed by the served
@@ -183,7 +182,7 @@ class Anthropic(HTTPBackend):
     def _spend(self, data: dict) -> dict:
         # the request's TTL beside the usage: every breakpoint carried it, so a write the response does not
         # split is still priced at it
-        return {**(data.get("usage") or {}), "model": data.get("model"), "ttl": self.ttl}
+        return {**_table(data.get("usage")), "model": data.get("model"), "ttl": self.ttl}
 
     def _said(self, data: dict) -> Said:
         content = data.get("content") or []
@@ -271,7 +270,7 @@ class _Blocks(_Stream):
         kind = event["type"]
         if kind == "message_start":
             self._message = {k: v for k, v in event["message"].items() if k != "usage"}
-            self._usage = dict(event["message"].get("usage") or {})
+            self._usage = dict(_table(event["message"].get("usage")))
         elif kind == "content_block_start":
             block = self._blocks[event["index"]] = event["content_block"]
             if block["type"] == "text":
@@ -294,7 +293,7 @@ class _Blocks(_Stream):
         elif kind == "message_delta":
             self._message |= event["delta"]
             # the counts so far, those of the start among them
-            self._usage |= {k: v for k, v in (event.get("usage") or {}).items() if v is not None}
+            self._usage |= {k: v for k, v in _table(event.get("usage")).items() if v is not None}
         elif kind == "message_stop":
             self.ended = True
         elif kind == "error":
@@ -341,13 +340,6 @@ def _part(part: str | Image) -> dict:
         return {"type": "image", "source": {"type": "url", "url": part.url}}
     media, data = part.data
     return {"type": "image", "source": {"type": "base64", "media_type": media, "data": data}}
-
-
-def _n(u: dict, key: str) -> int | None:
-    """A count as the provider reported it; None when it is absent, not a count or past any attempt's
-    (`_COUNT_MAX`): an unknown is never read as zero."""
-    v = u.get(key) if isinstance(u, dict) else None
-    return v if isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= _COUNT_MAX else None
 
 
 def _split(u: dict) -> tuple[int | None, int | None]:
@@ -399,11 +391,18 @@ def _usage(spent: list[dict]) -> dict:
 
 
 def _counted(spent: list[dict]) -> bool:
-    """Whether every attempt reported all four counts and a prompt (`_prompt`), so the usage above is the
-    whole."""
-    return all(_n(s, k) is not None for s in spent for k in COUNTS) and all(
-        _prompt(s) for s in spent
+    """Whether every attempt reported all four counts and a prompt (`_prompt`), and no count of its
+    thinking that cannot be read, so the usage above is the whole."""
+    return all(
+        _n(s, "output_tokens") is not None and _prompt(s) and not _thought_unread(s) for s in spent
     )
+
+
+def _thought_unread(u: dict) -> bool:
+    part = u.get("output_tokens_details")
+    if part is None or (isinstance(part, dict) and part.get("thinking_tokens") is None):
+        return False  # it names none
+    return _n(part, "thinking_tokens") is None
 
 
 def _prices(u: dict) -> tuple[float, float, float, float, float] | None:
@@ -509,18 +508,16 @@ async def _post(
 
 def _readable(data: object) -> bool:
     """Whether the body is a message in the shape the backend reads: content a list of blocks, each text
-    block's text a string, usage, when present, a table (a usage of 0 is refused though the reader
-    would take it as none), the stop reason text; a 200 in another shape, or without content, is a
+    block's text a string, the stop reason text; a 200 in another shape, or without content, is a
     failed attempt, not an exception and not a blank answer."""
     if not isinstance(data, dict):
         return False
-    content, usage = data.get("content"), data.get("usage")
+    content = data.get("content")
     return (
         isinstance(content, list)
         and all(
             isinstance(b, dict) and (b.get("type") != "text" or isinstance(b.get("text"), str))
             for b in content
         )
-        and (usage is None or isinstance(usage, dict))
         and isinstance(data.get("stop_reason"), str | None)
     )

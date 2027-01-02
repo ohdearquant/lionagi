@@ -710,22 +710,16 @@ def test_a_5xx_whose_body_cannot_be_read_is_still_that_5xx_and_retried(monkeypat
         asyncio.run(mod._post(b"{}", "sk-or-made-up", 5.0))
 
 
-@pytest.mark.parametrize(
-    "shape", ["content a list", "a count as text", "a tool call as text", "a vast cost"]
-)
+@pytest.mark.parametrize("shape", ["content a list of texts", "a tool call as text"])
 def test_an_answer_in_a_shape_the_call_cannot_read_is_a_failed_attempt_that_lands_its_envelope(
     monkeypatch, shape
 ):
     # the envelope was built after the handlers, so a shape that broke it raised with none landed
     answer = _ok("fine")
-    if shape == "content a list":
+    if shape == "content a list of texts":
         answer["choices"][0]["message"]["content"] = ["fine"]
-    elif shape == "a count as text":
-        answer["usage"]["prompt_tokens"] = "12"
-    elif shape == "a tool call as text":
-        answer["choices"][0]["message"] = {"content": None, "tool_calls": ["run"]}
     else:
-        answer["usage"]["cost"] = 10**400
+        answer["choices"][0]["message"] = {"content": None, "tool_calls": ["run"]}
     monkeypatch.setattr(_call, "asyncio", _NoSleep)
     answer_with(monkeypatch, lambda req: httpx.Response(200, content=json.dumps(answer).encode()))
     backend = OpenRouter(model="m", retries=1)
@@ -739,10 +733,8 @@ def test_an_answer_in_a_shape_the_call_cannot_read_is_a_failed_attempt_that_land
     # past the request, an answer that still breaks the reading lands one envelope with its bill
     monkeypatch.setattr(mod, "_post", _answers({**answer, "usage": {"cost": 0.002}}))
     backend = OpenRouter(model="m", retries=1)
-    if shape == "content a list":
-        with pytest.raises(
-            OpenRouterError, match="^the response could not be read: AttributeError$"
-        ):
+    if shape == "content a list of texts":
+        with pytest.raises(OpenRouterError, match="^the response could not be read: TypeError$"):
             asyncio.run(backend([Message("user", "hi")]))
         (call,) = backend.calls
         assert (
@@ -752,7 +744,7 @@ def test_an_answer_in_a_shape_the_call_cannot_read_is_a_failed_attempt_that_land
         )
 
 
-def test_a_vast_cost_on_a_blank_answer_is_unread_and_the_retry_lands_one_envelope(monkeypatch):
+def test_a_vast_cost_on_a_blank_answer_is_unknown_and_the_retry_lands_one_envelope(monkeypatch):
     # an integer cost of 400 digits passed, and summed with the retry's float it raised in the call and
     # again in its failure path, so no envelope landed
     blank = _ok("")

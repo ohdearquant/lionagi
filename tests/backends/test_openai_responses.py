@@ -235,9 +235,6 @@ def test_a_call_nobody_offered_is_read_as_the_turn_and_after_the_text_beside_it(
     "body",
     [
         ["not", "a", "table"],
-        _answer(usage=7),
-        _answer(_said("x"), usage={"input_tokens": "12"}),
-        _answer(_said("x"), usage={"input_tokens": 1, "input_tokens_details": 5}),
         {"status": "completed", "output": "text"},
         _answer("text"),
         _answer({"type": "message", "content": "text"}),

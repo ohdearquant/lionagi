@@ -127,9 +127,7 @@ def _completion(data: object) -> dict | None:
         return None
     out: dict = {k: data[k] for k in _KEPT if data.get(k) is not None}
     usage = data.get("usage")
-    if usage is not None:
-        if not isinstance(usage, dict):
-            return None
+    if isinstance(usage, dict):
         out["usage"] = {
             "prompt_tokens": usage.get("input_tokens"),
             "prompt_tokens_details": usage.get("input_tokens_details"),

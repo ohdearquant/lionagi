@@ -297,6 +297,27 @@ def test_a_response_without_usage_has_no_count_and_no_cost(monkeypatch):
     assert call["usage_complete"] is False
 
 
+@pytest.mark.parametrize(
+    ("details", "thought", "whole"),
+    [
+        (None, None, True),
+        ({}, None, True),
+        ({"thinking_tokens": None}, None, True),
+        ({"thinking_tokens": 2}, 2, True),
+        ({"thinking_tokens": "2"}, None, False),
+        (2, None, False),
+    ],
+)
+def test_a_usage_is_whole_when_every_count_it_names_is_read(monkeypatch, details, thought, whole):
+    usage = {**_usage(inp=4, out=3), "output_tokens_details": details}
+    monkeypatch.setattr(mod, "_post", _answers(_ok("x", usage=usage)))
+    backend = Anthropic(model="claude-haiku-5-5")
+    asyncio.run(backend([Message("user", "hi")]))
+    (call,) = backend.calls
+    assert call["usage"]["reasoning_output_tokens"] == thought
+    assert call["usage_complete"] is whole and call["cost_complete"] is True
+
+
 def test_a_count_the_response_lacks_is_unknown_and_a_bill_with_one_is_incomplete(monkeypatch):
     monkeypatch.setattr(_call, "asyncio", _NoSleep)
     short = _usage(inp=4, out=3)
@@ -1005,7 +1026,6 @@ def test_a_cancellation_in_a_backoff_counts_the_request_sent_and_bills_nothing(m
 def test_a_200_in_another_shape_is_a_failed_attempt_on_the_envelope_not_an_exception(monkeypatch):
     monkeypatch.setattr(_call, "asyncio", _NoSleep)
     shapes = (
-        {"content": [{"type": "text", "text": "x"}], "usage": [1], "stop_reason": "end_turn"},
         {"content": "x", "usage": {}, "stop_reason": "end_turn"},
         {"content": [{"type": "text", "text": "x"}, 3], "usage": {}, "stop_reason": "end_turn"},
         {"content": [{"type": "text", "text": "x"}], "usage": {}, "stop_reason": ["end_turn"]},
@@ -1232,8 +1252,8 @@ def test_any_other_error_past_the_preflight_lands_a_failed_envelope_naming_only_
         "id": "m",
         "model": "claude-haiku-5-5",
         "content": [],
-        "stop_reason": "end_turn",
-        "usage": [1],
+        "stop_reason": ["end_turn"],
+        "usage": {},
     }
     monkeypatch.setattr(mod, "_post", _answers(odd))
     backend = Anthropic(model="claude-haiku-5-5")

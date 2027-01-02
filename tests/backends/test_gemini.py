@@ -165,6 +165,10 @@ def test_the_answer_is_its_text_without_its_thoughts(served):
         # no total to read it from, or one that sums to less than the prompt: unknown
         ({"thoughtsTokenCount": 20}, None, 20),
         ({"totalTokenCount": 90}, None, None),
+        # one that is there and is no count is not a zero: the total tells, or nothing does
+        ({"candidatesTokenCount": 5, "thoughtsTokenCount": "20", "totalTokenCount": 125}, 25, None),
+        ({"candidatesTokenCount": 5, "thoughtsTokenCount": "20"}, None, None),
+        ({"totalTokenCount": 110, "toolUsePromptTokenCount": "7"}, None, None),
     ],
 )
 def test_the_output_count_holds_the_thoughts(served, usage, written, thought):
@@ -176,7 +180,8 @@ def test_the_output_count_holds_the_thoughts(served, usage, written, thought):
     assert call["usage"]["output_tokens"] == written
     assert call["usage"]["reasoning_output_tokens"] == thought
     assert call["usage"]["input_tokens"] == 40 and call["usage"]["cache_read_input_tokens"] == 60
-    assert call["usage_complete"] is (written is not None)
+    named = usage.get("thoughtsTokenCount")  # thoughts of a count that cannot be read are in no sum
+    assert call["usage_complete"] is (written is not None and named == thought)
 
 
 def test_a_blocked_prompt_is_an_error_by_its_reason_and_is_not_sent_again(served):
@@ -283,10 +288,6 @@ def test_a_call_nobody_offered_is_read_as_the_turn_and_after_the_text_beside_it(
         {"candidates": [{"content": {"parts": ["text"]}}]},
         _answer({"text": 7}),
         _answer({"functionCall": "put"}),
-        _answer({"text": "x"}, usage=7),
-        _answer({"text": "x"}, usage={"promptTokenCount": "12"}),
-        _answer({"text": "x"}, usage={"thoughtsTokenCount": -1}),
-        _answer({"text": "x"}, usage={"totalTokenCount": True}),
     ],
 )
 def test_an_answer_in_no_shape_read_here_is_a_failed_attempt(served, body):

@@ -192,7 +192,7 @@ class HTTPBackend:
 
     def _spend(self, data: dict) -> dict:
         """What one answer reports it used, as `_bill` reads it."""
-        return data.get("usage") or {}
+        return _table(data.get("usage"))
 
     def _said(self, data: dict) -> Said:
         raise NotImplementedError
@@ -460,6 +460,23 @@ class HTTPBackend:
 
 def _said_in(parts: Parts, attempt: int) -> Callable[[str], None]:
     return lambda text: parts.add(AnswerPart(text, attempt))
+
+
+# tokens; a count past this is no attempt's, and reads as unknown
+_COUNT_MAX = 10**9
+
+
+def _table(value: object) -> dict:
+    """A table of what an answer used, or an empty one where it is none: an answer is not refused for the
+    way its bill is written."""
+    return value if isinstance(value, dict) else {}
+
+
+def _n(u: object, key: str) -> int | None:
+    """A count as the provider reported it; None when it is absent, not a count or past any attempt's
+    (`_COUNT_MAX`): an unknown is never read as zero."""
+    v = _table(u).get(key)
+    return v if isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= _COUNT_MAX else None
 
 
 def _told_of(error: object) -> str:
